@@ -1,6 +1,32 @@
 # Qué cambió en cada versión de strategy_design y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: strategy_design
 versions:
+  - version: "2.8.1"
+    date: 2026-11-29
+    changes: >
+      WS-0107: al activar dice «la ves en Proyecto» sin prometer el título: Proyecto muestra el nombre de la
+      estrategia (el cambio del monitor que mostraba el título iba con el tablero descartado).
+    feedback: []
+  - version: "2.8.0"
+    date: 2026-11-25
+    changes: >
+      WS-0107: la tabla «Cómo plantear la entrada» escrita a mano se reemplaza por `catalog map` (planteos y
+      vigila_solo, armados desde el código y validados por `catalog --check`); se conserva «lo que no se vigila solo se
+      dice así».
+    feedback: []
+  - version: "2.7.0"
+    date: 2026-11-25
+    changes: >
+      Owner 25/11 (WS-0107): «no todo es un cruce de medias». Formas de plantear una entrada con el dato de GaleCore que
+      sostiene cada una y si se vigila sola; ofrecer 2-3 que sirvan para el activo, con el balance primero en una empresa.
+    feedback: []
+  - version: "2.6.2"
+    date: 2026-11-25
+    changes: >
+      Prueba SMH (WS-0107): el primer turno no midió la premisa («se estiró») teniendo el dato; dijo «corresponde
+      cancelar el aviso de entrada» cuando GaleCore lo cancela solo; nombró el método y los controles de SHADOW al
+      pedir «¿La activo?»; la tesis quedó con la premisa que el dato desmintió. Al activar, dice dónde se sigue.
+    feedback: []
   - version: "2.6.1"
     date: 2026-11-23
     changes: >

@@ -1,6 +1,6 @@
 ---
 name: html-board
-version: 1.0.0
+version: 1.0.1
 display_name: Tablero HTML
 description: >
   Arma un tablero, panel o informe visual como un único `.html` autocontenido en el proyecto, con datos de GaleCore
@@ -18,6 +18,7 @@ comparación corta) se contesta en el chat con una tabla.
 - Si ya hay un tablero del tema en `files/`, se lee y se actualiza ese mismo archivo.
 
 ## Pasos
+Antes de armar, `catalog map` (datos, planteos, armar): qué datos hay para el tema y qué se vigila solo o cuesta modelo; ofrecé 2-3 bloques con su dato.
 1. Juntar los datos con `galecore get`, una vez por bloque, y anotar fuente y fecha/hora de cada uno. Lo que falta se
    dice en el tablero; no se inventa ni se rellena.
 2. Escribir un único `files/<tema>.html` autocontenido: CSS y JS adentro, datos embebidos como JSON al momento de

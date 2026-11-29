@@ -1,6 +1,6 @@
 ---
 name: market-watch
-version: 1.0.0
+version: 1.0.1
 display_name: Vigía de mercado
 description: >
   Un vigía que el owner define con sus palabras (qué símbolos, qué condiciones, qué cuenta como hallazgo), corrido por
@@ -31,6 +31,7 @@ símbolos», o la corrida de un agente de oportunidades: el objetivo del agente 
   `history.index_daily --param Index=VIX --param From=<fecha>` (percentil), `rates.treasury_curve`.
 
 ## Pasos
+Para proponer qué vigilar, `catalog map` (vigila_solo y planteos): elegí lo que se mide con un dato de GaleCore y decí si corre por código o cuesta modelo.
 1. Leer el objetivo literal. Una condición que no se puede evaluar con los datos disponibles va como «sin evaluar» (en
    `missing`), nunca dada por cumplida. No agregar condiciones propias.
 2. Si el runner dice que ya filtró los símbolos por código, ese filtro es la primera condición: armar y chequear

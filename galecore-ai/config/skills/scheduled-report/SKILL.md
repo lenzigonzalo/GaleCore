@@ -1,6 +1,6 @@
 ---
 name: scheduled-report
-version: 1.0.0
+version: 1.0.1
 display_name: Reporte programado
 description: >
   Un reporte que el owner define con sus palabras (qué leer de GaleCore, qué decir, contra qué comparar la corrida
@@ -20,6 +20,9 @@ agente de reporte: el objetivo del agente ES el método.
   `galecore get market_data.volatility_metrics --symbol <SYM>`, `galecore get calendar.macro_releases --param
   From=<hoy> --param To=<hasta>` según pida el objetivo. Una cadena pesa ~1 MB: siempre `--out
   <dir>/<SYM>-chain.json`.
+
+Para proponer qué leer en un reporte nuevo, `catalog map` (datos y capacidades): sólo lo que GaleCore tiene, con su
+dato; lo que no está se dice antes de armar la tarea.
 
 ## Pasos
 1. Leer el objetivo literal; no agregar secciones propias. Lo que no se puede leer con los datos disponibles va como

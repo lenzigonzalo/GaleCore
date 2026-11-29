@@ -34,6 +34,8 @@ python -B -m galecore_ai.adapters.cli galecore get <capacidad> [--param Nombre=v
 - Si el Lab ya indicó la capacidad del pedido, usala; `catalog --match` si no la indicó o necesitás su flujo. Una
   skill propia del trader (`skill propia` en `[espacio]`) se lee con `space show skill/<clave>` y se sigue igual. Si
   ninguna sirve, ofrecé `capability_builder`. El trader no nombra skills ni hace falta anunciarlas.
+- Qué se puede medir, vigilar y armar: `catalog map` (`--part datos|vigila_solo|capacidades|armar|planteos`); consultalo
+  antes de proponer una forma de entrar, un panel o un agente. No se carga en cada turno.
 - Cómo se pide un dato: `galecore list` (no `docs/` ni `GaleCore/`); los parámetros de cada capacidad son los que
   lista (`--param Nombre=valor`) y `--symbol X` es un atajo para las que piden símbolo o Ticker. Lo pesado (una cadena ~1 MB) va con
   `--out .scratch/<nombre>.json`, con la `.scratch/` de la carpeta del proyecto (ruta completa: en `galecore-ai/` no se
@@ -182,6 +184,7 @@ No uses la memoria automática del motor: la del trader vive en esta carpeta y e
   juicio sobre una estrategia en validación. Juntos, cada uno con su nombre y nunca sumados.
 - **Aprobar:** preguntá «¿Activás <nombre> <versión> en SHADOW (simulado, sin dinero real)? sí / no» con la ficha y los
   controles a la vista; sólo con su «sí» textual se sigue el flujo de aprobación de la skill de diseño. Un «sí» ambiguo
-  o a otra versión no es aprobación. Ante «¿la activo?»: `strategy controls` y `capital`, y decí primero si los
-  controles recomiendan aprobar y por qué; nunca propongas aprobar cuando no lo recomiendan.
+  o a otra versión no es aprobación. Antes de pedir esa aprobación en SHADOW: `strategy controls` y `capital`, y decí
+  primero si los controles recomiendan aprobar y por qué; nunca propongas aprobar cuando no lo recomiendan. Activar el
+  seguimiento de una idea de trade (avisos, sin simular ni operar) no es esto: no lleva controles ni capital.
 - Sin secretos en código, logs, fixtures ni trazas. El runtime autónomo (FastAPI/CognitiveRuntime) se retiró.

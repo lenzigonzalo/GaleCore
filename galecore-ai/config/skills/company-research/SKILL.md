@@ -1,6 +1,6 @@
 ---
 name: company-research
-version: 1.1.1
+version: 1.1.2
 display_name: Investigar o seleccionar empresas
 description: >
   «Analizame MSFT», «investigá NVDA», «¿qué tal está AAPL a este precio?», «de MSFT, AAPL y NVDA, ¿cuál tiene
@@ -26,6 +26,7 @@ fundamentos?»). El pedido fija el objetivo, el plazo y el criterio; la respuest
   es antecedente para decir qué cambió, nunca la fuente de los números.
 
 ## Pasos
+Para proponer cómo entrar o qué seguir de la empresa, `catalog map` (planteos y vigila_solo): 2-3 opciones con su dato; el balance primero si cae dentro del plazo.
 1. Decidir el recorrido: **Investigar** (una empresa: negocio, calidad, salud financiera, valoración, eventos,
    riesgos) o **Seleccionar** (una lista contra un criterio declarado). Si el pedido es amplio y no trae lista («qué
    tecnológicas tienen más potencial»), Seleccionar empieza por el universo: qué se revisa, por qué esas y con qué
