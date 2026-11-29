@@ -1,6 +1,12 @@
 # Qué cambió en cada versión de scheduled_report y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: scheduled_report
 versions:
+  - version: "1.0.1"
+    date: 2026-11-29
+    changes: >
+      WS-0107 (ok del owner 29/11): al proponer un reporte nuevo lee `catalog map` (datos y capacidades), como las
+      skills de estrategia, tablero y vigilancia; no propone datos que GaleCore no tiene.
+    feedback: []
   - version: "1.0.0"
     date: 2026-10-21
     changes: >

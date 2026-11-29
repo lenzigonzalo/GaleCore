@@ -693,6 +693,12 @@ async def _cmd_catalog(args: argparse.Namespace) -> None:
         from galecore_ai.application.route import match
         _json_out(match(args.match, catalog))
         return
+    if getattr(args, "what", None) == "map":   # WS-0107: what can be measured, watched and built
+        from galecore_ai.application.capability_map import build_map
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        print(json.dumps(build_map(catalog, args.part), ensure_ascii=False, separators=(",", ":")))   # compact: ~6.000 chars
+        sys.exit(_EXIT_SUCCESS)
     try:
         kb_status = {"path": str(knowledge_dir()), "available": True}
     except KnowledgeBaseError as exc:
@@ -714,6 +720,10 @@ async def _cmd_catalog(args: argparse.Namespace) -> None:
         result = check_catalog(catalog, commands=cli_commands(build_parser()), workspace=workspace,
                                registry=registry, status_store=_build_source_status_store(),
                                feedback_check=feedback_check)
+        from galecore_ai.application.capability_map import check_planteos, without_planteo
+        result["planteos"] = check_planteos()   # WS-0107: a planteo naming a capability or metric that does not exist
+        result["datos_sin_planteo"] = without_planteo()   # informative: a source added or left out on purpose
+        result["complete"] = result["complete"] and not result["planteos"]
         _json_out(result, exit_code=_EXIT_SUCCESS if result["complete"] else _EXIT_VALIDATION_ERROR)
         return
     entries = describe(catalog)
@@ -1821,6 +1831,10 @@ def build_parser() -> _JsonArgumentParser:
     p_query.add_argument("--until", help="YYYY-MM-DD inclusive")
 
     p_catalog = sub.add_parser("catalog", help="What the host can ask for: capabilities, skills, flows, controls")
+    p_catalog.add_argument("what", nargs="?", choices=["map"],
+                           help="map: what can be measured, watched and built (WS-0107)")
+    p_catalog.add_argument("--part", choices=["datos", "vigila_solo", "capacidades", "armar", "planteos"],
+                           help="With map: only this block")
     p_catalog.add_argument("--check", action="store_true",
                            help="Validate every entry: skill, contract, flow commands, data needs, controls")
     p_catalog.add_argument("--match", metavar="PEDIDO",

@@ -1,0 +1,70 @@
+# Formas de plantear algo (WS-0107). Curado a mano, genérico por tipo de activo y de pedido, nunca por ticker.
+# `catalog --check` falla si `usa` nombra una capacidad que GaleCore no tiene (KNOWN_CAPABILITIES) o si `vigila` no es
+# una métrica de WatchMetric. vigila ausente/null = no se vigila sola (revisión manual o agente con modelo).
+planteos:
+  - id: nivel_precio
+    para: entrada/invalidación
+    activos: [empresa, etf, indice]
+    usa: [market_data.candles, market_data.quote]
+    vigila: price
+    cuando_sirve: nivel que se recupera o pierde
+  - id: balance
+    para: entrada/seguimiento
+    activos: [empresa]
+    usa: [market_data.volatility_metrics, market_data.earnings_history, compute.implied_volatility]
+    vigila: date
+    cuando_sirve: balance en el plazo
+  - id: fundamentos
+    para: entrada/seguimiento
+    activos: [empresa]
+    usa: [filings.sec_facts, filings.sec_document, market_data.volatility_metrics]
+    vigila: null
+    cuando_sirve: tesis de negocio o valuación
+  - id: volatilidad
+    para: entrada/invalidación
+    activos: [empresa, etf, indice]
+    usa: [compute.iv_rank, compute.implied_volatility, compute.put_skew]
+    vigila: iv_rank
+    cuando_sirve: vol cara, barata o disparada
+  - id: opciones
+    para: entrada/invalidación
+    activos: [empresa, etf, indice]
+    usa: [compute.gex_analysis]
+    vigila: gamma_zero
+    cuando_sirve: también call_wall, put_wall
+  - id: fuerza_relativa
+    para: entrada/seguimiento
+    activos: [empresa, etf]
+    usa: [market_data.candles]
+    vigila: null
+    cuando_sirve: contra sector o SPY
+  - id: cierres_medias
+    para: entrada/invalidación
+    activos: [empresa, etf, indice]
+    usa: [market_data.candles]
+    vigila: null
+    cuando_sirve: señal en cierres o medias
+  - id: dato_macro
+    para: entrada/seguimiento
+    activos: [indice, etf, bono]
+    usa: [calendar.macro_releases, macro.fred_series, macro.bls_series]
+    vigila: date
+    cuando_sirve: un dato (inflación, empleo)
+  - id: fed_tasas
+    para: entrada/seguimiento
+    activos: [indice, etf, bono]
+    usa: [calendar.fomc_meetings, rates.treasury_curve, macro.fred_series]
+    vigila: date
+    cuando_sirve: depende de la Fed o la curva
+  - id: contexto
+    para: seguimiento/panel
+    activos: [empresa, etf, indice]
+    usa: [market_data.trade, history.index_daily, compute.gex_analysis, compute.put_skew]
+    vigila: null
+    cuando_sirve: clima del mercado (VIX, skew)
+  - id: argentina
+    para: seguimiento/panel
+    activos: [dolar_argentina, bono]
+    usa: [argentina.dolares, argentina.series, argentina.byma_panel, argentina.a3_cotizaciones, argentina.a3_futuros, argentina.bcra_variables]
+    vigila: null
+    cuando_sirve: CCL, brecha, riesgo país, bonos, cauciones, pesos
