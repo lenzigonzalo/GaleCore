@@ -213,7 +213,7 @@ const updater = createUpdater({
   git: gitIn(ROOT), busy: () => workspaces.isBusy(),
   restart: () => { relaunch(__dirname); shutdown(); },
 });
-const workspaces = createWorkspaces({ root:ROOT, kb:KB, local:LOCAL, binaries, environment, legacyProjects:projects, legacySessions:()=>[...sessions.values()], autoSync:true, refreshBinaries:createBinaryRefresher({ binaries, resolve: binary }), update:() => updater.info() });
+const workspaces = createWorkspaces({ root:ROOT, kb:KB, local:LOCAL, binaries, environment, legacyProjects:projects, legacySessions:()=>[...sessions.values()], autoSync:true, refreshBinaries:createBinaryRefresher({ binaries, resolve: binary }), update:() => updater.info(), onAgentRequest: () => agents.applyOnce().catch(() => {}) });
 const agents = createAgents({ root: ROOT, environment, binary: binaries.claude });   // WS-0079: rutinas en la nube al instante
 const server = http.createServer(async (req, res) => {
   if (!validHost(req) || !validOrigin(req)) return json(res, 403, { error: 'Sólo se admite GaleCore: la plataforma o el monitor local de esta PC.' });
@@ -234,6 +234,8 @@ const server = http.createServer(async (req, res) => {
   if (!bearer && !header) return json(res, 401, { error: 'Conexión local no autorizada. Reconectá el Lab.' });
   try {
     if (await workspaces.route(req,res,url,json,readBody)) return;
+    // BF-0023: el monitor avisa que pidió algo en la nube; se aplica sin esperar (el loop ya no corre por intervalo).
+    if (req.method === 'POST' && url.pathname === '/agents/apply') { agents.applyOnce().catch(() => {}); return json(res, 202, { status: 'accepted' }); }
     if (req.method === 'POST' && url.pathname === '/update') return json(res, 200, { status: await updater.request((await readBody(req)).commit) });
     if (req.method === 'GET' && url.pathname === '/state') return json(res, 200, {
       projects: projects().map(({ id, label }) => ({ id, label })),
