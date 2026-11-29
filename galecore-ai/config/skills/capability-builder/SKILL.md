@@ -1,7 +1,7 @@
 ---
 name: capability-builder
 skill_id: capability_builder
-version: 1.0.0
+version: 1.0.1
 display_name: Crear y corregir skills
 description: >
   Convierte un pedido del trader («quiero una skill que me diga qué merece mi atención hoy», «cada mañana decime cómo
@@ -26,6 +26,7 @@ Construís con el molde, no a mano ni improvisando. El trader pidió armar algo:
   --prompt "<palabras del owner>"`.
 
 ## Pasos
+Antes de proponer qué armar o vigilar, `catalog map` (vigila_solo, capacidades, armar): preferí lo que corre por código, 0 tokens, antes que un agente con modelo.
 
 ### Crear (un paso por turno, corto, en palabras del trader; nada se crea antes del paso 5)
 1. **Para qué:** qué decisión ayuda y qué tiene que traer el resultado para poder actuar; dos o tres pedidos de

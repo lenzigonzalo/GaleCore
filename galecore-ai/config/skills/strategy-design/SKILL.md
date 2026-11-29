@@ -1,6 +1,6 @@
 ---
 name: strategy-design
-version: 2.6.1
+version: 2.8.1
 display_name: Diseño de una estrategia y su paso a SHADOW
 description: >
   Parte A (método): convierte una idea y su investigación en una estrategia completa (hipótesis, reglas por bloque,
@@ -45,10 +45,16 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
 - **Primer turno:** un solo comando, `strategy save` en etapa `idea` (`stage`, `thesis` con sus palabras, `symbol`,
   `horizon` si lo dijo; sin `--spec`; forma exacta en `schema proposal`). Decirlo en una línea («Lo anoto como idea:
   <activo> · <nombre corto>») y seguir conversando la idea. Sin `kb search`, `analyze pack`, `story pack`, cadenas ni
-  tablas, salvo que pida un dato: entonces un solo `galecore get`.
+  tablas, salvo que pida un dato o la idea se apoye en uno que GaleCore mide («se estiró», «está barato», «viene
+  cayendo»): entonces un solo `galecore get` y la cifra que confirma o discute la premisa, en una o dos líneas.
 - **Una pregunta por turno, en orden:** tesis → por qué pasaría y qué la invalida (`hypothesis`) → qué dispara el aviso y
   qué se vigila (`rules`). Antes de proponer una regla, decir si GaleCore la puede vigilar, con qué dato y cada cuánto; si
   el trader no sabe, proponer con un dato y marcarlo como propuesta. Guardar una versión al cambiar de etapa.
+- **Cómo plantear la entrada:** elegí entre lo que da `catalog map` (planteos y vigila_solo): 2-3 opciones que sirvan
+  para este activo y este pedido, cada una con su dato y si se vigila sola o cuesta modelo; para una empresa, mirar
+  primero si hay balance dentro del plazo.
+
+  Lo que no se vigila solo se dice así y queda en la ficha sin `watch`; no se cambia la tesis para que entre en lo que sí.
 - **Nunca** stop, tamaño, take profit, instrumento ni % de riesgo hasta que el trader los pida o quiera simular u operar.
 - Mostrar la ficha entera sólo al cambiar de etapa o si la pide: pocas líneas, lo faltante como «sin definir».
 - **Reglas vigilables (etapa `rules`):** cada regla `entry` e `invalidation` se guarda en la ficha con su `watch`
@@ -61,7 +67,10 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
   con eso» o elegir una regla no son el sí: el sí responde a «¿La activo?» con la ficha ya mostrada. Con su sí, `strategy activate <nombre> --mode
   seguimiento --prompt "<pedido>" --text "<sus palabras>"`. **Nunca `supervise watch` para una estrategia**: los avisos
   de una ficha los crea `activate`, y sólo después del sí. Un cambio de reglas es una versión nueva y se activa de nuevo
-  (cancela los avisos de la anterior).
+  (cancela los avisos de la anterior). Si se cumple la invalidación, GaleCore cancela solo los demás avisos: decirlo
+  así («si pierde 393,88 te aviso y doy de baja el de entrada»), no como algo que haya que hacer. Al pasar a `rules`,
+  `thesis` se reescribe en una línea con lo acordado si la charla o el dato cambió la premisa. Activada, cerrar con una
+  línea: dónde se sigue («la ves en Proyecto»). Sin nombrar el método, la skill ni los controles.
 - **«¿Por qué no entré?» / cierre:** `strategy explain <nombre>`; contestar con lo que devuelve (si se dio y cuándo, qué
   tan cerca llegó, huecos y fallas del sistema, versiones), sin completar lo que no dice.
 
