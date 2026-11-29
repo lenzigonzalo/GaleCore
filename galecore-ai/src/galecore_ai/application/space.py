@@ -435,7 +435,7 @@ def supervisor_piece(kb: KnowledgeBase, scan: dict, response_errors: dict[str, s
     lines += [f"- {a['motivo']} — {a['propuesta']}" for a in pending]
     watches = active_watches(kb, now, scan.get("names"))
     content = {
-        "id": SUPERVISOR_KEY, "capability": "supervisor", "status": "active", "schedule": "cada 5 minutos",
+        "id": SUPERVISOR_KEY, "capability": "supervisor", "status": "active", "schedule": "cada 5 minutos, sólo en rueda",
         "strategy": None,
         "objective": "Vigilar tus avisos de precio y las reglas de lo abierto en SHADOW (stop, cierres, precio, límite) y guardar tus decisiones",
         "state": "FAILED" if failed else "CURRENT",
