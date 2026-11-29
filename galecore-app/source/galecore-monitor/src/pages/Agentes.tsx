@@ -6,7 +6,6 @@ import { Markdown } from '../components/settings/Markdown';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import { applyLabAgents } from '../api/lab';
 import { AgentRun, apiMessage, fetchRuns } from '../api/agents';
-import { setVisibleInterval } from '../utils/visibleInterval';
 
 /**
  * Agentes (GC-0009): lo que corre solo con las instrucciones del trader — si está prendido, si su último
@@ -38,8 +37,8 @@ interface NewCloudAgentData { name: string; objective: string; schedule_spec: Sc
 interface AgentSettingsChange { skills?: string[]; objective?: string; model?: string | null; schedule?: ScheduleSpec; schedule_spec?: ScheduleSpec; tools?: string[] | null; delivery?: string[] }
 interface AgentRequest { status?: 'active' | 'paused'; settings?: AgentSettingsChange; create?: { id: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }; run?: boolean; delete?: boolean; at?: string }
 
-const REFRESH_MS = 5 * 60_000;   // BF-0023: el Lab se avisa directo (applyLabAgents); no hace falta sondear cada minuto
-const APPLY_RELOAD_MS = 20_000;
+// BF-0023: sin recarga periódica. La pestaña carga al abrir y, después de un pedido, a los 20 s y a los 90 s.
+const APPLY_RELOAD_MS = [20_000, 90_000];
 
 const WHAT: Record<string, string> = {
   supervisor: 'Avisos de estrategias', market_watch: 'Vigilancia del mercado', daily_attention: 'Atención diaria', strategy_followup: 'Seguimiento de estrategia', market_story: 'Resumen del mercado', knowledge_curator: 'Revisión de memoria',
@@ -514,10 +513,7 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, onBack 
   const loadRuns = useCallback(async () => {
     try { setRuns(await fetchRuns(item.key)); setRunsError(null); } catch (e) { setRunsError(apiMessage(e, 'No se pudieron leer las corridas.')); }
   }, [item.key]);
-  useEffect(() => {
-    void loadRuns();
-    return setVisibleInterval(loadRuns, REFRESH_MS);
-  }, [loadRuns]);
+  useEffect(() => { void loadRuns(); }, [loadRuns]);
   const run = async () => {
     setStarting(true); setNotice(null);
     try {
@@ -602,10 +598,7 @@ export function Agentes() {
     }
   }, []);
 
-  useEffect(() => {
-    load();
-    return setVisibleInterval(load, REFRESH_MS);
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   const agents = (items ?? [])
     .map((i) => ({ item: i, a: parse(i.content) }))
@@ -614,13 +607,14 @@ export function Agentes() {
     .sort((x, y) => (x.a.status === y.a.status ? x.a.id.localeCompare(y.a.id) : x.a.status === 'active' ? -1 : 1));
   const current = agents.find((x) => x.item.key === selected);
 
-  // BF-0023: avisa al Lab (best-effort, sólo piezas de la nube) y recarga una vez a los ~20 s para mostrar lo aplicado.
-  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
+  // BF-0023: avisa al Lab (best-effort, sólo piezas de la nube) y recarga a los 20 s y a los 90 s para mostrar lo aplicado.
+  const reloadTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const clearReloads = () => { reloadTimers.current.forEach(clearTimeout); reloadTimers.current = []; };
+  useEffect(() => () => { reloadTimers.current.forEach(clearTimeout); }, []);
   const notifyLab = () => {
     applyLabAgents().catch(() => {});
-    if (reloadTimer.current) clearTimeout(reloadTimer.current);
-    reloadTimer.current = setTimeout(() => { load(); }, APPLY_RELOAD_MS);
+    clearReloads();
+    reloadTimers.current = APPLY_RELOAD_MS.map(ms => setTimeout(() => { load(); }, ms));
   };
 
   const create = async (c: NewCloudAgentData) => {
