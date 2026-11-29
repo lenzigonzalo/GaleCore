@@ -42,7 +42,8 @@ def test_check_planteos_flags_a_broken_planteo():
     assert any("market_data.nope" in p for p in problems) and any("cierres" in p for p in problems)
 
 
-def test_catalog_check_fails_with_a_broken_planteo(monkeypatch):
+def test_catalog_check_fails_with_a_broken_planteo(monkeypatch, tmp_path):
+    monkeypatch.setenv("GALECORE_SOURCE_STATUS_DIR", str(tmp_path))   # CI has no knowledge dir
     monkeypatch.setattr(cli, "check_catalog", lambda *a, **k: {"complete": True, "entries": []})
     monkeypatch.setattr(cm, "load_planteos", lambda: [{"id": "x", "para": "entrada", "activos": ["etf"],
                                                        "usa": ["compute.nope"], "vigila": None, "cuando_sirve": "x"}])
@@ -52,7 +53,8 @@ def test_catalog_check_fails_with_a_broken_planteo(monkeypatch):
     assert exc.value.code == cli._EXIT_VALIDATION_ERROR
 
 
-def test_catalog_check_passes_with_the_real_planteos(monkeypatch, capsys):
+def test_catalog_check_passes_with_the_real_planteos(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("GALECORE_SOURCE_STATUS_DIR", str(tmp_path))
     monkeypatch.setattr(cli, "check_catalog", lambda *a, **k: {"complete": True, "entries": []})
     with pytest.raises(SystemExit) as exc:
         asyncio.run(cli._cmd_catalog(argparse.Namespace(check=True, match=None, what=None, part=None)))
