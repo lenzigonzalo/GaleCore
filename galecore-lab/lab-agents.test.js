@@ -79,7 +79,41 @@ test('una aplicación a la vez; al terminar se puede otra', async t => {
   assert.equal(await agents.applyOnce(), 'busy');
   procs[0].emit('close', 0);
   assert.equal(await first, 'done');
+});
+
+test('BF-0023: un disparo durante una aplicación corre una vez más al terminar; sin disparo no hay segunda', async t => {
+  const solo = setup(t, { exit: null });
+  const only = solo.agents.applyOnce();
+  for (let i = 0; i < 3; i++) await new Promise(r => setImmediate(r));
+  solo.procs[0].emit('close', 0);
+  assert.equal(await only, 'done');
+  assert.equal(solo.agents.isBusy(), false);
+  assert.equal(solo.procs.length, 1);
+  const { agents, procs } = setup(t, { exit: null });
+  const first = agents.applyOnce();
+  for (let i = 0; i < 3; i++) await new Promise(r => setImmediate(r));
+  assert.equal(await agents.applyOnce(), 'busy');   // llega durante la aplicación: se recuerda
+  assert.equal(await agents.applyOnce(), 'busy');   // dos disparos seguidos son una sola vuelta más
+  procs[0].emit('close', 0);
+  assert.equal(await first, 'done');
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.equal(procs.length, 2, 'la vuelta extra lanzó otra aplicación');
+  procs[1].emit('close', 0);
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.equal(procs.length, 2);
   assert.equal(agents.isBusy(), false);
+});
+
+test('BF-0023: start() aplica una vez al arrancar y no deja ningún timer', async t => {
+  const realSet = global.setInterval; let intervals = 0;
+  global.setInterval = (...a) => { intervals++; return realSet(...a); };
+  t.after(() => { global.setInterval = realSet; });
+  const { agents, calls } = setup(t, { pending: [] });
+  agents.start(); agents.start();
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.equal(intervals, 0);
+  assert.equal(calls.cli.length, 1, 'un solo agent pending al arrancar (el segundo start no hace nada)');
+  agents.stop();
 });
 
 test('un proceso que falla o se pasa del tiempo se corta y no deja el Lab ocupado', async t => {

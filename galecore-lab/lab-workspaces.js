@@ -376,7 +376,7 @@ function permissionMode(provider, raw) {
   return PERMISSION_MODES[engine].includes(raw) ? raw : safe;
 }
 
-function createWorkspaces({ root, kb, local, binaries, environment, legacyProjects, legacySessions, execute = execFile, spawnProcess = spawn, refreshBinaries = () => {}, autoSync = false, curation = process.env.GALECORE_LAB_CURATION === '1', curationDelayMs = 5 * 60 * 1000, now = Date.now, request, sessionFile, update = () => null }) {
+function createWorkspaces({ root, kb, local, binaries, environment, legacyProjects, legacySessions, execute = execFile, spawnProcess = spawn, refreshBinaries = () => {}, autoSync = false, curation = process.env.GALECORE_LAB_CURATION === '1', curationDelayMs = 5 * 60 * 1000, now = Date.now, request, sessionFile, update = () => null, onAgentRequest = () => {} }) {
   const AUTO_SYNC_EVERY_MS = 12 * 60 * 60 * 1000; let lastAutoSync = 0;   // hora del último sync automático (arranque o apertura)
   // Curaduría de memoria (WS-0106): sólo en el Lab del servidor. Abrir el Lab la lanza en segundo plano; la regla real
   // (≥12 h desde la última, a lo sumo 2 por día) la decide `task serve --on-use` con los eventos guardados: acá sólo un
@@ -602,7 +602,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     const job={proc:null,project:p.id,chat,asks:new Map()};jobs.set(chat.id,job);let done=false;const started=chat.turnStartedAt;
     // BF-0020: el chat nunca espera ni se rechaza; su marca frena las tareas de fondo mientras corre y 5 min después.
     touchChatMark();job.mark=setInterval(touchChatMark,60*1000);job.mark.unref?.();
-    function finish(code,stderr=''){if(done)return;done=true;jobs.delete(chat.id);clearInterval(job.mark);touchChatMark();chat.permission=null;for(const t of chat.tasks||[])if(t.status==='running')t.status='ended';chat.state=chat.state==='cancelled'?'cancelled':code===0&&!chat.error?'idle':'failed';chat.activity='';if(code!==0&&!chat.error&&chat.state!=='cancelled')chat.error=engineFailure(chat.provider,stderr);try{const m=latestMapa(p.dir,started);if(m)chat.mapa=m;}catch{ /* sin mapa, el chat sigue */ }saveChat(chat);if(job.file)fs.rmSync(job.file,{force:true});for(const x of ['.settings.json'])fs.rmSync(path.join(local,'contexts',chat.id+x),{force:true});script('commit_knowledge.py',{cwd:p.dir});}
+    function finish(code,stderr=''){if(done)return;done=true;jobs.delete(chat.id);clearInterval(job.mark);touchChatMark();chat.permission=null;for(const t of chat.tasks||[])if(t.status==='running')t.status='ended';chat.state=chat.state==='cancelled'?'cancelled':code===0&&!chat.error?'idle':'failed';chat.activity='';if(code!==0&&!chat.error&&chat.state!=='cancelled')chat.error=engineFailure(chat.provider,stderr);try{const m=latestMapa(p.dir,started);if(m)chat.mapa=m;}catch{ /* sin mapa, el chat sigue */ }saveChat(chat);if(job.file)fs.rmSync(job.file,{force:true});for(const x of ['.settings.json'])fs.rmSync(path.join(local,'contexts',chat.id+x),{force:true});script('commit_knowledge.py',{cwd:p.dir});try{onAgentRequest();}catch{ /* el aviso es best-effort */ }}
     Promise.all([script('session_context.py',{prompt:words,cwd:p.dir}),script('match_request.py',{prompt:words,cwd:p.dir})]).then(([facts,asked])=>{
       if(chat.state==='cancelled')return finish(1);
       ask.context={facts,asked};saveChat(chat);  // lo mide el arnés de pruebas, sea cual sea el motor

@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Save, ArrowLeft, Bot, Check, ChevronDown, ChevronRight, Clock3, Copy, ExternalLink, HelpCircle, Play, Plus, Trash2, X } from 'lucide-react';
 import '../components/shadow/PerformancePanel.css';
 import './Agentes.css';
 import { Markdown } from '../components/settings/Markdown';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
+import { applyLabAgents } from '../api/lab';
 import { AgentRun, apiMessage, fetchRuns } from '../api/agents';
 import { setVisibleInterval } from '../utils/visibleInterval';
 
@@ -37,7 +38,8 @@ interface NewCloudAgentData { name: string; objective: string; schedule_spec: Sc
 interface AgentSettingsChange { skills?: string[]; objective?: string; model?: string | null; schedule?: ScheduleSpec; schedule_spec?: ScheduleSpec; tools?: string[] | null; delivery?: string[] }
 interface AgentRequest { status?: 'active' | 'paused'; settings?: AgentSettingsChange; create?: { id: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }; run?: boolean; delete?: boolean; at?: string }
 
-const REFRESH_MS = 60_000;
+const REFRESH_MS = 5 * 60_000;   // BF-0023: el Lab se avisa directo (applyLabAgents); no hace falta sondear cada minuto
+const APPLY_RELOAD_MS = 20_000;
 
 const WHAT: Record<string, string> = {
   supervisor: 'Avisos de estrategias', market_watch: 'Vigilancia del mercado', daily_attention: 'Atención diaria', strategy_followup: 'Seguimiento de estrategia', market_story: 'Resumen del mercado', knowledge_curator: 'Revisión de memoria',
@@ -612,6 +614,15 @@ export function Agentes() {
     .sort((x, y) => (x.a.status === y.a.status ? x.a.id.localeCompare(y.a.id) : x.a.status === 'active' ? -1 : 1));
   const current = agents.find((x) => x.item.key === selected);
 
+  // BF-0023: avisa al Lab (best-effort, sólo piezas de la nube) y recarga una vez a los ~20 s para mostrar lo aplicado.
+  const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); }, []);
+  const notifyLab = () => {
+    applyLabAgents().catch(() => {});
+    if (reloadTimer.current) clearTimeout(reloadTimer.current);
+    reloadTimer.current = setTimeout(() => { load(); }, APPLY_RELOAD_MS);
+  };
+
   const create = async (c: NewCloudAgentData) => {
     try {
       const at = new Date().toISOString();
@@ -622,6 +633,7 @@ export function Agentes() {
         request: { create: { id: c.name, objective: c.objective, schedule_spec: c.schedule_spec, ...(c.skills ? { skills: c.skills } : {}) }, at },
       };
       await saveSpaceItem('agent', slug(c.name), { title: c.name, format: 'json', visibility: 'private', content: JSON.stringify(content) });
+      notifyLab();
       await load();
       return true;
     } catch {
@@ -644,6 +656,7 @@ export function Agentes() {
         title: item.title, format: 'json', visibility: item.visibility,
         content: JSON.stringify(content),
       });
+      if (isCloud(a)) notifyLab();
       await load();
       return true;
     } catch {

@@ -3,8 +3,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { Agentes } from './Agentes';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import * as agentsApi from '../api/agents';
+import { applyLabAgents } from '../api/lab';
 
 jest.mock('../api/space', () => ({ fetchSpace: jest.fn(), saveSpaceItem: jest.fn(), deleteSpaceItem: jest.fn() }));
+jest.mock('../api/lab', () => ({ applyLabAgents: jest.fn() }));
 jest.mock('../api/agents', () => ({
   ...jest.requireActual('../api/agents'),
   fetchRuns: jest.fn(),
@@ -22,6 +24,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [item], shared: [] });
   (saveSpaceItem as jest.Mock).mockResolvedValue(undefined);
+  (applyLabAgents as jest.Mock).mockResolvedValue({ status: 'accepted' });
 });
 
 test('abre la tarea, muestra el único resultado publicado y vuelve al listado', async () => {
@@ -46,6 +49,7 @@ test('pausar conserva la tarea y escribe un pedido sin fingir que ya se aplicó'
   const [kind, key, body] = (saveSpaceItem as jest.Mock).mock.calls[0];
   expect([kind, key]).toEqual(['agent', item.key]);
   expect(JSON.parse(body.content)).toMatchObject({ ...task, request: { status: 'paused' } });
+  expect(applyLabAgents).not.toHaveBeenCalled();   // BF-0023: una tarea local no la aplica el Lab
   expect(await screen.findByText('Pausando…')).toBeInTheDocument();
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 });
@@ -229,6 +233,7 @@ test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nu
   expect(piece.schedule_spec).toEqual({ frequency: 'daily', time: '08:00', timezone: 'America/New_York' });
   expect(piece.request.create).toEqual({ id: 'Resumen diario', objective: 'Resumí SPY y VIX', schedule_spec: piece.schedule_spec });
   expect(typeof piece.request.at).toBe('string');
+  expect(applyLabAgents).toHaveBeenCalledTimes(1);   // BF-0023: el Lab ya no sondea; se le avisa del pedido
 });
 
 test('un agente que se está creando se ve como «Creando…»', async () => {

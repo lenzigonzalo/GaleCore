@@ -51,6 +51,9 @@ export async function labRequest<T>(url: string, body?: object, timeout = 12000)
   return value;
 }
 
+/** BF-0023: el Lab ya no sondea el Space cada minuto; se le avisa cuando se pide algo para la nube. Best-effort: quien llama ignora el error. */
+export const applyLabAgents = () => labRequest<{ status: string }>('/agents/apply', {});
+
 /** WS-0106: estado de los motores en el Lab que se está usando, y login de Codex con código de dispositivo. */
 export interface LabProviderAuth { id: 'claude' | 'codex'; status: 'authenticated' | 'signed-out' | 'not-installed' | 'unknown' }
 export const fetchLabProviderAuth = () => labRequest<{ providers: LabProviderAuth[]; codexLoginPending?: boolean; claudeLoginPending?: boolean }>('/providers/auth', undefined, 20000);
