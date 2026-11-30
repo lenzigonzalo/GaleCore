@@ -73,7 +73,7 @@ PIECES = [
                             "horizon": "30 a 45 días", "risk_limits": ["5 % por operación"]})},
     {"kind": "objective", "key": "retorno", "title": "Retorno anual de 10 a 15 %", "content": "Retorno anual de 10 a 15 %",
      "format": "markdown", "visibility": "private"},
-    {"kind": "agent", "key": "oportunidades", "title": "oportunidades (market_watch)", "content": "{}",
+    {"kind": "agent", "key": "oportunidades", "title": "oportunidades (scheduled_report)", "content": "{}",
      "format": "json", "visibility": "private"},
 ]
 
@@ -169,8 +169,8 @@ def test_local_pieces_bring_agents_and_no_skills_and_no_profile(env):  # WS-0058
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
-    make(kb_, sch, task_id="vieja", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
+    make(kb_, sch, task_id="vieja", strategy=None, capability="scheduled_report", schedule=MARKET)
     t.cancel(kb=kb_, scheduler=sch, task_id="vieja", prompt="ya no")
     kinds = {}
     for p in space.local_pieces(kb_):
@@ -198,7 +198,7 @@ def test_an_agent_is_published_with_its_last_run_and_findings(env, galecore):  #
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_model_tasks import LATER, model_ok, output
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET,
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET,
          objective="Revisá SPY: IV rank > 30")
     first = space.publish_agents(client, kb_, sch, now=LATER)
     assert first["created"] == ["agent/oportunidades"] and _agent(fake)["last_run"] is None
@@ -220,8 +220,8 @@ def test_each_side_publishes_only_its_own_agents(env, galecore):  # noqa: F811  
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
-    make(kb_, sch, task_id="del-vps", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
+    make(kb_, sch, task_id="del-vps", strategy=None, capability="scheduled_report", schedule=MARKET)
     t.move(kb=kb_, scheduler=sch, task_id="del-vps", to="vps", prompt="Pasala")
     assert [p["key"] for p in space.local_pieces(kb_, side="pc") if p["kind"] == "agent"] == ["oportunidades"]
     assert [p["key"] for p in space.local_pieces(kb_, side="vps") if p["kind"] == "agent"] == ["del-vps"]
@@ -247,10 +247,10 @@ def test_the_monitor_turns_an_agent_off_and_on(env, galecore):  # noqa: F811
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     # What the monitor writes: the piece as it was, plus the request.
-    client.put("agent", "oportunidades", title="oportunidades (market_watch)",
+    client.put("agent", "oportunidades", title="oportunidades (scheduled_report)",
                content=json.dumps({**_agent(fake), "request": {"status": "paused", "at": _now()}}),
                fmt="json")
     out = space.publish_agents(client, kb_, sch)
@@ -272,7 +272,7 @@ def test_a_request_that_cannot_be_applied_says_why(env, galecore):  # noqa: F811
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     t.cancel(kb=kb_, scheduler=sch, task_id="oportunidades", prompt="ya no")
     client.put("agent", "oportunidades", title="x", fmt="json",
                content=json.dumps({"id": "oportunidades", "status": "active", "request": {"status": "active", "at": _now()}}))
@@ -290,7 +290,7 @@ def test_an_old_request_does_not_undo_a_later_decision(env, galecore):  # noqa: 
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     client.put("agent", "oportunidades", title="x", fmt="json",
                content=json.dumps({**_agent(fake), "request": {"status": "paused", "at": "2020-01-01T00:00:00Z"}}))
@@ -314,7 +314,7 @@ def test_a_piece_changed_while_publishing_is_left_for_the_next_pass(env, galecor
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     real_sync = space.sync
 
@@ -337,7 +337,7 @@ def test_a_broken_agent_piece_does_not_block_publishing(env, galecore):  # noqa:
     fake, client = galecore
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     client.put("agent", "oportunidades", title="x", fmt="json", content="no es json")
     assert space.publish_agents(client, kb_, sch)["updated"] == ["agent/oportunidades"]
     assert _agent(fake)["id"] == "oportunidades"
@@ -349,7 +349,7 @@ def test_a_piece_whose_id_is_not_its_agent_is_refused(env, galecore):  # noqa: F
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     client.put("agent", "otra", title="x", fmt="json",
                content=json.dumps({"id": "oportunidades", "request": {"status": "paused", "at": _now()}}))
     out = space.apply_requests(client, kb_, sch)
@@ -373,7 +373,7 @@ def test_settings_from_monitor_apply_once_and_preserve_schedule(env, galecore): 
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    task = make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    task = make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     client.put("agent", task.id, title="x", fmt="json", content=json.dumps({**_agent(fake), "request": {
         "settings": {"objective": "Observar cambios de SPY", "model": "haiku"}, "at": _now()}}))
@@ -395,7 +395,7 @@ def test_invalid_settings_are_refused_without_changing_task(env, galecore, setti
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    task = make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    task = make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     client.put("agent", task.id, title="x", fmt="json", content=json.dumps({**_agent(fake), "request": {
         "settings": settings, "at": _now()}}))
@@ -412,7 +412,7 @@ def test_history_keeps_each_research_revision_and_does_not_reuse_it_for_failed_a
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_model_tasks import LATER, model_ok, output
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     for i, title in enumerate(["Informe primero", "Informe segundo"]):
         t.run(kb=kb_, task_id="oportunidades", commit=False, now=LATER + timedelta(hours=i),
               client=model_ok(output(title=title)), followup=lambda **kw: None)
@@ -446,7 +446,7 @@ def test_combined_settings_and_current_status_are_refused_instead_of_discarded(e
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    task = make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    task = make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     client.put("agent", task.id, title="x", fmt="json", content=json.dumps({**_agent(fake), "request": {
         "status": "active", "settings": {"objective": "Otra instrucción"}, "at": _now()}}))
@@ -462,7 +462,7 @@ def _market_agent(env_):
     kb_, sch, _ = env_
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    return make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    return make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
 
 
 def test_schedule_tools_and_delivery_are_edited_from_the_monitor(env, galecore):  # noqa: F811
@@ -505,14 +505,14 @@ def test_a_new_agent_is_created_from_a_monitor_request(env, galecore):  # noqa: 
     kb_, sch, _ = env
     fake, client = galecore
     from galecore_ai.application import tasks as t
-    create = {"id": "gamma-qqq", "kind": "market_watch", "objective": "Mirar el gamma de QQQ",
+    create = {"id": "gamma-qqq", "kind": "scheduled_report", "objective": "Mirar el gamma de QQQ",
               "schedule": {"frequency": "days", "days": ["tue", "thu"], "time": "09:00", "timezone": "America/New_York"},
               "delivery": ["historial", "biblioteca"]}
     client.put("agent", "gamma-qqq", title="x", fmt="json",
                content=json.dumps({"request": {"create": create, "at": _now()}}))
     assert space.publish_agents(client, kb_, sch)["requests"][0]["result"] == "applied"
     task = t.load(kb_, "gamma-qqq")
-    assert task.kind == "market_watch" and task.schedule.days == ["tue", "thu"] and "Alta desde el monitor" in task.created_by_prompt
+    assert task.kind == "scheduled_report" and task.schedule.days == ["tue", "thu"] and "Alta desde el monitor" in task.created_by_prompt
     assert _agent(fake, "gamma-qqq")["objective"] == "Mirar el gamma de QQQ"
     bad = {**create, "id": "otro", "kind": "strategy_followup"}
     client.put("agent", "otro", title="x", fmt="json", content=json.dumps({"request": {"create": bad, "at": _now()}}))
@@ -529,7 +529,7 @@ def test_a_cancelled_agent_leaves_the_space(env, galecore):  # noqa: F811
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     assert ("agent", "oportunidades") in fake.rows
     t.cancel(kb=kb_, scheduler=sch, task_id="oportunidades", prompt="ya no")

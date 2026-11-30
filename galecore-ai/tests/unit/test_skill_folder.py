@@ -84,8 +84,8 @@ def test_a_symlink_leaving_scripts_is_refused(tmp_path):
 
 
 def test_skill_dir_resolves_a_catalog_skill_by_id_or_name():
-    by_id = skill_dir("capital_risk")
-    assert by_id == skill_dir("capital-risk") and (by_id / "SKILL.md").is_file()
+    by_id = skill_dir("alert_analysis")
+    assert by_id == skill_dir("alert-analysis") and (by_id / "SKILL.md").is_file()
     with pytest.raises(SkillRunError):
         skill_dir("no-existe")
 

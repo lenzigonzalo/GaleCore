@@ -5,7 +5,7 @@ through `tasks.run(invoked_by="vps", slot=...)`, one at a time. The slot (the du
 run_started/run_skipped event, so a slot already served is never run twice. There is no second scheduler: the due
 times are `tasks.last_due` and the period of `every_minutes`.
 
-`on_use` tasks (the memory curation) have no hour: the normal tick ignores them, and `tick(on_use=True)` (what the Lab
+`on_use` tasks have no hour: the normal tick ignores them, and `tick(on_use=True)` (what the Lab
 launches when someone opens it, `task serve --on-use`) runs those whose last start is at least `minutes` old, or that
 never ran. Nobody opening the Lab, nothing runs.
 
@@ -30,14 +30,11 @@ from pathlib import Path
 
 from galecore_ai.application import tasks as t
 from galecore_ai.application.knowledge import KnowledgeBase
-from galecore_ai.contracts.task import Schedule
 
 MAX_PARALLEL_ENV = "GALECORE_TASKS_MAX_PARALLEL"
 SLOTS_DIR_ENV = "GALECORE_TASKS_SLOTS_DIR"
 TICK_SECONDS = 60
 CHAT_QUIET_MINUTES = 5         # the Lab's CHAT_QUIET_MIN: a chat marker younger than this holds every run back
-CURATION_TASK = "curaduria-memoria"
-CURATION_OBJECTIVE = "Poner al día la memoria y proponer qué quedó viejo; no aplica nada sin tu ok"
 
 
 def slots_dir() -> Path:
@@ -115,20 +112,6 @@ def _wait_marker(kb: KnowledgeBase, task_id: str) -> Path:
     return t._dir(kb, task_id) / "slot-wait.txt"
 
 
-def ensure_curation(kb: KnowledgeBase, now: datetime | None = None) -> bool:
-    """Creates the memory curation task when it does not exist; one that exists in any state (paused, cancelled by the
-    owner) is never touched. Returns whether it was created."""
-    if (t._dir(kb, CURATION_TASK) / "task.json").exists():
-        return False
-    t.create(kb=kb, scheduler=t.VpsScheduler(), task_id=CURATION_TASK, strategy=None, objective=CURATION_OBJECTIVE,
-             expected_result="Un informe de qué se puso al día y qué quedó viejo, para que decidas",
-             sources=["memoria del trader (knowledge)"], schedule=Schedule(frequency="on_use", minutes=720,
-                                                                              timezone="America/Argentina/Buenos_Aires"),
-             prompt="curaduría automática al entrar al Lab (WS-0106)", now=now, capability="knowledge_curator",
-             result_slug="curaduria", runs_on="vps")
-    return True
-
-
 def tick(kb: KnowledgeBase, now: datetime | None = None, *, directory: Path | None = None, places: int | None = None,
          runner: Callable[..., dict] = t.run, on_use: bool = False) -> list[dict]:
     """One pass: runs what is owed, one task at a time, and records what could not wait. Returns what it did.
@@ -175,11 +158,10 @@ def tick(kb: KnowledgeBase, now: datetime | None = None, *, directory: Path | No
 def serve(kb: KnowledgeBase, *, once: bool = False, interval: int = TICK_SECONDS, on_use: bool = False) -> list[dict]:
     """The runner's loop: `tick` every minute until stopped (or once). A failing pass is reported and the loop goes on.
 
-    `on_use` is a single pass of the on_use tasks (creating the memory curation first if it never existed)."""
+    `on_use` is a single pass of the on_use tasks."""
     out: list[dict] = []
     if on_use:
         try:
-            ensure_curation(kb)
             return tick(kb, on_use=True)
         except Exception as exc:  # noqa: BLE001 - reported, never raised: the Lab launches this in the background
             return [{"status": "ERROR", "error": f"{type(exc).__name__}: {exc}"[:300]}]

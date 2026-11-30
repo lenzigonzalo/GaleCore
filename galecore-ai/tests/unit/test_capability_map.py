@@ -92,14 +92,20 @@ def test_vigila_solo_lists_the_metrics_and_what_is_not_watched():
 
 def test_capacidades_say_whether_they_spend_model():
     rows = {r["id"]: r for r in cm.capacidades(load_catalog())}
-    assert rows["market_watch"]["gasta_modelo"] is True and rows["market_watch"]["programa"].startswith("modelo:")
+    assert rows["scheduled_report"]["gasta_modelo"] is True and rows["scheduled_report"]["programa"].startswith("modelo:")
     assert rows["strategy_followup"]["gasta_modelo"] is False and rows["strategy_followup"]["programa"] == "codigo"
     assert "programa" not in rows["research"]
 
 
+def test_commands_without_an_entry_still_appear_in_the_map():   # BF-0024: their entries were folded
+    rows = {r["id"]: r for r in cm.capacidades(load_catalog())}
+    for name in ("analyze pack", "capital", "contrast pack", "prepare gex|regime", "record / query"):
+        assert rows[name]["comando"] and rows[name]["sirve"] and "programa" not in rows[name]
+
+
 def test_armar_says_html_board_is_a_snapshot():
     rows = {r["id"]: r for r in cm.armar(load_catalog())}
-    assert {"html_board", "capability_builder", "scheduled_report", "market_watch", "skill_propia"} <= set(rows)
+    assert {"html_board", "capability_builder", "scheduled_report", "skill_propia"} <= set(rows)
     assert "foto" in rows["html_board"]["queda"]
 
 

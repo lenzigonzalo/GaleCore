@@ -77,7 +77,8 @@ def _flow_problems(entry: CatalogEntry, commands: dict[str, set[str]], workspace
 SCHEDULED_READS = {("catalog", None), ("kb", "search"), ("kb", "show"), 
                    ("sources", "list"), ("sources", "query"), ("followup", "history"), ("feedback", "list"),
                    ("query", None), ("prepare", None),
-                   ("galecore", "list"), ("galecore", "get"), ("project", "show")}
+                   ("galecore", "list"), ("galecore", "get"), ("project", "show"),
+                   ("performance", None), ("supervise", "list")}   # BF-0024: the follow-up's performance reading
 SCHEDULED_RESULT_WRITES = {("followup", "run"), ("evidence", "add"), ("research", "save"), ("research", "revise"),
                            ("story", "pack")}   # the runner gathers the market pack before the model (GC-AI-0024)
 SCHEDULED_SCRIPTS: set[str] = set()  # read-only scripts a run may call; none since WS-0014 (FRED and Fed by GaleCore)

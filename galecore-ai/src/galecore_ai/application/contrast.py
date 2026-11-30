@@ -104,5 +104,5 @@ def pack(kb: KnowledgeBase, *, symbol: str = "SPY", now: datetime | None = None)
         "generated_at": now.isoformat(), "symbol": symbol, "story": story, "drivers": drivers,
         "strategies": strategies,
         "portfolio_log": portfolio["log"], "missing": missing, "integrity_failed": broken,
-        "save_as": {"capability": "daily_contrast", "slug": CONTRAST_SLUG},
+        "save_as": {"capability": "research", "slug": CONTRAST_SLUG},
     }

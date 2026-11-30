@@ -15,7 +15,7 @@ const api = agentsApi as jest.Mocked<typeof agentsApi>;
 jest.mock('../components/settings/Markdown', () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }));
 
 const task = {
-  id: 'spy-watch', capability: 'market_watch', status: 'active', schedule: 'Días hábiles a las 10:00',
+  id: 'spy-watch', capability: 'scheduled_report', status: 'active', schedule: 'Días hábiles a las 10:00',
   editable: true, model_editable: true, model: null, model_default: 'sonnet', objective: 'Observar SPY', state: 'CURRENT', runs: 8, findings: 'Resultado publicado por el agente',
   last_run: { at: '2026-10-14T13:00:00Z', result: 'Sin novedades', failed: false, model: 'modelo publicado', invoked_by: 'scheduler' },
 };

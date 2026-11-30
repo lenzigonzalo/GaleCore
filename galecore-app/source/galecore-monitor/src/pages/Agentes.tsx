@@ -41,7 +41,7 @@ interface AgentRequest { status?: 'active' | 'paused'; settings?: AgentSettingsC
 const APPLY_RELOAD_MS = [20_000, 90_000];
 
 const WHAT: Record<string, string> = {
-  supervisor: 'Avisos de estrategias', market_watch: 'Vigilancia del mercado', daily_attention: 'Atención diaria', strategy_followup: 'Seguimiento de estrategia', market_story: 'Resumen del mercado', knowledge_curator: 'Revisión de memoria',
+  supervisor: 'Avisos de estrategias', scheduled_report: 'Informe o vigilancia', strategy_followup: 'Seguimiento de estrategia', market_story: 'Resumen del mercado',
 };
 
 const TICKERS = new Set(['spy', 'qqq', 'iwm', 'tlt', 'gex', 'vix', 'pcs', 'rpf']);

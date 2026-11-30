@@ -98,5 +98,5 @@ def test_a_skill_of_another_id_is_refused(entry):
 
 
 def test_a_repo_skill_still_loads_from_its_file():
-    src = load_skill_source(load_catalog().get("capital_risk"))
-    assert src.asset_id == "capital_risk" and src.content_hash.startswith("sha256:")
+    src = load_skill_source(load_catalog().get("alert_analysis"))
+    assert src.asset_id == "alert_analysis" and src.content_hash.startswith("sha256:")

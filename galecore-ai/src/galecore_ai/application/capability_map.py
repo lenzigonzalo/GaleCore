@@ -44,9 +44,20 @@ NOT_WATCHED = ("no se vigila solo: cierres, medias, fuerza relativa, fundamentos
 _BUILD = {
     "html_board": ("tablero .html, datos embebidos", "foto a la fecha"),
     "capability_builder": ("agente o skill nueva", "vivo; el agente gasta modelo"),
-    "scheduled_report": ("informe programado o a pedido", "vivo; gasta modelo"),
-    "market_watch": ("agente que vigila símbolos", "vivo; gasta modelo"),
+    "scheduled_report": ("informe o vigilancia de símbolos, programado o a pedido", "vivo; gasta modelo"),
 }
+# Commands with no catalog entry (their entries were folded in BF-0024): the chat still has to know they exist.
+_COMANDOS = (
+    ("analyze pack", "análisis a pedido (macro, técnico, fundamental, flow) con datos de GaleCore",
+     "analyze pack --kind macro|technical|fundamental|flow [--symbol SYM] --prompt \"<pedido>\""),
+    ("capital", "capital disponible u ocioso, concentración y cómo repartir un monto contra los límites del diseño",
+     "capital [--amount <USD>] [--strategy <name>]"),
+    ("contrast pack", "contraste diario: historia del día, estrategias SHADOW y qué falta", "contrast pack [--symbol SPY]"),
+    ("prepare gex|regime", "GEX o régimen diario de un símbolo preparado para interpretar y aceptar con controles",
+     "prepare --symbol <SYM> --skill gex|regime; accept < {run_id, interpretation, host_provider, host_model}"),
+    ("record / query", "registro del régimen diario: resultado, revisión del owner y consulta",
+     "record outcome|review --symbol <SYM> --date <YYYY-MM-DD>; query --symbol <SYM> --since <YYYY-MM-DD>"),
+)
 _OWN_SKILL = {"como": "skill propia por espacio", "queda": "viva"}
 
 
@@ -98,6 +109,7 @@ def capacidades(catalog: Catalog) -> list[dict]:
             row["programa"] = programa
             row["gasta_modelo"] = sched.runs == "model"
         rows.append(row)
+    rows += [{"id": name, "sirve": sirve, "comando": comando} for name, sirve, comando in _COMANDOS]
     return rows
 
 

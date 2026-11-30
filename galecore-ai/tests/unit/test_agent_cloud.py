@@ -86,7 +86,7 @@ def test_the_pc_never_touches_a_cloud_piece(env, galecore):  # noqa: F811
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
     from tests.unit.test_tasks import make
-    make(kb_, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET)
     ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
     client.put("agent", "resumen-diario", title="Resumen diario", fmt="json", content=json.dumps(
         {**piece_of(fake), "request": {"status": "paused", "settings": {"objective": "otra"}, "at": _now()}}))
@@ -102,7 +102,7 @@ def test_the_pc_never_touches_a_cloud_piece(env, galecore):  # noqa: F811
     space.publish_agents(client, kb_, sch)
     assert ("agent", "oportunidades") not in fake.rows and fake.rows[("agent", "resumen-diario")] == before
     # a local task with the same key does not overwrite it either
-    make(kb_, sch, task_id="resumen-diario", strategy=None, capability="market_watch", schedule=MARKET)
+    make(kb_, sch, task_id="resumen-diario", strategy=None, capability="scheduled_report", schedule=MARKET)
     space.publish_agents(client, kb_, sch)
     assert fake.rows[("agent", "resumen-diario")] == before
 
