@@ -4,7 +4,7 @@ import { useMarketStore } from '../store/useMarketStore';
 import { useRpfStore } from '../store/useRpfStore';
 import { useStrategySwitchStore } from '../store/useStrategySwitchStore';
 import { RPF_SWITCH_ENDPOINT } from '../api/rpf';
-import { TradePayload, QuotePayload, GreeksPayload } from '../types/api';
+import { TradePayload, TradeEthPayload, QuotePayload, GreeksPayload } from '../types/api';
 import { getAccessToken } from '../auth/supabase';
 import { RpfStateUpdate, TradeSuggestion } from '../types/rpf';
 
@@ -15,7 +15,7 @@ export function useMarketSocket(tickers: string[] = []) {
   const [status, setStatus] = useState<ConnectionStatus>('disconnected');
   // Sólo las acciones (estables): leer el store entero suscribía al Dashboard a cada Quote y
   // re-renderizaba el tablero completo por tick (WS-0070).
-  const { updatePrice, updateQuote, updateGreeks, setStreaming } = useMarketStore.getState();
+  const { updatePrice, updatePremarketTrade, updateQuote, updateGreeks, setStreaming } = useMarketStore.getState();
 
   const tickersKey = tickers.join(',');
 
@@ -82,6 +82,13 @@ export function useMarketSocket(tickers: string[] = []) {
     // ── Price handlers ────────────────────────────────────────────────────
     connection.on('ReceiveTrade', (symbol: string, data: TradePayload) => {
       updatePrice(symbol, data);
+    });
+
+    // Trade de horario extendido: alimenta la columna Premarket sin esperar el polling REST (BF-0025).
+    // `time` (epoch ms) si viene; si no, `timeStamp` (ISO).
+    connection.on('ReceiveTradeETH', (symbol: string, data: TradeEthPayload) => {
+      const timestamp = data.time && data.time > 0 ? data.time : data.timeStamp ? Date.parse(data.timeStamp) : NaN;
+      updatePremarketTrade(symbol, { price: data.price, timestamp });
     });
 
     connection.on('ReceiveQuote', (symbol: string, data: QuotePayload) => {

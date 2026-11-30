@@ -7,6 +7,8 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
     public interface IMarketDataBroadcaster
     {
         Task BroadcastTradeAsync(string symbol, object tradeData);
+        /// <summary>Trade de horario extendido (TradeETH): emite ReceiveTradeETH, mismo payload que ReceiveTrade.</summary>
+        Task BroadcastTradeEthAsync(string symbol, object tradeData);
         Task BroadcastQuoteAsync(string symbol, object quoteData);
         Task BroadcastGreeksAsync(string symbol, object greeksData);
 
