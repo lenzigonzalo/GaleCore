@@ -3,6 +3,7 @@ import { Bell, BookOpen, MessageSquare, KeyRound, Plug, Wallet, Power, User, Use
 import { Connections } from '../components/settings/Connections';
 import { PlatformServices } from '../components/settings/PlatformServices';
 import './Settings.css';
+import { fetchPlatformSkills, PlatformSkill } from '../api/lab';
 import { SkillsView } from '../components/settings/SkillsView';
 import { ProfileSettings } from '../components/settings/ProfileSettings';
 import { StrikeAlertForm } from '../components/settings/StrikeAlertForm';
@@ -49,7 +50,7 @@ const SECTION_KIND: Partial<Record<Section, SpaceKind>> = { skills: 'skill' };
 const INTRO: Partial<Record<Section, string>> = {
   servicios: 'Lo que GaleCore corre solo, para todos: no lo crea el usuario. Tus tareas están en Agentes y las estrategias en Estrategias.',
   usuario: 'Lo que GaleCore-AI sabe de vos en cada chat: cómo llamarte, qué te interesa y lo que quieras que recuerde.',
-  skills: 'Lo que GaleCore-AI sabe hacer. Las de la plataforma se leen; las tuyas se crean y se editan acá, y el chat las usa sin nombrarlas.',
+  skills: 'Lo que GaleCore-AI sabe hacer. Las de la plataforma se leen; las tuyas se crean y se editan acá. El chat elige la que corresponde y te dice cuál usa.',
   broker: 'Elegí qué brokers entran en tu cartera. Cada uno se conecta con tu cuenta; nadie más la ve.',
   avisos: 'Avisos de la cuenta real que suenan en la campana.',
   compartido: 'Lo que otros del equipo compartieron. Se lee, no se edita.',
@@ -116,6 +117,8 @@ export function Settings({ initial = 'usuario', wizard = false, onClose }: { ini
   const [shared, setShared] = useState<SpaceItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const user = useCurrentUserStore((s) => s.user);
+  const [platform, setPlatform] = useState<PlatformSkill[]>([]);
+  const [platformError, setPlatformError] = useState(false);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -132,6 +135,13 @@ export function Settings({ initial = 'usuario', wizard = false, onClose }: { ini
   }, []);
   const reload = useCallback(() => { void load(true); }, [load]);
   useEffect(() => { load(); }, [load]);
+  // BF-0024: las skills de la plataforma vienen en vivo del Lab (repo); si no responde, la lista sigue con las del espacio.
+  useEffect(() => {
+    if (section !== 'skills') return;
+    let live = true;
+    fetchPlatformSkills().then(p => { if (live) { setPlatform(p); setPlatformError(false); } }).catch(() => { if (live) { setPlatform([]); setPlatformError(true); } });
+    return () => { live = false; };
+  }, [section]);
 
   const kind = SECTION_KIND[section];
   const own = useMemo(() => (kind ? items.filter((i) => i.kind === kind) : []), [items, kind]);
@@ -163,7 +173,7 @@ export function Settings({ initial = 'usuario', wizard = false, onClose }: { ini
     body = loading && !items.length ? <p role="status">Cargando avisos…</p>
       : <StrikeAlertForm item={items.find(i => i.kind === 'preference' && i.key === STRIKE_ALERT_KEY)} onChanged={load} />;
   } else if (section === 'skills') {
-    body = <SkillsView items={own} onChanged={reload} />;
+    body = <SkillsView items={own} shared={shared.filter((i) => i.kind === 'skill')} platform={platform} platformError={platformError} onChanged={reload} />;
   } else if (section === 'compartido') {
     body = shared.length ? (
       <div style={{ display: 'grid', gap: 10 }}>

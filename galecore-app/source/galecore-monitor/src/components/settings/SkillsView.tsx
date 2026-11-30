@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronRight, Code, Eye, Plus, Search } from 'lucide-react';
+import type { PlatformSkill } from '../../api/lab';
 import { SpaceItem, deleteSpaceItem, keyFromTitle, saveSpaceItem } from '../../api/space';
 import { Markdown } from './Markdown';
 import './SkillsView.css';
@@ -47,7 +48,13 @@ function textOf(i: SpaceItem): string {
 }
 const fileOrder = (names: string[]) => [...names].sort((a, b) => (a === 'SKILL.md' ? -1 : b === 'SKILL.md' ? 1 : a.localeCompare(b)));
 
-export function SkillsView({ items, onChanged }: { items: SpaceItem[]; onChanged: () => void }) {
+type Origin = 'own' | 'shared' | 'platform';
+/** Una fila de la lista: skill propia del espacio, compartida por otro, o de la plataforma (BF-0024). */
+interface Row { id: string; origin: Origin; key: string; title: string; version: string; owner: string; files: Record<string, string> | null; text: string; content: string; summary?: string; item?: SpaceItem }
+const hasCode = (r: Row) => !!r.files && (r.origin !== 'platform' || Object.keys(r.files).some(n => n.startsWith('scripts/')));
+const originLabel = (r: Row) => r.origin === 'own' ? 'Tu skill' : r.origin === 'shared' ? `De ${r.owner}` : 'De la plataforma';
+
+export function SkillsView({ items, shared = [], platform = [], platformError = false, onChanged }: { items: SpaceItem[]; shared?: SpaceItem[]; platform?: PlatformSkill[]; platformError?: boolean; onChanged: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -69,15 +76,24 @@ export function SkillsView({ items, onChanged }: { items: SpaceItem[]; onChanged
       view.current?.scrollIntoView?.({ block: 'start' });
     }
   }, [selected, creating, editing]);
-  const skill = items.find(i => i.key === selected);
-  const own = (i: SpaceItem) => i.isOwn && i.visibility === 'private';
-  const folder = skill ? folderOf(skill) : null;
-  const body = skill ? textOf(skill) : '';
-  const editable = !!skill && own(skill) && !folder;   // las skills con código se editan desde el chat (skill save)
-  const visible = items.filter(i => (filter === 'all' || (filter === 'mine' ? own(i) : !own(i))) &&
-    (i.title + ' ' + textOf(i)).toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-  const open = (i: SpaceItem) => {
-    setSelected(i.key); setTab('summary'); setSource(false); setFile('SKILL.md'); setError(''); setConfirmDelete(false);
+  const platformKeys = new Set(platform.map(p => p.key));
+  const fromSpace = (i: SpaceItem): Row => ({ id: (i.isOwn ? 'own/' : 'shared/' + i.owner + '/') + i.key, origin: i.isOwn ? 'own' : 'shared', key: i.key, title: i.title, version: String(i.version), owner: i.owner,
+    files: folderOf(i), text: textOf(i), content: i.content, item: i });
+  const rows: Row[] = [
+    // las copias viejas `shared` propias de skills de plataforma se ignoran: la fuente es el repo
+    ...items.filter(i => !(i.isOwn && i.visibility === 'shared' && platformKeys.has(i.key))).map(fromSpace),
+    ...shared.filter(i => !i.isOwn).map(fromSpace),
+    ...platform.map((p): Row => ({ id: 'platform/' + p.key, origin: 'platform', key: p.key, title: p.title || p.key, version: p.version, owner: '', files: p.files,
+      text: withoutFrontmatter(p.files['SKILL.md'] ?? ''), content: p.files['SKILL.md'] ?? '', summary: p.description || undefined })),
+  ];
+  const skill = rows.find(r => r.id === selected);
+  const folder = skill?.files ?? null;
+  const body = skill?.text ?? '';
+  const editable = !!skill && skill.origin === 'own' && skill.item?.visibility === 'private' && !folder;   // las skills con código se editan desde el chat (skill save)
+  const visible = rows.filter(r => (filter === 'all' || (filter === 'mine' ? r.origin === 'own' : filter === 'shared' ? r.origin === 'shared' : r.origin === 'platform')) &&
+    (r.title + ' ' + r.text).toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+  const open = (r: Row) => {
+    setSelected(r.id); setTab('summary'); setSource(false); setFile('SKILL.md'); setError(''); setConfirmDelete(false);
   };
   const back = () => { setSelected(null); setCreating(false); setEditing(false); setError(''); setConfirmDelete(false); };
   const persist = async () => {
@@ -87,7 +103,7 @@ export function SkillsView({ items, onChanged }: { items: SpaceItem[]; onChanged
     setBusy(true); setError('');
     try {
       await saveSpaceItem('skill', key, { title: creating ? title.trim() : skill!.title, content: draft, format: 'markdown', visibility: 'private' });
-      setCreating(false); setEditing(false); setSelected(key); setTab('content'); setSource(false); onChanged();
+      setCreating(false); setEditing(false); setSelected('own/' + key); setTab('content'); setSource(false); onChanged();
     } catch { setError('No se pudo guardar la skill. Tus cambios siguen acá para reintentar.'); }
     finally { setBusy(false); }
   };
@@ -113,7 +129,7 @@ export function SkillsView({ items, onChanged }: { items: SpaceItem[]; onChanged
   const isMarkdown = !folder || shownFile.endsWith('.md');
   const isFolderMd = !!folder && shownFile === 'SKILL.md';
   const shownText = folder ? (folder[shownFile] ?? '') : (skill?.content ?? '');
-  const date = skill && new Date(skill.updatedAt);
+  const date = skill?.item && new Date(skill.item.updatedAt);
   const updated = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('es-AR') : null;
 
   return <div className="skills-view" ref={view}>
@@ -128,7 +144,7 @@ export function SkillsView({ items, onChanged }: { items: SpaceItem[]; onChanged
     </> : skill ? <>
       <button className="skills-back" onClick={back}><ArrowLeft size={18}/> Todas las skills</button>
       <header className="skills-detail-header"><span className="skills-icon"><BookOpen size={26}/></span><div><h2 ref={heading} tabIndex={-1}>{skill.title.replace(/_/g, ' ')}</h2>
-        <p className="skills-muted">{own(skill) ? 'Tu skill' : 'De la plataforma'} · Versión {skill.version}{updated && ` · Actualizada el ${updated}`}</p></div>
+        <p className="skills-muted">{originLabel(skill)} · Versión {skill.version}{updated && ` · Actualizada el ${updated}`}</p></div>
         {editable && <button className="settings-action" onClick={() => { setDraft(skill.content); setEditing(true); }}>Editar skill</button>}</header>
       <div className="skills-tabs" role="tablist" aria-label="Detalle de la skill" onKeyDown={e => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
@@ -141,10 +157,10 @@ export function SkillsView({ items, onChanged }: { items: SpaceItem[]; onChanged
         <button role="tab" id="skill-content-tab" tabIndex={tab === 'content' ? 0 : -1} aria-selected={tab === 'content'} aria-controls="skill-panel" onClick={() => setTab('content')}>Contenido</button>
       </div>
       <div role="tabpanel" id="skill-panel" aria-labelledby={tab === 'summary' ? 'skill-summary-tab' : 'skill-content-tab'}>
-        {tab === 'summary' ? <div className="skills-summary"><section><h3>Descripción</h3><Markdown text={description(body)} fontSize={18}/>
+        {tab === 'summary' ? <div className="skills-summary"><section><h3>Descripción</h3><Markdown text={skill.summary ?? description(body)} fontSize={18}/>
           {sections.length > 0 && <><h3>Qué incluye</h3><ul>{sections.map((s, n) => <li key={n}>{s}</li>)}</ul></>}
           <button className="settings-action" onClick={() => setTab('content')}>Ver contenido completo <ChevronRight size={18}/></button></section>
-          <aside><h3>Origen</h3><p>{own(skill) ? 'Creada por vos' : `Publicada por ${skill.owner}`}</p><p className="skills-muted">{editable ? 'Podés editar sus instrucciones.' : folder ? 'Incluye código. Se edita desde el chat; acá se consulta.' : 'Disponible para consultar. Sus instrucciones son de solo lectura.'}</p></aside>
+          <aside><h3>Origen</h3><p>{skill.origin === 'own' ? 'Creada por vos' : skill.origin === 'shared' ? `Publicada por ${skill.owner}` : 'Skill de la plataforma'}</p><p className="skills-muted">{editable ? 'Podés editar sus instrucciones.' : skill.origin === 'platform' ? 'Se lee del repositorio de la plataforma. Es de solo lectura.' : folder ? 'Incluye código. Se edita desde el chat; acá se consulta.' : 'Disponible para consultar. Sus instrucciones son de solo lectura.'}</p></aside>
         </div> : <div className="skills-content">
           {folder && <ul className="skills-files" aria-label="Archivos de la skill">{fileOrder(Object.keys(folder)).map(n => <li key={n}><button aria-pressed={n === shownFile} onClick={() => { setFile(n); setSource(false); }}>{n}</button></li>)}</ul>}
           <div className="skills-filebar"><span>{folder ? shownFile : 'Instrucciones'}</span>{isMarkdown && <div className="prefs-segmented">
@@ -154,12 +170,13 @@ export function SkillsView({ items, onChanged }: { items: SpaceItem[]; onChanged
       </div>
       {editable && <footer className="skills-delete">{confirmDelete ? <><span>¿Borrar esta skill?</span><button className="settings-action" disabled={busy} onClick={() => setConfirmDelete(false)}>Cancelar</button><button className="settings-action is-danger" disabled={busy} onClick={remove}>{busy ? 'Borrando…' : 'Confirmar borrado'}</button></> : <button className="skills-back" onClick={() => setConfirmDelete(true)}>Borrar skill</button>}</footer>}
     </> : <>
-      <div className="skills-toolbar"><div className="prefs-segmented" aria-label="Filtrar skills">{[['all', 'Todas'], ['mine', 'Tuyas'], ['platform', 'De la plataforma']].map(([key, label]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
+      <div className="skills-toolbar"><div className="prefs-segmented" aria-label="Filtrar skills">{[['all', 'Todas'], ['mine', 'Tuyas'], ['shared', 'Compartidas conmigo'], ['platform', 'De la plataforma']].map(([key, label]) => <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}</div>
         <button className="settings-action is-primary" onClick={() => { setCreating(true); setTitle(''); setDraft(SKILL_TEMPLATE); setError(''); }}><Plus size={19}/> Nueva skill</button></div>
       <label className="skills-search"><Search size={20}/><input aria-label="Buscar skills" placeholder="Buscar por nombre o contenido" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <p className="skills-muted" role="status">{visible.length} {visible.length === 1 ? 'skill' : 'skills'}</p>
-      <ul className="skills-list">{visible.map(i => <li key={i.key}><button onClick={() => open(i)}><span className="skills-icon"><BookOpen size={17}/></span><span className="skills-row-body"><strong>{i.title.replace(/_/g, ' ')}</strong><span>{own(i) ? 'Tu skill' : 'De la plataforma'} · {description(textOf(i)).replace(/[*#`]/g, '')}</span></span><span className="skills-version">v{i.version}</span><ChevronRight size={17}/></button></li>)}</ul>
-      {!visible.length && <div className="skills-empty"><BookOpen size={32}/><h3>{items.length ? 'No hay skills que coincidan' : 'Todavía no hay skills'}</h3><p>{items.length ? 'Probá otro nombre o cambiá el filtro.' : 'Creá la primera con «Nueva skill».'}</p></div>}
+      {platformError && <p className="skills-muted" role="status">No se pudieron cargar las skills de la plataforma</p>}
+      <ul className="skills-list">{visible.map(i => <li key={i.id}><button onClick={() => open(i)}><span className="skills-icon"><BookOpen size={17}/></span><span className="skills-row-body"><strong>{i.title.replace(/_/g, ' ')}</strong><span>{originLabel(i)}{hasCode(i) ? ' · Con código' : ''} · {(i.summary ?? description(i.text)).replace(/[*#`]/g, '')}</span></span><span className="skills-version">v{i.version}</span><ChevronRight size={17}/></button></li>)}</ul>
+      {!visible.length && <div className="skills-empty"><BookOpen size={32}/><h3>{rows.length ? 'No hay skills que coincidan' : 'Todavía no hay skills'}</h3><p>{rows.length ? 'Probá otro nombre o cambiá el filtro.' : 'Creá la primera con «Nueva skill».'}</p></div>}
     </>}
   </div>;
 }

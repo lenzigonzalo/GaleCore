@@ -3,12 +3,14 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Lab } from './Lab';
 import { labRequest, labUpload, labAttachment } from '../api/lab';
+const mockPlatform: { skills: object[] } = { skills: [] };
 
 jest.mock('../api/space', () => ({ fetchSpace: () => Promise.resolve({ items: [], shared: [] }), saveSpaceItem: () => Promise.resolve() }));
 jest.mock('../api/lab', () => ({
   labRequest: jest.fn(),
   labUpload: jest.fn(),
   labAttachment: jest.fn(),
+  fetchPlatformSkills: () => Promise.resolve(mockPlatform.skills),
 }));
 jest.mock('./LabShadow', () => ({ LabShadow: () => <div>Seguimiento</div> }));
 
@@ -379,4 +381,18 @@ test('tras un corte del Lab, recuperar el chat elimina el error de conexión', a
   expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo recuperar esta conversación.');
   expect(await screen.findByText('conversación conservada', {}, { timeout: 5000 })).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+});
+
+test('«/» ofrece también las skills de la plataforma, con su origen, y la mención viaja con source', async () => {
+  mockPlatform.skills = [{ key: 'gex-analysis', title: 'Interpretación de GEX', description: '', version: '2.0.0', files: {} }];
+  serve('idle', [user('hola'), reply('listo')]);
+  render(<Lab onMonitor={() => {}} />);
+  const input = await box();
+  fireEvent.change(input, { target: { value: '/gex', selectionStart: 4 } });
+  const option = await screen.findByRole('option', { name: /Interpretación de GEX · De la plataforma/ });
+  fireEvent.mouseDown(option);
+  await new Promise(r => setTimeout(r, 20));
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar mensaje' }));
+  await waitFor(() => expect(posted('/messages')).toHaveLength(1));
+  expect(posted('/messages')[0][1].mentions).toEqual([{ kind: 'skill', key: 'gex-analysis', title: 'Interpretación de GEX', source: 'platform' }]);
 });

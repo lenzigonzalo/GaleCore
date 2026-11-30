@@ -1,7 +1,8 @@
 import type { SpaceItem } from '../../api/space';
+import type { PlatformSkill } from '../../api/lab';
 
 /** Una skill o un agente del espacio (propio o compartido) que el trader puede nombrar en el chat con «/» o «@» (WS-0067). */
-export interface Mention { kind: 'skill' | 'agent'; key: string; title: string }
+export interface Mention { kind: 'skill' | 'agent'; key: string; title: string; source?: 'platform' }
 export interface Trigger { char: '/' | '@'; query: string; start: number }
 
 export function mentionsFromSpace(items: SpaceItem[]): Mention[] {
@@ -9,6 +10,16 @@ export function mentionsFromSpace(items: SpaceItem[]): Mention[] {
   return items.filter(i => i.kind === 'skill' || i.kind === 'agent').map(i => ({ kind: i.kind as Mention['kind'], key: i.key, title: i.title || i.key }))
     .filter(m => { const id = m.kind + '/' + m.key; if (seen.has(id)) return false; seen.add(id); return true; });
 }
+
+/** BF-0024: las skills de la plataforma se ofrecen aparte; si el trader tiene una propia con la misma clave, manda la suya. */
+export function mentionsFromPlatform(skills: PlatformSkill[], space: Mention[]): Mention[] {
+  const taken = new Set(space.filter(m => m.kind === 'skill').map(m => m.key));
+  return skills.filter(s => !taken.has(s.key)).map(s => ({ kind: 'skill' as const, key: s.key, title: s.title || s.key, source: 'platform' as const }));
+}
+
+/** Las copias viejas `shared` propias de skills de plataforma no se ofrecen dos veces. */
+export const withoutPlatformCopies = (items: SpaceItem[], skills: PlatformSkill[]): SpaceItem[] =>
+  items.filter(i => !(i.kind === 'skill' && i.isOwn && i.visibility === 'shared' && skills.some(s => s.key === i.key)));
 
 /** «/» sólo al inicio del mensaje, «@» en cualquier parte (después de un espacio); la consulta es lo escrito hasta el cursor. */
 export function findTrigger(value: string, caret: number): Trigger | null {
