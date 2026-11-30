@@ -148,7 +148,7 @@ def test_a_wrong_login_is_an_error_without_the_password(monkeypatch):
     assert "otra-clave" not in str(exc.value)
 
 
-def test_local_pieces_bring_agents_and_skills_and_no_profile(env):  # WS-0058  # noqa: F811
+def test_local_pieces_bring_agents_and_no_skills_and_no_profile(env):  # WS-0058  # noqa: F811
     kb_, sch, _ = env
     from galecore_ai.application import tasks as t
     from tests.unit.test_market_watch import MARKET
@@ -161,7 +161,7 @@ def test_local_pieces_bring_agents_and_skills_and_no_profile(env):  # WS-0058  #
         kinds.setdefault(p["kind"], []).append(p)
     assert [p["key"] for p in kinds["agent"]] == ["oportunidades"]          # the cancelled one is history
     assert not {"profile", "objective", "convention"} & kinds.keys()   # the profile is name, interests and memory
-    assert all(p["visibility"] == "shared" for p in kinds["skill"]) and len(kinds["skill"]) > 5
+    assert "skill" not in kinds                                         # BF-0024: the platform skills are read live from the repo
 
 
 # ── GC-AI-0023: the monitor's Agentes screen ─────────────────────

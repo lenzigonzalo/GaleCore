@@ -33,7 +33,7 @@ python -B -m galecore_ai.adapters.cli galecore get <capacidad> [--param Nombre=v
 
 - Si el Lab ya indicó la capacidad del pedido, usala; `catalog --match` si no la indicó o necesitás su flujo. Una
   skill propia del trader (`skill propia` en `[espacio]`) se lee con `space show skill/<clave>` y se sigue igual. Si
-  ninguna sirve, ofrecé `capability_builder`. El trader no nombra skills ni hace falta anunciarlas.
+  ninguna sirve, ofrecé `capability_builder`. Al aplicar una skill, decilo en una línea al empezar la respuesta: «Uso: <nombre visible> (de la plataforma)», o «(de <dueño>)» si es del espacio. Sin más texto.
 - Qué se puede medir, vigilar y armar: `catalog map` (`--part datos|vigila_solo|capacidades|armar|planteos`); consultalo
   antes de proponer una forma de entrar, un panel o un agente. No se carga en cada turno.
 - Cómo se pide un dato: `galecore list` (no `docs/` ni `GaleCore/`); los parámetros de cada capacidad son los que

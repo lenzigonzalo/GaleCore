@@ -648,3 +648,23 @@ test('BF-0022: engineFailure traduce el error del motor a castellano con qué ha
   assert.ok(!logs.some(l=>/SECRET123|abc\.def|sk-proj/.test(l)));
  }finally{console.error=mudo;}
 });
+test('GET /skills/platform lee las skills del catálogo en vivo y la mención de plataforma apunta al SKILL.md del repo (BF-0024)',async t=>{
+ const {EventEmitter}=require('events');const {base,kb,local}=setup(t);
+ const cfg=path.join(base,'galecore-ai','config');fs.mkdirSync(path.join(cfg,'skills','demo','scripts'),{recursive:true});fs.mkdirSync(path.join(cfg,'skills','fuera'),{recursive:true});
+ fs.writeFileSync(path.join(base,'galecore-ai','PRODUCT.md'),'núcleo');
+ fs.writeFileSync(path.join(cfg,'catalog.yaml'),'entries:\n  - id: x\n    skill: skills/demo/SKILL.md\n');
+ fs.writeFileSync(path.join(cfg,'skills','demo','SKILL.md'),'---\nname: demo\nversion: 2.1.0\ndisplay_name: Demo skill\ndescription: >\n  Una skill\n  de prueba.\n---\ncuerpo');
+ fs.writeFileSync(path.join(cfg,'skills','demo','history.yaml'),'h');fs.writeFileSync(path.join(cfg,'skills','demo','scripts','calc.py'),'print(1)');
+ fs.writeFileSync(path.join(cfg,'skills','fuera','SKILL.md'),'---\nname: fuera\n---');
+ const sent=[];const spawnProcess=()=>{const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.stdin={write(v){sent.push(String(v));},end(v){if(v)sent.push(String(v));}};proc.kill=()=>{};setImmediate(()=>proc.emit('close',0));return proc;};
+ const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude'},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
+ const r=(await route(service,'GET','/skills/platform')).value;
+ assert.equal(r.skills.length,1);                                   // sólo las del catálogo
+ const s=r.skills[0];assert.equal(s.key,'demo');assert.equal(s.title,'Demo skill');assert.equal(s.version,'2.1.0');assert.equal(s.description,'Una skill de prueba.');
+ assert.deepEqual(Object.keys(s.files).sort(),['SKILL.md','scripts/calc.py']);   // sin history.yaml
+ const chat=(await route(service,'POST','/chats',{project:'personal',provider:'claude'})).value;
+ await route(service,'POST','/chats/'+chat.id+'/messages',{text:'/demo',mentions:[{kind:'skill',key:'demo',title:'Demo skill',source:'platform'},{kind:'skill',key:'inexistente',title:'Nada',source:'platform'}]});await new Promise(r=>setTimeout(r,100));
+ const prompt=sent.join('\n');
+ assert.ok(prompt.includes(JSON.stringify('aplicá la skill «Demo skill» (leela en '+path.join(cfg,'skills','demo','SKILL.md')+' y seguila)').slice(1,-1)));   // el stdin va como JSON
+ assert.ok(!prompt.includes('Nada')&&!prompt.includes('space show skill/demo'));
+});

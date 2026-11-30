@@ -6,15 +6,15 @@ import { SpaceItem, saveSpaceItem } from '../../api/space';
 jest.mock('../../api/space', () => ({
   saveSpaceItem: jest.fn(), deleteSpaceItem: jest.fn(), keyFromTitle: () => 'mi-skill',
 }));
-const platform: SpaceItem = { kind: 'skill', key: 'aviso', title: 'Analizar aviso',
+const other: SpaceItem = { kind: 'skill', key: 'aviso', title: 'Analizar aviso',
   content: 'Explica un aviso.\n\n## Pasos\n1. Leer el contexto.', format: 'markdown',
-  visibility: 'shared', version: 2, updatedAt: '2026-10-23T12:00:00Z', owner: 'demo', isOwn: true };
-const mine: SpaceItem = { ...platform, key: 'propia', title: 'Mi método', visibility: 'private', isOwn: true };
+  visibility: 'shared', version: 2, updatedAt: '2026-10-23T12:00:00Z', owner: 'demo', isOwn: false };
+const mine: SpaceItem = { ...other, key: 'propia', title: 'Mi método', visibility: 'private', isOwn: true, owner: 'yo' };
 
 beforeEach(() => jest.clearAllMocks());
 
 test('busca, filtra y permite consultar resumen y Markdown de plataforma sin editar', () => {
-  render(<SkillsView items={[platform, mine]} onChanged={jest.fn()}/>);
+  render(<SkillsView items={[mine]} shared={[other]} onChanged={jest.fn()}/>);
   fireEvent.click(screen.getByRole('button', { name: 'Tuyas' }));
   expect(screen.queryByText('Analizar aviso')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Todas' }));
@@ -24,7 +24,7 @@ test('busca, filtra y permite consultar resumen y Markdown de plataforma sin edi
   expect(screen.queryByRole('button', { name: 'Editar skill' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: 'Contenido' }));
   fireEvent.click(screen.getByRole('button', { name: 'Código Markdown' }));
-  expect(screen.getByText((_, element) => element?.tagName === 'PRE' && element.textContent === platform.content)).toBeInTheDocument();
+  expect(screen.getByText((_, element) => element?.tagName === 'PRE' && element.textContent === other.content)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Todas las skills' }));
   expect(screen.getByRole('textbox', { name: 'Buscar skills' })).toHaveValue('aviso');
   fireEvent.change(screen.getByRole('textbox', { name: 'Buscar skills' }), { target: { value: 'inexistente' } });
@@ -63,7 +63,7 @@ test('crear usa el contrato privado existente y rechaza nombre duplicado', async
 });
 
 test('el resumen ignora encabezados de ejemplos de código y las pestañas responden al teclado', () => {
-  render(<SkillsView items={[{ ...platform, content: 'Descripción.\n\n## Sección real\n\n```markdown\n## Ejemplo interno\n```' }]} onChanged={jest.fn()}/>);
+  render(<SkillsView items={[]} shared={[{ ...other, content: 'Descripción.\n\n## Sección real\n\n```markdown\n## Ejemplo interno\n```' }]} onChanged={jest.fn()}/>);
   fireEvent.click(screen.getByText('Analizar aviso'));
   expect(screen.getByText('Sección real')).toBeInTheDocument();
   expect(screen.queryByText('Ejemplo interno')).not.toBeInTheDocument();
@@ -86,4 +86,41 @@ test('una skill con código lista sus archivos, muestra el SKILL.md y cada scrip
   fireEvent.click(screen.getByRole('button', { name: 'scripts/cierre.py' }));
   expect(screen.getByText((_, el) => el?.tagName === 'PRE' && el.textContent === 'print("hola")')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Vista previa' })).not.toBeInTheDocument();
+});
+
+const psk = (key: string, title: string, files: Record<string, string>) => ({ key, title, description: 'd', version: '2.0.0', files });
+const platformSkills = [
+  psk('gex-analysis', 'Interpretación de GEX', { 'SKILL.md': '---\nname: gex\n---\nLee el GEX.\n\n## Pasos\n1. Pedir datos.' }),
+  psk('calc', 'Cálculo', { 'SKILL.md': 'Calcula.', 'scripts/calc.py': 'print(1)' }),
+];
+
+test('junta plataforma, propias y compartidas; filtra por origen y marca «Con código»', () => {
+  const oldCopy: SpaceItem = { ...mine, key: 'gex-analysis', title: 'Copia vieja', visibility: 'shared' };
+  render(<SkillsView items={[mine, oldCopy]} shared={[other]} platform={platformSkills} onChanged={jest.fn()}/>);
+  expect(screen.getByText('4 skills')).toBeInTheDocument();   // la copia vieja no cuenta
+  expect(screen.queryByText('Copia vieja')).not.toBeInTheDocument();
+  expect(screen.getByText(/^Tu skill/)).toBeInTheDocument();
+  expect(screen.getByText(/^De demo/)).toBeInTheDocument();
+  expect(screen.getByText(/^De la plataforma · Con código/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Compartidas conmigo' }));
+  expect(screen.getByText('Analizar aviso')).toBeInTheDocument();
+  expect(screen.queryByText('Mi método')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'De la plataforma' }));
+  expect(screen.getByText('2 skills')).toBeInTheDocument();
+});
+
+test('una skill de plataforma es de sólo lectura y muestra sus archivos', () => {
+  render(<SkillsView items={[]} platform={platformSkills} onChanged={jest.fn()}/>);
+  fireEvent.click(screen.getByText('Cálculo'));
+  expect(screen.queryByRole('button', { name: 'Editar skill' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Borrar skill' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: 'Contenido' }));
+  const list = screen.getByRole('list', { name: 'Archivos de la skill' });
+  expect(Array.from(list.querySelectorAll('button')).map(b => b.textContent)).toEqual(['SKILL.md', 'scripts/calc.py']);
+});
+
+test('si el Lab no responde avisa en una línea y deja las del espacio', () => {
+  render(<SkillsView items={[mine]} platformError onChanged={jest.fn()}/>);
+  expect(screen.getByText('No se pudieron cargar las skills de la plataforma')).toBeInTheDocument();
+  expect(screen.getByText('Mi método')).toBeInTheDocument();
 });

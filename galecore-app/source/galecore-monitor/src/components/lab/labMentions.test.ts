@@ -1,4 +1,4 @@
-import { filterMentions, findTrigger, mentionsIn, mentionsFromSpace, Mention } from './labMentions';
+import { filterMentions, findTrigger, mentionsIn, mentionsFromSpace, mentionsFromPlatform, withoutPlatformCopies, Mention } from './labMentions';
 
 const pieces: Mention[] = [
   { kind: 'skill', key: 'valuar-empresa', title: 'Valuar empresa' },
@@ -29,4 +29,19 @@ test('al enviar sólo cuentan las etiquetas que quedaron en el texto y existen',
 test('del espacio sólo se toman skills y agentes, sin repetir', () => {
   const item = (kind: string, key: string) => ({ kind, key, title: key } as any);
   expect(mentionsFromSpace([item('skill', 'a'), item('memory', 'm'), item('agent', 'b'), item('skill', 'a')]).map(m => m.kind + '/' + m.key)).toEqual(['skill/a', 'agent/b']);
+});
+
+test('las skills de la plataforma se ofrecen con su origen y la propia con la misma clave manda', () => {
+  const platform = [{ key: 'gex-analysis', title: 'Interpretación de GEX', description: '', version: '1', files: {} }, { key: 'a', title: 'A', description: '', version: '1', files: {} }];
+  const space = mentionsFromSpace([{ kind: 'skill', key: 'a', title: 'Mía' } as any]);
+  const all = [...space, ...mentionsFromPlatform(platform, space)];
+  expect(all.map(m => m.key + ':' + (m.source ?? 'espacio'))).toEqual(['a:espacio', 'gex-analysis:platform']);
+  expect(filterMentions(all, { char: '/', query: 'gex', start: 0 })[0]).toMatchObject({ source: 'platform', title: 'Interpretación de GEX' });
+  expect(mentionsIn('/gex-analysis ya', all)[0].source).toBe('platform');   // el campo viaja al Lab
+});
+
+test('las copias viejas compartidas propias de skills de plataforma no se ofrecen', () => {
+  const copy = { kind: 'skill', key: 'gex-analysis', title: 'x', isOwn: true, visibility: 'shared' } as any;
+  const mine = { kind: 'skill', key: 'otra', title: 'y', isOwn: true, visibility: 'private' } as any;
+  expect(withoutPlatformCopies([copy, mine], [{ key: 'gex-analysis' } as any])).toEqual([mine]);
 });
