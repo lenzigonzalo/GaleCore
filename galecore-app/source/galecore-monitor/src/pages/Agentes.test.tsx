@@ -510,3 +510,11 @@ test('pide del espacio sólo agentes y skills, nunca todo (WS-0106)', async () =
   const kinds = (fetchSpace as jest.Mock).mock.calls.map(c => c[0]).sort();
   expect(kinds).toEqual(['agent', 'skill']);
 });
+
+test('muestra el error de una capacidad que ya no existe', async () => {
+  const gone = { ...task, capability_error: 'La capacidad market_watch ya no existe' };
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify(gone) }], shared: [] });
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('La capacidad market_watch ya no existe');
+});
