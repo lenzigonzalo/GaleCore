@@ -72,10 +72,9 @@ from galecore_ai.contracts.research import (
     StatementKind,
     compute_revision_hash,
 )
-from galecore_ai.harness.assets import definition_hash, load_asset
 from galecore_ai.harness.catalog import CatalogError, load_catalog
-from galecore_ai.harness.definitions import SkillDefinition
 from galecore_ai.harness.skill_history import SkillHistoryError, load_skill_history
+from galecore_ai.harness.skill_source import SkillUnavailableError, is_space, load_skill_source
 
 
 class KnowledgeError(Exception):
@@ -301,8 +300,11 @@ def research_skill(capability: str = "research") -> AssetEntry:
     if entry.output_contract != RESEARCH_CONTRACT:
         raise KnowledgeError(f"Capability {capability!r} does not produce an investigation",
                              [f"its output contract is {entry.output_contract}"])
-    skill = load_asset(entry.skill, SkillDefinition)
-    return AssetEntry(asset_id=skill.skill_id, version=skill.version, content_hash=definition_hash(skill))
+    try:
+        src = load_skill_source(entry)
+    except SkillUnavailableError as exc:
+        raise KnowledgeError(f"The method of {capability!r} is not available", [str(exc)]) from exc
+    return AssetEntry(asset_id=src.asset_id, version=src.version, content_hash=src.content_hash)
 
 
 def _revision(*, number: int, reason: RevisionReason, note: str, prompt: str, host: RecordHost,
@@ -613,6 +615,8 @@ def _skill_citations(failed: list[dict]) -> dict[str, list[dict]]:
         failed.append({"ref": "catalog", "status": "UNUSABLE", "problems": [str(exc)]})
         return out
     for entry in entries:
+        if is_space(entry.skill):   # the author's method lives in his space; it has no history.yaml here
+            continue
         try:
             history = load_skill_history(entry.skill)
         except SkillHistoryError as exc:

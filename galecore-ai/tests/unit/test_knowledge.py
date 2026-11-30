@@ -336,8 +336,8 @@ class TestCli:
                                                     "context_research", "strategy_design", "strategy_followup",
                                                     "daily_attention", "market_watch", "market_story", "on_demand_analysis", "company_research", "scheduled_report", "performance_review", "capital_risk", "alert_analysis", "knowledge_curator", "daily_contrast", "revisar_swing_etfs", "html_board"]
 
-    def test_save_search_show_revise(self, kb):
-        env = {KNOWLEDGE_DIR_ENV: str(kb.base)}
+    def test_save_search_show_revise(self, kb, space_env):
+        env = {KNOWLEDGE_DIR_ENV: str(kb.base), **space_env}
         request = json.dumps({"content": content().model_dump(mode="json"), "host_provider": "claude-code",
                               "host_model": "test"})
         code, saved = self._run("research", "save", "--slug", "gex-0dte", "--prompt", "Investigá", stdin=request,
@@ -351,10 +351,11 @@ class TestCli:
                                   "continuation", "--note", "sigue", "--prompt", "Retomá", stdin=request, env=env)
         assert code == 0 and revised["revision"] == 2 and revised["previous_revisions"] == 1
 
-    def test_stdin_is_read_as_utf8_whatever_the_console_code_page(self, kb):
+    def test_stdin_is_read_as_utf8_whatever_the_console_code_page(self, kb, space_env):
         import os
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
         env[KNOWLEDGE_DIR_ENV] = str(kb.base)
+        env.update(space_env)
         payload = {"content": content(title="Régimen: ¿qué pasó?").model_dump(mode="json")}
         result = subprocess.run([sys.executable, "-B", "-m", "galecore_ai.adapters.cli", "research", "save",
                                  "--slug", "utf8", "--prompt", "p"], input=json.dumps(payload,

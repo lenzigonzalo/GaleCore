@@ -12,8 +12,9 @@ import { LabProjectList } from '../components/lab/LabProjectList';
 import { LabProyecto } from '../components/lab/LabProyecto';
 import { LabSuggestions } from '../components/lab/LabSuggestions';
 import { LabFiles } from '../components/lab/LabFiles';
-import { Mention, filterMentions, findTrigger, mentionsFromPlatform, mentionsFromSpace, mentionsIn, withoutPlatformCopies, Trigger } from '../components/lab/labMentions';
+import { Mention, filterMentions, findTrigger, mentionsFromPlatform, mentionsFromSpace, mentionsIn, withoutDisabled, withoutPlatformCopies, Trigger } from '../components/lab/labMentions';
 import { fetchSpace } from '../api/space';
+import { disabledSkillKeys } from '../api/skillsOff';
 import { LabMessageActions } from '../components/lab/LabMessageActions';
 import { saveNote } from '../components/lab/labNotes';
 import { LabTasks } from '../components/lab/LabTasks';
@@ -268,10 +269,10 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   const [menu, setMenu] = useState<(Trigger & { index: number }) | null>(null);
   useEffect(() => {
     let live = true;
-    Promise.all([fetchSpace('skill'), fetchSpace('agent'), fetchPlatformSkills().catch(() => [] as PlatformSkill[])]).then(([sk, ag, platform]) => {
+    Promise.all([fetchSpace('skill'), fetchSpace('agent'), fetchPlatformSkills().catch(() => [] as PlatformSkill[]), fetchSpace('convention').catch(() => ({ items: [], shared: [] }))]).then(([sk, ag, platform, conv]) => {
       if (!live) return;
       const space = mentionsFromSpace(withoutPlatformCopies([sk, ag].flatMap(d => [...d.items, ...d.shared]), platform));
-      setPieces([...space, ...mentionsFromPlatform(platform, space)]);
+      setPieces(withoutDisabled([...space, ...mentionsFromPlatform(platform, space)], disabledSkillKeys(conv.items)));
     }).catch(() => { /* sin espacio: no hay menú */ });
     return () => { live = false; };
   }, []);

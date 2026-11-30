@@ -46,3 +46,7 @@ export function mentionsIn(text: string, pieces: Mention[]): Mention[] {
   }
   return found;
 }
+
+/** BF-0024: el «/» no ofrece las skills que el trader desactivó para sí. */
+export const withoutDisabled = (pieces: Mention[], disabled: string[]): Mention[] =>
+  pieces.filter(m => m.kind !== 'skill' || !disabled.includes(m.key));

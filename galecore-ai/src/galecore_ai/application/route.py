@@ -14,9 +14,8 @@ import re
 import yaml
 
 from galecore_ai.application.source_query import _STOPWORDS_FOLDED, _fold
-from galecore_ai.harness.assets import load_asset
-from galecore_ai.harness.catalog import Catalog
-from galecore_ai.harness.definitions import SkillDefinition
+from galecore_ai.harness.catalog import Catalog, CatalogEntry
+from galecore_ai.harness.skill_source import SkillUnavailableError, load_skill
 
 MIN_SCORE = 6  # below this the overlap is chance; the host chooses from `options`
 MARGIN = 2  # a first that barely beats the second is a guess (batería MVP 17/10: «¿entra en mi cuenta?» → market_watch)
@@ -56,7 +55,12 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
     rival = best[1]["score"] if len(best) > 1 and best[1]["score"] >= MIN_SCORE else 0
     sure = strong and best[0]["score"] - rival >= MARGIN
     if sure:  # the method travels with the match (WS-0054): the host never has to look for skill files
-        best[0]["pasos"] = _method(best[0]["skill"])
+        first = ranked[0][3]
+        try:
+            best[0]["pasos"] = _method(first)
+        except SkillUnavailableError as exc:   # a skill of the space that does not answer: said, never replaced
+            best[0]["pasos"] = None
+            best[0]["pasos_error"] = str(exc)
     out = {"request": request, "matches": best, "missing": not best, "confident": sure,
            "next": ("Seguí los `pasos` y el `flow` de la primera: ahí está cómo se resuelve y se responde ese pedido."
                     if sure else
@@ -70,9 +74,11 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
     return out
 
 
-def _method(skill_path: str) -> str | None:
+def _method(entry: CatalogEntry) -> str | None:
     try:
-        return load_asset(skill_path, SkillDefinition).system_prompt or None
+        return load_skill(entry).system_prompt or None
+    except SkillUnavailableError:
+        raise
     except (OSError, ValueError, yaml.YAMLError):
         return None
 

@@ -18,6 +18,7 @@ from galecore_ai.application.knowledge import (
     feedback_status,
     revise_research,
     save_feedback,
+    save_research,
     search,
     show,
 )
@@ -30,6 +31,12 @@ from tests.unit.test_knowledge import HOST, NOW, content, kb, save  # noqa: F401
 
 WORDS = "quiero que me diga qué evento macro viene y cómo afecta mis posiciones"
 RESEARCH = "research:2026-09-23-gex-0dte"
+
+
+def save_ctx(kb):  # noqa: F811
+    """A result written with a skill that has its history in the repo (the `research` method lives in a space, BF-0024)."""
+    return save_research(kb=kb, slug="gex-0dte", prompt="Investigá el 0DTE", host=HOST, content=content(), now=NOW,
+                         capability="context_research")
 
 
 def comment(kb, *, slug="macro-y-posiciones", kind=FeedbackKind.METHOD, research=RESEARCH, revision=1,  # noqa: F811
@@ -156,14 +163,14 @@ class TestApplied:
                                                               kind=FeedbackKind.METHOD)[0]
 
     def test_method_is_applied_by_the_skill_history(self, kb, monkeypatch):  # noqa: F811
-        doc, _ = save(kb)
+        doc, _ = save_ctx(kb)
         fb, _ = comment(kb, kind=FeedbackKind.METHOD)
         skill = doc.current.skill
         history = SkillHistory(skill_id=skill.asset_id, versions=[
             {"version": "9.9.9", "date": date(2026, 9, 30), "changes": "dice qué macro viene", "feedback": [fb.ref]}])
         real = knowledge.load_skill_history
         monkeypatch.setattr(knowledge, "load_skill_history",
-                            lambda path: history if path == "skills/research/SKILL.md" else real(path))
+                            lambda path: history if path == "skills/context-research/SKILL.md" else real(path))
         item = feedback_status(kb)["feedback"][0]
         assert item["status"] == "applied"
         assert item["applied_in"] == [{"where": "skill", "skill": skill.asset_id, "version": "9.9.9",
@@ -173,6 +180,8 @@ class TestApplied:
 class TestSkillHistory:
     def test_every_catalog_skill_has_a_history_for_its_version_in_force(self):
         for entry in load_catalog().entries:
+            if entry.skill.startswith("space:"):   # BF-0024: the author's method lives in his space, no history.yaml here
+                continue
             assert load_skill_history(entry.skill).skill_id == entry.id
 
     def test_missing_history_is_an_error(self):
@@ -180,16 +189,16 @@ class TestSkillHistory:
             load_skill_history("skills/no-existe/skill.yaml")
 
     def _entry(self):
-        return load_catalog().get("research")
+        return load_catalog().get("context_research")
 
     def test_catalog_check_requires_the_version_in_force(self):
-        assert _history_problems(self._entry(), {"skill_asset": {"version": "1.3.0"}}, None) == []
+        assert _history_problems(self._entry(), {"skill_asset": {"version": "1.0.1"}}, None) == []
         assert "no entry for the version in force 7.0.0" in _history_problems(
             self._entry(), {"skill_asset": {"version": "7.0.0"}}, None)[0]
 
     def test_catalog_check_verifies_cited_feedback(self, monkeypatch):
         from galecore_ai.application import catalog_check
-        history = SkillHistory(skill_id="research", versions=[
+        history = SkillHistory(skill_id="context_research", versions=[
             {"version": "1.3.0", "date": date(2026, 9, 30), "changes": "x", "feedback": ["feedback:2026-09-30-a"]},
             {"version": "1.3.0", "date": date(2026, 9, 29), "changes": "y"}])
         monkeypatch.setattr(catalog_check, "load_skill_history", lambda path: history)
@@ -199,7 +208,7 @@ class TestSkillHistory:
         calls = []
         found = _history_problems(self._entry(), {"skill_asset": {"version": "1.3.0"}},
                                   lambda refs, sid, ver, decision: calls.append((refs, sid, ver, decision)) or ["mal"])
-        assert calls == [(["feedback:2026-09-30-a"], "research", "1.3.0", "")] and "history 1.3.0: mal" in found
+        assert calls == [(["feedback:2026-09-30-a"], "context_research", "1.3.0", "")] and "history 1.3.0: mal" in found
 
 
 def test_cli_feedback_add_and_list(kb):  # noqa: F811
@@ -224,7 +233,7 @@ class TestReviewR1:
     """Internal review R1 of GC-AI-0016."""
 
     def test_only_a_later_version_can_apply_a_method_comment(self, kb, monkeypatch):  # noqa: F811
-        doc, _ = save(kb)
+        doc, _ = save_ctx(kb)
         fb, _ = comment(kb, kind=FeedbackKind.METHOD)
         skill = doc.current.skill
         older = "0.0.1"
@@ -234,7 +243,7 @@ class TestReviewR1:
             {"version": older, "date": date(2026, 9, 30), "changes": "x", "feedback": [fb.ref]}])
         real = knowledge.load_skill_history
         monkeypatch.setattr(knowledge, "load_skill_history",
-                            lambda path: history if path == "skills/research/SKILL.md" else real(path))
+                            lambda path: history if path == "skills/context-research/SKILL.md" else real(path))
         item = feedback_status(kb)["feedback"][0]
         assert item["status"] == "pending" and item["cited_elsewhere"][0]["version"] == older
 

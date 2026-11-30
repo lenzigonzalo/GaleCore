@@ -219,6 +219,21 @@ test('«/» abre las skills del espacio, se elige con el teclado y al enviar via
   spy.mockRestore();
 });
 
+test('«/» no ofrece las skills que el trader desactivó', async () => {
+  const space = require('../api/space');
+  const spy = jest.spyOn(space, 'fetchSpace').mockImplementation(((kind?: string) => Promise.resolve(kind === 'convention'
+    ? { items: [{ kind: 'convention', key: 'skills-desactivadas', title: 'x', isOwn: true, content: '["valuar-empresa"]' }], shared: [] }
+    : { items: [{ kind: 'skill', key: 'valuar-empresa', title: 'Valuar empresa' }, { kind: 'skill', key: 'valuar-opcion', title: 'Valuar opción' }], shared: [] })) as any);
+  serve('idle', []);
+  render(<Lab onMonitor={() => {}} />);
+  const input = await box();
+  fireEvent.change(input, { target: { value: '/val', selectionStart: 4 } });
+  const list = await screen.findByRole('listbox', { name: 'Skills' });
+  expect(list).toHaveTextContent('Valuar opción');
+  expect(list).not.toHaveTextContent('Valuar empresa');
+  spy.mockRestore();
+});
+
 test('copiar entrega el texto completo y el reloj muestra la hora real del mensaje', async () => {
   const writeText = jest.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });

@@ -24,6 +24,7 @@ from galecore_ai.contracts.sources import SourceRegistry
 from galecore_ai.harness.assets import asset_root
 from galecore_ai.harness.catalog import Catalog, CatalogEntry, describe
 from galecore_ai.harness.skill_history import SkillHistoryError, load_skill_history
+from galecore_ai.harness.skill_source import is_space
 
 # (feedback refs, skill id, version that applies them) → problems; None when the knowledge base is unavailable.
 FeedbackCheck = Callable[[list[str], str, str, str], list[str]]  # refs, skill id, version, owner_decision
@@ -87,8 +88,8 @@ CODE_RUNNERS = ("strategy_followup",)   # capabilities a task runs without the m
 def own_script(entry: CatalogEntry, tokens: list[str]) -> str | None:
     """The script a flow line ``skill run <skill> <script> ...`` names, when it is a script of the capability's own
     skill folder (the only ``skill run`` a scheduled run may use); else None."""
-    if len(tokens) < 4 or tokens[:2] != list(SCHEDULED_SKILL_RUN):
-        return None
+    if len(tokens) < 4 or tokens[:2] != list(SCHEDULED_SKILL_RUN) or is_space(entry.skill):
+        return None   # a skill of the space has no folder in the repo: no script of its own to run unattended
     skill = Path(entry.skill).parent.name
     if tokens[2] not in (skill, entry.id, skill.replace("-", "_")):
         return None
@@ -150,6 +151,8 @@ def _data_problems(entry: CatalogEntry, registry: SourceRegistry, status_store: 
 
 
 def _history_problems(entry: CatalogEntry, described: dict, feedback_check: FeedbackCheck | None) -> list[str]:
+    if is_space(entry.skill):   # its method and versions live in the author's space; checked when it loads
+        return []
     try:
         history = load_skill_history(entry.skill)
     except SkillHistoryError as exc:
@@ -173,6 +176,8 @@ def _history_problems(entry: CatalogEntry, described: dict, feedback_check: Feed
 
 def _folder_problems(entry: CatalogEntry) -> list[str]:
     """A skill folder (WS-0073): scripts/ holds only supported scripts, and what SKILL.md points at exists."""
+    if is_space(entry.skill):
+        return []
     skill_file = asset_root() / entry.skill
     folder = skill_file.parent
     problems = []
@@ -212,4 +217,10 @@ def check_catalog(catalog: Catalog, *, commands: dict[str, set[str]], workspace:
         problems = check_entry(entry, described[entry.id], commands=commands, workspace=workspace,
                                registry=registry, status_store=status_store, feedback_check=feedback_check)
         results.append({"id": entry.id, "complete": not problems, "problems": problems})
-    return {"complete": all(r["complete"] for r in results), "entries": results}
+    out = {"complete": all(r["complete"] for r in results), "entries": results}
+    in_space = [e.id for e in catalog.entries if is_space(e.skill)]
+    if in_space:   # BF-0024: no file or history.yaml to check; the space is read when the skill loads
+        out["skills_en_el_espacio"] = {"entradas": in_space,
+                                       "nota": "su método vive en el espacio de su autor: no se exige archivo ni history.yaml "
+                                               "y se valida al cargar (sin red no se lee)"}
+    return out

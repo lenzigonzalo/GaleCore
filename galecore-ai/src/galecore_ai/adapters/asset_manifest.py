@@ -27,6 +27,7 @@ from galecore_ai.harness.definitions import (
     ProtocolDefinition,
     SkillDefinition,
 )
+from galecore_ai.harness.skill_source import SkillUnavailableError, is_space, load_space_skill
 
 
 class RequiredAssetError(Exception):
@@ -79,6 +80,14 @@ def load_required_assets(
         raise RequiredAssetError(f"Unknown or empty skill selection: {list(skill_ids)}")
     skill_entries: dict[str, AssetEntry] = {}
     for skill_id in skill_ids:
+        if is_space(known_skills[skill_id]):   # the author's method, read from his space (no fallback)
+            try:
+                src = load_space_skill(known_skills[skill_id], expected_id=skill_id)
+            except SkillUnavailableError as exc:
+                raise RequiredAssetError(f"Failed to load skill {skill_id}: {exc}") from exc
+            skill_entries[skill_id] = AssetEntry(asset_id=src.asset_id, version=src.version,
+                                                 content_hash=src.content_hash)
+            continue
         skill = _load(known_skills[skill_id], SkillDefinition, f"skill {skill_id}")
         if skill.skill_id != skill_id:
             raise RequiredAssetError(

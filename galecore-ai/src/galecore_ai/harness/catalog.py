@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from galecore_ai.harness.assets import asset_root, definition_hash, load_asset
 from galecore_ai.harness.definitions import SkillDefinition
+from galecore_ai.harness.skill_source import is_space, space_key
 
 CATALOG_PATH = "catalog.yaml"
 STORED_AS = ("none", "regime", "research", "strategy", "task", "profile", "inbox", "project", "supervision")
@@ -103,7 +104,7 @@ class CatalogEntry(BaseModel):
     kind: str                            # interpretation | investigation | …
     serves: str                          # the request it answers, in the user's terms
     example_requests: list[str] = Field(default_factory=list)
-    skill: str                           # skill asset path, relative to config/
+    skill: str                           # skill asset path, relative to config/; `space:<key>` = the author's space (BF-0024)
     output_contract: str                 # module.Class of the output the host must produce
     galecore_capabilities: list[str] = Field(default_factory=list)
     data_needs: list[DataNeed]           # every datum it needs; [] only when it reads no market or source data
@@ -151,12 +152,18 @@ def describe(catalog: Catalog) -> list[dict]:
     for e in catalog.entries:
         item = e.model_dump(mode="json")
         try:
+            module, _, cls = e.output_contract.rpartition(".")
+            if is_space(e.skill):   # lives in its author's space: it is read (and checked) when it loads, never here
+                getattr(import_module(module), cls)
+                item["skill_asset"] = {"space": space_key(e.skill), "checked": "al cargar"}
+                item["available"] = True
+                out.append(item)
+                continue
             skill = load_asset(e.skill, SkillDefinition)
             if skill.skill_id != e.id:
                 raise CatalogError(f"skill asset declares skill_id {skill.skill_id!r}")
             if skill.output_contract != e.output_contract:
                 raise CatalogError(f"skill declares output_contract {skill.output_contract!r}")
-            module, _, cls = e.output_contract.rpartition(".")
             getattr(import_module(module), cls)
             item["skill_asset"] = {"version": skill.version, "content_hash": definition_hash(skill)}
             item["available"] = True

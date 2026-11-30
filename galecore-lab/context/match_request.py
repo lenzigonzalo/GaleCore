@@ -33,6 +33,16 @@ in_project = "strategies" in Path(event.get("cwd") or ".").parts
 METHOD = SKILLS / "skills" / "strategy-design" / "method.md"  # sólo en turnos de idea o estrategia (WS-0050)
 
 
+def skill_text(skill):
+    """El texto de la skill: del repo, o del espacio de su autor si el catálogo dice `space:<clave>` (BF-0024)."""
+    if not skill.startswith("space:"):
+        return (SKILLS / skill).read_text(encoding="utf-8")
+    out = subprocess.run([sys.executable, "-B", "-m", "galecore_ai.adapters.cli", "space", "show",
+                          "skill/" + skill[len("space:"):].strip()], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=20).stdout
+    return json.loads(out)["pieces"][0]["content"]
+
+
 def method():
     if METHOD.is_file():
         print(METHOD.read_text(encoding="utf-8").strip())
@@ -140,19 +150,20 @@ if top["capability"] in PRELOAD_FOR:
     preload(prompt)
 if top["score"] >= MIN_SCORE:
     print(f"[capacidad para este pedido] {top['capability']}. Su «cómo responder» va abajo; "
-          "`catalog --match` sólo cuando necesites su flujo completo (comandos, guardar). No nombres la skill.")
+          "`catalog --match` sólo cuando necesites su flujo completo (comandos, guardar). "
+          "Al empezar, decí en una línea qué skill usás (PRODUCT.md).")
     answer = None
     try:  # el «cómo responder» corto de la skill (decisión del owner 13/10: la sesión casi nunca lee la skill)
-        text = (SKILLS / top["skill"]).read_text(encoding="utf-8")
+        text = skill_text(top["skill"])
         if top["capability"] == "html_board":
             # Ambos motores reciben el método y el diseño canónicos, no sólo la línea de entrega.
             answer = text
-        elif top["skill"].endswith(".md"):  # SKILL.md (WS-0054): su sección «Cómo responder»
+        elif top["skill"].endswith(".md") or top["skill"].startswith("space:"):  # su «Cómo responder» (WS-0054)
             found = re.search(r"(?ms)^## +Cómo responder *\n(.*?)(?=^## |\Z)", text.replace("\r\n", "\n"))
             answer = found.group(1) if found else None
         elif yaml is not None:
             answer = (yaml.safe_load(text) or {}).get("answer")
-    except (OSError, KeyError, TypeError, AttributeError, ValueError):
+    except (OSError, KeyError, IndexError, TypeError, AttributeError, ValueError, subprocess.SubprocessError):
         answer = None
     if answer:
         label = ("[método completo de Tablero HTML] Aplicá esta skill; sus criterios de generación y diseño "
