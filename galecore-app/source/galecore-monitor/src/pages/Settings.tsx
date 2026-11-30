@@ -50,7 +50,7 @@ const SECTION_KIND: Partial<Record<Section, SpaceKind>> = { skills: 'skill' };
 const INTRO: Partial<Record<Section, string>> = {
   servicios: 'Lo que GaleCore corre solo, para todos: no lo crea el usuario. Tus tareas están en Agentes y las estrategias en Estrategias.',
   usuario: 'Lo que GaleCore-AI sabe de vos en cada chat: cómo llamarte, qué te interesa y lo que quieras que recuerde.',
-  skills: 'Lo que GaleCore-AI sabe hacer. Las de la plataforma se leen; las tuyas se crean y se editan acá, y el chat las usa sin nombrarlas.',
+  skills: 'Lo que GaleCore-AI sabe hacer. Las de la plataforma se leen; las tuyas se crean y se editan acá. El chat elige la que corresponde y te dice cuál usa.',
   broker: 'Elegí qué brokers entran en tu cartera. Cada uno se conecta con tu cuenta; nadie más la ve.',
   avisos: 'Avisos de la cuenta real que suenan en la campana.',
   compartido: 'Lo que otros del equipo compartieron. Se lee, no se edita.',

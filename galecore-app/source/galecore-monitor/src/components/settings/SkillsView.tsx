@@ -50,7 +50,7 @@ const fileOrder = (names: string[]) => [...names].sort((a, b) => (a === 'SKILL.m
 
 type Origin = 'own' | 'shared' | 'platform';
 /** Una fila de la lista: skill propia del espacio, compartida por otro, o de la plataforma (BF-0024). */
-interface Row { id: string; origin: Origin; key: string; title: string; version: string; owner: string; files: Record<string, string> | null; text: string; content: string; item?: SpaceItem }
+interface Row { id: string; origin: Origin; key: string; title: string; version: string; owner: string; files: Record<string, string> | null; text: string; content: string; summary?: string; item?: SpaceItem }
 const hasCode = (r: Row) => !!r.files && (r.origin !== 'platform' || Object.keys(r.files).some(n => n.startsWith('scripts/')));
 const originLabel = (r: Row) => r.origin === 'own' ? 'Tu skill' : r.origin === 'shared' ? `De ${r.owner}` : 'De la plataforma';
 
@@ -84,7 +84,7 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
     ...items.filter(i => !(i.isOwn && i.visibility === 'shared' && platformKeys.has(i.key))).map(fromSpace),
     ...shared.filter(i => !i.isOwn).map(fromSpace),
     ...platform.map((p): Row => ({ id: 'platform/' + p.key, origin: 'platform', key: p.key, title: p.title || p.key, version: p.version, owner: '', files: p.files,
-      text: withoutFrontmatter(p.files['SKILL.md'] ?? ''), content: p.files['SKILL.md'] ?? '' })),
+      text: withoutFrontmatter(p.files['SKILL.md'] ?? ''), content: p.files['SKILL.md'] ?? '', summary: p.description || undefined })),
   ];
   const skill = rows.find(r => r.id === selected);
   const folder = skill?.files ?? null;
@@ -157,7 +157,7 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
         <button role="tab" id="skill-content-tab" tabIndex={tab === 'content' ? 0 : -1} aria-selected={tab === 'content'} aria-controls="skill-panel" onClick={() => setTab('content')}>Contenido</button>
       </div>
       <div role="tabpanel" id="skill-panel" aria-labelledby={tab === 'summary' ? 'skill-summary-tab' : 'skill-content-tab'}>
-        {tab === 'summary' ? <div className="skills-summary"><section><h3>Descripción</h3><Markdown text={description(body)} fontSize={18}/>
+        {tab === 'summary' ? <div className="skills-summary"><section><h3>Descripción</h3><Markdown text={skill.summary ?? description(body)} fontSize={18}/>
           {sections.length > 0 && <><h3>Qué incluye</h3><ul>{sections.map((s, n) => <li key={n}>{s}</li>)}</ul></>}
           <button className="settings-action" onClick={() => setTab('content')}>Ver contenido completo <ChevronRight size={18}/></button></section>
           <aside><h3>Origen</h3><p>{skill.origin === 'own' ? 'Creada por vos' : skill.origin === 'shared' ? `Publicada por ${skill.owner}` : 'Skill de la plataforma'}</p><p className="skills-muted">{editable ? 'Podés editar sus instrucciones.' : skill.origin === 'platform' ? 'Se lee del repositorio de la plataforma. Es de solo lectura.' : folder ? 'Incluye código. Se edita desde el chat; acá se consulta.' : 'Disponible para consultar. Sus instrucciones son de solo lectura.'}</p></aside>
@@ -175,7 +175,7 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
       <label className="skills-search"><Search size={20}/><input aria-label="Buscar skills" placeholder="Buscar por nombre o contenido" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <p className="skills-muted" role="status">{visible.length} {visible.length === 1 ? 'skill' : 'skills'}</p>
       {platformError && <p className="skills-muted" role="status">No se pudieron cargar las skills de la plataforma</p>}
-      <ul className="skills-list">{visible.map(i => <li key={i.id}><button onClick={() => open(i)}><span className="skills-icon"><BookOpen size={17}/></span><span className="skills-row-body"><strong>{i.title.replace(/_/g, ' ')}</strong><span>{originLabel(i)}{hasCode(i) ? ' · Con código' : ''} · {description(i.text).replace(/[*#`]/g, '')}</span></span><span className="skills-version">v{i.version}</span><ChevronRight size={17}/></button></li>)}</ul>
+      <ul className="skills-list">{visible.map(i => <li key={i.id}><button onClick={() => open(i)}><span className="skills-icon"><BookOpen size={17}/></span><span className="skills-row-body"><strong>{i.title.replace(/_/g, ' ')}</strong><span>{originLabel(i)}{hasCode(i) ? ' · Con código' : ''} · {(i.summary ?? description(i.text)).replace(/[*#`]/g, '')}</span></span><span className="skills-version">v{i.version}</span><ChevronRight size={17}/></button></li>)}</ul>
       {!visible.length && <div className="skills-empty"><BookOpen size={32}/><h3>{rows.length ? 'No hay skills que coincidan' : 'Todavía no hay skills'}</h3><p>{rows.length ? 'Probá otro nombre o cambiá el filtro.' : 'Creá la primera con «Nueva skill».'}</p></div>}
     </>}
   </div>;
