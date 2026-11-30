@@ -22,6 +22,11 @@ namespace DataFeed.Api.Infrastructure
             await _hubContext.Clients.Group(symbol).SendAsync("ReceiveTrade", symbol, tradeData);
         }
 
+        public async Task BroadcastTradeEthAsync(string symbol, object tradeData)
+        {
+            await _hubContext.Clients.Group(symbol).SendAsync("ReceiveTradeETH", symbol, tradeData);
+        }
+
         public async Task BroadcastQuoteAsync(string symbol, object quoteData)
         {
             await _hubContext.Clients.Group(symbol).SendAsync("ReceiveQuote", symbol, quoteData);

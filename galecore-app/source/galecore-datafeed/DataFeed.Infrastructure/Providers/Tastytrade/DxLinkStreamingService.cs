@@ -561,7 +561,7 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
             }
         }
 
-        private async Task ProcessFeedDataAsync(JObject json)
+        internal async Task ProcessFeedDataAsync(JObject json)
         {
             try
             {
@@ -592,6 +592,13 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
                             var trade = item.ToObject<TradeEvent>();
                             if (trade != null)
                                 await _broadcaster.BroadcastTradeAsync(eventSymbol, trade);
+                            break;
+
+                        case "TradeETH":
+                            // Mismos campos que Trade (FULL sin acceptEventFields = set por defecto).
+                            var tradeEth = item.ToObject<TradeEvent>();
+                            if (tradeEth != null)
+                                await _broadcaster.BroadcastTradeEthAsync(eventSymbol, tradeEth);
                             break;
 
                         case "Quote":
