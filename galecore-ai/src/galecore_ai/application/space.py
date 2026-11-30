@@ -22,9 +22,7 @@ from galecore_ai.adapters.research_store import ResearchIntegrityError
 from galecore_ai.application import skill_space
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
 from galecore_ai.contracts.task import Schedule
-from galecore_ai.harness.assets import asset_root, load_asset
-from galecore_ai.harness.catalog import load_catalog
-from galecore_ai.harness.definitions import SkillDefinition
+from galecore_ai.harness.assets import asset_root
 
 log = logging.getLogger(__name__)
 
@@ -179,7 +177,7 @@ def idea_pieces(kb: KnowledgeBase) -> list[dict]:
 
 
 def local_pieces(kb: KnowledgeBase, now: datetime | None = None, side: str | None = None) -> list[dict]:
-    """Every piece the local sources hold today (agents, skills and ideas; no profile since WS-0058), as {kind, key, title, content, format, visibility}.
+    """Every piece the local sources hold today (agents and ideas; no skills since BF-0024, the platform ones are read live from the repo; no profile since WS-0058), as {kind, key, title, content, format, visibility}.
 
     With `side` ("pc" or "vps") only the agents that run on that side: each side publishes only what it runs."""
     from galecore_ai.application import tasks as t  # lazy: tasks imports the CLI side lazily too
@@ -191,17 +189,6 @@ def local_pieces(kb: KnowledgeBase, now: datetime | None = None, side: str | Non
                        "content": json.dumps({"id": task["id"], **agent_state(kb, task["id"], now)},
                                              ensure_ascii=False),
                        "format": "json", "visibility": "private"})
-    for entry in load_catalog().entries:
-        if entry.skill.endswith(".md"):  # the skill itself, as written (WS-0054), not a summary of the catalog
-            skill = load_asset(entry.skill, SkillDefinition)
-            content, title = f"{skill.description.strip()}\n\n{skill.system_prompt}", skill.display_name
-            if skill.answer:
-                content += f"\n\n## Cómo responder\n{skill.answer}"
-        else:
-            lines = [entry.serves.strip(), "", "Pedidos de ejemplo:", *(f"- {r}" for r in entry.example_requests)]
-            content, title = "\n".join(lines), entry.id
-        pieces.append({"kind": "skill", "key": _slug(entry.id.replace("_", "-")), "title": title,
-                       "content": content, "format": "markdown", "visibility": "shared"})
     pieces += idea_pieces(kb)
     return pieces
 

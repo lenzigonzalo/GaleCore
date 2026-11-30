@@ -263,13 +263,50 @@ function claudeUsage(chat,event){
   recordUsage(chat,{input,cached:num(u.cache_read_input_tokens)||0,output:num(u.output_tokens)||0,...(num(event.total_cost_usd)!==undefined?{costUsd:event.total_cost_usd}:{})},
     windows.length?{context:{used,window:Math.max(...windows)}}:{});
 }
-// «/skill» y «@agente» del chat (WS-0067): el trader elige una pieza de su espacio (o compartida con él) y el Lab se la indica al
+// «/skill» y «@agente» del chat (WS-0067): el trader elige una pieza de su espacio (o compartida con él) o una skill de la plataforma (se lee del repo) y el Lab se la indica al
 // motor con el mismo mecanismo de siempre: leerla con `space show <tipo>/<clave>`. Igual para Claude y Codex (D-0014).
-function mentionLine(list){
+function mentionLine(list,root){
   const items=(Array.isArray(list)?list:[]).slice(0,8).filter(m=>m&&(m.kind==='skill'||m.kind==='agent')&&/^[\w.-]{1,80}$/.test(String(m.key||'')))
-    .map(m=>({kind:m.kind,key:String(m.key),title:String(m.title||m.key).replace(/\s+/g,' ').slice(0,80)}));
+    .map(m=>({kind:m.kind,key:String(m.key),source:m.source,title:String(m.title||m.key).replace(/\s+/g,' ').slice(0,80)}))
+    .filter(m=>m.source!=='platform'||(m.kind==='skill'&&root&&fs.existsSync(platformSkillFile(root,m.key))));   // de plataforma: la key tiene que existir en config/skills
   if(!items.length)return '';
-  return '[El trader indicó: '+items.map(m=>(m.kind==='skill'?'aplicá la skill «':'trabajá con el agente «')+m.title+'» (leela con `space show '+m.kind+'/'+m.key+'` y seguila)').join('; ')+'.]';
+  return '[El trader indicó: '+items.map(m=>{
+    if(m.source==='platform')return 'aplicá la skill «'+m.title+'» (leela en '+platformSkillFile(root,m.key)+' y seguila)';
+    return (m.kind==='skill'?'aplicá la skill «':'trabajá con el agente «')+m.title+'» (leela con `space show '+m.kind+'/'+m.key+'` y seguila)';
+  }).join('; ')+'.]';
+}
+// Skills de la plataforma (BF-0024): se leen en vivo de galecore-ai/config/skills, las que figuran en catalog.yaml.
+const platformSkillFile=(root,key)=>path.join(root,'galecore-ai','config','skills',key,'SKILL.md');
+function frontmatter(text){
+  const m=/^---\r?\n([\s\S]*?)\r?\n---/.exec(text);const out={};if(!m)return out;
+  const lines=m[1].split(/\r?\n/);
+  for(let i=0;i<lines.length;i++){
+    const k=/^([\w-]+):\s*(.*)$/.exec(lines[i]);if(!k)continue;
+    let v=k[2].trim();
+    if(/^[>|][+-]?$/.test(v)){const parts=[];while(i+1<lines.length&&/^\s+\S/.test(lines[i+1]))parts.push(lines[++i].trim());v=parts.join(' ');}
+    out[k[1]]=v.replace(/^(["'])(.*)\1$/,'$2');
+  }
+  return out;
+}
+function platformSkills(root){
+  const base=path.join(root,'galecore-ai','config','skills');
+  let catalog='';try{catalog=fs.readFileSync(path.join(root,'galecore-ai','config','catalog.yaml'),'utf8');}catch{return [];}
+  const keys=[...new Set([...catalog.matchAll(/^\s*skill:\s*skills\/([\w.-]+)\/SKILL\.md\s*$/gm)].map(m=>m[1]))];
+  const out=[];
+  for(const key of keys){
+    const dir=path.join(base,key);if(!fs.existsSync(path.join(dir,'SKILL.md')))continue;
+    const files={};
+    const walk=(d,rel)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){
+      const r=rel?rel+'/'+e.name:e.name;
+      if(e.isDirectory()){walk(path.join(d,e.name),r);continue;}
+      if(!e.isFile()||e.name==='history.yaml'||e.name==='__pycache__')continue;
+      const buf=fs.readFileSync(path.join(d,e.name));if(buf.includes(0)||buf.length>500000)continue;   // sólo texto
+      files[r]=buf.toString('utf8');}};
+    walk(dir,'');
+    const fm=frontmatter(files['SKILL.md']);
+    out.push({key,title:fm.display_name||key,description:fm.description||'',version:fm.version||'',files});
+  }
+  return out;
 }
 // Segundo plano (WS-0067). Claude informa los subagentes y los comandos en segundo plano con eventos `system`
 // (`task_started`, `task_progress`, `task_updated`, `task_notification`; los pasos del subagente traen `parent_tool_use_id`).
@@ -742,6 +779,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       const shown=listProjects().filter(p=>!p.archived);json(res,200,{projects:shown.map(publicProject),chats:listChats().filter(c=>shown.some(p=>p.id===c.project)),chatOptions:modelOptions(),update:update(),defaultProvider:process.env.GALECORE_LAB_PROVIDER==='claude'?'claude':'codex',providers:['codex','claude'].map(id=>({id,label:id==='codex'?'Codex':'Claude Code',installed:!!binaries[id]}))});return true;}
     if(req.method==='POST' && url.pathname==='/workspaces'){json(res,201,createProject(await readBody(req)));return true;}
     if(req.method==='GET' && url.pathname==='/workspaces/users'){json(res,200,await sharing.searchUsers(url.searchParams.get('q')));return true;}
+    if(req.method==='GET' && url.pathname==='/skills/platform'){json(res,200,{skills:platformSkills(root)});return true;}
     if(req.method==='GET' && url.pathname==='/workspaces/shared'){json(res,200,await sharing.catalog({busy,projectsOf:listProjects}));return true;}
     if(req.method==='POST' && url.pathname==='/workspaces/sync'){json(res,200,await sharing.syncAll(listProjects,{busy}));return true;}
     if(req.method==='POST' && parts[0]==='shared-projects'&&parts.length===3&&['subscribe','pause','add'].includes(parts[2])){
@@ -875,7 +913,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
         const text=files.length?words+'\n\nArchivos adjuntos (en la carpeta del proyecto): '+files.join(', '):words;
         // Editar el último mensaje (WS-0067): el motor no rebobina; el Lab saca del transcript ese pedido y su respuesta y le avisa que el texto nuevo lo reemplaza.
         let prompt;if(b.replace===true){if(jobs.has(c.id))throw fail('La conversación está respondiendo.',409);const at=c.messages.map(m=>m.role).lastIndexOf('user');if(at<0)throw fail('No hay un mensaje para reemplazar.',409);const old=c.messages[at].text;c.messages.splice(at);saveChat(c);if(b.retry!==true)prompt='[Este mensaje reemplaza al pedido anterior ("'+old.replace(/\s+/g,' ').slice(0,300)+'"): ignorá ese pedido y tu respuesta; lo que ya hiciste en archivos sigue ahí.]\n\n'+text;}
-        const mentions=mentionLine(b.mentions);if(mentions)prompt=mentions+'\n\n'+(prompt||text);
+        const mentions=mentionLine(b.mentions,root);if(mentions)prompt=mentions+'\n\n'+(prompt||text);
         json(res,202,send(c,words,{mode:b.mode,attachments:files,prompt:prompt||text}));return true;}
       if(req.method==='POST'&&parts[2]==='rename'){const title=String((await readBody(req)).title||'').trim();if(!title||title.length>100)throw fail('Indicá un nombre de hasta 100 caracteres.');c.title=title;c.titleLocked=true;saveChat(c);json(res,200,{id:c.id,title});return true;}
       // Eliminar saca la conversación del historial; el archivo pasa a chats-borradas/ (local, no se muestra).
@@ -907,4 +945,4 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
   }
   return {route,listProjects,reserveShell,isBusy:()=>jobs.size>0||listProjects().some(p=>sharing.isRunning(p)),shutdown(){for(const j of jobs.values())j.proc?.kill();}};
 }
-module.exports={engineFailure,permissionMode,mentionLine,createWorkspaces,safeFile,tree,consumeEvent,parseMapa,describeStep,codexLimits,codexTelemetry,claudeLastUsage};
+module.exports={engineFailure,permissionMode,mentionLine,platformSkills,createWorkspaces,safeFile,tree,consumeEvent,parseMapa,describeStep,codexLimits,codexTelemetry,claudeLastUsage};

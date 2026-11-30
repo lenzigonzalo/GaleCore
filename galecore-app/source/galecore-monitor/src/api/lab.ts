@@ -112,3 +112,8 @@ export async function labRaw(projectId: string, path: string): Promise<Blob> {
   if (!r.ok) throw new Error('No se pudo abrir la imagen.');
   return r.blob();
 }
+
+/** BF-0024: skills de la plataforma, leídas en vivo del repo por el Lab. */
+export interface PlatformSkill { key: string; title: string; description: string; version: string; files: Record<string, string> }
+export const fetchPlatformSkills = async (): Promise<PlatformSkill[]> =>
+  (await labRequest<{ skills: PlatformSkill[] }>('/skills/platform')).skills ?? [];
