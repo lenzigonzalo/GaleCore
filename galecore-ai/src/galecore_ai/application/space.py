@@ -23,6 +23,7 @@ from galecore_ai.application import skill_space
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
 from galecore_ai.contracts.task import Schedule
 from galecore_ai.harness.assets import asset_root
+from galecore_ai.harness.skill_source import is_space
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +90,8 @@ def _skill_scripts(kb: KnowledgeBase, task) -> dict:
     if task.kind in t.CODE_RUNNERS:
         return {"skill_scripts": None}
     entry = t.schedulable_entry(task.kind)
+    if is_space(entry.skill):   # the method lives in the author's space: the repo has no folder of scripts for it
+        return {"skill_scripts": None}
     folder = (asset_root() / entry.skill).parent
     scripts = sorted(p.name for p in (folder / "scripts").glob("*.py")) if (folder / "scripts").is_dir() else []
     if not scripts:
@@ -615,6 +618,27 @@ def ideas(client: SpaceClient, source: str | None = None, status: str | None = N
     return {"count": len(out), "by_author": by_author, "ideas": out}
 
 
+DISABLED_KEY = "skills-desactivadas"   # convention of the trader: JSON list of the skill keys he turned off (BF-0024)
+
+
+def disabled_skills(piece: dict | None) -> list[str]:
+    """The skill keys the trader turned off, from his `skills-desactivadas` convention (absent or malformed: none)."""
+    try:
+        data = json.loads((piece or {}).get("content") or "[]")
+    except (TypeError, ValueError):
+        return []
+    return [str(k) for k in data if str(k).strip()] if isinstance(data, list) else []
+
+
+def _skill_blurb(piece: dict) -> str:
+    """One line of what a text skill is for: the description of its frontmatter, else its first line."""
+    text = str(piece.get("content", ""))
+    try:
+        return skill_space.frontmatter(text)["description"][:140]
+    except Exception:  # noqa: BLE001 - a skill without frontmatter is still named
+        return next((ln.strip() for ln in text.splitlines() if ln.strip()), "")[:140]
+
+
 def _skill_with_code_line(label: str, piece: dict, folder: dict) -> str:
     scripts = " | ".join(skill_space.scripts_of(folder)) or "sin scripts"
     return (f"  skill {label} «{folder.get('name') or piece['title']}» (con scripts: `skill run {piece['key']} "
@@ -639,17 +663,23 @@ def context(client: SpaceClient) -> str:
         lines.append(f"  memoria — {m['title']}: " + " ".join(str(m.get("content", "")).split()))
     if by_kind.get("skill"):
         lines.append(f"  además: {len(by_kind['skill'])} skills")
-    # The trader's own skills (created in the monitor, private) are not in the catalog: name them so a request can
-    # use one (WS-0054); the product's skills are shared and reached through the catalog.
+    # The trader's own skills (created in the monitor) and the shared ones are not all in the catalog: name them so a
+    # request can use one (WS-0054); BF-0024: the owner's methods (market-story, company-research, research) are shared
+    # pieces of his space and are named here, one line each, so is every text skill shared by someone else.
     for s in by_kind.get("skill", []):
         folder = skill_space.parse_piece(s)
         if folder is not None:   # WS-0099: a skill with code, own (private or shared): its description, how to run it
             lines.append(_skill_with_code_line("propia", s, folder))
-        elif s.get("visibility") == "private":
-            first = next((ln.strip() for ln in str(s.get("content", "")).splitlines() if ln.strip()), "")
-            lines.append(f"  skill propia «{s['title']}» (`space show skill/{s['key']}`): {first[:140]}")
-    for s in (i for i in shared if i["kind"] == "skill"):   # others' shared skills with scripts are named too
+        else:
+            label = "propia compartida" if s.get("visibility") == "shared" else "propia"
+            lines.append(f"  skill {label} «{s['title']}» (`space show skill/{s['key']}`): {_skill_blurb(s)}")
+    for s in (i for i in shared if i["kind"] == "skill"):   # others' shared skills are named too
+        who = f"compartida de {s.get('owner') or 'otro'}"
         if (folder := skill_space.parse_piece(s)) is not None:
-            lines.append(_skill_with_code_line(f"compartida de {s.get('owner') or 'otro'}", s, folder))
+            lines.append(_skill_with_code_line(who, s, folder))
+        else:
+            lines.append(f"  skill {who} «{s['title']}» (`space show skill/{s['key']}`): {_skill_blurb(s)}")
+    if off := disabled_skills(conventions.get(DISABLED_KEY)):
+        lines.append(f"  skills desactivadas: {', '.join(off)} (no las uses)")
     lines.append("  detalle: `space list [--kind K]` · `space show K/clave`")
     return "\n".join(lines)

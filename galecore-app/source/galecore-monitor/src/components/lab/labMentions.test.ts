@@ -45,3 +45,10 @@ test('las copias viejas compartidas propias de skills de plataforma no se ofrece
   const mine = { kind: 'skill', key: 'otra', title: 'y', isOwn: true, visibility: 'private' } as any;
   expect(withoutPlatformCopies([copy, mine], [{ key: 'gex-analysis' } as any])).toEqual([mine]);
 });
+
+test('el «/» no ofrece las skills desactivadas, pero los agentes siguen', () => {
+  const { withoutDisabled } = require('./labMentions');
+  const all = withoutDisabled(pieces, ['cierre-semana', 'oportunidades']);
+  expect(filterMentions(all, { char: '/', query: '', start: 0 }).map(m => m.key)).toEqual(['valuar-empresa']);
+  expect(filterMentions(all, { char: '@', query: '', start: 0 }).map(m => m.key)).toEqual(['oportunidades']);
+});

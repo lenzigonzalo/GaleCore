@@ -124,3 +124,56 @@ test('si el Lab no responde avisa en una línea y deja las del espacio', () => {
   expect(screen.getByText('No se pudieron cargar las skills de la plataforma')).toBeInTheDocument();
   expect(screen.getByText('Mi método')).toBeInTheDocument();
 });
+
+const ownShared: SpaceItem = { ...mine, key: 'historia', title: 'Historia del mercado', visibility: 'shared',
+  content: '---\nname: market-story\ndescription: >\n  Resume qué pasó hoy.\n---\n## Pasos\n1. Leer.' };
+
+test('una skill propia compartida se edita y conserva su visibilidad; el frontmatter no ensucia el resumen', async () => {
+  (saveSpaceItem as jest.Mock).mockResolvedValue(undefined);
+  const changed = jest.fn();
+  render(<SkillsView items={[ownShared]} onChanged={changed}/>);
+  fireEvent.click(screen.getByText('Historia del mercado'));
+  expect(screen.getByText('Resume qué pasó hoy.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Editar skill' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Instrucciones en Markdown' }), { target: { value: 'Método nuevo' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+  await waitFor(() => expect(changed).toHaveBeenCalled());
+  expect(saveSpaceItem).toHaveBeenLastCalledWith('skill', 'historia', expect.objectContaining({ content: 'Método nuevo', visibility: 'shared' }));
+});
+
+test('«Compartida con el equipo» guarda la visibilidad de una skill propia', async () => {
+  (saveSpaceItem as jest.Mock).mockResolvedValue(undefined);
+  const changed = jest.fn();
+  render(<SkillsView items={[mine]} onChanged={changed}/>);
+  fireEvent.click(screen.getByText('Mi método'));
+  const box = screen.getByRole('checkbox', { name: 'Compartida con el equipo' });
+  expect(box).not.toBeChecked();
+  fireEvent.click(box);
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  expect(saveSpaceItem).toHaveBeenLastCalledWith('skill', 'propia', { title: 'Mi método', content: mine.content, format: 'markdown', visibility: 'shared' });
+});
+
+test('desactivar y activar una skill guarda la lista en la convención del usuario', async () => {
+  (saveSpaceItem as jest.Mock).mockResolvedValue(undefined);
+  const changed = jest.fn();
+  const { rerender } = render(<SkillsView items={[]} shared={[other]} disabled={['otra']} onChanged={changed}/>);
+  fireEvent.click(screen.getByText('Analizar aviso'));
+  fireEvent.click(screen.getByRole('button', { name: 'Desactivar para mí' }));
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  expect(saveSpaceItem).toHaveBeenLastCalledWith('convention', 'skills-desactivadas',
+    { title: 'Skills desactivadas', content: JSON.stringify(['aviso', 'otra']), format: 'json', visibility: 'private' });
+  rerender(<SkillsView items={[]} shared={[other]} disabled={['aviso']} onChanged={changed}/>);
+  expect(screen.getByText(/Desactivada/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Activar' }));
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
+  expect(saveSpaceItem).toHaveBeenLastCalledWith('convention', 'skills-desactivadas', expect.objectContaining({ content: '[]' }));
+});
+
+test('la fila marca «Desactivada» y alert-analysis no se puede desactivar', () => {
+  const platform = [{ key: 'alert-analysis', title: 'Análisis de aviso', description: 'Lo usa el monitor.', version: '2', files: { 'SKILL.md': 'x' } },
+    { key: 'capital-risk', title: 'Riesgo', description: 'Riesgo.', version: '1', files: { 'SKILL.md': 'x' } }];
+  render(<SkillsView items={[]} platform={platform} disabled={['capital-risk']} onChanged={jest.fn()}/>);
+  expect(screen.getByText(/Riesgo\./).closest('li')).toHaveTextContent('Desactivada');
+  fireEvent.click(screen.getByText('Análisis de aviso'));
+  expect(screen.queryByRole('button', { name: /Desactivar para mí|Activar/ })).not.toBeInTheDocument();
+});
