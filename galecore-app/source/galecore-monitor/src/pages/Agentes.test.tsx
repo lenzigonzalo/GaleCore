@@ -15,7 +15,7 @@ const api = agentsApi as jest.Mocked<typeof agentsApi>;
 jest.mock('../components/settings/Markdown', () => ({ Markdown: ({ text }: { text: string }) => <div>{text}</div> }));
 
 const task = {
-  id: 'spy-watch', capability: 'market_watch', status: 'active', schedule: 'Días hábiles a las 10:00',
+  id: 'spy-watch', capability: 'scheduled_report', status: 'active', schedule: 'Días hábiles a las 10:00',
   editable: true, model_editable: true, model: null, model_default: 'sonnet', objective: 'Observar SPY', state: 'CURRENT', runs: 8, findings: 'Resultado publicado por el agente',
   last_run: { at: '2026-10-14T13:00:00Z', result: 'Sin novedades', failed: false, model: 'modelo publicado', invoked_by: 'scheduler' },
 };
@@ -509,4 +509,12 @@ test('pide del espacio sólo agentes y skills, nunca todo (WS-0106)', async () =
   await screen.findByRole('button', { name: /Mi vigilancia de SPY/ });
   const kinds = (fetchSpace as jest.Mock).mock.calls.map(c => c[0]).sort();
   expect(kinds).toEqual(['agent', 'skill']);
+});
+
+test('muestra el error de una capacidad que ya no existe', async () => {
+  const gone = { ...task, capability_error: 'La capacidad market_watch ya no existe' };
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify(gone) }], shared: [] });
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('La capacidad market_watch ya no existe');
 });

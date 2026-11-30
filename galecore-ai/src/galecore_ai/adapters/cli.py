@@ -1844,7 +1844,7 @@ def build_parser() -> _JsonArgumentParser:
     sk_sub = p_skill.add_subparsers(dest="skill_command", required=True)
     p_sk_run = sk_sub.add_parser("run", help="Run one script of the skill's scripts/ folder (catalog, else your "
                                              "space); JSON on stdout")
-    p_sk_run.add_argument("skill", help="skill id or name, e.g. revisar-swing-etfs; or the key of one saved in the space")
+    p_sk_run.add_argument("skill", help="skill id or name, e.g. strategy-design; or the key of one saved in the space")
     p_sk_run.add_argument("script", help="file name inside scripts/, e.g. revision_swing.py")
     p_sk_run.add_argument("--timeout", type=float, default=180, help="seconds before it is stopped (default 180); goes before the skill name")
     p_sk_run.add_argument("script_args", nargs=argparse.REMAINDER, help="arguments passed to the script")
@@ -2219,8 +2219,7 @@ def build_parser() -> _JsonArgumentParser:
     p_tv.add_argument("--once", action="store_true", help="One pass and exit")
     p_tv.add_argument("--interval", type=int, default=60, help="Seconds between passes")
     p_tv.add_argument("--on-use", dest="on_use", action="store_true",
-                      help="One pass of the tasks that run when someone opens the Lab (creates the memory curation if "
-                           "it never existed); implies --once")
+                      help="One pass of the tasks that run when someone opens the Lab; implies --once")
     for name in ("pause", "resume", "cancel"):
         p = t_sub.add_parser(name)
         p.add_argument("id")
@@ -2339,7 +2338,7 @@ def build_parser() -> _JsonArgumentParser:
     p_save.add_argument("--slug", required=True, help="Short name; the id is <date>-<slug>")
     p_save.add_argument("--prompt", required=True, help="What the user asked")
     p_save.add_argument("--capability", default="research",
-                        help="Catalog entry whose method was followed (research, context_research)")
+                        help="Catalog entry whose method was followed (research, company_research)")
     p_revise = res_sub.add_parser("revise", help="Append a revision; earlier ones stay readable")
     p_revise.add_argument("--id", required=True)
     p_revise.add_argument("--reason", required=True,
@@ -2347,7 +2346,7 @@ def build_parser() -> _JsonArgumentParser:
     p_revise.add_argument("--note", required=True, help="What this revision changes")
     p_revise.add_argument("--prompt", required=True, help="What the user asked")
     p_revise.add_argument("--capability", default="research",
-                          help="Catalog entry whose method was followed (research, context_research)")
+                          help="Catalog entry whose method was followed (research, company_research)")
 
     return parser
 

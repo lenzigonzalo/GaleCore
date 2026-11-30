@@ -14,7 +14,6 @@ application/model_run.py). The catalog is checked again at every run.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import csv
 import hashlib
 import io
@@ -34,7 +33,6 @@ from zoneinfo import ZoneInfo
 
 from galecore_ai.application import market_clock, model_run
 from galecore_ai.application.catalog_check import CODE_RUNNERS, cli_commands
-from galecore_ai.application.followup import has_news as followup_news
 from galecore_ai.application.followup import history as followup_history
 from galecore_ai.application.followup import run_followup
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
@@ -455,6 +453,8 @@ def schedulable_entry(capability: str) -> CatalogEntry:
     """The catalog entry of a capability a task may run; refused when it is not declared schedulable."""
     try:
         catalog = load_catalog()
+        if capability not in {e.id for e in catalog.entries}:   # a task made when the capability still existed
+            raise TaskError(f"la capacidad {capability} ya no existe")
         entry = catalog.get(capability)
     except CatalogError as exc:
         raise TaskError(str(exc)) from exc
@@ -789,17 +789,6 @@ def _commit_knowledge(kb: KnowledgeBase, paths: list[Path], message: str) -> str
     return "committed and pushed"
 
 
-def _append_tidy(kb: KnowledgeBase, latest: Path) -> None:
-    """«Para limpiar» at the end of the curator's report; a failure here never fails the run."""
-    from galecore_ai.application import tidy
-
-    with contextlib.suppress(Exception):   # the cleaning list is a courtesy of the report; its failure never fails the run
-        section = tidy.report_section(tidy.tidy(kb, space_agents=tidy.space_agents()))
-        if section:
-            with latest.open("a", encoding="utf-8", newline="\n") as fh:
-                fh.write(section)
-
-
 def _mark_validity(latest: Path, task: TaskDefinition, now: datetime) -> None:
     """LATEST.md cannot update itself when a run is missed, so it says until when it is the current result."""
     nxt = next_due(task.schedule, now)
@@ -965,20 +954,6 @@ def _run_model(*, kb: KnowledgeBase, task: TaskDefinition, entry: CatalogEntry, 
             # Sonnet always (owner 15/10: the escalation put 16 of 30 runs on Opus); the code's reason stays in the event.
             kept, note, escalated = _story_pack(kb, invoked_by, now)
             written.append(kb.evidence.path_for(kept.removeprefix("evidence:")))
-        elif entry.id == "knowledge_curator":   # new items by domain, by code; the model only where it crossed the threshold
-            from galecore_ai.application import curation
-            latest = _latest_research(kb, task)
-            last = kb.research.load(latest.split(":", 1)[1]).current.recorded_at if latest else None
-            found = curation.screen(kb, last_run=last, now=now)
-            if not found["domains"]:
-                return {"invoked_by": invoked_by, "max_turns": caps.max_turns, "model": None, "result": "OK", "cost_usd": 0,
-                        "reason": f"sin material nuevo que curar, sin modelo: {curation.summary(found)}"[:800],
-                        "screen": found, "duration_s": round(time.monotonic() - t0, 1)}
-            note = (f"The runner screened the memory by code. Curate ONLY these domains: {', '.join(found['domains'])}; "
-                    "read with `kb show` only the refs listed for them, and name the stale pending feedback to the "
-                    "owner as listed. Do not search for more. The screen, verbatim:\n```json\n"
-                    f"{json.dumps(found, ensure_ascii=False)}\n```")
-            followup_error = NO_STRATEGY
         elif task.scan is not None:  # screened by code first; the model only with a finding (P1-05)
             from galecore_ai.application import scan
             screened = _screen(task, now)
@@ -1001,11 +976,6 @@ def _run_model(*, kb: KnowledgeBase, task: TaskDefinition, entry: CatalogEntry, 
                                  task_id=task.id, now=now)
             written += [path, path.parent / "LATEST.md",
                         *(kb.base / "evidence" / f"{s.split(':', 1)[1]}.json" for s in rec.sources)]
-            if entry.id == "daily_attention" and invoked_by in AUTOMATIC and not followup_news(rec):
-                return {"invoked_by": invoked_by, "max_turns": caps.max_turns, "model": None, "result": "OK",
-                        "cost_usd": 0, "followup": rec.id, "reason": "sin novedades en SHADOW (sin posición abierta, aviso ni "
-                        "evento nuevo), sin modelo; los datos del día quedaron guardados",
-                        "duration_s": round(time.monotonic() - t0, 1)}
             note = (f"The runner already ran the follow-up for today: record {rec.id} (status {rec.status}); read it "
                     f"with `followup history --strategy {task.strategy}` and use it as the runtime data of step 3.")
     except Exception as exc:  # noqa: BLE001 - recorded; the model still reads what it can
@@ -1147,8 +1117,6 @@ def run(*, kb: KnowledgeBase, task_id: str, scheduler=None, now: datetime | None
                            "route": entry.schedulable.route_reason(), "error": f"{type(exc).__name__}: {exc}"[:800], "trace": traceback.format_exc()[-800:]}
             latest = d / "LATEST.md"
             _write_latest(latest, task, outcome, now)
-            if task.kind == "knowledge_curator":      # WS-0063: what looks abandoned, by code, proposed and not applied
-                _append_tidy(kb, latest)
             if invoked_by in AUTOMATIC:
                 _mark_validity(latest, task, now)
             ev = _event(kb, task_id, "run_failed" if outcome["result"] == "FAILED" else "run_finished",

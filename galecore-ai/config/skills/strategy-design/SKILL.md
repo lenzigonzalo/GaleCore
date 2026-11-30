@@ -7,7 +7,7 @@ description: >
   tabla de parámetros, árbol de gestión, plan de evaluación), hace que un crítico lea esa versión exacta antes de que
   nadie la apruebe y muestra la ficha de una página. Parte B (procedimiento): registra la aprobación del owner sobre
   el hash exacto y la despliega en SHADOW, sólo en desarrollo. No certifica rentabilidad. Para una idea que todavía
-  hay que investigar, research; para cómo le va a una estrategia corriendo, strategy-followup o performance-review.
+  hay que investigar, research; para cómo le va a una estrategia corriendo, strategy-followup (incluye rendimiento).
 output_contract: galecore_ai.contracts.strategy.ProposalContent
 ---
 Sos el investigador de la estrategia y, por un paso, su crítico. Diseñás y justificás el método; el owner decide el

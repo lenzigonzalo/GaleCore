@@ -89,7 +89,10 @@ def _skill_scripts(kb: KnowledgeBase, task) -> dict:
 
     if task.kind in t.CODE_RUNNERS:
         return {"skill_scripts": None}
-    entry = t.schedulable_entry(task.kind)
+    try:
+        entry = t.schedulable_entry(task.kind)
+    except t.TaskError:   # its capability no longer exists: agent_state says so, visibly
+        return {"skill_scripts": None}
     if is_space(entry.skill):   # the method lives in the author's space: the repo has no folder of scripts for it
         return {"skill_scripts": None}
     folder = (asset_root() / entry.skill).parent
@@ -107,6 +110,12 @@ def agent_state(kb: KnowledgeBase, task_id: str, now: datetime | None = None) ->
 
     task = t.load(kb, task_id)
     log = t.events(kb, task_id)
+    gone = None   # a task whose capability left the catalog is shown with the reason, never silently or by breaking the screen
+    if task.kind not in t.CODE_RUNNERS:
+        try:
+            t.schedulable_entry(task.kind)
+        except t.TaskError as exc:
+            gone = str(exc)
     fresh = t.freshness(task, log, now or datetime.now(UTC))
     outcomes = [e for e in log if e["event"] in ("run_finished", "run_failed")]
     last = outcomes[-1] if outcomes else None
@@ -123,12 +132,13 @@ def agent_state(kb: KnowledgeBase, task_id: str, now: datetime | None = None) ->
         "capability": task.kind, "status": task.status, "runs_on": task.runs_on, **_skill_scripts(kb, task), "schedule": task.schedule.describe(),
         "strategy": task.strategy, "objective": task.objective,
         "model": task.model, "model_default": (t.schedulable_entry(task.kind).schedulable.model
-                                                if task.kind not in t.CODE_RUNNERS else None),
+                                                if task.kind not in t.CODE_RUNNERS and gone is None else None),
+        **({"capability_error": gone} if gone else {}),
         "editable": True, "model_editable": task.kind not in t.CODE_RUNNERS,
         "schedule_spec": task.schedule.model_dump(exclude_none=True), "delivery": task.delivery,
         "tools": ((task.tools if task.tools is not None else t.available_tools(task.kind))
-                  if task.kind not in t.CODE_RUNNERS else None),
-        "tools_available": t.available_tools(task.kind) if task.kind not in t.CODE_RUNNERS else None,
+                  if task.kind not in t.CODE_RUNNERS and gone is None else None),
+        "tools_available": t.available_tools(task.kind) if task.kind not in t.CODE_RUNNERS and gone is None else None,
         "history": _agent_history(kb, task, outcomes), "history_total": len(outcomes),
         "state": fresh["state"], "state_detail": fresh.get("detail"), "next_expected_at": fresh.get("next_expected_at"),
         "last_run": ({k: last[k] for k in ("at", "result", "invoked_by", "duration_s", "model", "reason", "error",

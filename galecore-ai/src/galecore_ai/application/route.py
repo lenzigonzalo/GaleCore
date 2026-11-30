@@ -18,7 +18,7 @@ from galecore_ai.harness.catalog import Catalog, CatalogEntry
 from galecore_ai.harness.skill_source import SkillUnavailableError, load_skill
 
 MIN_SCORE = 6  # below this the overlap is chance; the host chooses from `options`
-MARGIN = 2  # a first that barely beats the second is a guess (batería MVP 17/10: «¿entra en mi cuenta?» → market_watch)
+MARGIN = 2  # a first that barely beats the second is a guess (batería MVP 17/10: «¿entra en mi cuenta?» → una vigilancia de símbolos)
 
 _EXTRA_STOP = {_fold(w) for w in (
     "mi", "mis", "me", "te", "hoy", "ahora", "esta", "este", "semana", "quiero", "podes", "podés", "haceme", "armame",

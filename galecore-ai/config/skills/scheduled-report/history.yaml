@@ -1,6 +1,12 @@
 # Qué cambió en cada versión de scheduled_report y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: scheduled_report
 versions:
+  - version: "1.1.0"
+    date: 2026-11-30
+    changes: >
+      BF-0024: absorbe market-watch (vigilar condiciones sobre símbolos: datos baratos primero, CUMPLE/CERCA/NO,
+      sin evaluar, marca de topes del diseño).
+    feedback: []
   - version: "1.0.1"
     date: 2026-11-29
     changes: >

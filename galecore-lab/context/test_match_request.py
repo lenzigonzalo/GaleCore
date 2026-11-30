@@ -18,7 +18,7 @@ class Output(io.StringIO):
 @pytest.mark.parametrize("provider", ["claude", "codex"])
 @pytest.mark.parametrize("capability,skill", [
     ("html_board", "html-board"),
-    ("regime_interpretation", "regime-analysis"),
+    ("strategy_followup", "strategy-followup"),
 ])
 def test_generation_context(provider, capability, skill):
     entry = {"capability": capability, "skill": f"skills/{skill}/SKILL.md", "score": 10}

@@ -104,8 +104,7 @@ def preload(text):
         print("[ya traído por código, no lo vuelvas a pedir]\n" + "\n".join(lines))
 
 
-PRELOAD_FOR = {"strategy_design", "context_research", "on_demand_analysis", "company_research", "research",
-               "gex_interpretation"}
+PRELOAD_FOR = {"strategy_design", "company_research", "research"}
 # Por la intención del turno, no por el lugar ni por una palabra suelta (revisión de Astra, 16/10): «armemos una
 # estrategia» es diseño; «¿por qué perdió esta estrategia?» no. En un proyecto de estrategia, diseño es el default
 # cuando el catálogo no reconoce otra cosa clara. Exige una estrategia nueva («una/otra/nueva»): «quiero ver cómo va

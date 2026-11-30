@@ -77,7 +77,7 @@ def test_without_a_calendar_nothing_is_a_finding():
 
 
 def agent(kb, sch):
-    make(kb, sch, task_id="oportunidades", strategy=None, capability="market_watch", schedule=MARKET,
+    make(kb, sch, task_id="oportunidades", strategy=None, capability="scheduled_report", schedule=MARKET,
          objective="Revisá SPY, QQQ e IWM: IV rank > 30 y sin evento macro en 3 días")
     return t.set_scan(kb=kb, task_id="oportunidades", rule=RULE, prompt="escaneo en código")
 
