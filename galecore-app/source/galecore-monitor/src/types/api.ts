@@ -506,6 +506,15 @@ export interface TradePayload {
   extendedTradingHours?: boolean;
 }
 
+/** TradeETH del hub (BF-0025): el TradeEvent del servidor. `time` es epoch ms; `timeStamp` la misma hora en ISO. */
+export interface TradeEthPayload {
+  price: number;
+  size?: number;
+  time?: number;
+  timeStamp?: string;
+  extendedTradingHours?: boolean;
+}
+
 export interface QuotePayload {
   bidPrice: number;
   askPrice: number;

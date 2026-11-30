@@ -32,8 +32,7 @@ def test_a_code_run_calls_no_model():
 
 def test_the_real_catalog_routes_all_readings_to_sonnet():
     models = {e.id: e.schedulable.model for e in load_catalog().entries if e.schedulable}
-    assert models == {"strategy_followup": None, "daily_attention": "sonnet", "market_watch": "sonnet", "scheduled_report": "sonnet", "knowledge_curator": "sonnet",
-                      "market_story": "sonnet", "revisar_swing_etfs": "sonnet"}
+    assert models == {"strategy_followup": None, "scheduled_report": "sonnet", "market_story": "sonnet"}
 
 
 def test_the_runner_never_gets_a_fallback_model():
@@ -46,5 +45,5 @@ def test_the_runner_never_gets_a_fallback_model():
 def test_match_says_which_model_the_work_needs():
     found = {m["capability"]: m["model"] for m in match("contame la historia del mercado hoy", load_catalog())["matches"]}
     assert found.get("market_story") == "reading → sonnet (política GC-AI-0025)"
-    in_session = {m["capability"]: m["model"] for m in match("analizá el gex de spy", load_catalog())["matches"]}
-    assert in_session.get("gex_interpretation") == "el de la sesión (en sesión)"
+    in_session = {m["capability"]: m["model"] for m in match("investigá si el 0DTE vencido distorsiona el GEX post-cierre", load_catalog())["matches"]}
+    assert in_session.get("research") == "el de la sesión (en sesión)"

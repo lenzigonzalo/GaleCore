@@ -81,7 +81,7 @@ def model_ok(structured: dict) -> FakeModel:
 def briefing(env, monkeypatch):
     kb, sch, follow = env
     monkeypatch.setenv("LOCALAPPDATA", str(kb.base.parent / "appdata"))
-    make(kb, sch, task_id="atencion-diaria", capability="daily_attention",
+    make(kb, sch, task_id="atencion-diaria", capability="scheduled_report",
          result_slug="atencion-diaria-spy", objective="¿Qué merece mi atención hoy?")
     return kb, sch, follow
 
@@ -97,7 +97,7 @@ def test_only_schedulable_capabilities_can_be_scheduled(env):
     kb, sch, _ = env
     with pytest.raises(t.TaskError, match="not schedulable"):
         make(kb, sch, task_id="diseno", capability="strategy_design")
-    with pytest.raises(t.TaskError, match="No catalog entry"):
+    with pytest.raises(t.TaskError, match="ya no existe"):
         make(kb, sch, task_id="nada", capability="no_existe")
     with pytest.raises(t.TaskError, match="no result_slug"):
         make(kb, sch, task_id="seg", result_slug="x")
@@ -106,9 +106,9 @@ def test_only_schedulable_capabilities_can_be_scheduled(env):
 def test_a_model_task_records_its_capability_and_limits(briefing):
     kb, _, _ = briefing
     task = t.load(kb, "atencion-diaria")
-    assert task.kind == "daily_attention" and task.result_slug == "atencion-diaria-spy"
-    assert "40 turnos" in task.allowed[0]
-    assert t.events(kb, task.id)[0]["capability"] == "daily_attention"
+    assert task.kind == "scheduled_report" and task.result_slug == "atencion-diaria-spy"
+    assert "25 turnos" in task.allowed[0]
+    assert t.events(kb, task.id)[0]["capability"] == "scheduled_report"
 
 
 def test_owner_selected_model_reaches_client_without_changing_limits(briefing, monkeypatch):
@@ -123,7 +123,7 @@ def test_owner_selected_model_reaches_client_without_changing_limits(briefing, m
         return reply
     monkeypatch.setattr(mr.ClaudeCodeClient, "run", fake_run)
     result = run(kb, follow, mr.ClaudeCodeClient())
-    assert seen[0][0] == "haiku" and seen[0][1] == 40
+    assert seen[0][0] == "haiku" and seen[0][1] == 25
     assert "owner" in result["route"]
     assert t.load(kb, task.id).allowed == task.allowed
 
@@ -138,9 +138,9 @@ def test_a_code_task_file_stays_readable_by_the_previous_code(env):
 
 
 def test_the_model_gets_only_the_read_commands_of_the_flow():
-    entry = load_catalog().get("daily_attention")
+    entry = load_catalog().get("scheduled_report")
     rules = mr.allowed_tools(entry, cli_commands(build_parser()))
-    assert f"Bash({mr.CLI} kb search:*)" in rules and f"Bash({mr.CLI} followup history:*)" in rules
+    assert f"Bash({mr.CLI} kb search:*)" in rules
     assert f"Bash({mr.CLI} galecore get:*)" in rules and "Read" in rules
     assert not [r for r in rules if "python -B tools/" in r]   # no script since WS-0014
     joined = " ".join(rules)
@@ -159,11 +159,11 @@ def test_the_client_is_isolated():
 
 def test_the_real_command_fits_the_windows_limit():
     # claude is a .CMD on Windows: cmd.exe takes 8191 characters. The prompt goes on stdin, never as an argument.
-    entry = load_catalog().get("daily_attention")
+    entry = load_catalog().get("scheduled_report")
     allowed = mr.allowed_tools(entry, cli_commands(build_parser()))
     long_dir = Path("C:/Users/someone/AppData/Local/GaleCore-AI/runs/atencion-diaria-spy/20261001T130000Z")
     cmd = mr.ClaudeCodeClient(binary="C:/Users/someone/AppData/Roaming/npm/claude.CMD").command(
-        allowed=allowed, max_turns=40, schema=mr.output_schema(), add_dir=long_dir)
+        allowed=allowed, max_turns=25, schema=mr.output_schema(), add_dir=long_dir)
     assert len(subprocess.list2cmdline(cmd)) < 2000
     assert cmd[cmd.index("-p") + 1].startswith("--")
 
@@ -179,13 +179,13 @@ def test_an_ok_run_saves_evidence_then_the_research(briefing):
                                           "bearing": "fija las fechas"}]))
     result = run(kb, follow, model, invoked_by="scheduler")
     assert result["status"] == "OK" and result["research"] == "research:2026-09-23-atencion-diaria-spy"
-    assert result["turns"] == 12 and result["max_turns"] == 40 and result["duration_s"] >= 0
+    assert result["turns"] == 12 and result["max_turns"] == 25 and result["duration_s"] >= 0
     doc = kb.research.load("2026-09-23-atencion-diaria-spy")
     rev = doc.current
     assert rev.host.provider == "windows-task-scheduler+claude-code" and rev.host.model == "claude-test"
     cited = rev.content.antecedents[0].ref
     assert cited.startswith("evidence:2026-09-23-atencion-diaria-") and cited.endswith("-fomc")
-    assert model.calls[0]["max_turns"] == 40 and model.calls[0]["timeout_s"] == 20 * 60
+    assert model.calls[0]["max_turns"] == 25 and model.calls[0]["timeout_s"] == 12 * 60
     latest = (kb.base / "tasks" / "atencion-diaria" / "LATEST.md").read_text("utf-8")
     assert "**OK**" in latest and "Vigencia" in latest
     status = t.status(kb=kb, scheduler=FakeScheduler(), task_id="atencion-diaria", now=LATER)
@@ -249,7 +249,7 @@ def test_an_incomplete_run_says_what_was_missing(briefing):
 
 
 @pytest.mark.parametrize("reply, why", [
-    (mr.ModelReply(ok=False, turns=40, error="turn cap reached (40)"), "turn cap"),
+    (mr.ModelReply(ok=False, turns=25, error="turn cap reached (25)"), "turn cap"),
     (mr.ModelReply(ok=False, error="claude not found on PATH"), "claude not found"),
     (mr.ModelReply(ok=True, structured={"status": "OK"}), "does not match the contract"),
     (mr.ModelReply(ok=True, structured=output(status="INCOMPLETE")), "must say what was missing"),
@@ -283,7 +283,7 @@ def test_a_capability_no_longer_schedulable_does_not_run(briefing, monkeypatch):
     def unscheduled():
         cat = real()
         for e in cat.entries:
-            if e.id == "daily_attention":
+            if e.id == "scheduled_report":
                 e.schedulable = None
         return cat
     monkeypatch.setattr(t, "load_catalog", unscheduled)
@@ -362,10 +362,10 @@ def test_one_correction_round_without_tools_fixes_what_the_validators_refused(br
                  antecedents=[{"ref": "evidence:@fred", "summary": "s", "bearing": "b"}])
     good = output(ev=ev, statements=[{"kind": "interpretation", "text": "El VIX subió"}],
                   antecedents=[{"ref": "evidence:@fred", "summary": "s", "bearing": "b"}])
-    model = Sequence(mr.ModelReply(ok=True, structured=bad, turns=30, model="m"),
+    model = Sequence(mr.ModelReply(ok=True, structured=bad, turns=20, model="m"),
                      mr.ModelReply(ok=True, structured=good, turns=1, model="m"))
     result = run(kb, follow, model)
-    assert result["status"] == "OK" and result["turns"] == 31
+    assert result["status"] == "OK" and result["turns"] == 21
     assert "a fact must cite at least one source" in result["repaired"][0]
     repair = model.calls[1]
     assert repair["allowed"] == [] and repair["max_turns"] == mr.REPAIR_TURNS
@@ -385,7 +385,7 @@ def test_a_failed_correction_keeps_nothing_of_the_model(briefing):
 
 def test_no_correction_round_beyond_the_turn_cap(briefing):
     kb, _, follow = briefing
-    model = Sequence(mr.ModelReply(ok=True, structured=output(statements=[FACT_WITHOUT_SOURCE]), turns=39))
+    model = Sequence(mr.ModelReply(ok=True, structured=output(statements=[FACT_WITHOUT_SOURCE]), turns=24))
     result = run(kb, follow, model)
     assert result["status"] == "INCOMPLETE" and len(model.calls) == 1
 
@@ -520,34 +520,12 @@ def test_the_run_records_its_tokens_including_the_correction_round(briefing):
                  antecedents=[{"ref": "evidence:@fred", "summary": "s", "bearing": "b"}])
     good = output(ev=ev, statements=[{"kind": "interpretation", "text": "El VIX subió"}],
                   antecedents=[{"ref": "evidence:@fred", "summary": "s", "bearing": "b"}])
-    model = Sequence(mr.ModelReply(ok=True, structured=bad, turns=30, model="m", tokens={"input": 10, "output": 100}, cost_usd=0.5),
+    model = Sequence(mr.ModelReply(ok=True, structured=bad, turns=20, model="m", tokens={"input": 10, "output": 100}, cost_usd=0.5),
                      mr.ModelReply(ok=True, structured=good, turns=1, model="m", tokens={"input": 2, "output": 20}, cost_usd=0.25))
     result = run(kb, follow, model)
     assert result["tokens"] == {"input": 12, "output": 120} and result["cost_usd"] == 0.75
     status = t.status(kb=kb, scheduler=FakeScheduler(), task_id="atencion-diaria", now=LATER)
     assert status["last_run"]["tokens"] == {"input": 12, "output": 120}
-
-
-# ── the daily briefing only with news (WS-0025) ─────────────────
-
-
-def test_a_scheduled_briefing_without_news_does_not_call_the_model(briefing, monkeypatch):
-    kb, _, follow = briefing
-    monkeypatch.setattr(t, "followup_news", lambda rec: False)
-    model = model_ok(output())
-    result = t.run(kb=kb, task_id="atencion-diaria", followup=follow, now=LATER, client=model, invoked_by="scheduler",
-                   commit=False)
-    assert model.calls == [] and result["model"] is None and result["result"] == "OK" and result["cost_usd"] == 0
-    assert result["followup"] and "sin novedades" in result["reason"]
-    assert "Sin modelo: sin novedades" in (kb.base / "tasks" / "atencion-diaria" / "LATEST.md").read_text(encoding="utf-8")
-
-
-def test_a_manual_briefing_always_calls_the_model(briefing, monkeypatch):
-    kb, _, follow = briefing
-    monkeypatch.setattr(t, "followup_news", lambda rec: False)
-    model = model_ok(output())
-    run(kb, follow, model)
-    assert len(model.calls) == 1
 
 
 def test_news_is_an_open_position_a_notice_or_a_new_event():
@@ -574,3 +552,22 @@ def test_delivery_biblioteca_leaves_the_report_and_history_alone_does_not(briefi
     text = (kb.base / result["library"]).read_text("utf-8")
     assert text.startswith("# Atencion diaria: Informe del día")
     assert "corrida de la tarea `atencion-diaria`" in text
+
+
+# ── a task whose capability left the catalog (BF-0024) ───────────
+
+
+def test_a_task_of_a_capability_that_no_longer_exists_fails_visibly(briefing, monkeypatch):
+    from galecore_ai.application import space
+
+    kb, _, follow = briefing
+    task = t.load(kb, "atencion-diaria")
+    t._save(kb, task.model_copy(update={"kind": "knowledge_curator"}))
+    model = model_ok(output())
+    result = run(kb, follow, model)
+    assert result["status"] == "FAILED" and "la capacidad knowledge_curator ya no existe" in result["error"]
+    assert model.calls == []
+    state = space.agent_state(kb, "atencion-diaria")                 # the agents screen still loads
+    assert state["capability_error"] == "la capacidad knowledge_curator ya no existe"
+    assert state["last_run"]["failed"] and "ya no existe" in state["last_run"]["error"]
+    assert state["tools"] is None and state["model_default"] is None

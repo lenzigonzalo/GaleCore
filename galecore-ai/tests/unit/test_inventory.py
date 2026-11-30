@@ -30,26 +30,26 @@ def build(kb, tmp_path):
 
 def test_consumption_is_per_capability_and_averages_only_runs_with_tokens(env, tmp_path):
     kb, sch, _ = env
-    make(kb, sch, task_id="atencion", capability="daily_attention", result_slug="atencion-spy", objective="o")
+    make(kb, sch, task_id="atencion", capability="scheduled_report", result_slug="atencion-spy", objective="o")
     _finished(kb, "atencion", 1, result="OK", duration_s=100.0, tokens={"input": 10, "output": 1000,
                                                                        "cache_read": 30000, "cache_write": 2000})
     _finished(kb, "atencion", 2, result="OK", duration_s=200.0, tokens={"input": 30, "output": 3000,
                                                                        "cache_read": 50000, "cache_write": 0})
     _finished(kb, "atencion", 3, result="FAILED", duration_s=30.0)          # a run from before tokens were kept
-    used = inventory.consumption(kb)["daily_attention"]
+    used = inventory.consumption(kb)["scheduled_report"]
     assert used["runs"] == 3 and used["runs_with_tokens"] == 2 and used["mean_duration_s"] == 110.0
     assert used["mean_tokens"] == {"input": 20, "output": 2000, "cache_read": 40000, "cache_write": 1000}
     assert used["last_at"].startswith((NOW + timedelta(minutes=3)).isoformat()[:16])
     inv = build(kb, tmp_path)
-    cap = next(c for c in inv["capabilities"] if c["id"] == "daily_attention")
-    assert cap["runs"] == "modelo" and cap["max_turns"] == 40 and cap["consumption"] == used
-    assert "| daily_attention | modelo |" in inventory.render(inv) and "2.0 k ·" in inventory.render(inv)
+    cap = next(c for c in inv["capabilities"] if c["id"] == "scheduled_report")
+    assert cap["runs"] == "modelo" and cap["max_turns"] == 25 and cap["consumption"] == used
+    assert "| scheduled_report | modelo |" in inventory.render(inv) and "2.0 k ·" in inventory.render(inv)
 
 
 def test_without_runs_or_knowledge_base_there_is_no_consumption(tmp_path):
     inv = build(None, tmp_path)
     assert all(c["consumption"] is None for c in inv["capabilities"])
-    watch = next(c for c in inv["capabilities"] if c["id"] == "market_watch")
+    watch = next(c for c in inv["capabilities"] if c["id"] == "scheduled_report")
     assert watch["model"] == "sonnet"
     assert next(c for c in inv["capabilities"] if c["id"] == "research")["runs"] == "en sesión"
 

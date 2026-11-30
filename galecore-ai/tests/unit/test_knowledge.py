@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from galecore_ai.adapters.cli import _SKILLS
 from galecore_ai.adapters.knowledge_base import (
     KNOWLEDGE_DIR_ENV,
     KnowledgeBaseError,
@@ -141,20 +140,16 @@ class TestRefs:
 class TestCatalog:
     def test_every_entry_is_available_and_consistent(self):
         entries = describe(load_catalog())
-        assert {e["id"] for e in entries} == {"gex_interpretation", "regime_interpretation", "capability_builder", "research", "context_research", "strategy_design", "strategy_followup",
-                                              "daily_attention", "alert_analysis", "market_watch", "market_story",
-                                              "knowledge_curator", "daily_contrast", "performance_review", "capital_risk", "on_demand_analysis", "company_research", "scheduled_report", "revisar_swing_etfs", "html_board"}
+        assert {e["id"] for e in entries} == {"capability_builder", "research", "strategy_design", "strategy_followup",
+                                              "alert_analysis", "market_story", "company_research", "scheduled_report",
+                                              "html_board"}
         assert all(e["available"] for e in entries), entries
 
-    def test_prepare_skills_have_code_behind_them(self):
-        declared = {e.prepare_skill for e in load_catalog().entries if e.prepare_skill}
-        assert declared == set(_SKILLS)
-
-    def test_regime_skill_hash_is_the_one_in_the_records(self):
-        regime = next(e for e in describe(load_catalog()) if e["id"] == "regime_interpretation")
-        # 2.0.0 (SKILL.md, WS-0054); the records before 21/10/2026 keep 1.1.0's sha256:c58972b6…
-        assert regime["skill_asset"]["content_hash"] == (
-            "sha256:48e43e719f7457eb85953b435ec9685b5a2ef75b94b2140c0a747b7854b9bcde")
+    def test_prepare_skills_are_built_in_and_need_no_catalog_entry(self):   # BF-0024
+        from galecore_ai.adapters.asset_manifest import load_required_assets
+        assert not {e.prepare_skill for e in load_catalog().entries if e.prepare_skill}
+        for skill_id in ("gex_interpretation", "regime_interpretation"):
+            assert skill_id in load_required_assets((skill_id,)).manifest.skills
 
 
 class TestSave:
@@ -332,9 +327,9 @@ class TestCli:
     def test_catalog_lists_the_capabilities(self, kb):
         code, data = self._run("catalog", env={KNOWLEDGE_DIR_ENV: str(kb.base)})
         assert code == 0 and data["knowledge_base"]["available"]
-        assert [e["id"] for e in data["entries"]] == ["gex_interpretation", "regime_interpretation", "capability_builder", "research",
-                                                    "context_research", "strategy_design", "strategy_followup",
-                                                    "daily_attention", "market_watch", "market_story", "on_demand_analysis", "company_research", "scheduled_report", "performance_review", "capital_risk", "alert_analysis", "knowledge_curator", "daily_contrast", "revisar_swing_etfs", "html_board"]
+        assert [e["id"] for e in data["entries"]] == ["capability_builder", "research", "strategy_design",
+                                                    "strategy_followup", "market_story", "company_research",
+                                                    "scheduled_report", "alert_analysis", "html_board"]
 
     def test_save_search_show_revise(self, kb, space_env):
         env = {KNOWLEDGE_DIR_ENV: str(kb.base), **space_env}

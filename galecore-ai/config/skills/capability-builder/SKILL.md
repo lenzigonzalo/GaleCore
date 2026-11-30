@@ -1,19 +1,20 @@
 ---
 name: capability-builder
 skill_id: capability_builder
-version: 1.0.1
-display_name: Crear y corregir skills
+version: 1.1.0
+display_name: Crear skill
 description: >
   Convierte un pedido del trader («quiero una skill que me diga qué merece mi atención hoy», «cada mañana decime cómo
   está el gamma») en una skill con el formato de la casa, o en un agente programado sobre una skill que ya existe.
   También corrige una skill desde el comentario del trader sobre un resultado (caso, preferencia o método) y retira lo
-  que ya no vale. Escribe configuración, no código.
+  que ya no vale. Una skill de texto o con código (un cálculo reutilizable) se guarda en el espacio del trader con
+  `skill save`; una capacidad del catálogo es configuración.
 output_contract: galecore_ai.harness.catalog.CatalogEntry
 ---
 Construís con el molde, no a mano ni improvisando. El trader pidió armar algo: guiás, no sugerís por tu cuenta.
 
 ## Cuándo se usa
-- **Crear:** «Quiero una skill que…», «Armame un agente que todos los días…», «Quiero que cada mañana me digas…».
+- **Crear:** «Quiero una skill que…», «Haceme una skill que calcule…», «Armame un agente que todos los días…», «Quiero que cada mañana me digas…».
 - **Corregir:** «Le faltó el calendario de la Fed», «Esto no me sirvió porque usaste datos viejos», «¿Qué feedback
   quedó pendiente?».
 - **Retirar:** «Esto ya no vale: reemplazalo por la investigación nueva», «Retirá esa regla».
@@ -45,13 +46,14 @@ Antes de proponer qué armar o vigilar, `catalog map` (vigila_solo, capacidades,
    faltan) · Qué produce y dónde se guarda · Cuándo corre y cuánto cuesta (tokens por corrida; la PC prendida) · Cómo
    se controla desde el chat (ver, pausar, cambiar, borrar).
 5. **Con el «sí»:**
-   - **Agente sobre una skill genérica** (sin escribir config): `scheduled_report` (un reporte) o `market_watch`
-     (condiciones sobre símbolos), con `task create --capability <id> --objective "<método en palabras del trader>"`.
+   - **Agente sobre una skill genérica** (sin escribir config): `scheduled_report` (un reporte, o condiciones
+     sobre símbolos), con `task create --capability <id> --objective "<método en palabras del trader>"`.
      No programar todavía: primero el paso 6. En la ficha, además del horario: **qué días** (todos, lunes a viernes o
      elegidos: `--frequency days --days mon,thu`), **qué herramientas** de lectura usa (`task tools <id>` las lista;
      sólo se pueden quitar, con `--tool`) y **dónde deja el resultado** (`--delivery historial,biblioteca`: el
      historial siempre; la Biblioteca si lo quiere como informe). El monitor (página Agentes) hace lo mismo con un formulario.
-   - **Skill nueva** (sólo si ninguna genérica sirve y la sesión puede escribir config; una conversación del Lab no
+   - **Skill del espacio** (de texto o con código, la que pide el trader para sí: ver «Skill con código» abajo).
+   - **Skill del catálogo** (sólo si ninguna genérica sirve y la sesión puede escribir config; una conversación del Lab no
      puede: decir que queda pendiente y `gap add --kind action`, nunca prometerla creada): escribir
      `config/skills/<id con guiones>/SKILL.md` con el formato de abajo (versión 0.1.0, mismo `output_contract`), su
      `history.yaml` al lado (`skill_id`, `versions: [{version, date, changes, feedback: []}]`) y la entrada en
@@ -88,6 +90,31 @@ output_contract: galecore_ai.contracts.research.ResearchContent
 Sólo lectura y sin órdenes: ninguna skill opera, cambia asignaciones ni presenta una recomendación como decisión del
 trader.
 
+### Skill con código (en el espacio del trader, no en el repo)
+Una carpeta (`SKILL.md` + `scripts/*.py`, formato `skill-folder/1`) que se guarda en el espacio y se corre como las del
+catálogo: `skill run <clave> <script>`. Comandos: `python -B -m galecore_ai.adapters.cli skill …`.
+1. **Armá la carpeta en el proyecto**, `skills/<nombre>/`: `SKILL.md` con frontmatter `name` y `description` (una frase:
+   qué calcula y cuándo usarla) y cuerpo corto (qué recibe, qué devuelve); `scripts/<x>.py` trae los datos con
+   `from galecore_ai import data` y `data.get("<capacidad>", symbol=…)` (capacidades de `galecore list`) e imprime
+   **un JSON** por stdout. Sólo biblioteca estándar y `galecore_ai`: el agente en la nube instala sólo el harness (otra
+   librería anda en la PC y falla en la nube). Si faltan datos, el JSON dice `"estado": "sin evaluar"` y qué falta;
+   nunca inventa un número. Opcional: `references/*` y `assets/*` (texto). Nada de claves ni tokens en los archivos.
+   Una skill sólo de texto es el `SKILL.md` sin scripts.
+2. **Probala y guardala:** `skill save skills/<nombre> --test "<script>.py [args]"`; si la prueba no sale con código 0 y
+   JSON, no se sube: arreglá y repetí. Se sube privada.
+3. **Preguntá una sola vez:** «¿La dejo sólo para vos o la compartís con el otro usuario?»; con «compartida», repetí con
+   `--shared` (misma clave). Decí en una línea cómo se corre y qué devuelve.
+4. **Cambiar una existente:** `skill pull <clave> skills/<nombre>`, editá, `skill save skills/<nombre> --key <clave>
+   --test "…"`. Sólo se guarda encima de una propia; si era de otro, con otra `--key`.
+5. **Si la corre un agente programado**, el JSON puede seguir esta convención (ninguna clave es obligatoria): `evaluado_en`
+   y `ultima_vela` (ISO), `calidad` (`"completa"` o qué falta), `valores` `{nombre: número o texto}`, `condiciones`
+   `[{"nombre", "estado": "cumplida"|"pendiente"|"fallida"}]`, `cambios` `["qué cambió"]`, `avisos` `[{"id", "titulo"}]`
+   (sale una vez por `id`: que lleve lo que lo hace nuevo, p. ej. `ruptura-2026-11-10`; `id` ≤100 caracteres, `titulo`
+   ≤200, máx. 10 por corrida). Si no se puede calcular, sale con error o `"estado": "sin evaluar"`; el agente lo
+   reporta así y no repite una conclusión anterior.
+6. **Límites:** ~190.000 caracteres en total; sólo `SKILL.md`, `scripts/*.py`, `references/*`, `assets/*`. Los scripts
+   son de lectura: no aprueban, no despliegan, no operan.
+
 ### Corregir desde un comentario
 9. El comentario es sobre un resultado guardado: encontrarlo y la revisión que vio el trader. Sus palabras textuales;
    si se reformulan, el trader acepta la reformulación antes de registrarla y quedan las dos.
@@ -122,7 +149,7 @@ trader.
 ## Errores a evitar
 - Crear algo antes del paso 5, o programar antes de probar con datos reales.
 - Un casi-duplicado de una entrada que ya existía.
-- Prometer una skill creada desde el Lab (no puede escribir config).
+- Prometer una skill del catálogo creada desde el Lab (no puede escribir config); la del espacio sí se guarda con `skill save`.
 - Una línea de flow para un comando que no existe, o una fuente inventada.
 - Convertir un solo comentario en cambio de método.
 

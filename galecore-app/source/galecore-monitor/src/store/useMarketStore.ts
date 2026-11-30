@@ -8,6 +8,8 @@ interface MarketStore {
   initTicker:   (symbol: string) => void;
   updatePrice:  (symbol: string, data: TradePayload, streaming?: boolean) => void;
   updateQuote:  (symbol: string, data: QuotePayload) => void;
+  /** TradeETH en vivo: sólo guarda precio y hora de origen; no toca el precio regular. */
+  updatePremarketTrade: (symbol: string, data: { price: number; timestamp: number }) => void;
   updateGreeks: (symbol: string, data: GreeksPayload) => void;
   setOpen:      (symbol: string, open: number, prevClose?: number, volume?: number) => void;
   setStreaming: (symbol: string, streaming: boolean) => void;
@@ -72,6 +74,15 @@ export const useMarketStore = create<MarketStore>((set) => ({
         },
       },
     })),
+
+  updatePremarketTrade: (symbol, data) =>
+    set((s) => {
+      if (!Number.isFinite(data.price) || data.price <= 0 || !Number.isFinite(data.timestamp) || data.timestamp <= 0) return s;
+      const prev = s.tickers[symbol] ?? emptyTicker(symbol);
+      // Un trade viejo que llega tarde no pisa a uno más nuevo.
+      if (prev.premarketAt && prev.premarketAt.getTime() > data.timestamp) return s;
+      return { tickers: { ...s.tickers, [symbol]: { ...prev, premarketPrice: data.price, premarketAt: new Date(data.timestamp) } } };
+    }),
 
   updateGreeks: (symbol, data) =>
     set((s) => ({

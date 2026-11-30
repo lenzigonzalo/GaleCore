@@ -2,8 +2,9 @@
 
 Fail-closed: if any required asset is missing or invalid, raise immediately.
 Every vertical requires facts_discipline and trading_defaults plus
-the skill(s) it prepares for: gex_interpretation (GEX) or regime_interpretation
-(daily regime). The manifest lists only the skills actually loaded for the run.
+the skill it prepares for: gex_interpretation (GEX) or regime_interpretation
+(daily regime); both are built in (their method is the output contract in code, no catalog entry). The manifest
+lists only the skills actually loaded for the run.
 
 The convention YAML is read exactly once. From that single ConventionSet we
 derive the AssetEntry (content_hash), the resolved values stored in the
@@ -12,6 +13,8 @@ that could disagree with the first.
 """
 
 from __future__ import annotations
+
+import hashlib
 
 from pydantic import BaseModel
 
@@ -36,6 +39,8 @@ class RequiredAssetError(Exception):
 
 # Required assets; skills are selected per vertical from the catalog (harness/catalog.py)
 DEFAULT_SKILL_IDS: tuple[str, ...] = ("gex_interpretation",)
+BUILTIN_SKILL_VERSION = "1.0.0"
+_BUILTIN_SKILLS = ("gex_interpretation", "regime_interpretation")   # no catalog entry since BF-0024: the contract is the method
 _REQUIRED_PROTOCOLS = {"facts_discipline": "protocols/facts-discipline.yaml"}
 _REQUIRED_CONVENTIONS = {"trading_defaults": "conventions/trading-defaults.yaml"}
 
@@ -71,15 +76,22 @@ def load_required_assets(
     Raises RequiredAssetError if any asset is missing, unreadable, or invalid,
     or if a requested skill is not a known canonical asset.
     """
-    try:
-        known_skills = skill_paths()
-    except CatalogError as exc:
-        raise RequiredAssetError(f"Catalog unavailable: {exc}") from exc
-    unknown = [s for s in skill_ids if s not in known_skills]
+    known_skills: dict[str, str] = {}
+    if any(s not in _BUILTIN_SKILLS for s in skill_ids):
+        try:
+            known_skills = skill_paths()
+        except CatalogError as exc:
+            raise RequiredAssetError(f"Catalog unavailable: {exc}") from exc
+    unknown = [s for s in skill_ids if s not in known_skills and s not in _BUILTIN_SKILLS]
     if unknown or not skill_ids:
         raise RequiredAssetError(f"Unknown or empty skill selection: {list(skill_ids)}")
     skill_entries: dict[str, AssetEntry] = {}
     for skill_id in skill_ids:
+        if skill_id in _BUILTIN_SKILLS:
+            digest = hashlib.sha256(f"{skill_id}:{BUILTIN_SKILL_VERSION}".encode()).hexdigest()
+            skill_entries[skill_id] = AssetEntry(asset_id=skill_id, version=BUILTIN_SKILL_VERSION,
+                                                 content_hash=f"sha256:{digest}")
+            continue
         if is_space(known_skills[skill_id]):   # the author's method, read from his space (no fallback)
             try:
                 src = load_space_skill(known_skills[skill_id], expected_id=skill_id)

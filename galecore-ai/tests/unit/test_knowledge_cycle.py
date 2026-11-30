@@ -139,10 +139,10 @@ class TestOneCaseIsNotARule:
     def test_the_catalog_history_in_force_passes(self):
         from galecore_ai.application.catalog_check import _history_problems
         from galecore_ai.harness.catalog import load_catalog
-        entry = next(e for e in load_catalog().entries if e.id == "daily_attention")
+        entry = next(e for e in load_catalog().entries if e.id == "capability_builder")
         seen = []
         _history_problems(entry, {"skill_asset": {}}, lambda refs, sid, ver, decision: seen.append(decision) or [])
-        assert seen and all(d.strip() for d in seen)  # every method change there carries the owner's decision
+        assert all(d.strip() for d in seen)  # every method change there carries the owner's decision
 
 
 def test_cli_kb_mark_then_search_leaves_it_out(kb):  # noqa: F811

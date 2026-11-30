@@ -36,7 +36,7 @@ RESEARCH = "research:2026-09-23-gex-0dte"
 def save_ctx(kb):  # noqa: F811
     """A result written with a skill that has its history in the repo (the `research` method lives in a space, BF-0024)."""
     return save_research(kb=kb, slug="gex-0dte", prompt="Investigá el 0DTE", host=HOST, content=content(), now=NOW,
-                         capability="context_research")
+                         capability="scheduled_report")
 
 
 def comment(kb, *, slug="macro-y-posiciones", kind=FeedbackKind.METHOD, research=RESEARCH, revision=1,  # noqa: F811
@@ -153,8 +153,8 @@ class TestApplied:
         method, _ = comment(kb, kind=FeedbackKind.METHOD)
         assert "applied in skill" in check_feedback_citations(kb, [method.ref], kind=FeedbackKind.PREFERENCE)[0]
         skill = doc.current.skill
-        assert "not daily_attention" in check_feedback_citations(
-            kb, [method.ref], kind=FeedbackKind.METHOD, skill_id="daily_attention")[0]
+        assert "not strategy_design" in check_feedback_citations(
+            kb, [method.ref], kind=FeedbackKind.METHOD, skill_id="strategy_design")[0]
         assert "version" in check_feedback_citations(
             kb, [method.ref], kind=FeedbackKind.METHOD, skill_id=skill.asset_id, applied_version=skill.version)[0]
         assert check_feedback_citations(kb, [method.ref], kind=FeedbackKind.METHOD, skill_id=skill.asset_id,
@@ -170,7 +170,7 @@ class TestApplied:
             {"version": "9.9.9", "date": date(2026, 9, 30), "changes": "dice qué macro viene", "feedback": [fb.ref]}])
         real = knowledge.load_skill_history
         monkeypatch.setattr(knowledge, "load_skill_history",
-                            lambda path: history if path == "skills/context-research/SKILL.md" else real(path))
+                            lambda path: history if path == "skills/scheduled-report/SKILL.md" else real(path))
         item = feedback_status(kb)["feedback"][0]
         assert item["status"] == "applied"
         assert item["applied_in"] == [{"where": "skill", "skill": skill.asset_id, "version": "9.9.9",
@@ -189,7 +189,7 @@ class TestSkillHistory:
             load_skill_history("skills/no-existe/skill.yaml")
 
     def _entry(self):
-        return load_catalog().get("context_research")
+        return load_catalog().get("scheduled_report")
 
     def test_catalog_check_requires_the_version_in_force(self):
         assert _history_problems(self._entry(), {"skill_asset": {"version": "1.0.1"}}, None) == []
@@ -198,7 +198,7 @@ class TestSkillHistory:
 
     def test_catalog_check_verifies_cited_feedback(self, monkeypatch):
         from galecore_ai.application import catalog_check
-        history = SkillHistory(skill_id="context_research", versions=[
+        history = SkillHistory(skill_id="scheduled_report", versions=[
             {"version": "1.3.0", "date": date(2026, 9, 30), "changes": "x", "feedback": ["feedback:2026-09-30-a"]},
             {"version": "1.3.0", "date": date(2026, 9, 29), "changes": "y"}])
         monkeypatch.setattr(catalog_check, "load_skill_history", lambda path: history)
@@ -208,7 +208,7 @@ class TestSkillHistory:
         calls = []
         found = _history_problems(self._entry(), {"skill_asset": {"version": "1.3.0"}},
                                   lambda refs, sid, ver, decision: calls.append((refs, sid, ver, decision)) or ["mal"])
-        assert calls == [(["feedback:2026-09-30-a"], "context_research", "1.3.0", "")] and "history 1.3.0: mal" in found
+        assert calls == [(["feedback:2026-09-30-a"], "scheduled_report", "1.3.0", "")] and "history 1.3.0: mal" in found
 
 
 def test_cli_feedback_add_and_list(kb):  # noqa: F811
@@ -243,7 +243,7 @@ class TestReviewR1:
             {"version": older, "date": date(2026, 9, 30), "changes": "x", "feedback": [fb.ref]}])
         real = knowledge.load_skill_history
         monkeypatch.setattr(knowledge, "load_skill_history",
-                            lambda path: history if path == "skills/context-research/SKILL.md" else real(path))
+                            lambda path: history if path == "skills/scheduled-report/SKILL.md" else real(path))
         item = feedback_status(kb)["feedback"][0]
         assert item["status"] == "pending" and item["cited_elsewhere"][0]["version"] == older
 

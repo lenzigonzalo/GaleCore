@@ -5,8 +5,7 @@ display_name: Análisis de un aviso
 description: >
   Desde un aviso del monitor, una corrida del modelo con su contexto: el código junta el aviso, la posición (si hay) y
   los números actuales de GaleCore, y el modelo dice en pocas líneas qué significa el aviso ahora. Describe, nunca
-  aconseja; el resultado vuelve debajo del mismo aviso en el monitor. Para decidir qué hacer antes de un evento,
-  daily-attention (pregunta puntual).
+  aconseja; el resultado vuelve debajo del mismo aviso en el monitor. Para cómo viene una estrategia, strategy-followup.
 output_contract: galecore_ai.contracts.supervision.AlertAnalysis
 required_capabilities: [market_data.quote, compute.gex_analysis, compute.iv_rank]
 ---

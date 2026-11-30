@@ -1,5 +1,5 @@
 """On-demand analysis packs (P1-05: U-04 macro, U-07 fundamental, U-08 technical, U-09 flow): gathered by code from
-GaleCore, kept as one evidence item, read by the model (`on_demand_analysis`).
+GaleCore, kept as one evidence item, read by the model (`analyze pack`).
 
 Same split as the market story: code asks GaleCore and computes the few descriptive numbers each reading needs
 (changes, moving averages, realized volatility, year-on-year growth), labelled with their kind of datum; what failed

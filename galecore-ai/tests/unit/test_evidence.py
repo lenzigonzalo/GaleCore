@@ -170,8 +170,8 @@ def test_cli_evidence_add_and_show(kb, monkeypatch):  # noqa: F811
     assert refused.returncode == 3
 
 
-def test_catalog_offers_context_research():
-    entry = load_catalog().get("context_research")
+def test_catalog_offers_evidence_to_a_report():
+    entry = load_catalog().get("scheduled_report")
     assert entry.output_contract == "galecore_ai.contracts.research.ResearchContent"
     assert any("evidence add" in step for step in entry.flow)
 
@@ -181,9 +181,9 @@ def test_revision_records_the_method_followed(kb):  # noqa: F811
     from tests.unit.test_knowledge import content
 
     document, _ = save_research(kb=kb, slug="ctx", prompt="Contexto SPY", host=HOST, content=content(), now=NOW,
-                                capability="context_research")
-    assert document.current.skill.asset_id == "context_research"
-    for capability, match in (("gex_interpretation", "does not produce an investigation"),
+                                capability="scheduled_report")
+    assert document.current.skill.asset_id == "scheduled_report"
+    for capability, match in (("capability_builder", "does not produce an investigation"),
                               ("nope", "Unknown capability")):
         with pytest.raises(KnowledgeError, match=match):
             save_research(kb=kb, slug=f"x-{capability[:3]}", prompt="p", host=HOST, content=content(), now=NOW,

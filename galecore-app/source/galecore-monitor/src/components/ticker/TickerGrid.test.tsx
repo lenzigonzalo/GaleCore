@@ -157,3 +157,26 @@ test('lista: un Quote actualiza su fila, el reloj marca lectura anterior y ocult
   act(() => { useMarketStore.getState().updateQuote('IWM', { bidPrice: 3, askPrice: 4, timestamp: '' }); });
   expect(renders).not.toHaveBeenCalled();
 });
+
+test('un TradeETH por socket actualiza la celda premarket sin esperar el polling (BF-0025)', async () => {
+  (fetchPremarketBatch as jest.Mock).mockResolvedValue([quote]);
+  await act(async () => { render(<TickerGrid {...props} layout="list" />); });
+  expect(screen.getByText('-2.00%')).toBeInTheDocument();
+  expect(fetchPremarketBatch).toHaveBeenCalledTimes(1);
+
+  // Más nuevo que el REST (12:00:00Z), hoy y dentro de 04:00–09:30 ET: sobreescribe.
+  await act(async () => { useMarketStore.getState().updatePremarketTrade('SPY', { price: 99, timestamp: Date.parse('2026-10-30T12:00:20Z') }); });
+  expect(screen.queryByText('-2.00%')).toBeNull();
+  expect(screen.getByText('-1.00%')).toBeInTheDocument();
+  expect(screen.getByText('-1.00%').closest('td')).toHaveAttribute('title', expect.stringContaining('2026-10-30T12:00:20.000Z'));
+  expect(fetchPremarketBatch).toHaveBeenCalledTimes(1);
+});
+
+test('un TradeETH más viejo que el REST, de otro día o fuera de la ventana no pisa el REST', async () => {
+  (fetchPremarketBatch as jest.Mock).mockResolvedValue([quote]);
+  await act(async () => { render(<TickerGrid {...props} layout="list" />); });
+  for (const iso of ['2026-10-30T11:59:00Z', '2026-10-29T12:00:30Z', '2026-10-30T08:00:00Z']) {
+    await act(async () => { useMarketStore.setState({ tickers: {} }); useMarketStore.getState().updatePremarketTrade('SPY', { price: 90, timestamp: Date.parse(iso) }); });
+    expect(screen.getByText('-2.00%')).toBeInTheDocument();
+  }
+});

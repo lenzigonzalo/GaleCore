@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { TickerCard } from './TickerCard';
 import { TickerWatchlist } from './TickerWatchlist';
 import { useShallow } from 'zustand/react/shallow';
 import { useMarketStore } from '../../store/useMarketStore';
 import { TickerState } from '../../types/market';
 import { fetchMarketDataBatch, fetchPremarketBatch, PremarketQuote } from '../../api/marketdata';
-import { etDateParts } from '../../utils/formatters';
+import { etDateParts, etOffsetMinutes } from '../../utils/formatters';
 import { regularSessionLabel } from '../../utils/marketSession';
 import { useWatchlistColumns } from './watchlistColumns';
 
@@ -46,6 +46,17 @@ function applyMarketData(d: { symbol: string; open: number; prevClose?: number; 
   store.updateQuote(d.symbol, { bidPrice: d.bid, askPrice: d.ask, timestamp: new Date().toISOString() });
 }
 
+/** Ventana premarket (04:00–09:30 ET) del día de hoy en ET: el mismo criterio que PremarketMath del servidor. */
+export function inPremarketWindowToday(at: Date, now: Date = new Date()): boolean {
+  const a = etDateParts(at), n = etDateParts(now);
+  if (a[0] !== n[0] || a[1] !== n[1] || a[2] !== n[2]) return false;
+  const wall = new Date(at.getTime() + etOffsetMinutes(at) * 60_000);
+  const minutes = wall.getUTCHours() * 60 + wall.getUTCMinutes();
+  return minutes >= 4 * 60 && minutes < 9 * 60 + 30;
+}
+
+interface LiveOverlay { rest?: PremarketQuote; at: number; price: number; out: PremarketQuote }
+
 export function TickerGrid({
   selectedSymbol, onSelect, symbols, loading, error,
   trailing, removableSymbols, onRemoveSymbol, groupActions, sections, layout = 'cards', active = true, refreshKey = 0,
@@ -76,6 +87,39 @@ export function TickerGrid({
   }, [active, layout]);
   const sessionTicker = tickers.SPY ?? symbols.map(symbol => tickers[symbol]).find(ticker => ticker?.marketStatusSourceAt);
   const session = regularSessionLabel(new Date(), sessionTicker, !!sessionTicker?.isStreaming);
+  // Premarket en vivo (BF-0025): el REST es la base (cierre previo, fecha de sesión) y un TradeETH de hoy,
+  // dentro de la ventana y más nuevo que el del REST, lo sobreescribe. Se cachea por símbolo para que una
+  // fila sólo reciba un objeto nuevo cuando cambia de verdad (las filas son React.memo).
+  const overlayRef = useRef<Record<string, LiveOverlay>>({});
+  const premarketLive = useMemo(() => {
+    const out: Record<string, PremarketQuote> = {};
+    const now = new Date();
+    const keys = new Set(Object.keys(premarket));
+    symbols.forEach(symbol => keys.add(symbol));
+    keys.forEach(symbol => {
+      const rest = premarket[symbol];
+      const t = tickers[symbol];
+      const previousClose = rest?.previousClose;
+      if (rest) out[symbol] = rest;
+      if (!t?.premarketAt || t.premarketPrice == null || previousClose == null || !(previousClose > 0)) return;
+      const restAt = rest?.timestamp ? Date.parse(rest.timestamp) : NaN;
+      const at = t.premarketAt.getTime();
+      if (!inPremarketWindowToday(t.premarketAt, now) || (Number.isFinite(restAt) && restAt >= at)) return;
+      const cached = overlayRef.current[symbol];
+      if (cached && cached.rest === rest && cached.at === at && cached.price === t.premarketPrice) { out[symbol] = cached.out; return; }
+      const [year, month, day] = etDateParts(t.premarketAt);
+      const merged: PremarketQuote = {
+        ...rest!, price: t.premarketPrice, timestamp: t.premarketAt.toISOString(),
+        changePercent: (t.premarketPrice / previousClose - 1) * 100,
+        session: 'premarket', freshness: 'fresh', reason: null,
+        sessionDate: `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+        source: 'DXLink TradeETH (SignalR)',
+      };
+      overlayRef.current[symbol] = { rest, at, price: t.premarketPrice, out: merged };
+      out[symbol] = merged;
+    });
+    return out;
+  }, [premarket, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   const columns = useWatchlistColumns();
   const showPremarket = !columns.hidden.includes('premarket') && (session === 'Rueda regular cerrada' || session === 'Fuera de rueda regular');
 
@@ -208,7 +252,7 @@ export function TickerGrid({
   }
 
   if (layout === 'list') return <>
-    <TickerWatchlist sections={sections} showPremarket={showPremarket} hiddenColumns={columns.hidden} premarket={premarket} premarketLoading={premarketLoading} premarketError={premarketError} tickers={symbols.map(symbol => tickers[symbol] ?? {
+    <TickerWatchlist sections={sections} showPremarket={showPremarket} hiddenColumns={columns.hidden} premarket={premarketLive} premarketLoading={premarketLoading} premarketError={premarketError} tickers={symbols.map(symbol => tickers[symbol] ?? {
       symbol, price: 0, open: 0, bid: 0, ask: 0, lastUpdate: null, isStreaming: false,
       loading: { price: true, ivRank: true, iv: true, gex: false }, error: {},
     })} selectedSymbol={selectedSymbol} onSelect={onSelect}

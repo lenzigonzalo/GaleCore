@@ -17,8 +17,9 @@ namespace DataFeed.Api.Hubs
         private readonly IWebHostEnvironment _env;
         private readonly ILogger<MarketDataHub> _logger;
 
-        // Tipos de evento soportados para streaming
-        private static readonly string[] DefaultEventTypes = ["Trade", "Quote"];
+        // Tipos de evento soportados para streaming. TradeETH (trades de horario extendido) sólo en
+        // subyacentes: alimenta el premarket del watchlist en vivo (BF-0025). Las opciones no lo usan.
+        private static readonly string[] DefaultEventTypes = ["Trade", "Quote", "TradeETH"];
         private static readonly string[] OptionEventTypes = ["Trade", "Quote", "Greeks"];
 
         private readonly IConfiguration _config;

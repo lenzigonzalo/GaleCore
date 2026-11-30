@@ -229,13 +229,13 @@ def test_the_reason_shows_in_freshness_status_and_the_published_state(env):
     assert pub["history"][0]["reason_code"] == "auth"
 
 
-# ── on_use: the memory curation that runs when someone opens the Lab (WS-0106) ─────────────────────
+# ── on_use: tasks that run when someone opens the Lab (WS-0106) ─────────────────────
 
 
 def _curation(kb, sch, now=T0):
     return t.create(kb=kb, scheduler=sch, task_id="curaduria-memoria", strategy=None, objective="Poner al día la memoria",
                     expected_result="informe", sources=["memoria"], prompt="curaduría", now=now, runs_on="vps",
-                    capability="knowledge_curator", result_slug="curaduria",
+                    capability="scheduled_report", result_slug="curaduria",
                     schedule=t.Schedule(frequency="on_use", minutes=720, timezone="UTC"))
 
 
@@ -298,29 +298,16 @@ def test_on_use_is_never_missed_for_lack_of_use(env):
     fresh = t.freshness(task, t.events(kb, task.id), T0 + timedelta(days=30))
     assert fresh["state"] == "NOT_DUE_YET" and fresh["next_expected_at"] is None and fresh["expected_at"] is None
     assert "todavía no hubo uso" in fresh["detail"]
-    t.run(kb=kb, task_id=task.id, commit=False, now=T0, invoked_by="vps", followup=lambda **kw: None,
-          client=None)  # no material: ends without the model
+    t._event(kb, task.id, "run_started", T0, invoked_by="vps")
+    t._event(kb, task.id, "run_finished", T0, invoked_by="vps", result="OK")
     later = t.freshness(task, t.events(kb, task.id), T0 + timedelta(days=30))
     assert later["state"] == "CURRENT" and later["next_expected_at"] is None
 
 
-def test_ensure_curation_creates_once_and_respects_the_owner(env):
-    kb, sch, _ = env
-    assert svc.ensure_curation(kb, T0) is True
-    task = t.load(kb, svc.CURATION_TASK)
-    assert (task.runs_on, task.kind, task.schedule.frequency, task.schedule.minutes) == ("vps", "knowledge_curator", "on_use", 720)
-    assert svc.ensure_curation(kb, T0) is False
-    t.cancel(kb=kb, scheduler=sch, task_id=svc.CURATION_TASK, prompt="Fuera", now=T0)
-    assert svc.ensure_curation(kb, T0) is False                        # a cancelled one is not recreated
-    assert t.load(kb, svc.CURATION_TASK).status == "cancelled"
-
-
-def test_serve_on_use_ensures_and_reports_errors_without_raising(env, monkeypatch, tmp_path):
+def test_serve_on_use_reports_errors_without_raising(env, monkeypatch, tmp_path):
     kb, _, _ = env
     monkeypatch.setenv(svc.SLOTS_DIR_ENV, str(tmp_path))
-    monkeypatch.setattr(t, "run", lambda **kw: {"status": "OK"})
     monkeypatch.setattr(svc, "tick", lambda kb_, **kw: [{"on_use": kw["on_use"]}])
     assert svc.serve(kb, on_use=True) == [{"on_use": True}]
-    assert (kb.base / "tasks" / svc.CURATION_TASK / "task.json").is_file()
-    monkeypatch.setattr(svc, "ensure_curation", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(svc, "tick", lambda kb_, **kw: 1 / 0)
     assert svc.serve(kb, on_use=True)[0]["status"] == "ERROR"

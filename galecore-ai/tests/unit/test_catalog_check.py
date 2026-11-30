@@ -17,8 +17,8 @@ WORKSPACE = PRODUCT_ROOT  # the product root; only used for `python <script>` li
 
 def entry(**overrides) -> CatalogEntry:
     data = {
-        "id": "context_research", "kind": "investigation", "serves": "Investigar una idea.",
-        "skill": "skills/context-research/SKILL.md", "output_contract": "galecore_ai.contracts.research.ResearchContent",
+        "id": "scheduled_report", "kind": "investigation", "serves": "Investigar una idea.",
+        "skill": "skills/scheduled-report/SKILL.md", "output_contract": "galecore_ai.contracts.research.ResearchContent",
         "data_needs": [{"need": "curva de tasas"}],
         "flow": ["kb search --text x", "research save --slug s --prompt p"],
         "stored_as": "research", "controls": ["Not checked - whether the reasoning is right"],
@@ -95,10 +95,10 @@ def test_a_blank_missing_reason_is_refused():
 
 
 def scheduled(**overrides) -> CatalogEntry:
-    base = {"id": "daily_attention", "skill": "skills/daily-attention/SKILL.md", "data_needs": [],
+    base = {"id": "scheduled_report", "skill": "skills/scheduled-report/SKILL.md", "data_needs": [],
             "flow": ["kb search --kind strategy", "followup run --strategy x --prompt p",
                      "galecore get calendar.fomc_meetings", "evidence add --slug s --prompt p",
-                     "research save --capability daily_attention --slug s --prompt p"],
+                     "research save --capability scheduled_report --slug s --prompt p"],
             "schedulable": {"runs": "model", "work": "reading", "max_turns": 30}}
     base.update(overrides)
     return entry(**base)
@@ -126,7 +126,7 @@ def test_a_schedulable_entry_that_writes_elsewhere_is_refused(tmp_path, line):
 
 def test_a_scheduled_research_save_must_be_its_own(tmp_path):
     e = scheduled(flow=["research save --slug s --prompt p"])
-    assert any("--capability daily_attention" in p for p in schedule_problems(e, tmp_path))
+    assert any("--capability scheduled_report" in p for p in schedule_problems(e, tmp_path))
 
 
 def test_schedulable_shape():
@@ -146,14 +146,13 @@ def test_code_runs_exist_only_for_the_followup(tmp_path):
 
 def test_the_real_catalog_declares_the_briefing_and_the_followup_schedulable():
     declared = {e.id: e.schedulable.runs for e in load_catalog().entries if e.schedulable}
-    assert declared == {"strategy_followup": "code", "daily_attention": "model", "market_watch": "model", "scheduled_report": "model",
-                        "market_story": "model", "knowledge_curator": "model", "revisar_swing_etfs": "model"}
+    assert declared == {"strategy_followup": "code", "scheduled_report": "model", "market_story": "model"}
 
 
 
 def test_the_own_capability_is_an_exact_argument(tmp_path):
-    e = scheduled(flow=["research save --capability daily_attention_evil --slug s --prompt p"])
-    assert any("--capability daily_attention" in p for p in schedule_problems(e, tmp_path))
+    e = scheduled(flow=["research save --capability scheduled_report_evil --slug s --prompt p"])
+    assert any("--capability scheduled_report" in p for p in schedule_problems(e, tmp_path))
 
 
 def test_a_skill_in_the_space_needs_no_file_or_history_and_is_checked_when_it_loads(tmp_path):   # BF-0024
