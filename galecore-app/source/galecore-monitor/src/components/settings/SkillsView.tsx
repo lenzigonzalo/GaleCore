@@ -85,7 +85,7 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
     }
   }, [selected, creating, editing]);
   const platformKeys = new Set(platform.map(p => p.key));
-  const fromSpace = (i: SpaceItem): Row => ({ id: (i.isOwn ? 'own/' : 'shared/' + i.owner + '/') + i.key, origin: i.isOwn ? 'own' : 'shared', key: i.key, title: i.title, version: String(i.version), owner: i.owner,
+  const fromSpace = (i: SpaceItem): Row => ({ id: (i.isOwn ? 'own/' : 'shared/' + i.owner + '/') + i.key, origin: i.isOwn ? 'own' : 'shared', key: i.key, title: i.title, version: /^---\r?\n[\s\S]*?^version:\s*['"]?([\w.-]+)/m.exec(i.content)?.[1] ?? String(i.version), owner: i.owner,
     files: folderOf(i), text: textOf(i), content: i.content, summary: folderOf(i) ? undefined : frontmatterDescription(i.content), item: i });
   const rows: Row[] = [
     // las copias viejas `shared` propias de skills de plataforma se ignoran: la fuente es el repo
