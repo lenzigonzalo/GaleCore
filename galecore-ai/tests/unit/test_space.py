@@ -117,7 +117,23 @@ def test_the_traders_own_skills_are_named_for_the_chat(galecore):  # WS-0054: cr
     text = space.context(client)
     assert ("skill propia «Volatilidad de SPY» (`space show skill/volatilidad-spy`): "
             "Resume la volatilidad de SPY en una línea.") in text
-    assert "Riesgo y capital" not in text                      # the product's skills come through the catalog
+    # BF-0024: own shared skills and the text skills others shared are named too, one line each
+    assert "skill propia compartida «Riesgo y capital» (`space show skill/capital-risk`)" in text
+    assert "skill compartida de otro «De otro» (`space show skill/ajena`): x" in text
+    assert "desactivadas" not in text
+
+
+def test_the_context_names_the_skills_the_trader_turned_off(galecore):  # BF-0024
+    _, client = galecore
+    space.sync(client, [{"kind": "convention", "key": "skills-desactivadas", "title": "Skills desactivadas",
+                         "content": json.dumps(["market-story", "research"]), "format": "json", "visibility": "private"},
+                        {"kind": "skill", "key": "metodo", "title": "Mi método", "format": "markdown", "visibility": "shared",
+                         "content": "---\nname: metodo\ndescription: >\n  Hace algo útil.\n---\n## Pasos\n1. Algo."}])
+    client.login()
+    text = space.context(client)
+    assert "skills desactivadas: market-story, research (no las uses)" in text
+    assert "skill propia compartida «Mi método» (`space show skill/metodo`): Hace algo útil." in text
+    assert space.disabled_skills({"content": "no es json"}) == [] and space.disabled_skills(None) == []
 
 
 def test_the_context_brings_name_interests_and_memory_only(galecore):  # WS-0058

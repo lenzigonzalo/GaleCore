@@ -47,9 +47,8 @@ from galecore_ai.application.skill_run import (
 from galecore_ai.contracts.evidence import EvidenceContent
 from galecore_ai.contracts.regime_record import RecordHost
 from galecore_ai.contracts.research import ResearchContent, RevisionReason
-from galecore_ai.harness.assets import load_asset
 from galecore_ai.harness.catalog import CatalogEntry
-from galecore_ai.harness.definitions import SkillDefinition
+from galecore_ai.harness.skill_source import load_skill
 
 CLI = "python -B -m galecore_ai.adapters.cli"
 # An evidence reference in the model's content: `evidence:@<slug>` (asked) or `evidence:<slug-or-id>` (what a model
@@ -290,7 +289,7 @@ def allowed_tools(entry: CatalogEntry, commands: dict[str, set[str]]) -> list[st
 
 def build_prompt(*, entry: CatalogEntry, task, target: str | None, run_dir: Path, now: datetime,
                  allowed: list[str], followup_note: str = "") -> str:
-    skill = load_asset(entry.skill, SkillDefinition)
+    skill = load_skill(entry)
     save = f"a revision of {target}" if target else f"a new investigation (slug {task.result_slug})"
     tools = "\n".join(f"  - {r}" for r in allowed)
     return f"""You are running unattended: the Windows Task Scheduler started task `{task.id}` ({task.schedule.describe()}).

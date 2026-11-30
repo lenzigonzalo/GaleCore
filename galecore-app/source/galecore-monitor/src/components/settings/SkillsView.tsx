@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, ChevronRight, Code, Eye, Plus, Search } from 'lucide-react';
 import type { PlatformSkill } from '../../api/lab';
 import { SpaceItem, deleteSpaceItem, keyFromTitle, saveSpaceItem } from '../../api/space';
+import { ALWAYS_ON_SKILLS, saveDisabledSkills } from '../../api/skillsOff';
 import { Markdown } from './Markdown';
 import './SkillsView.css';
 
@@ -44,7 +45,14 @@ const withoutFrontmatter = (md: string) => md.replace(/^---\r?\n[\s\S]*?\r?\n---
 /** El markdown que describe la skill: su contenido, o el SKILL.md de la carpeta. */
 function textOf(i: SpaceItem): string {
   const f = folderOf(i);
-  return f ? withoutFrontmatter(f['SKILL.md'] ?? '') : i.content;
+  return f ? withoutFrontmatter(f['SKILL.md'] ?? '') : withoutFrontmatter(i.content);
+}
+/** La descripción del frontmatter de una skill en markdown (la del método de un trader), sin interpretar el resto del YAML. */
+function frontmatterDescription(md: string): string | undefined {
+  const head = md.replace(/\r\n/g, '\n').match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1];
+  const raw = head?.match(/^description:[ \t]*([^\n]*(?:\n[ \t]+[^\n]*)*)/m)?.[1];
+  const text = raw?.replace(/^[>|][+-]?/, '').split('\n').map(l => l.trim()).filter(Boolean).join(' ').trim();
+  return text || undefined;
 }
 const fileOrder = (names: string[]) => [...names].sort((a, b) => (a === 'SKILL.md' ? -1 : b === 'SKILL.md' ? 1 : a.localeCompare(b)));
 
@@ -54,7 +62,7 @@ interface Row { id: string; origin: Origin; key: string; title: string; version:
 const hasCode = (r: Row) => !!r.files && (r.origin !== 'platform' || Object.keys(r.files).some(n => n.startsWith('scripts/')));
 const originLabel = (r: Row) => r.origin === 'own' ? 'Tu skill' : r.origin === 'shared' ? `De ${r.owner}` : 'De la plataforma';
 
-export function SkillsView({ items, shared = [], platform = [], platformError = false, onChanged }: { items: SpaceItem[]; shared?: SpaceItem[]; platform?: PlatformSkill[]; platformError?: boolean; onChanged: () => void }) {
+export function SkillsView({ items, shared = [], platform = [], platformError = false, disabled = [], onChanged }: { items: SpaceItem[]; shared?: SpaceItem[]; platform?: PlatformSkill[]; platformError?: boolean; disabled?: string[]; onChanged: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -77,8 +85,8 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
     }
   }, [selected, creating, editing]);
   const platformKeys = new Set(platform.map(p => p.key));
-  const fromSpace = (i: SpaceItem): Row => ({ id: (i.isOwn ? 'own/' : 'shared/' + i.owner + '/') + i.key, origin: i.isOwn ? 'own' : 'shared', key: i.key, title: i.title, version: String(i.version), owner: i.owner,
-    files: folderOf(i), text: textOf(i), content: i.content, item: i });
+  const fromSpace = (i: SpaceItem): Row => ({ id: (i.isOwn ? 'own/' : 'shared/' + i.owner + '/') + i.key, origin: i.isOwn ? 'own' : 'shared', key: i.key, title: i.title, version: /^---\r?\n[\s\S]*?^version:\s*['"]?([\w.-]+)/m.exec(i.content)?.[1] ?? String(i.version), owner: i.owner,
+    files: folderOf(i), text: textOf(i), content: i.content, summary: folderOf(i) ? undefined : frontmatterDescription(i.content), item: i });
   const rows: Row[] = [
     // las copias viejas `shared` propias de skills de plataforma se ignoran: la fuente es el repo
     ...items.filter(i => !(i.isOwn && i.visibility === 'shared' && platformKeys.has(i.key))).map(fromSpace),
@@ -89,7 +97,7 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
   const skill = rows.find(r => r.id === selected);
   const folder = skill?.files ?? null;
   const body = skill?.text ?? '';
-  const editable = !!skill && skill.origin === 'own' && skill.item?.visibility === 'private' && !folder;   // las skills con código se editan desde el chat (skill save)
+  const editable = !!skill && skill.origin === 'own' && !folder;   // las skills con código se editan desde el chat (skill save)
   const visible = rows.filter(r => (filter === 'all' || (filter === 'mine' ? r.origin === 'own' : filter === 'shared' ? r.origin === 'shared' : r.origin === 'platform')) &&
     (r.title + ' ' + r.text).toLocaleLowerCase().includes(query.toLocaleLowerCase()));
   const open = (r: Row) => {
@@ -102,9 +110,25 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
     if (creating && items.some(i => i.key === key)) { setError('Ya hay una skill con ese nombre.'); return; }
     setBusy(true); setError('');
     try {
-      await saveSpaceItem('skill', key, { title: creating ? title.trim() : skill!.title, content: draft, format: 'markdown', visibility: 'private' });
+      await saveSpaceItem('skill', key, { title: creating ? title.trim() : skill!.title, content: draft, format: 'markdown', visibility: creating ? 'private' : skill!.item!.visibility });
       setCreating(false); setEditing(false); setSelected('own/' + key); setTab('content'); setSource(false); onChanged();
     } catch { setError('No se pudo guardar la skill. Tus cambios siguen acá para reintentar.'); }
+    finally { setBusy(false); }
+  };
+  const toggleShared = async () => {
+    if (!skill?.item || skill.origin !== 'own') return;
+    setBusy(true); setError('');
+    try {
+      await saveSpaceItem('skill', skill.key, { title: skill.item.title, content: skill.item.content, format: skill.item.format, visibility: skill.item.visibility === 'shared' ? 'private' : 'shared' });
+      onChanged();
+    } catch { setError('No se pudo cambiar con quién se comparte la skill. Intentá de nuevo.'); }
+    finally { setBusy(false); }
+  };
+  const toggleOff = async () => {
+    if (!skill || !canDisable) return;
+    setBusy(true); setError('');
+    try { await saveDisabledSkills(isOff ? disabled.filter(k => k !== skill.key) : [...disabled, skill.key]); onChanged(); }
+    catch { setError('No se pudo guardar la preferencia. Intentá de nuevo.'); }
     finally { setBusy(false); }
   };
   const remove = async () => {
@@ -129,6 +153,8 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
   const isMarkdown = !folder || shownFile.endsWith('.md');
   const isFolderMd = !!folder && shownFile === 'SKILL.md';
   const shownText = folder ? (folder[shownFile] ?? '') : (skill?.content ?? '');
+  const isOff = !!skill && disabled.includes(skill.key);
+  const canDisable = !!skill && !(skill.origin === 'platform' && ALWAYS_ON_SKILLS.includes(skill.key));
   const date = skill?.item && new Date(skill.item.updatedAt);
   const updated = date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('es-AR') : null;
 
@@ -144,8 +170,10 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
     </> : skill ? <>
       <button className="skills-back" onClick={back}><ArrowLeft size={18}/> Todas las skills</button>
       <header className="skills-detail-header"><span className="skills-icon"><BookOpen size={26}/></span><div><h2 ref={heading} tabIndex={-1}>{skill.title.replace(/_/g, ' ')}</h2>
-        <p className="skills-muted">{originLabel(skill)} · Versión {skill.version}{updated && ` · Actualizada el ${updated}`}</p></div>
-        {editable && <button className="settings-action" onClick={() => { setDraft(skill.content); setEditing(true); }}>Editar skill</button>}</header>
+        <p className="skills-muted">{originLabel(skill)} · Versión {skill.version}{updated && ` · Actualizada el ${updated}`}{isOff && ' · Desactivada'}</p></div>
+        {editable && <button className="settings-action" onClick={() => { setDraft(skill.content); setEditing(true); }}>Editar skill</button>}
+        {canDisable && <button className="settings-action" disabled={busy} onClick={toggleOff}>{isOff ? 'Activar' : 'Desactivar para mí'}</button>}</header>
+      {skill.origin === 'own' && skill.item && <label className="skills-label"><input type="checkbox" checked={skill.item.visibility === 'shared'} disabled={busy} onChange={toggleShared}/> Compartida con el equipo</label>}
       <div className="skills-tabs" role="tablist" aria-label="Detalle de la skill" onKeyDown={e => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
         e.preventDefault();
@@ -160,13 +188,13 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
         {tab === 'summary' ? <div className="skills-summary"><section><h3>Descripción</h3><Markdown text={skill.summary ?? description(body)} fontSize={18}/>
           {sections.length > 0 && <><h3>Qué incluye</h3><ul>{sections.map((s, n) => <li key={n}>{s}</li>)}</ul></>}
           <button className="settings-action" onClick={() => setTab('content')}>Ver contenido completo <ChevronRight size={18}/></button></section>
-          <aside><h3>Origen</h3><p>{skill.origin === 'own' ? 'Creada por vos' : skill.origin === 'shared' ? `Publicada por ${skill.owner}` : 'Skill de la plataforma'}</p><p className="skills-muted">{editable ? 'Podés editar sus instrucciones.' : skill.origin === 'platform' ? 'Se lee del repositorio de la plataforma. Es de solo lectura.' : folder ? 'Incluye código. Se edita desde el chat; acá se consulta.' : 'Disponible para consultar. Sus instrucciones son de solo lectura.'}</p></aside>
+          <aside><h3>Origen</h3><p>{skill.origin === 'own' ? 'Creada por vos' : skill.origin === 'shared' ? `Publicada por ${skill.owner}` : 'Skill de la plataforma'}</p><p className="skills-muted">{editable ? (skill.item?.visibility === 'shared' ? 'Podés editar sus instrucciones; el equipo la usa tal como la guardes.' : 'Podés editar sus instrucciones.') : skill.origin === 'platform' ? 'Se lee del repositorio de la plataforma. Es de solo lectura.' : folder ? 'Incluye código. Se edita desde el chat; acá se consulta.' : 'Disponible para consultar. Sus instrucciones son de solo lectura.'}</p></aside>
         </div> : <div className="skills-content">
           {folder && <ul className="skills-files" aria-label="Archivos de la skill">{fileOrder(Object.keys(folder)).map(n => <li key={n}><button aria-pressed={n === shownFile} onClick={() => { setFile(n); setSource(false); }}>{n}</button></li>)}</ul>}
           <div className="skills-filebar"><span>{folder ? shownFile : 'Instrucciones'}</span>{isMarkdown && <div className="prefs-segmented">
           <button aria-label="Vista previa" aria-pressed={!source} onClick={() => setSource(false)}><Eye size={18}/><span>Vista previa</span></button>
           <button aria-label="Código Markdown" aria-pressed={source} onClick={() => setSource(true)}><Code size={18}/><span>Markdown</span></button></div>}</div>
-          <article className="skills-document">{source || !isMarkdown ? <pre>{shownText}</pre> : <Markdown text={isFolderMd ? withoutFrontmatter(shownText) : shownText} fontSize={18}/>}</article></div>}
+          <article className="skills-document">{source || !isMarkdown ? <pre>{shownText}</pre> : <Markdown text={isFolderMd || !folder ? withoutFrontmatter(shownText) : shownText} fontSize={18}/>}</article></div>}
       </div>
       {editable && <footer className="skills-delete">{confirmDelete ? <><span>¿Borrar esta skill?</span><button className="settings-action" disabled={busy} onClick={() => setConfirmDelete(false)}>Cancelar</button><button className="settings-action is-danger" disabled={busy} onClick={remove}>{busy ? 'Borrando…' : 'Confirmar borrado'}</button></> : <button className="skills-back" onClick={() => setConfirmDelete(true)}>Borrar skill</button>}</footer>}
     </> : <>
@@ -175,7 +203,7 @@ export function SkillsView({ items, shared = [], platform = [], platformError = 
       <label className="skills-search"><Search size={20}/><input aria-label="Buscar skills" placeholder="Buscar por nombre o contenido" value={query} onChange={e => setQuery(e.target.value)}/></label>
       <p className="skills-muted" role="status">{visible.length} {visible.length === 1 ? 'skill' : 'skills'}</p>
       {platformError && <p className="skills-muted" role="status">No se pudieron cargar las skills de la plataforma</p>}
-      <ul className="skills-list">{visible.map(i => <li key={i.id}><button onClick={() => open(i)}><span className="skills-icon"><BookOpen size={17}/></span><span className="skills-row-body"><strong>{i.title.replace(/_/g, ' ')}</strong><span>{originLabel(i)}{hasCode(i) ? ' · Con código' : ''} · {(i.summary ?? description(i.text)).replace(/[*#`]/g, '')}</span></span><span className="skills-version">v{i.version}</span><ChevronRight size={17}/></button></li>)}</ul>
+      <ul className="skills-list">{visible.map(i => <li key={i.id}><button onClick={() => open(i)}><span className="skills-icon"><BookOpen size={17}/></span><span className="skills-row-body"><strong>{i.title.replace(/_/g, ' ')}</strong><span>{originLabel(i)}{hasCode(i) ? ' · Con código' : ''}{disabled.includes(i.key) ? ' · Desactivada' : ''} · {(i.summary ?? description(i.text)).replace(/[*#`]/g, '')}</span></span><span className="skills-version">v{i.version}</span><ChevronRight size={17}/></button></li>)}</ul>
       {!visible.length && <div className="skills-empty"><BookOpen size={32}/><h3>{rows.length ? 'No hay skills que coincidan' : 'Todavía no hay skills'}</h3><p>{rows.length ? 'Probá otro nombre o cambiá el filtro.' : 'Creá la primera con «Nueva skill».'}</p></div>}
     </>}
   </div>;

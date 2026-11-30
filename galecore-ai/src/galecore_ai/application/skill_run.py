@@ -17,6 +17,7 @@ from pathlib import Path
 
 from galecore_ai.harness.assets import asset_root
 from galecore_ai.harness.catalog import load_catalog
+from galecore_ai.harness.skill_source import is_space
 
 DEFAULT_TIMEOUT_S = 180
 SCRIPT_SUFFIXES = (".py",)
@@ -78,6 +79,8 @@ def find_skill_dir(ref: str) -> Path | None:
     """Folder of a catalog skill, by capability id or by skill name (hyphens or underscores); None if not there."""
     wanted = ref.replace("-", "_")
     for entry in load_catalog().entries:
+        if is_space(entry.skill):   # no folder in the repo: its scripts (if any) are the space's, found by `skill run`
+            continue
         if entry.id == wanted or Path(entry.skill).parent.name.replace("-", "_") == wanted:
             return (asset_root() / entry.skill).parent
     return None

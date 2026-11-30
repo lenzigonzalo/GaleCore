@@ -5,6 +5,7 @@ import { PlatformServices } from '../components/settings/PlatformServices';
 import './Settings.css';
 import { fetchPlatformSkills, PlatformSkill } from '../api/lab';
 import { SkillsView } from '../components/settings/SkillsView';
+import { disabledSkillKeys } from '../api/skillsOff';
 import { ProfileSettings } from '../components/settings/ProfileSettings';
 import { StrikeAlertForm } from '../components/settings/StrikeAlertForm';
 import { SUGGESTIONS_KEY, suggestionsEnabled, saveSuggestionsEnabled } from '../components/lab/LabSuggestions';
@@ -173,7 +174,7 @@ export function Settings({ initial = 'usuario', wizard = false, onClose }: { ini
     body = loading && !items.length ? <p role="status">Cargando avisos…</p>
       : <StrikeAlertForm item={items.find(i => i.kind === 'preference' && i.key === STRIKE_ALERT_KEY)} onChanged={load} />;
   } else if (section === 'skills') {
-    body = <SkillsView items={own} shared={shared.filter((i) => i.kind === 'skill')} platform={platform} platformError={platformError} onChanged={reload} />;
+    body = <SkillsView items={own} shared={shared.filter((i) => i.kind === 'skill')} platform={platform} platformError={platformError} disabled={disabledSkillKeys(items)} onChanged={reload} />;
   } else if (section === 'compartido') {
     body = shared.length ? (
       <div style={{ display: 'grid', gap: 10 }}>

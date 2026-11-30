@@ -17,8 +17,8 @@ WORKSPACE = PRODUCT_ROOT  # the product root; only used for `python <script>` li
 
 def entry(**overrides) -> CatalogEntry:
     data = {
-        "id": "research", "kind": "investigation", "serves": "Investigar una idea.",
-        "skill": "skills/research/SKILL.md", "output_contract": "galecore_ai.contracts.research.ResearchContent",
+        "id": "context_research", "kind": "investigation", "serves": "Investigar una idea.",
+        "skill": "skills/context-research/SKILL.md", "output_contract": "galecore_ai.contracts.research.ResearchContent",
         "data_needs": [{"need": "curva de tasas"}],
         "flow": ["kb search --text x", "research save --slug s --prompt p"],
         "stored_as": "research", "controls": ["Not checked - whether the reasoning is right"],
@@ -154,3 +154,11 @@ def test_the_real_catalog_declares_the_briefing_and_the_followup_schedulable():
 def test_the_own_capability_is_an_exact_argument(tmp_path):
     e = scheduled(flow=["research save --capability daily_attention_evil --slug s --prompt p"])
     assert any("--capability daily_attention" in p for p in schedule_problems(e, tmp_path))
+
+
+def test_a_skill_in_the_space_needs_no_file_or_history_and_is_checked_when_it_loads(tmp_path):   # BF-0024
+    e = entry(id="market_story", skill="space:market-story")
+    result = run(e, tmp_path=tmp_path)
+    assert problems(result) == [], problems(result)
+    assert result["skills_en_el_espacio"]["entradas"] == ["market_story"]
+    assert "se valida al cargar" in result["skills_en_el_espacio"]["nota"]

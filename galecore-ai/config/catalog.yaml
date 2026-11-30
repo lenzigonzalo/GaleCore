@@ -111,7 +111,7 @@ entries:
     example_requests:
       - Investigá si el 0DTE vencido distorsiona el GEX post-cierre y cómo lo probaríamos.
       - Retomá la investigación sobre el GEX post-cierre.
-    skill: skills/research/SKILL.md
+    skill: space:research
     output_contract: galecore_ai.contracts.research.ResearchContent
     galecore_capabilities: []
     data_needs: []
@@ -384,7 +384,7 @@ entries:
       - ¿Qué está descontando hoy el mercado?
       - Contame qué narrativa hay detrás de los precios de hoy
       - ¿El mercado está priceando calma o miedo?
-    skill: skills/market-story/SKILL.md
+    skill: space:market-story
     output_contract: galecore_ai.contracts.research.ResearchContent
     galecore_capabilities: [macro.board, market_data.candles, compute.put_skew, compute.implied_volatility, compute.iv_rank, market_data.volatility_metrics, compute.gex_analysis, calendar.macro_releases, calendar.fomc_meetings]
     data_needs:
@@ -470,7 +470,7 @@ entries:
       - De MSFT, AAPL y NVDA, ¿cuál tiene tendencia alcista y fundamentos que la sostengan?
       - ¿Cómo vienen los fundamentos de esta acción?
       - Hacé un análisis de qué tecnológicas tienen más potencial de crecimiento, con tendencia y oportunidad de entrada
-    skill: skills/company-research/SKILL.md
+    skill: space:company-research
     output_contract: galecore_ai.contracts.research.ResearchContent
     galecore_capabilities: [market_data.candles, filings.sec_facts, filings.sec_filings, filings.sec_document, market_data.volatility_metrics, macro.fred_series, macro.bls_series]
     data_needs:
