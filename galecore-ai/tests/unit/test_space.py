@@ -758,3 +758,27 @@ def test_the_sync_keeps_dev_without_lab_base_url():  # BF-0004
     before = dict(env_)
     assert mod.apply_lab_connection(env_, user_env=lambda name: None) is False
     assert env_ == before
+
+
+def test_news_of_the_trader_goes_with_their_session_and_only_the_given_filters(galecore):  # WS-0117
+    fake, client = galecore
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/App/GaleCore/News":
+            seen.append((request.headers.get("Authorization"), dict(request.url.params)))
+            return httpx.Response(200, json={"items": [{"title": "t", "reason": "Tenés SPY"}], "sources": []})
+        return fake(request)
+
+    client = SpaceClient("http://galecore.test", "k", transport=httpx.MockTransport(handler))
+    out = client.news(days=2, mentioned="NVDA")
+    assert out["items"][0]["reason"] == "Tenés SPY"
+    assert seen == [("Bearer tok", {"days": "2", "mentioned": "NVDA"})]
+
+
+def test_news_without_a_session_is_a_space_error():  # WS-0117
+    client = SpaceClient("http://galecore.test", "k", transport=httpx.MockTransport(lambda r: httpx.Response(401)))
+    client._headers["Authorization"] = "Bearer x"
+    with pytest.raises(SpaceError) as exc:
+        client.news()
+    assert exc.value.status == 401
