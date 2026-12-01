@@ -132,32 +132,56 @@ namespace DataFeed.Application.App.News
             return weight * Math.Pow(0.5, hours / HalfLifeHours) + (filingOfPosition ? FilingBonus : 0);
         }
 
+        /// <summary>Cuántas noticias de un mismo ticker entran, a lo sumo, en las primeras del top; el resto va después.</summary>
+        public const int MaxPerTicker = 3;
+
         /// <summary>
         /// Puntúa y ordena. De cada noticia se toma el ticker de mayor peso del universo; los comunicados de la Fed (kind
         /// <c>fed</c>) valen como macro. Lo que no pega con nada del universo no se devuelve.
+        /// 01/12: los índices (<see cref="MacroTickers"/>) pesan como macro (tope <see cref="WeightMacro"/>) aunque sean una
+        /// posición o una estrategia: con SPY en cartera casi toda nota de mercado general lo nombra y copaba el top. El
+        /// motivo y el ticker siguen siendo los de la señal original. Además, a lo sumo <see cref="MaxPerTicker"/> por ticker
+        /// van primero; las que sobran no se borran, completan el <paramref name="limit"/> al final, en su mismo orden.
         /// </summary>
         public static List<RankedNewsItem> Rank(IEnumerable<NewsItem> items, IReadOnlyDictionary<string, NewsSignal> universe, DateTime now, int limit)
         {
+            static double Effective(NewsSignal s)
+                => MacroTickers.Contains(s.Ticker, StringComparer.OrdinalIgnoreCase) ? Math.Min(s.Weight, WeightMacro) : s.Weight;
+
             var ranked = new List<RankedNewsItem>();
             foreach (var item in items)
             {
                 var best = item.Tickers
                     .Select(t => universe.TryGetValue(t, out var s) ? s : null)
                     .Where(s => s != null)
-                    .OrderByDescending(s => s!.Weight)
+                    .OrderByDescending(s => Effective(s!))
                     .FirstOrDefault();
+                var bestWeight = best == null ? 0 : Effective(best);
                 // La Fed mueve a todo el mercado: aunque no nombre ningún ticker, cuenta como macro (si el universo lo tiene).
-                if (item.Kind == "fed" && universe.ContainsKey(MacroTickers[0]) && (best == null || WeightMacro > best.Weight))
+                if (item.Kind == "fed" && universe.ContainsKey(MacroTickers[0]) && (best == null || WeightMacro > bestWeight))
+                {
                     best = new NewsSignal("", WeightMacro, MacroReason, NewsSignalKind.Macro);
+                    bestWeight = WeightMacro;
+                }
                 if (best == null)
                     continue;
                 var filingOfPosition = item.Kind == "filing" && best.Kind == NewsSignalKind.Position;
-                var score = Score(best.Weight, item.PublishedAt, now, filingOfPosition);
+                var score = Score(bestWeight, item.PublishedAt, now, filingOfPosition);
                 score = Math.Round(IsFiller(item) ? score * FillerFactor : score, 4);
                 ranked.Add(new RankedNewsItem(item.Id, item.Title, item.Summary, item.Publisher, item.Source, item.Kind, item.PublishedAt,
                     item.Url, item.Tickers, score, best.Reason, best.Ticker.Length == 0 ? null : best.Ticker));
             }
-            return ranked.OrderByDescending(r => r.Score).ThenByDescending(r => r.PublishedAt).Take(limit).ToList();
+            var sorted = ranked.OrderByDescending(r => r.Score).ThenByDescending(r => r.PublishedAt).ToList();
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var first = new List<RankedNewsItem>();
+            var rest = new List<RankedNewsItem>();
+            foreach (var r in sorted)
+            {
+                var key = r.MatchedTicker ?? "";
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+                (counts[key] <= MaxPerTicker ? first : rest).Add(r);
+            }
+            return first.Concat(rest).Take(limit).ToList();
         }
 
         // ── tickers en texto libre ────────────────────────────────────────────────────────────────────────────
