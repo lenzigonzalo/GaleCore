@@ -352,6 +352,18 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "acceptanceDateTime, accessionNumber, url, items]]",
     ),
     CapabilityDefinition(
+        capability_id="news.by_ticker",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Recent news of one or more tickers in one format: Finnhub and Yahoo news, SEC 8-K filings and Fed releases; "
+        "`sources` says what happened with each source (a down source is declared, never filled)",
+        parameters=[
+            CapabilityParameter(name="tickers", type="string", description="comma separated, e.g. AAPL,SPY (up to 30)"),
+            CapabilityParameter(name="days", type="integer", required=False, description="window back in days, 1 to 30; default 3"),
+        ],
+        returns="source=news, asOf, notes, data[items[id, title, summary, publisher, source, kind(news|filing|fed), "
+        "publishedAt, url, tickers], sources[id, status, message, count]]",
+    ),
+    CapabilityDefinition(
         capability_id="filings.sec_facts",
         semantic_class=SemanticClass.PURE_QUERY,
         description="Reported XBRL values of one concept for a company (e.g. Revenues, NetIncomeLoss, EarningsPerShareDiluted)",
