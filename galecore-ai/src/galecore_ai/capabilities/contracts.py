@@ -357,8 +357,11 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         description="Recent news of one or more tickers in one format: Finnhub and Yahoo news, SEC 8-K filings and Fed releases; "
         "`sources` says what happened with each source (a down source is declared, never filled)",
         parameters=[
-            CapabilityParameter(name="tickers", type="string", description="comma separated, e.g. AAPL,SPY (up to 30)"),
+            CapabilityParameter(name="tickers", type="string", required=False,
+                                description="comma separated, e.g. AAPL,SPY (up to 30); empty = general market news"),
             CapabilityParameter(name="days", type="integer", required=False, description="window back in days, 1 to 30; default 3"),
+            CapabilityParameter(name="limit", type="integer", required=False,
+                                description="most recent items returned, 1 to 200; default 50 (a big ticker has ~80 a day)"),
         ],
         returns="source=news, asOf, notes, data[items[id, title, summary, publisher, source, kind(news|filing|fed), "
         "publishedAt, url, tickers], sources[id, status, message, count]]",
