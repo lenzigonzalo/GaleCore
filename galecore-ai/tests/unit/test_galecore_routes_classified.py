@@ -98,4 +98,4 @@ def test_the_space_adapter_really_calls_what_it_declares():
     for route in SPACE_ROUTES:
         path = route.split(" ", 1)[1]
         pattern = re.sub(r"\\{[^}]*\\}|\{[^}]*\}", r"\{[^}]*\}", re.escape(path).replace(r"\{", "{").replace(r"\}", "}"))
-        assert re.search(pattern, src) or path in src, f"{route} is declared in SPACE_ROUTES but not called"
+        assert re.search(pattern, src), f"{route} is declared in SPACE_ROUTES but not called"
