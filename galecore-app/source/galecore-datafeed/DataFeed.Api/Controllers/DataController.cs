@@ -20,6 +20,7 @@ using DataFeed.Application.Data.Fed.FomcMeetings;
 using DataFeed.Application.Data.Cboe.IndexHistory;
 using DataFeed.Application.Data.Treasury;
 using DataFeed.Application.Data.Sec;
+using DataFeed.Application.Data.News;
 using DataFeed.Application.Data.Bls.Series;
 using DataFeed.Application.Data.Argentina;
 using DataFeed.Api.Controllers.Dtos;
@@ -76,6 +77,13 @@ namespace DataFeed.Controllers
 
         [HttpGet("Sec/Facts")]
         public async Task<IActionResult> SecFactsAsync([FromQuery] SecFactsRequest request) => await Handle(request);
+
+        /// <summary>Noticias de Finnhub, Yahoo, SEC (8-K) y Fed en un solo formato (WS-0117). <c>sources</c> dice qué pasó con cada fuente.</summary>
+        [Tags("Data.Sources")]
+        [HttpGet("News")]
+        [ProducesResponseType(typeof(DataFeed.Application.Shared.SourcedResponse<NewsResult>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+        public async Task<IActionResult> NewsAsync([FromQuery] NewsRequest request) => await Handle(request);
 
         [Tags("Data.Sources")]
         [HttpGet("Bls/Series")]
