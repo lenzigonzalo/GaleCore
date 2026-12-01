@@ -21,7 +21,7 @@ OTHERS = "otros"
 
 # Families, in the order shown. Exceptions by exact id win over the prefix rule.
 FAMILIES = ("precio y velas", "volatilidad", "opciones y posicionamiento", "eventos y calendario",
-            "fundamentos SEC", "macro EE. UU.", "Argentina", "cuenta real")
+            "fundamentos SEC", "noticias", "macro EE. UU.", "Argentina", "cuenta real")
 _BY_ID = {
     "market_data.volatility_metrics": "volatilidad", "compute.iv_rank": "volatilidad",
     "compute.implied_volatility": "volatilidad", "compute.put_skew": "volatilidad",
@@ -31,7 +31,7 @@ _BY_ID = {
     "market_data.quote": "precio y velas", "market_data.trade": "precio y velas", "market_data.candles": "precio y velas",
 }
 _BY_PREFIX = {"calendar.": "eventos y calendario", "rates.": "macro EE. UU.", "macro.": "macro EE. UU.",
-              "filings.": "fundamentos SEC", "argentina.": "Argentina", "account.": "cuenta real"}
+              "filings.": "fundamentos SEC", "news.": "noticias", "argentina.": "Argentina", "account.": "cuenta real"}
 
 # What each automatic watch reads (code, no model). Reminders read no market data.
 _READS = {WatchMetric.PRICE: "market_data.quote", WatchMetric.GAMMA_ZERO: "compute.gex_analysis",

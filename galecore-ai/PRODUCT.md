@@ -52,6 +52,9 @@ Pedidos que se resuelven con un comando, sin skill:
 - **Fuentes:** «¿qué datos tengo?» → `sources list`; «¿de dónde saco X?» → `sources query --need "X"`, en el orden que
   devuelve; sin coincidencia, falta en el registro (no adivinar otra). Estado viejo: `sources check` (GaleCore, FRED)
   o probar la llamada y `sources declare`.
+- **Noticias:** de un ticker o del mercado → `galecore get news.by_ticker --param tickers=NVDA --param days=3`; «¿qué
+  noticias me afectan?» → `news --days 3 [--mentioned <tickers de la charla>]`, ya ordenadas con su motivo. `sources`
+  dice qué fuente no respondió.
 - **Avisos de un nivel** («avisame si SPY baja a 760») → `supervise watch --symbol SPY --below 760 [--metric
   price|gamma_zero|call_wall|put_wall|iv_rank] --text "<sus palabras>"`; vigila el supervisor, nunca un bucle propio. Si el aviso es de una idea
   de trade o estrategia en armado, no: la regla va a su ficha y la activa `strategy activate` tras su «sí» a «¿La activo?».

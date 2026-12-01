@@ -19,6 +19,26 @@ import httpx
 
 from galecore_ai.adapters.knowledge_base import PRODUCT_ROOT
 
+NEWS_PATH = "/App/GaleCore/News"
+# Every GaleCore route this adapter calls (tests/unit/test_galecore_routes_classified.py reads it and checks each is in the code below).
+SPACE_ROUTES = (
+    "POST /App/GaleCore/Auth/Login",
+    "GET /App/GaleCore/News",
+    "GET /App/GaleCore/Space",
+    "PUT /App/GaleCore/Space/{kind}/{key}",
+    "DELETE /App/GaleCore/Space/{kind}/{key}",
+    "POST /App/GaleCore/AgentKey",
+    "GET /App/GaleCore/Users/Search",
+    "GET /App/GaleCore/SharedProjects",
+    "POST /App/GaleCore/SharedProjects",
+    "PATCH /App/GaleCore/SharedProjects/{id}",
+    "POST /App/GaleCore/SharedProjects/{id}/join",
+    "DELETE /App/GaleCore/SharedProjects/{id}",
+    "POST /App/GaleCore/SharedProjects/{id}/members",
+    "DELETE /App/GaleCore/SharedProjects/{id}/members/{username}",
+    "GET /App/GaleCore/SharedProjects/{id}/changes",
+    "POST /App/GaleCore/SharedProjects/{id}/changes",
+)
 KINDS = ("profile", "objective", "convention", "memory", "skill", "agent", "data", "idea")
 
 
@@ -178,6 +198,11 @@ class SpaceClient:
     def post(self, path: str, json=None):
         """POST <path> with this user's session; HTTP errors raise SpaceError (``status`` set)."""
         return self._call("POST", path, json=json)
+
+    def news(self, days: int | None = None, limit: int | None = None, mentioned: str | None = None) -> dict:
+        """The user's news by relevance (positions, shadow, watchlist, interests, mentioned) with the reason of each."""
+        params = {k: v for k, v in {"days": days, "limit": limit, "mentioned": mentioned}.items() if v is not None}
+        return self._call("GET", NEWS_PATH, params=params or None)
 
     def items(self, kind: str | None = None) -> dict:
         """{'items': [...own...], 'shared': [...shared by others...]}."""
