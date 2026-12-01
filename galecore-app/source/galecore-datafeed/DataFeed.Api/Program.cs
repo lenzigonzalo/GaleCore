@@ -282,6 +282,8 @@ namespace DataFeed
                 new DataFeed.Infrastructure.Providers.Iol.IolClient(sp.GetRequiredService<IHttpClientFactory>(),
                     sp.GetRequiredService<IConfiguration>(),
                     sp.GetRequiredService<ILogger<DataFeed.Infrastructure.Providers.Iol.IolClient>>()));
+            // Finnhub (WS-0117): la clave viaja en la query string, así que el cliente HTTP no loguea URIs.
+            builder.Services.AddHttpClient(DataFeed.Infrastructure.Providers.News.FinnhubNewsProvider.HttpClientName).RemoveAllLoggers();
             // IBKR Flex (WS-0108): el token viaja en la query string, así que el cliente HTTP no loguea URIs.
             builder.Services.AddHttpClient(DataFeed.Infrastructure.Providers.Ibkr.IbkrFlexClient.HttpClientName).RemoveAllLoggers();
             builder.Services.AddSingleton<DataFeed.Infrastructure.Providers.Ibkr.IIbkrFlexClient>(sp =>
@@ -307,6 +309,55 @@ namespace DataFeed
                             .Send(new DataFeed.Application.Data.Tastytrade.AccountBalances.AccountBalancesRequest(), ct);
                     },
                     sp.GetRequiredService<ILogger<DataFeed.Application.App.Brokers.BrokersService>>());
+            });
+
+            // Noticias del usuario por relevancia (WS-0117, fase 2): reusa NewsHandler por MediatR y lee las posiciones de cada
+            // broker, sus estrategias SHADOW en RUNNING, su watchlist y sus intereses. Nada periódico; cada pedido lee lo suyo.
+            builder.Services.AddSingleton<DataFeed.Application.App.News.UserNewsService>(sp =>
+            {
+                DataFeed.Application.App.News.INewsSignalStore? store = null;
+                if (dbConfigured)
+                {
+                    var dbOptions = new DbContextOptionsBuilder<GaleCoreDbContext>()
+                        .UseNpgsql(galeCoreDb).UseSnakeCaseNamingConvention().Options;
+                    store = new DataFeed.Application.App.News.EfNewsSignalStore(() => new GaleCoreDbContext(dbOptions));
+                }
+                var brokers = sp.GetRequiredService<DataFeed.Application.App.Brokers.BrokersService>();
+                return new DataFeed.Application.App.News.UserNewsService(
+                    store,
+                    new[]
+                    {
+                        new DataFeed.Application.App.News.BrokerPositionsReader("tastytrade", "Tastytrade", async (_, ct) =>
+                        {
+                            using var scope = sp.CreateScope();
+                            var response = await scope.ServiceProvider.GetRequiredService<IMediator>()
+                                .Send(new DataFeed.Application.Data.Tastytrade.AccountPositions.AccountPositionsRequest(), ct);
+                            return (IReadOnlyList<DataFeed.Application.App.News.HeldTicker>)(response.Positions ?? new())
+                                .Select(p => new DataFeed.Application.App.News.HeldTicker(DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.UnderlyingSymbol) ?? "")).ToList();
+                        }, async (userId, ct) => (await brokers.GetAsync(userId, "tastytrade", ct))?.Include ?? true),
+                        new DataFeed.Application.App.News.BrokerPositionsReader("ibkr", "IBKR", async (userId, ct) =>
+                            (IReadOnlyList<DataFeed.Application.App.News.HeldTicker>)(await brokers.GetIbkrPortfolioAsync(userId, ct)).Positions
+                                .Select(p => new DataFeed.Application.App.News.HeldTicker(DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.Underlying) ?? "")).ToList(),
+                            async (userId, ct) => (await brokers.GetAsync(userId, "ibkr", ct))?.Include ?? true),
+                        // IOL: las acciones argentinas van por su ADR y los CEDEAR por su ticker de EE.UU.; lo demás queda afuera.
+                        new DataFeed.Application.App.News.BrokerPositionsReader("iol", "IOL", async (userId, ct) =>
+                            (IReadOnlyList<DataFeed.Application.App.News.HeldTicker>)(await brokers.GetIolPortfolioAsync(userId, ct)).Positions
+                                .Select(p => DataFeed.Application.App.News.UserNewsService.IolTickerOf(p.Symbol, p.Type)).OfType<DataFeed.Application.App.News.HeldTicker>().ToList(),
+                            async (userId, ct) => (await brokers.GetAsync(userId, "iol", ct))?.Include ?? true),
+                    },
+                    userId => DataFeed.Application.App.News.UserNewsService.ShadowTickersOf(
+                        sp.GetRequiredService<DataFeed.Application.App.Runtime.ShadowRuntimeStore>(), userId),
+                    async (ticker, ct) =>
+                    {
+                        var sec = new DataFeed.Infrastructure.Providers.Sec.SecEdgarProvider(
+                            sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHttpClientFactory>().CreateClient());
+                        return await sec.FindTickerAsync(ticker, ct) != null;
+                    },
+                    async (request, ct) =>
+                    {
+                        using var scope = sp.CreateScope();
+                        return await scope.ServiceProvider.GetRequiredService<IMediator>().Send(request, ct);
+                    });
             });
 
             // Agentes que corren solos (WS-0079): clave de agentes, reporte de corridas, token de disparo y ejecución sin PC.

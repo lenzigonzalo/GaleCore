@@ -23,6 +23,10 @@ namespace DataFeed.Application.App.Connections
                 "API key", "Bls:Key", "Empleo e inflación de EE.UU. Anda sin clave con límites bajos; con clave gratuita se amplían.", "Estados Unidos"),
             new ConnectionDefinition("sec", "SEC EDGAR", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.Required,
                 "Contacto (User-Agent)", "SecEdgar:UserAgent", "Presentaciones de la SEC. No tiene clave: exige un contacto (nombre y correo) en el User-Agent.", "Estados Unidos"),
+            new ConnectionDefinition("finnhub", "Finnhub", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.Required,
+                "API key", "Finnhub:ApiKey", "Noticias por empresa y del mercado. Necesita API key gratuita (uso personal, 60 llamadas por minuto).", "Estados Unidos"),
+            new ConnectionDefinition("yahoo", "Yahoo Finance", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.None,
+                null, null, "Noticias por ticker. No es una API oficial y puede cambiar sin aviso. No necesita clave.", "Estados Unidos"),
             new ConnectionDefinition("tastytrade", "Tastytrade", ConnectionKind.Broker, ConnectionOwner.Personal, KeyNeed.Required,
                 null, null, "Bróker y datos de mercado. Cada usuario vincula su cuenta en Configuración › Conexiones › Brokers."),
             new ConnectionDefinition("cboe", "Cboe", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.None,
@@ -52,7 +56,7 @@ namespace DataFeed.Application.App.Connections
         public static ConnectionDefinition? Find(string id) =>
             All.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
 
-        /// <summary>Las que se pueden cargar desde la plataforma (fred, bls, sec, a3).</summary>
+        /// <summary>Las que se pueden cargar desde la plataforma (fred, bls, sec, a3, finnhub).</summary>
         public static bool IsEditable(ConnectionDefinition c) => c.ConfigKey != null;
     }
 }
