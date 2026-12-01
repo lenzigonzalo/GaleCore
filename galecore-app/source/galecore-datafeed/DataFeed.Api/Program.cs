@@ -282,6 +282,8 @@ namespace DataFeed
                 new DataFeed.Infrastructure.Providers.Iol.IolClient(sp.GetRequiredService<IHttpClientFactory>(),
                     sp.GetRequiredService<IConfiguration>(),
                     sp.GetRequiredService<ILogger<DataFeed.Infrastructure.Providers.Iol.IolClient>>()));
+            // Finnhub (WS-0117): la clave viaja en la query string, así que el cliente HTTP no loguea URIs.
+            builder.Services.AddHttpClient(DataFeed.Infrastructure.Providers.News.FinnhubNewsProvider.HttpClientName).RemoveAllLoggers();
             // IBKR Flex (WS-0108): el token viaja en la query string, así que el cliente HTTP no loguea URIs.
             builder.Services.AddHttpClient(DataFeed.Infrastructure.Providers.Ibkr.IbkrFlexClient.HttpClientName).RemoveAllLoggers();
             builder.Services.AddSingleton<DataFeed.Infrastructure.Providers.Ibkr.IIbkrFlexClient>(sp =>
