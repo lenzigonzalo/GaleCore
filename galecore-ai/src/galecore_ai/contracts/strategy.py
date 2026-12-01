@@ -634,3 +634,13 @@ class ApprovalDocument(BaseModel):
 def compute_document_hash(content: dict) -> str:
     canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def dump_without_empty(model: BaseModel, fields: tuple[str, ...]) -> dict:
+    """``model_dump`` for the file, leaving out the fields added later (WS-0107) while they are empty:
+    a checkout that predates them (extra="forbid") still reads what a newer one wrote."""
+    data = model.model_dump(mode="json")
+    for f in fields:
+        if not data.get(f):
+            data.pop(f, None)
+    return data

@@ -132,7 +132,12 @@ def add(*, kb: KnowledgeBase, name: str, kind: str, words: str, prompt: str, ref
     path = _path(kb, name)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(log.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    data = log.model_dump(mode="json")
+    for e in data["entries"]:     # fields added by the thread stay out while empty: an older checkout reads the log
+        for f in ("about", "from_chat"):
+            if not e.get(f):
+                e.pop(f, None)
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
     return entry, path
 

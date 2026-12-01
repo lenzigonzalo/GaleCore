@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -108,3 +109,41 @@ def test_a_task_outside_a_chat_leaves_the_file_as_before(kb, research_ref, outsi
     assert (task.from_chat, task.project) == (None, None)
     saved = json.loads((t._dir(kb, "seguimiento-y") / "task.json").read_text(encoding="utf-8"))
     assert not {"from_chat", "project"} & set(saved)
+
+
+def _raw(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def test_outside_a_chat_the_files_carry_no_new_keys(kb, research_ref, outside):  # noqa: F811
+    _, spath = stored(kb, research_ref)
+    _, npath = project.add(kb=kb, name=NAME, kind="thesis", words="Sube", prompt="Anotá", now=NOW)
+    rule = watch.add(kb, symbol="SPY", metric="price", condition="below", threshold=700, words="avisame", prompt="p",
+                     now=NOW)
+    assert not {"from_chat", "project"} & set(_raw(spath))
+    assert not {"about", "from_chat"} & set(_raw(npath)["entries"][-1])
+    rpath = next(p for p in watch._dir(kb).rglob("*.json") if _raw(p).get("id") == rule.id)
+    assert not {"from_chat", "project"} & set(_raw(rpath))
+
+
+def test_inside_a_chat_the_files_carry_them(kb, research_ref, inside):  # noqa: F811
+    _, spath = stored(kb, research_ref)
+    _, npath = project.add(kb=kb, name=NAME, kind="thesis", words="Sube", prompt="Anotá", now=NOW, about=["spy"])
+    rule = watch.add(kb, symbol="SPY", metric="price", condition="below", threshold=700, words="avisame", prompt="p",
+                     now=NOW)
+    assert _raw(spath)["from_chat"] == "chat-1" and _raw(spath)["project"] == "proj-1"
+    last = _raw(npath)["entries"][-1]
+    assert last["from_chat"] == "chat-1" and last["about"] == ["SPY"]
+    rpath = next(p for p in watch._dir(kb).rglob("*.json") if _raw(p).get("id") == rule.id)
+    assert _raw(rpath)["from_chat"] == "chat-1" and _raw(rpath)["project"] == "proj-1"
+
+
+def test_adding_to_an_old_log_does_not_touch_the_old_entries(kb, research_ref, outside, inside, monkeypatch):  # noqa: F811
+    stored(kb, research_ref)
+    monkeypatch.delenv("GALECORE_CHAT_ID")
+    monkeypatch.delenv("GALECORE_PROJECT_ID")
+    _, npath = project.add(kb=kb, name=NAME, kind="thesis", words="Vieja", prompt="Anotá", now=NOW)
+    project.add(kb=kb, name=NAME, kind="thesis", words="Otra", prompt="Anotá", now=NOW)
+    entries = _raw(npath)["entries"]
+    assert len(entries) == 2
+    assert all(not {"about", "from_chat"} & set(e) for e in entries)

@@ -136,7 +136,8 @@ class WatchRule(BaseModel):
     def hashable_content(self) -> dict:
         data = self.model_dump(mode="json")
         data.pop("content_hash", None)
-        for added in ("thesis", "strategies", "instance_id", "decision", "role", "from_chat", "project"):   # absent in rules stored before WS-0016: their hash must not change
+        # Fields added after the first rules (WS-0016 and WS-0107): absent in rules stored before, their hash must not change
+        for added in ("thesis", "strategies", "instance_id", "decision", "role", "from_chat", "project"):
             if not data.get(added):
                 data.pop(added, None)
         return data

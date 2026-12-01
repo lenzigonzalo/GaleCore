@@ -22,7 +22,7 @@ from pydantic import ValidationError
 
 from galecore_ai.application import hilo, project
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
-from galecore_ai.contracts.strategy import compute_document_hash
+from galecore_ai.contracts.strategy import compute_document_hash, dump_without_empty
 from galecore_ai.contracts.supervision import (
     METRIC_LABELS,
     OPTIONS,
@@ -167,7 +167,7 @@ def _store(kb: KnowledgeBase, rule: WatchRule, now: datetime) -> WatchRule:
         path = d / f"{rule.id}.json"
     rule = rule.model_copy(update={"content_hash": compute_document_hash(rule.hashable_content())})
     with path.open("x", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(rule.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(dump_without_empty(rule, ("from_chat", "project")), indent=2, ensure_ascii=False) + "\n")
     return rule
 
 
