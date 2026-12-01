@@ -60,6 +60,9 @@ namespace DataFeed.Application.Data.News
             _client = client;
         }
 
+        /// <summary>¿Es un ticker que este handler acepta? (la misma regla que valida el pedido).</summary>
+        public static bool IsTicker(string value) => Ticker.IsMatch(value);
+
         /// <summary>Sólo para tests: vacía la caché de 5 minutos.</summary>
         public static void ClearCache() => Cache.Clear();
 

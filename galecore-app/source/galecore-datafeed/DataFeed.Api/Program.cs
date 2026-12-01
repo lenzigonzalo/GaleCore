@@ -311,6 +311,50 @@ namespace DataFeed
                     sp.GetRequiredService<ILogger<DataFeed.Application.App.Brokers.BrokersService>>());
             });
 
+            // Noticias del usuario por relevancia (WS-0117, fase 2): reusa NewsHandler por MediatR y lee las posiciones de cada
+            // broker, sus estrategias SHADOW en RUNNING, su watchlist y sus intereses. Nada periódico; cada pedido lee lo suyo.
+            builder.Services.AddSingleton<DataFeed.Application.App.News.UserNewsService>(sp =>
+            {
+                DataFeed.Application.App.News.INewsSignalStore? store = null;
+                if (dbConfigured)
+                {
+                    var dbOptions = new DbContextOptionsBuilder<GaleCoreDbContext>()
+                        .UseNpgsql(galeCoreDb).UseSnakeCaseNamingConvention().Options;
+                    store = new DataFeed.Application.App.News.EfNewsSignalStore(() => new GaleCoreDbContext(dbOptions));
+                }
+                var brokers = sp.GetRequiredService<DataFeed.Application.App.Brokers.BrokersService>();
+                return new DataFeed.Application.App.News.UserNewsService(
+                    store,
+                    new[]
+                    {
+                        new DataFeed.Application.App.News.BrokerPositionsReader("tastytrade", "Tastytrade", async (_, ct) =>
+                        {
+                            using var scope = sp.CreateScope();
+                            var response = await scope.ServiceProvider.GetRequiredService<IMediator>()
+                                .Send(new DataFeed.Application.Data.Tastytrade.AccountPositions.AccountPositionsRequest(), ct);
+                            return (response.Positions ?? new()).Select(p => DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.UnderlyingSymbol) ?? "").ToList();
+                        }),
+                        new DataFeed.Application.App.News.BrokerPositionsReader("ibkr", "IBKR", async (userId, ct) =>
+                            (await brokers.GetIbkrPortfolioAsync(userId, ct)).Positions
+                                .Select(p => DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.Underlying) ?? "").ToList()),
+                        new DataFeed.Application.App.News.BrokerPositionsReader("iol", "IOL", async (userId, ct) =>
+                            (await brokers.GetIolPortfolioAsync(userId, ct)).Positions.Select(p => p.Symbol).ToList()),
+                    },
+                    userId => DataFeed.Application.App.News.UserNewsService.ShadowTickersOf(
+                        sp.GetRequiredService<DataFeed.Application.App.Runtime.ShadowRuntimeStore>(), userId),
+                    async (ticker, ct) =>
+                    {
+                        var sec = new DataFeed.Infrastructure.Providers.Sec.SecEdgarProvider(
+                            sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHttpClientFactory>().CreateClient());
+                        return await sec.FindTickerAsync(ticker, ct) != null;
+                    },
+                    async (request, ct) =>
+                    {
+                        using var scope = sp.CreateScope();
+                        return await scope.ServiceProvider.GetRequiredService<IMediator>().Send(request, ct);
+                    });
+            });
+
             // Agentes que corren solos (WS-0079): clave de agentes, reporte de corridas, token de disparo y ejecución sin PC.
             // Sin base no se registra y AgentsController contesta 503.
             if (dbConfigured)
