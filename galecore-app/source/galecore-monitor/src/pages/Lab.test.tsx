@@ -4,11 +4,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Lab } from './Lab';
 jest.mock('../api/space', () => ({ fetchSpace: () => Promise.resolve({ items: [], shared: [] }), saveSpaceItem: () => Promise.resolve() }));
 import { labRequest } from '../api/lab';
-jest.mock('../api/lab',()=>({labRequest:jest.fn()}));
+jest.mock('../api/lab',()=>({labRequest:jest.fn(),fetchPlatformSkills:()=>Promise.resolve([])}));
 jest.mock('./LabShadow',()=>({LabShadow:({strategy,mode}:{strategy?:string|null;mode?:string})=> <div data-strategy={strategy} data-mode={mode}>Seguimiento del proyecto</div>}));
 beforeEach(() => { global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver; });
 const projects=[{id:'personal',label:'Personal',relative:'workspaces/personal'},{id:'spy',label:'Estrategia SPY',relative:'strategies/spy',strategies: ['spy_spec']}];
-beforeEach(()=>{sessionStorage.clear();jest.clearAllMocks();Element.prototype.scrollIntoView=jest.fn();(labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>{if(path==='/workspaces')return {projects,chats:[],providers:[{id:'codex',label:'Codex',installed:true}]};if(path.endsWith('/files'))return {tree:[{name:'memory',path:'memory',kind:'folder',children:[{name:'nota.md',path:'memory/nota.md',kind:'file'}]}]};if(path.includes('/files?'))return {text:'Memoria del proyecto seleccionado'};if(path==='/chats')return {id:'chat-1',project:body.project,provider:body.provider,title:'Nueva',state:'idle',messages:[]};if(path.endsWith('/messages'))return {id:'chat-1',project:'spy',provider:'codex',state:'running',messages:[{id:'m',role:'user',text:body.text}]};return {id:'chat-1',project:'spy',provider:'codex',state:'idle',messages:[]};});});
+beforeEach(()=>{sessionStorage.clear();jest.clearAllMocks();Element.prototype.scrollIntoView=jest.fn();(labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>{if(path==='/workspaces')return {projects,chats:[],providers:[{id:'codex',label:'Codex',installed:true}]};if(path.endsWith('/overview'))return {project:'x',agents:[],boards:[],files:[],chats:[],strategies:path.includes('/spy/')?[{id:'spy_spec',name:'spy_spec',stage:'idea',mode:null,updated:'2026-10-30T10:00:00Z'}]:[]};if(path.endsWith('/files'))return {tree:[{name:'memory',path:'memory',kind:'folder',children:[{name:'nota.md',path:'memory/nota.md',kind:'file'}]}]};if(path.includes('/files?'))return {text:'Memoria del proyecto seleccionado'};if(path==='/chats')return {id:'chat-1',project:body.project,provider:body.provider,title:'Nueva',state:'idle',messages:[]};if(path.endsWith('/messages'))return {id:'chat-1',project:'spy',provider:'codex',state:'running',messages:[{id:'m',role:'user',text:body.text}]};return {id:'chat-1',project:'spy',provider:'codex',state:'idle',messages:[]};});});
 test('Archivos es una vista del proyecto seleccionado, al lado del chat; sin vistas duplicadas de Estrategias',async()=>{render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});expect(screen.queryByRole('navigation',{name:'Archivos del proyecto'})).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));fireEvent.click(screen.getByRole('button',{name:'Archivos'}));fireEvent.click(await screen.findByRole('button',{name:'memory'}));fireEvent.click(await screen.findByRole('button',{name:'nota.md'}));expect(await screen.findByText('Memoria del proyecto seleccionado')).toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Editar'}));expect(screen.getByDisplayValue('Memoria del proyecto seleccionado')).toBeInTheDocument();expect(labRequest).toHaveBeenCalledWith('/workspaces/spy/files?path=memory%2Fnota.md');expect(screen.queryByRole('button',{name:'Shell'})).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Chat'}));expect(screen.getByRole('textbox',{name:'Mensaje al proyecto'})).toBeInTheDocument();expect(screen.queryByRole('button',{name:'Shadow'})).not.toBeInTheDocument();});
 test('borradores separados por proyecto y envío usa el chat real con el proyecto exacto',async()=>{render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});fireEvent.change(screen.getByRole('textbox',{name:'Mensaje al proyecto'}),{target:{value:'Pedido personal'}});fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));expect(screen.getByRole('textbox',{name:'Mensaje al proyecto'})).toHaveValue('');fireEvent.change(screen.getByRole('textbox',{name:'Mensaje al proyecto'}),{target:{value:'Trabajemos una estrategia en SPY'}});fireEvent.click(screen.getByRole('button',{name:'Personal'}));expect(screen.getByRole('textbox',{name:'Mensaje al proyecto'})).toHaveValue('Pedido personal');fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));fireEvent.click(screen.getByRole('button',{name:'Enviar mensaje'}));await waitFor(()=>expect(labRequest).toHaveBeenCalledWith('/chats',{project:'spy',provider:'codex'}));expect(labRequest).toHaveBeenCalledWith('/chats/chat-1/messages',{text:'Trabajemos una estrategia en SPY',mode:'workspace-write',attachments:[]});});
 test('falla de conexión visible, sin historial ni respuestas inventadas',async()=>{(labRequest as jest.Mock).mockRejectedValue(new Error('offline'));render(<Lab onMonitor={()=>{}}/>);expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar');expect(screen.getByRole('button',{name:'Enviar mensaje'})).toBeDisabled();});
@@ -64,34 +64,33 @@ test('Proyecto aparece en todos los proyectos, sin tipos (WS-0071)',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));
  expect(await screen.findByRole('button',{name:'Proyecto'})).toBeInTheDocument();   // con estrategia
 });
-test('el panel Proyecto lista sus estrategias e informes, y cada clic abre lo suyo (WS-0071 AC-3)',async()=>{
+test('el panel Proyecto es la portada: lista estrategias y archivos del overview, y cada clic abre lo suyo (WS-0107)',async()=>{
  const base=(labRequest as jest.Mock).getMockImplementation()!;
  const argentina={id:'argentina',label:'Argentina',relative:'workspaces/argentina',strategies:['bonos_ar','evento_ar']};
  (labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>{
   if(path==='/workspaces')return {...(await base(path,body)),projects:[argentina]};
-  if(path.endsWith('/informes'))return {informes:[{path:'memory/contexto.md',name:'contexto.md',updatedAt:'2026-11-01T10:00:00Z'}]};
-  if(path.includes('/strategy?name=evento_ar'))return {current:{ref:'strategy:evento_ar/1.0.0',approved:false,purpose:'x',spec_hash:'sha256:a',recorded_at:'2026-10-30T10:00:00Z'},integrity_failed:[]};
-  if(path.includes('/strategy?name=bonos_ar'))return {missing:true};
+  if(path.endsWith('/overview'))return {project:'argentina',agents:[],boards:[],chats:[],
+   strategies:[{id:'evento_ar',name:'evento_ar',stage:'rules',mode:null,updated:'2026-10-30T10:00:00Z'}],
+   files:[{path:'memory/contexto.md',name:'contexto.md',modified:'2026-11-01T10:00:00Z'}]};
   return base(path,body);});
  localStorage.setItem('galecore:lab:mapa','1');
  render(<Lab onMonitor={()=>{}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Argentina'}));
- expect(await screen.findByText('En diseño · 30/10/2026')).toBeInTheDocument();
- expect(screen.getByText('Idea')).toBeInTheDocument();
+ expect(await screen.findByText('Reglas')).toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Informe contexto.md'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:/Diseño de Evento/}));
  const view=(await screen.findByText('Seguimiento del proyecto')) as HTMLElement;
  expect(view.dataset.strategy).toBe('evento_ar');expect(view.dataset.mode).toBe('design');   // la clickeada, no la primera
  localStorage.removeItem('galecore:lab:mapa');
 });
-test('un proyecto sin estrategias ni informes dice cómo empezar',async()=>{
+test('un proyecto sin nada muestra los grupos vacíos de la portada',async()=>{
  const base=(labRequest as jest.Mock).getMockImplementation()!;
  const idea={id:'idea',label:'Idea QQQ',relative:'workspaces/idea',strategies:[]};
- (labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>path==='/workspaces'?{...(await base(path,body)),projects:[idea]}:path.endsWith('/informes')?{informes:[]}:base(path,body));
+ (labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>path==='/workspaces'?{...(await base(path,body)),projects:[idea]}:base(path,body));
  localStorage.setItem('galecore:lab:mapa','1');
  render(<Lab onMonitor={()=>{}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Idea QQQ'}));
- expect(await screen.findByText(/Todavía no hay estrategias ni informes/)).toBeInTheDocument();
+ expect((await screen.findAllByText(/Ningun[ao] todavía/)).length).toBeGreaterThanOrEqual(5);
  localStorage.removeItem('galecore:lab:mapa');
 });
 

@@ -520,7 +520,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
         onDoubleClick={() => setMapaWidth(380)}
         onKeyDown={e => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault(); setMapaWidth(w => limitMapaWidth(w + (e.key === 'ArrowLeft' ? 1 : -1) * (e.shiftKey ? 40 : 10), chatBody.current?.clientWidth)); }}/>}
       {side === 'file' && project && filePanel && <LabFilePanel projectId={projectId} folder={project.relative} path={filePanel} narrow={narrow} onOpen={setFilePanel} onClose={() => setFilePanel(null)} onOpenInFiles={path => { setFilePanel(null); setFileToOpen(path); setView('files'); }}/>}
-      {side === 'mapa' && project && <LabProyecto project={project} running={chat?.state === 'running'} onDesign={n => { setStrategyOpen(n); setView('design'); }} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} onOpenFile={setFilePanel}/>}
+      {side === 'mapa' && project && <LabProyecto project={project} running={chat?.state === 'running'} onDesign={n => { setStrategyOpen(n); setView('design'); }} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} onOpenFile={setFilePanel} onOpenChat={id => openChat.current(id)}/>}
       </div>}
     </section>
     {quote && createPortal(<button type="button" className="lab-quote-button" style={{ left: quote.x, top: quote.y }} onMouseDown={e => e.preventDefault()} onClick={askAboutQuote}>Preguntar sobre esto</button>, document.body)}

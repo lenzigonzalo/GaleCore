@@ -1,81 +1,143 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, FileText } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, Cog, FileText, LayoutDashboard, Lightbulb, MessageSquare, MinusCircle } from 'lucide-react';
 import { labRequest, WorkspaceProject } from '../../api/lab';
-import { strategiesOf } from '../../api/labProjects';
-import { fetchShadowStatus } from '../../api/shadow';
-import type { StrategyView } from '../../pages/LabStrategySheet';
 import { strategyName as prettyName } from '../shadow/panelPresentation';
 import './LabMapa.css';
 
-// Panel «Proyecto» (WS-0071 AC-3): el índice del proyecto. Estrategias con su etapa (leída del harness) y los informes
-// de memory/ y files/. El panel sólo lee; cada clic abre la vista de esa estrategia o ese archivo.
-interface Informe { path: string; name: string; updatedAt: string }
-type Stage = { label: string; date?: string } | 'loading' | 'error';
+// Portada del proyecto (WS-0107, D-0018): todo lo que el proyecto tiene, leído de GET /workspaces/<id>/overview.
+// El panel sólo lee y muestra; no calcula nada. Cada fila abre lo que ya abría el monitor para ese tipo.
+export type Health = 'ok' | 'fired' | 'failed' | 'no_data' | 'not_due';
+export interface OverviewRun { at: string | null; health: Health; summary: string }
+export interface OverviewAgent { id: string; name: string; about?: string[]; from_chat?: string | null; serves?: string | null; schedule: string; runs_on: string; status: string; runs: OverviewRun[] }
+export interface OverviewStrategy { id: string; name: string; stage: string; mode: string | null; symbol?: string | null; from_chat?: string | null; updated: string }
+export interface OverviewFile { path: string; name: string; modified: string }
+export interface OverviewChat { id: string; title: string; updated: string | null }
+export interface Overview { project: string; label?: string | null; agents: OverviewAgent[]; strategies: OverviewStrategy[]; files: OverviewFile[]; boards: OverviewFile[]; chats: OverviewChat[] }
 
-// Estrategias de un proyecto (WS-0071): la lista que declara el Lab; sin ella, la única que traían los proyectos viejos.
-const day = (iso?: string) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
-const hash = (h?: string) => h?.replace(/^sha256:/, '') || '';
+const STAGES: Record<string, string> = { idea: 'Idea', hypothesis: 'Hipótesis', rules: 'Reglas', ready: 'Lista', complete: 'Completa' };
+const HEALTH: Record<Health, string> = { ok: 'Todo bien', fired: 'Avisó', failed: 'Falló', no_data: 'Sin datos', not_due: 'No le tocaba' };
+const RUNS_ON: Record<string, string> = { pc: 'Esta PC', vps: 'Servidor' };
+const STATUS: Record<string, string> = { active: 'Activo', paused: 'Pausado' };
 
-function stageOf(view: StrategyView, running: string[]): { label: string; date?: string } {
-  const c = view.current;
-  if (!c) return { label: 'Idea' };
-  const label = !c.approved ? 'En diseño' : running.includes(hash(c.spec_hash)) ? 'En SHADOW' : 'Aprobada';
-  return { label, date: day(c.recorded_at) };
+/** Hora si es de hoy, fecha si no; vacío si el dato no existe. */
+export function whenOf(iso?: string | null, now = new Date()): string {
+  if (!iso || Number.isNaN(Date.parse(iso))) return '';
+  const d = new Date(iso);
+  return d.toDateString() === now.toDateString() ? d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })
+    : d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
+const fullWhen = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+
+export function HealthIcon({ health }: { health?: Health }) {
+  const label = health ? HEALTH[health] : 'Todavía no corrió';
+  const icon = health === 'ok' ? <CheckCircle2 size={15}/> : health === 'fired' ? <Bell size={15}/> : health === 'failed' || health === 'no_data' ? <AlertTriangle size={15}/> : <MinusCircle size={15}/>;
+  return <span className={'lab-health ' + (health || 'not_due')} title={label} role="img" aria-label={label}>{icon}</span>;
 }
 
-export function LabProyecto({ project, running, onDesign, onResults, onOpenFile }: {
-  project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void;
+interface Open { chat?: (id: string) => void; design: (strategy: string) => void; file: (path: string) => void; agent: (id: string) => void }
+
+function Row({ icon, title, tip, right, chip, label, onClick, extra }: { icon: React.ReactNode; title: string; tip?: string; right?: string; chip?: React.ReactNode; label: string; onClick?: () => void; extra?: React.ReactNode }) {
+  return <div className="lab-row">
+    <button type="button" className="lab-row-open" onClick={onClick} title={tip} aria-label={label}>
+      <span className="lab-row-ico">{icon}</span><span className="lab-row-name">{title}</span>{chip}{right && <span className="lab-row-when">{right}</span>}
+    </button>{extra}
+  </div>;
+}
+const Empty = ({ what }: { what: string }) => <div className="lab-row empty">{what}</div>;
+const Group = ({ icon, title, count, children }: { icon: React.ReactNode; title: string; count: number; children: React.ReactNode }) =>
+  <section className="lab-group" aria-label={title}><h3>{icon}{title}<span>{count}</span></h3>{children}</section>;
+
+function Portada({ data, name, open, onResults }: { data: Overview; name: string; open: Open; onResults?: (strategy: string) => void }) {
+  const active = data.strategies.filter(s => s.mode).length;
+  const failing = data.agents.filter(a => a.runs[0]?.health === 'failed' || a.runs[0]?.health === 'no_data').length;
+  // Todavía no hay bots: toda estrategia va a «Ideas y trades» y la sub-lista «Bots» no se muestra.
+  const stratRow = (s: OverviewStrategy) => {
+    const n = prettyName(s.name || s.id);
+    return <Row key={s.id} icon={<Lightbulb size={16}/>} title={n} label={'Diseño de ' + n}
+      chip={s.mode === 'seguimiento' ? <span className="lab-stage on">Seguimiento</span> : s.mode ? <span className="lab-stage">Invalidada</span> : <span className="lab-stage">{STAGES[s.stage] || s.stage}</span>}
+      right={whenOf(s.updated)} tip={fullWhen(s.updated)} onClick={() => open.design(s.id)}
+      extra={onResults && <button type="button" className="lab-row-go" aria-label={'Resultados de ' + n} title="Resultados" onClick={() => onResults(s.id)}><ArrowUpRight size={15}/></button>}/>;
+  };
+  return <div className="lab-portada">
+    <div className="lab-portada-head"><h2>{name}</h2></div>
+    <div className="lab-portada-nums">
+      <div><span>Estrategias</span><strong>{data.strategies.length}</strong><span>{active} activas</span></div>
+      <div><span>Agentes</span><strong>{data.agents.length}</strong>{failing > 0 && <span className="bad">{failing} con falla</span>}</div>
+    </div>
+    <div className="lab-groups">
+      <Group icon={<MessageSquare size={16}/>} title="Chats" count={data.chats.length}>
+        {data.chats.length ? data.chats.map(c => <Row key={c.id} icon={<MessageSquare size={16}/>} title={c.title} label={'Chat ' + c.title} right={whenOf(c.updated)} tip={fullWhen(c.updated)} onClick={() => open.chat?.(c.id)}/>) : <Empty what="Ninguno todavía"/>}
+      </Group>
+      <Group icon={<LayoutDashboard size={16}/>} title="Tableros" count={data.boards.length}>
+        {data.boards.length ? data.boards.map(b => <Row key={b.path} icon={<LayoutDashboard size={16}/>} title={b.name} label={'Tablero ' + b.name} right={whenOf(b.modified)} tip={fullWhen(b.modified)} onClick={() => open.file(b.path)}/>) : <Empty what="Ninguno todavía"/>}
+      </Group>
+      <Group icon={<Lightbulb size={16}/>} title="Estrategias" count={data.strategies.length}>
+        <div className="lab-sub">Ideas y trades</div>
+        {data.strategies.length ? data.strategies.map(stratRow) : <Empty what="Ninguna todavía"/>}
+      </Group>
+      <div className="lab-col">
+        <Group icon={<Cog size={16}/>} title="Agentes" count={data.agents.length}>
+          {data.agents.length ? data.agents.map(a => <Row key={a.id} icon={<Cog size={16}/>} title={a.name} label={'Agente ' + a.name} tip={a.schedule} onClick={() => open.agent(a.id)}
+            chip={<HealthIcon health={a.runs[0]?.health}/>} right={whenOf(a.runs[0]?.at)}/>) : <Empty what="Ninguno todavía"/>}
+        </Group>
+        <Group icon={<FileText size={16}/>} title="Archivos" count={data.files.length}>
+          {data.files.length ? data.files.map(f => <Row key={f.path} icon={<FileText size={16}/>} title={f.name} label={'Informe ' + f.name} right={whenOf(f.modified)} tip={fullWhen(f.modified)} onClick={() => open.file(f.path)}/>) : <Empty what="Ninguno todavía"/>}
+        </Group>
+      </div>
+    </div>
+  </div>;
+}
+
+function Chip({ icon, title, label, onClick }: { icon?: React.ReactNode; title: string; label: string; onClick?: () => void }) {
+  return onClick ? <button type="button" className="lab-chip" title={title} onClick={onClick}>{icon}{label}</button> : <span className="lab-chip" title={title}>{icon}{label}</span>;
+}
+
+export function AgentView({ agent, data, open }: { agent: OverviewAgent; data: Overview; open: Open }) {
+  const chat = agent.from_chat ? data.chats.find(c => c.id === agent.from_chat) : undefined;
+  const strategy = agent.serves ? data.strategies.find(s => s.id === agent.serves) : undefined;
+  const hasHilo = !!(agent.about?.length || chat || strategy);
+  return <div className="lab-portada lab-agent">
+    <div className="lab-portada-head"><Cog size={20}/><h2>{agent.name}</h2></div>
+    {hasHilo && <div className="lab-hilo">
+      {agent.about?.map(t => <Chip key={t} title="Sobre" label={t}/>)}
+      {chat && <Chip icon={<MessageSquare size={13}/>} title="Salió de este chat" label={chat.title} onClick={open.chat ? () => open.chat!(chat.id) : undefined}/>}
+      {strategy && <Chip icon={<Lightbulb size={13}/>} title="Sirve a" label={prettyName(strategy.name || strategy.id)} onClick={() => open.design(strategy.id)}/>}
+    </div>}
+    <section className="lab-block"><h3>Qué hace</h3>
+      <dl><dt>Cuándo</dt><dd>{agent.schedule}</dd><dt>Dónde</dt><dd>{RUNS_ON[agent.runs_on] || agent.runs_on}</dd><dt>Estado</dt><dd>{STATUS[agent.status] || agent.status}</dd></dl>
+    </section>
+    <section className="lab-block"><h3>Corridas</h3>
+      {agent.runs.length ? agent.runs.map((r, i) => <div className="lab-row static" key={i}><span className="lab-row-ico"><HealthIcon health={r.health}/></span><span className="lab-row-name">{r.summary || HEALTH[r.health]}</span><span className="lab-row-when" title={fullWhen(r.at)}>{whenOf(r.at)}</span></div>)
+        : <Empty what="Todavía no corrió"/>}
+    </section>
+  </div>;
+}
+
+export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenChat }: {
+  project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
 }) {
-  const strategies = strategiesOf(project), key = strategies.join('|');
-  const [stages, setStages] = useState<Record<string, Stage>>({});
-  const [informes, setInformes] = useState<Informe[] | null>(null);
-  const [informesError, setInformesError] = useState(false);
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState(false);
+  const [agentId, setAgentId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    setInformesError(false);
-    labRequest<{ informes: Informe[] }>('/workspaces/' + encodeURIComponent(project.id) + '/informes')
-      .then(v => { if (active) setInformes(v.informes); }).catch(() => { if (active) setInformesError(true); });
+    setError(false);
+    labRequest<Overview>('/workspaces/' + encodeURIComponent(project.id) + '/overview', undefined, 65000)
+      .then(v => { if (active) setData({ ...v, agents: v.agents ?? [], strategies: v.strategies ?? [], files: v.files ?? [], boards: v.boards ?? [], chats: v.chats ?? [] }); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [project.id, running]);
+  useEffect(() => setAgentId(null), [project.id]);
 
-  useEffect(() => {
-    let active = true;
-    setStages(Object.fromEntries(strategies.map(n => [n, 'loading' as Stage])));
-    if (!strategies.length) return;
-    // SHADOW es opcional: si el runtime no responde, la etapa llega hasta «Aprobada».
-    const shadow = fetchShadowStatus().then(s => s.instances.filter(i => i.lifecycleState === 'RUNNING').map(i => hash(i.versionHash))).catch(() => [] as string[]);
-    strategies.forEach(n => {
-      Promise.all([labRequest<StrategyView>('/workspaces/' + encodeURIComponent(project.id) + '/strategy?name=' + encodeURIComponent(n), undefined, 65000), shadow])
-        .then(([view, hashes]) => { if (active) setStages(s => ({ ...s, [n]: project.externalStrategy ? { label: 'No incluida en esta copia' } : stageOf(view, hashes) })); })
-        .catch(() => { if (active) setStages(s => ({ ...s, [n]: 'error' })); });
-    });
-    return () => { active = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, key, running]);
-
-  const empty = !strategies.length && !informes?.length;
+  const name = project.label || data?.label || project.id;
+  const open: Open = { chat: onOpenChat, design: onDesign, file: onOpenFile, agent: setAgentId };
+  const agent = data && agentId ? data.agents.find(a => a.id === agentId) : undefined;
   return <aside className="lab-mapa lab-proyecto" aria-label="Proyecto">
-    <header><div><h2>Proyecto</h2></div></header>
+    {agent && <header className="lab-proyecto-back"><button type="button" onClick={() => setAgentId(null)} aria-label={'Volver a ' + name} title={'Volver a ' + name}><ChevronLeft size={17}/>{name}</button></header>}
     <div className="lab-mapa-design">
-      {strategies.length > 0 && <section className="lab-mapa-block"><h3>Estrategias</h3>
-        <ul className="lab-proyecto-list">{strategies.map(n => {
-          const st = stages[n];
-          return <li key={n}>
-            <button type="button" className="lab-proyecto-item" onClick={() => onDesign(n)} aria-label={'Diseño de ' + prettyName(n)}>
-              <strong>{prettyName(n)}</strong>
-              <span>{st === 'loading' || !st ? 'Leyendo…' : st === 'error' ? 'No se pudo leer' : [st.label, st.date].filter(Boolean).join(' · ')}</span>
-            </button>
-            {onResults && <button type="button" className="lab-mapa-results" aria-label={'Resultados de ' + prettyName(n)} onClick={() => onResults(n)}>Resultados<ArrowUpRight size={15}/></button>}
-          </li>;
-        })}</ul></section>}
-      {informes && informes.length > 0 && <section className="lab-mapa-block"><h3>Informes</h3>
-        <ul className="lab-proyecto-list">{informes.map(i => <li key={i.path}>
-          <button type="button" className="lab-proyecto-item" onClick={() => onOpenFile(i.path)} aria-label={'Informe ' + i.name}>
-            <strong><FileText size={14}/> {i.name}</strong><span>{day(i.updatedAt)}</span>
-          </button></li>)}</ul></section>}
-      {informesError && !informes && <p className="lab-mapa-empty" role="alert">No se pudieron leer los informes.</p>}
-      {empty && !informesError && informes && <p className="lab-mapa-empty">Todavía no hay estrategias ni informes: pedile una investigación al chat para empezar.</p>}
+      {error && !data && <p className="lab-mapa-empty" role="alert">No se pudo leer el proyecto.</p>}
+      {!data && !error && <p className="lab-mapa-empty" role="status">Leyendo…</p>}
+      {data && (agent ? <AgentView agent={agent} data={data} open={open}/> : <Portada data={data} name={name} open={open} onResults={onResults}/>)}
     </div>
   </aside>;
 }
