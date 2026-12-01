@@ -174,7 +174,46 @@ namespace DataFeed.Tests
             var r = Assert.Single(NewsRelevance.Rank(new[] { Item("s", "SPY sube", Now, "news", "SPY") }, universe, Now, 10));
 
             Assert.Equal("SPY: tu estrategia RPF", r.Reason);
-            Assert.Equal(0.85, r.Score, 3);
+            Assert.Equal(0.5, r.Score, 3);  // 01/12: un índice pesa como macro aunque sea una estrategia
+        }
+
+        [Fact]
+        public void Una_posicion_SPY_con_una_nota_que_solo_nombra_SPY_puntua_como_macro()
+        {
+            var universe = Universe(NewsRelevance.Position("SPY"));
+
+            var r = Assert.Single(NewsRelevance.Rank(new[] { Item("s", "Wall Street cierra", Now, "news", "SPY") }, universe, Now, 10));
+
+            Assert.Equal(0.5, r.Score, 3);
+            Assert.Equal("Tenés SPY", r.Reason);
+            Assert.Equal("SPY", r.MatchedTicker);
+        }
+
+        [Fact]
+        public void Una_nota_que_nombra_SPY_y_un_ticker_de_watchlist_entra_por_el_de_watchlist()
+        {
+            var universe = Universe(NewsRelevance.Position("SPY"), NewsRelevance.Watchlist("NVDA"));
+
+            var r = Assert.Single(NewsRelevance.Rank(new[] { Item("a", "Chips y mercado", Now, "news", "SPY", "NVDA") }, universe, Now, 10));
+
+            Assert.Equal("NVDA", r.MatchedTicker);
+            Assert.Equal("Seguís NVDA", r.Reason);
+            Assert.Equal(0.6, r.Score, 3);
+        }
+
+        [Fact]
+        public void El_tope_por_ticker_manda_las_sobrantes_al_final()
+        {
+            var universe = Universe(NewsRelevance.Position("SPY"), NewsRelevance.Watchlist("NVDA"));
+            var items = Enumerable.Range(0, 5).Select(i => Item($"s{i}", $"SPY {i}", Now.AddMinutes(-i), "news", "SPY"))
+                .Concat(Enumerable.Range(0, 2).Select(i => Item($"n{i}", $"NVDA {i}", Now.AddHours(-10 - i), "news", "NVDA")))
+                .ToList();
+
+            var ranked = NewsRelevance.Rank(items, universe, Now, 10);
+
+            Assert.Equal(7, ranked.Count);
+            Assert.True(ranked.Take(5).Count(r => r.MatchedTicker == "SPY") <= NewsRelevance.MaxPerTicker);
+            Assert.Equal(new[] { "s0", "s1", "s2", "n0", "n1", "s3", "s4" }, ranked.Select(r => r.Id));
         }
 
         [Fact]
