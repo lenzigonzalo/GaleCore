@@ -12,7 +12,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from galecore_ai.application import seguimiento, tasks, watch
+from galecore_ai.application import capital, seguimiento, tasks, watch
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
 
 RUNS_SHOWN = 5
@@ -128,7 +128,21 @@ def _alerts(kb: KnowledgeBase, project_id: str, strategies: list[str], now: date
             and watch.status(kb, r, now, met) == "active"]
 
 
-def _strategies(kb: KnowledgeBase, names: list[str]) -> list[dict]:
+def _in_shadow(kb: KnowledgeBase, name: str, running: set[str]) -> bool:
+    """True when GaleCore runs (RUNNING) an instance whose hash is that of an approved version of ``name``."""
+    for key in kb.strategies.versions():
+        if key.split("/")[0] != name:
+            continue
+        doc = kb.strategies.load(key)
+        if doc is not None and doc.spec_hash in running and kb.strategies.load_approval(key):
+            return True
+    return False
+
+
+def _strategies(kb: KnowledgeBase, names: list[str], running: set[str] | None = None) -> list[dict]:
+    """Each declared strategy. ``mode`` "shadow" when GaleCore runs its approved version (``running`` = the hashes of
+    the RUNNING SHADOW instances; None = GaleCore did not say, nothing is marked). A declared strategy without a ficha
+    here (the shared copy that does not carry its design) is listed with ``stage`` None and ``shared_without_design``."""
     out = []
     for name in names:
         try:
@@ -136,6 +150,8 @@ def _strategies(kb: KnowledgeBase, names: list[str]) -> list[dict]:
         except Exception:  # noqa: BLE001
             doc = None
         if doc is None:
+            out.append({"id": name, "name": name, "stage": None, "mode": None, "symbol": None, "from_chat": None,
+                        "updated": None, "shared_without_design": True})
             continue
         mode = None
         if (cur := seguimiento.current(kb, name)) is not None:
@@ -143,6 +159,8 @@ def _strategies(kb: KnowledgeBase, names: list[str]) -> list[dict]:
                 mode = "invalidada"
             elif seguimiento.is_active(kb, name):
                 mode = "seguimiento"
+        if running and _in_shadow(kb, name, running):
+            mode = "shadow"
         c = doc.content
         out.append({"id": name, "name": c.display_name, "stage": c.stage.value, "mode": mode, "symbol": c.symbol or None,
                     "from_chat": doc.from_chat, "updated": doc.recorded_at.isoformat()})
@@ -165,7 +183,8 @@ def _files(folder: Path) -> tuple[list[dict], list[dict]]:
     return files, boards
 
 
-def overview(kb: KnowledgeBase, project_id: str, now: datetime | None = None) -> dict:
+def overview(kb: KnowledgeBase, project_id: str, now: datetime | None = None, read=None) -> dict:
+    """``read``: GaleCore's reader (supervisor.api_reader()); without it SHADOW is not asked and is declared unknown."""
     now = now or datetime.now(UTC)
     folder = project_dir(kb, project_id)
     if folder is None:
@@ -173,6 +192,10 @@ def overview(kb: KnowledgeBase, project_id: str, now: datetime | None = None) ->
     meta = _read(folder / "workspace.json") or {}
     names = project_strategies(meta, project_id)
     files, boards = _files(folder)
-    return {"project": project_id, "label": meta.get("label"), "agents": _agents(kb, project_id, names),
-            "alerts": _alerts(kb, project_id, names, now), "strategies": _strategies(kb, names), "files": files,
-            "boards": boards}
+    running = capital._running_hashes(read) if read is not None else None   # None: GaleCore did not answer
+    out = {"project": project_id, "label": meta.get("label"), "agents": _agents(kb, project_id, names),
+           "alerts": _alerts(kb, project_id, names, now), "strategies": _strategies(kb, names, running),
+           "files": files, "boards": boards}
+    if running is None:
+        out["shadow_unknown"] = True
+    return out

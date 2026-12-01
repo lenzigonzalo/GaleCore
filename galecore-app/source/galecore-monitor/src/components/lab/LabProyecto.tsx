@@ -9,13 +9,15 @@ import './LabMapa.css';
 export type Health = 'ok' | 'fired' | 'failed' | 'no_data' | 'not_due';
 export interface OverviewRun { at: string | null; health: Health; summary: string }
 export interface OverviewAgent { id: string; name: string; about?: string[]; from_chat?: string | null; serves?: string | null; schedule: string; runs_on: string; status: string; runs: OverviewRun[] }
-export interface OverviewStrategy { id: string; name: string; stage: string; mode: string | null; symbol?: string | null; from_chat?: string | null; updated: string }
+export interface OverviewStrategy { id: string; name: string; stage: string | null; mode: string | null; symbol?: string | null; from_chat?: string | null; updated: string | null; shared_without_design?: boolean }
 export interface OverviewFile { path: string; name: string; modified: string }
 export interface OverviewChat { id: string; title: string; updated: string | null }
 export interface Overview { project: string; label?: string | null; agents: OverviewAgent[]; strategies: OverviewStrategy[]; files: OverviewFile[]; boards: OverviewFile[]; chats: OverviewChat[] }
 
 const STAGES: Record<string, string> = { idea: 'Idea', hypothesis: 'Hipótesis', rules: 'Reglas', ready: 'Lista', complete: 'Completa' };
 const HEALTH: Record<Health, string> = { ok: 'Todo bien', fired: 'Avisó', failed: 'Falló', no_data: 'Sin datos', not_due: 'No le tocaba' };
+/** El ícono dice el tipo de archivo (§A16): el nombre va sin la extensión; el tooltip conserva el completo. */
+export const stem = (name: string) => name.replace(/\.[^./]+$/, '') || name;
 const RUNS_ON: Record<string, string> = { pc: 'Esta PC', vps: 'Servidor' };
 const STATUS: Record<string, string> = { active: 'Activo', paused: 'Pausado' };
 
@@ -48,16 +50,20 @@ const Group = ({ icon, title, count, children }: { icon: React.ReactNode; title:
   <section className="lab-group" aria-label={title}><h3>{icon}{title}<span>{count}</span></h3>{children}</section>;
 
 function Portada({ data, name, open, onResults }: { data: Overview; name: string; open: Open; onResults?: (strategy: string) => void }) {
-  const active = data.strategies.filter(s => s.mode).length;
+  const active = data.strategies.filter(s => s.mode === 'seguimiento' || s.mode === 'shadow').length;
   const failing = data.agents.filter(a => a.runs[0]?.health === 'failed' || a.runs[0]?.health === 'no_data').length;
-  // Todavía no hay bots: toda estrategia va a «Ideas y trades» y la sub-lista «Bots» no se muestra.
+  const stageChip = (s: OverviewStrategy) => s.shared_without_design ? <span className="lab-stage">No incluida en esta copia</span>
+    : s.mode === 'shadow' ? <span className="lab-stage on">Shadow</span>
+    : s.mode === 'seguimiento' ? <span className="lab-stage on">Seguimiento</span>
+    : s.mode ? <span className="lab-stage">Invalidada</span> : <span className="lab-stage">{STAGES[s.stage || ''] || s.stage}</span>;
   const stratRow = (s: OverviewStrategy) => {
     const n = prettyName(s.name || s.id);
-    return <Row key={s.id} icon={<Lightbulb size={16}/>} title={n} label={'Diseño de ' + n}
-      chip={s.mode === 'seguimiento' ? <span className="lab-stage on">Seguimiento</span> : s.mode ? <span className="lab-stage">Invalidada</span> : <span className="lab-stage">{STAGES[s.stage] || s.stage}</span>}
-      right={whenOf(s.updated)} tip={fullWhen(s.updated)} onClick={() => open.design(s.id)}
-      extra={onResults && <button type="button" className="lab-row-go" aria-label={'Resultados de ' + n} title="Resultados" onClick={() => onResults(s.id)}><ArrowUpRight size={15}/></button>}/>;
+    return <Row key={s.id} icon={<Lightbulb size={16}/>} title={n} label={(s.shared_without_design ? 'Estrategia ' : 'Diseño de ') + n}
+      chip={stageChip(s)} right={whenOf(s.updated)} tip={fullWhen(s.updated)} onClick={s.shared_without_design ? undefined : () => open.design(s.id)}
+      extra={onResults && !s.shared_without_design && <button type="button" className="lab-row-go" aria-label={'Resultados de ' + n} title="Resultados" onClick={() => onResults(s.id)}><ArrowUpRight size={15}/></button>}/>;
   };
+  // D-0017: SHADOW es un modo de bot; las que el overview marca «shadow» van en «Bots», el resto en «Ideas y trades».
+  const bots = data.strategies.filter(s => s.mode === 'shadow'), ideas = data.strategies.filter(s => s.mode !== 'shadow');
   return <div className="lab-portada">
     <div className="lab-portada-head"><h2>{name}</h2></div>
     <div className="lab-portada-nums">
@@ -69,11 +75,12 @@ function Portada({ data, name, open, onResults }: { data: Overview; name: string
         {data.chats.length ? data.chats.map(c => <Row key={c.id} icon={<MessageSquare size={16}/>} title={c.title} label={'Chat ' + c.title} right={whenOf(c.updated)} tip={fullWhen(c.updated)} onClick={() => open.chat?.(c.id)}/>) : <Empty what="Ninguno todavía"/>}
       </Group>
       <Group icon={<LayoutDashboard size={16}/>} title="Tableros" count={data.boards.length}>
-        {data.boards.length ? data.boards.map(b => <Row key={b.path} icon={<LayoutDashboard size={16}/>} title={b.name} label={'Tablero ' + b.name} right={whenOf(b.modified)} tip={fullWhen(b.modified)} onClick={() => open.file(b.path)}/>) : <Empty what="Ninguno todavía"/>}
+        {data.boards.length ? data.boards.map(b => <Row key={b.path} icon={<LayoutDashboard size={16}/>} title={stem(b.name)} label={'Tablero ' + stem(b.name)} right={whenOf(b.modified)} tip={b.name + ' · ' + fullWhen(b.modified)} onClick={() => open.file(b.path)}/>) : <Empty what="Ninguno todavía"/>}
       </Group>
       <Group icon={<Lightbulb size={16}/>} title="Estrategias" count={data.strategies.length}>
+        {bots.length > 0 && <><div className="lab-sub">Bots</div>{bots.map(stratRow)}</>}
         <div className="lab-sub">Ideas y trades</div>
-        {data.strategies.length ? data.strategies.map(stratRow) : <Empty what="Ninguna todavía"/>}
+        {ideas.length ? ideas.map(stratRow) : <Empty what="Ninguna todavía"/>}
       </Group>
       <div className="lab-col">
         <Group icon={<Cog size={16}/>} title="Agentes" count={data.agents.length}>
@@ -81,7 +88,7 @@ function Portada({ data, name, open, onResults }: { data: Overview; name: string
             chip={<HealthIcon health={a.runs[0]?.health}/>} right={whenOf(a.runs[0]?.at)}/>) : <Empty what="Ninguno todavía"/>}
         </Group>
         <Group icon={<FileText size={16}/>} title="Archivos" count={data.files.length}>
-          {data.files.length ? data.files.map(f => <Row key={f.path} icon={<FileText size={16}/>} title={f.name} label={'Informe ' + f.name} right={whenOf(f.modified)} tip={fullWhen(f.modified)} onClick={() => open.file(f.path)}/>) : <Empty what="Ninguno todavía"/>}
+          {data.files.length ? data.files.map(f => <Row key={f.path} icon={<FileText size={16}/>} title={stem(f.name)} label={'Informe ' + stem(f.name)} right={whenOf(f.modified)} tip={f.name + ' · ' + fullWhen(f.modified)} onClick={() => open.file(f.path)}/>) : <Empty what="Ninguno todavía"/>}
         </Group>
       </div>
     </div>

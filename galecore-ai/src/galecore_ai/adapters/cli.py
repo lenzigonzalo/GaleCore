@@ -1228,8 +1228,8 @@ async def _cmd_project(args: argparse.Namespace) -> None:
     kb = _build_knowledge_base()
     try:
         if args.project_command == "overview":
-            from galecore_ai.application import overview
-            _json_out(overview.overview(kb, args.id))
+            from galecore_ai.application import overview, supervisor
+            _json_out(overview.overview(kb, args.id, read=supervisor.api_reader()))
         elif args.project_command in ("show", "design"):
             target = args.target
             if args.project_command == "design":

@@ -35,7 +35,11 @@ test('la portada lee /overview y muestra los números y los cinco grupos', async
   for (const g of ['Chats', 'Tableros', 'Estrategias', 'Agentes', 'Archivos']) expect(screen.getByRole('region', { name: g })).toBeInTheDocument();
   expect(screen.getByText('Seguimiento')).toBeInTheDocument();   // modo
   expect(screen.getByText('Idea')).toBeInTheDocument();          // etapa
-  expect(screen.queryByText('Bots')).not.toBeInTheDocument();
+  expect(screen.queryByText('Bots')).not.toBeInTheDocument();   // sin ninguna en Shadow no hay sub-lista
+  expect(screen.getByText('semis')).toBeInTheDocument();       // sin extensión; el tooltip la conserva
+  expect(screen.getByRole('button', { name: 'Tablero semis' })).toHaveAttribute('title', expect.stringContaining('semis.html'));
+  expect(screen.getByText('contexto')).toBeInTheDocument();
+  expect(screen.queryByText('contexto.md')).not.toBeInTheDocument();
   expect(screen.getByRole('img', { name: 'Falló' })).toBeInTheDocument();
   expect(screen.getByRole('img', { name: 'Avisó' })).toBeInTheDocument();
 });
@@ -44,8 +48,8 @@ test('cada fila abre lo que ya abría el monitor', async () => {
   const onDesign = jest.fn(), onOpenFile = jest.fn(), onOpenChat = jest.fn(), onResults = jest.fn();
   show({ onDesign, onOpenFile, onOpenChat, onResults });
   fireEvent.click(await screen.findByRole('button', { name: 'Chat Armemos el sandwich' })); expect(onOpenChat).toHaveBeenCalledWith('c1');
-  fireEvent.click(screen.getByRole('button', { name: 'Tablero semis.html' })); expect(onOpenFile).toHaveBeenCalledWith('files/semis.html');
-  fireEvent.click(screen.getByRole('button', { name: 'Informe contexto.md' })); expect(onOpenFile).toHaveBeenCalledWith('memory/contexto.md');
+  fireEvent.click(screen.getByRole('button', { name: 'Tablero semis' })); expect(onOpenFile).toHaveBeenCalledWith('files/semis.html');
+  fireEvent.click(screen.getByRole('button', { name: 'Informe contexto' })); expect(onOpenFile).toHaveBeenCalledWith('memory/contexto.md');
   fireEvent.click(screen.getByRole('button', { name: /Diseño de Evento/ })); expect(onDesign).toHaveBeenCalledWith('evento_ar');
   fireEvent.click(screen.getByRole('button', { name: /Resultados de Evento/ })); expect(onResults).toHaveBeenCalledWith('evento_ar');
 });
@@ -88,4 +92,23 @@ test('si el Lab no responde lo dice', async () => {
   (labRequest as jest.Mock).mockRejectedValue(new Error('offline'));
   show();
   expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo leer el proyecto');
+});
+
+test('las estrategias con mode «shadow» van en «Bots» con su chip; las copias sin diseño se listan sin abrir', async () => {
+  (labRequest as jest.Mock).mockResolvedValue({ ...overview, strategies: [
+    { id: 'bonos_ar', name: 'bonos_ar', stage: 'complete', mode: 'shadow', updated: '2026-11-22T10:00:00Z' },
+    { id: 'evento_ar', name: 'evento_ar', stage: 'idea', mode: null, updated: '2026-11-23T10:00:00Z' },
+    { id: 'reversion_contagio', name: 'reversion_contagio', stage: null, mode: null, updated: null, shared_without_design: true },
+  ] });
+  const onDesign = jest.fn();
+  show({ onDesign });
+  const group = await screen.findByRole('region', { name: 'Estrategias' });
+  expect(within(group).getByText('Bots')).toBeInTheDocument();
+  expect(within(group).getByText('Shadow')).toBeInTheDocument();
+  expect(within(group).getByText('No incluida en esta copia')).toBeInTheDocument();
+  const order = Array.from(group.querySelectorAll('.lab-sub, .lab-row-name')).map(e => e.textContent);
+  expect(order.indexOf('Bots')).toBeLessThan(order.indexOf('Ideas y trades'));
+  expect(order.indexOf('Bonos Ar')).toBeLessThan(order.indexOf('Ideas y trades'));
+  fireEvent.click(within(group).getByRole('button', { name: /Reversion contagio/ }));
+  expect(onDesign).not.toHaveBeenCalled();
 });

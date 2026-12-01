@@ -11,7 +11,10 @@ from galecore_ai.application import tasks as t
 from galecore_ai.application.knowledge import KnowledgeError
 from tests.unit.test_knowledge import NOW, kb  # noqa: F401  (kb is a fixture)
 from tests.unit.test_strategy import (  # noqa: F401  (research_ref is a fixture)
+    HOST,
+    KEY,
     NAME,
+    approve,
     research_ref,
     stored,
 )
@@ -97,3 +100,49 @@ def test_only_the_projects_alerts_strategies_files_and_boards(populated):
 def test_an_unknown_project_is_refused(kb):  # noqa: F811
     with pytest.raises(KnowledgeError):
         overview.overview(kb, "nada")
+
+
+def _approved(kb, research_ref):  # noqa: F811
+    doc, _ = stored(kb, research_ref)
+    approve(kb=kb, key=KEY, spec_hash=doc.spec_hash, owner_words="Apruebo la 1.0.3 para SHADOW", host=HOST, now=NOW)
+    _workspace(kb, "p", strategies=[NAME])
+    return doc
+
+
+def _reader(instances):
+    def read(path):
+        if isinstance(instances, Exception):
+            raise instances
+        return instances
+    return read
+
+
+def test_shadow_only_with_a_running_instance_of_the_approved_hash(kb, research_ref):  # noqa: F811
+    doc = _approved(kb, research_ref)
+    running = [{"mode": "SHADOW", "lifecycleState": "RUNNING", "versionHash": doc.spec_hash}]
+    assert overview.overview(kb, "p", read=_reader(running))["strategies"][0]["mode"] == "shadow"
+    other = [{"mode": "SHADOW", "lifecycleState": "RUNNING", "versionHash": "otro"}]
+    stopped = [{"mode": "SHADOW", "lifecycleState": "STOPPED", "versionHash": doc.spec_hash}]
+    for instances in (other, stopped, []):
+        out = overview.overview(kb, "p", read=_reader(instances))
+        assert out["strategies"][0]["mode"] is None and "shadow_unknown" not in out
+
+
+def test_unapproved_version_is_not_shadow_even_with_the_same_hash(kb, research_ref):  # noqa: F811
+    doc, _ = stored(kb, research_ref)
+    _workspace(kb, "p", strategies=[NAME])
+    running = [{"mode": "SHADOW", "lifecycleState": "RUNNING", "versionHash": doc.spec_hash}]
+    assert overview.overview(kb, "p", read=_reader(running))["strategies"][0]["mode"] is None
+
+
+def test_galecore_down_does_not_fail_and_is_declared(kb, research_ref):  # noqa: F811
+    _approved(kb, research_ref)
+    out = overview.overview(kb, "p", read=_reader(OSError("sin GaleCore")))
+    assert out["shadow_unknown"] is True and out["strategies"][0]["mode"] is None
+    assert overview.overview(kb, "p")["shadow_unknown"] is True
+
+
+def test_declared_strategy_without_a_ficha_is_listed_as_shared_without_design(kb):  # noqa: F811
+    _workspace(kb, "p", strategies=["reversion_contagio"])
+    s = overview.overview(kb, "p")["strategies"][0]
+    assert (s["id"], s["stage"], s["mode"], s["shared_without_design"]) == ("reversion_contagio", None, None, True)

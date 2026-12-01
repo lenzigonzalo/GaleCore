@@ -77,7 +77,7 @@ test('el panel Proyecto es la portada: lista estrategias y archivos del overview
  render(<Lab onMonitor={()=>{}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Argentina'}));
  expect(await screen.findByText('Reglas')).toBeInTheDocument();
- expect(screen.getByRole('button',{name:'Informe contexto.md'})).toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Informe contexto'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:/Diseño de Evento/}));
  const view=(await screen.findByText('Seguimiento del proyecto')) as HTMLElement;
  expect(view.dataset.strategy).toBe('evento_ar');expect(view.dataset.mode).toBe('design');   // la clickeada, no la primera
