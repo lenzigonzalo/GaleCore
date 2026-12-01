@@ -645,7 +645,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       ask.context={facts,asked};saveChat(chat);  // lo mide el arnés de pruebas, sea cual sea el motor
       const context=[resume,product,here,facts,asked].filter(Boolean).join('\n\n');
       const engine=engineArgs(chat,p,context,mode);job.file=engine.file;
-      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:{...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})},windowsHide:true,stdio:['pipe','pipe','pipe']});
+      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:{...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',GALECORE_CHAT_ID:chat.id||'',GALECORE_PROJECT_ID:p.id||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})},windowsHide:true,stdio:['pipe','pipe','pipe']});
       const decoder=new StringDecoder('utf8');let pending='';
       const claude=chat.provider!=='codex';
       job.write=o=>{if(!proc.stdin.destroyed&&!proc.stdin.writableEnded)proc.stdin.write(JSON.stringify(o)+'\n');};

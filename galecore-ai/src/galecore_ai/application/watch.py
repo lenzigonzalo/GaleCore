@@ -20,7 +20,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from galecore_ai.application import project
+from galecore_ai.application import hilo, project
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
 from galecore_ai.contracts.strategy import compute_document_hash
 from galecore_ai.contracts.supervision import (
@@ -129,7 +129,7 @@ def add(kb: KnowledgeBase, *, symbol: str, metric: str, condition: str, threshol
         rule = WatchRule(id=f"{now.date().isoformat()}-{symbol.lower()}-{metric}-{condition}-{_fmt(threshold)}",
                          created_at=now, symbol=symbol, metric=WatchMetric(metric), condition=WatchCondition(condition),
                          threshold=threshold, words=words, prompt=prompt, until=until, host_model=host_model,
-                         thesis=thesis.strip(), strategies=strategies)
+                         thesis=thesis.strip(), strategies=strategies, **hilo.stamp())
     except (ValueError, ValidationError) as exc:
         raise KnowledgeError(f"Refusing to store the rule: {str(exc)[:200]}") from exc
     rule = _store(kb, rule, now)
@@ -149,7 +149,7 @@ def add_seguimiento(kb: KnowledgeBase, name: str, rule, role: str, *, words: str
     watch_rule = WatchRule(id=f"{now.date().isoformat()}-{w.symbol.lower()}-{w.metric.value}-{w.condition.value}-"
                               f"{_fmt(w.threshold)}", created_at=now, symbol=w.symbol, metric=w.metric,
                            condition=w.condition, threshold=w.threshold, words=words, prompt=prompt,
-                           strategies=[name], role=role)
+                           strategies=[name], role=role, **hilo.stamp())
     return _store(kb, watch_rule, now)
 
 

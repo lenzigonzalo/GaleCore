@@ -545,6 +545,8 @@ class StrategyDocument(BaseModel):
     spec_json: str                        # the exact bytes GaleCore hashes, as text
     spec_hash: str                        # GaleCore's content_hash of spec_json
     check: CheckReport
+    from_chat: str | None = None          # WS-0107: the chat it was designed in
+    project: str | None = None            # WS-0107: the project that chat belongs to
     content_hash: str                     # sha256 over every field above (canonical JSON)
 
     @field_validator("kind")
@@ -571,6 +573,9 @@ class StrategyDocument(BaseModel):
     def hashable_content(self) -> dict:
         data = self.model_dump(mode="json")
         data.pop("content_hash", None)
+        for added in ("from_chat", "project"):   # WS-0107: absent in versions stored before the thread
+            if not data.get(added):
+                data.pop(added, None)
         for added in PROPOSAL_FIELDS_ADDED:  # absent in versions stored before them: their hash must not change
             if not data["content"].get(added):
                 data["content"].pop(added, None)

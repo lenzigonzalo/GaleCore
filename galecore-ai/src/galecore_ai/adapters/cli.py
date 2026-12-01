@@ -1241,7 +1241,8 @@ async def _cmd_project(args: argparse.Namespace) -> None:
             _json_out(view, exit_code=_EXIT_VALIDATION_ERROR if view["integrity_failed"] else _EXIT_SUCCESS)
         else:
             entry, path = project.add(kb=kb, name=args.name, kind=args.kind, words=args.text, prompt=args.prompt,
-                                      refs=args.ref or [], closes=args.closes or "", host_model=args.host_model)
+                                      refs=args.ref or [], closes=args.closes or "", host_model=args.host_model,
+                                      about=args.about.split(",") if args.about else None)
             _json_out({"status": "RECORDED", "project": args.name, "kind": entry.kind.value,
                        "hash": entry.hash, "path": str(path)})
     except KnowledgeError as exc:
@@ -1731,7 +1732,8 @@ async def _cmd_task(args: argparse.Namespace) -> None:
             task = t.create(kb=kb, scheduler=sch, task_id=args.id, strategy=args.strategy, objective=args.objective,
                             expected_result=args.expected, sources=args.source, schedule=schedule(), prompt=args.prompt,
                             capability=args.capability, result_slug=args.result_slug, model=args.model,
-                            tools=args.tool or None, delivery=args.delivery.split(",") if args.delivery else None)
+                            tools=args.tool or None, delivery=args.delivery.split(",") if args.delivery else None,
+                            about=args.about.split(",") if args.about else None)
             _json_out({"status": "CREATED", "task": task.model_dump(mode="json"), "schedule": task.schedule.describe(),
                        "scheduler": sch.query(task.scheduler_name)})
         elif c == "list":
@@ -2018,6 +2020,7 @@ def build_parser() -> _JsonArgumentParser:
     p_pj_add = pj_sub.add_parser("add", help="Append the owner's words: thesis, story, decision, pending or done")
     p_pj_add.add_argument("name", help="Strategy name or portfolio")
     p_pj_add.add_argument("--kind", required=True, choices=["thesis", "story", "decision", "pending", "done"])
+    p_pj_add.add_argument("--about", help="Tickers or theme the entry is about, comma-separated (WS-0107)")
     p_pj_add.add_argument("--text", required=True, help="The owner's words, verbatim")
     p_pj_add.add_argument("--ref", action="append", help="A resolvable reference (regime:, research:, …)")
     p_pj_add.add_argument("--closes", help="done only: hash (or unique prefix) of the open item it closes")
@@ -2180,6 +2183,7 @@ def build_parser() -> _JsonArgumentParser:
     p_tc.add_argument("--model", choices=["haiku", "sonnet", "opus"], help="Owner's choice; default follows the catalog")
     p_tc.add_argument("--tool", action="append", help="Keep only this read tool of the skill (repeat); default all (see `task tools`)")
     p_tc.add_argument("--delivery", help="historial (always) and/or biblioteca, comma-separated")
+    p_tc.add_argument("--about", help="Tickers or theme the task is about, comma-separated (WS-0107)")
     schedule_args(p_tc)
     t_sub.add_parser("list", help="All tasks")
     for name in ("status", "run"):

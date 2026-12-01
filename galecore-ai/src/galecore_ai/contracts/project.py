@@ -72,6 +72,8 @@ class ProjectEntry(BaseModel):
     kind: EntryKind
     words: str                                     # the owner's words, verbatim
     refs: list[str] = Field(default_factory=list)  # resolvable references (regime:, research:, strategy:, …)
+    about: list[str] = Field(default_factory=list)  # WS-0107: the tickers or theme it is about
+    from_chat: str | None = None                   # WS-0107: the chat it was written in
     closes: str = ""                               # DONE only: hash of the pending entry it closes
     context: DecisionContext | None = None         # DECISION only: what it answered and what was expected (WS-0007)
     prompt: str                                    # the owner's request that recorded it
@@ -84,7 +86,10 @@ class ProjectEntry(BaseModel):
 
     def hashable(self) -> dict:
         # An entry without context hashes as before the field existed: older logs keep verifying.
-        return self.model_dump(mode="json", exclude={"hash"} | ({"context"} if self.context is None else set()))
+        # Same for the thread fields (WS-0107): empty means "as before".
+        skip = {"hash"} | ({"context"} if self.context is None else set())
+        skip |= {f for f in ("about", "from_chat") if not getattr(self, f)}
+        return self.model_dump(mode="json", exclude=skip)
 
 
 class ProjectLog(BaseModel):
