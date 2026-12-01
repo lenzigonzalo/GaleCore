@@ -223,6 +223,77 @@ namespace DataFeed.Tests
             Assert.Empty(NewsRelevance.ExtractTickers("NVDA y TSLA", null));
         }
 
+        [Fact]
+        public void Extraccion_acepta_ETF_conocidos_con_o_sin_validador()
+        {
+            Assert.Equal(new[] { "SPY", "GLD" }, NewsRelevance.ExtractTickers("SPY, GLD y PLOT", null));
+            Assert.Equal(new[] { "SPY", "NVDA" }, NewsRelevance.ExtractTickers("SPY y NVDA", t => t == "NVDA"));
+        }
+
+        // ── relleno: opinión y listados pesan la mitad ───────────────────────────────────────────────────────
+
+        private static NewsItem Filler(string id, string title, string publisher, string source = "yahoo", string kind = "news", params string[] tickers)
+            => new(id, title, null, publisher, source, kind, Now, $"https://x.test/{id}", tickers.Length == 0 ? new[] { "NVDA" } : tickers);
+
+        [Theory]
+        [InlineData("Nvidia gana otro trimestre", "The Motley Fool")]
+        [InlineData("Nvidia gana otro trimestre", "24/7 wall st.")]
+        [InlineData("Nvidia gana otro trimestre", "Yahoo Finance Video")]
+        [InlineData("3 Stocks to Buy Right Now", "Reuters")]
+        [InlineData("5 Dividend ETFs to buy for passive income", "Reuters")]
+        [InlineData("Nvidia vs AMD: Which Is the Better Buy?", "Reuters")]
+        [InlineData("This stock could make you a millionaire", "Reuters")]
+        [InlineData("Should You Buy Nvidia Before Earnings?", "Reuters")]
+        [InlineData("The best AI chip to buy in 2026", "Reuters")]
+        [InlineData("Is It Time to Buy Nvidia?", "Reuters")]
+        [InlineData("What Warren Buffett is doing with Apple", "Reuters")]
+        public void Relleno_por_medio_o_por_titular_baja_el_puntaje_a_la_mitad(string title, string publisher)
+        {
+            var universe = Universe(NewsRelevance.Position("NVDA"));
+
+            var normal = NewsRelevance.Rank(new[] { Filler("n", "Nvidia presentó resultados", "Reuters") }, universe, Now, 10).Single();
+            var relleno = NewsRelevance.Rank(new[] { Filler("r", title, publisher) }, universe, Now, 10).Single();
+
+            Assert.Equal(1.0, normal.Score, 4);
+            Assert.Equal(0.5, relleno.Score, 4);
+        }
+
+        [Fact]
+        public void Relleno_no_se_borra_solo_queda_mas_abajo()
+        {
+            var universe = Universe(NewsRelevance.Position("NVDA"));
+            var items = new[] { Filler("r", "3 stocks to buy now", "Motley Fool"), Filler("n", "Nvidia presentó resultados", "Reuters") };
+
+            var ranked = NewsRelevance.Rank(items, universe, Now, 10);
+
+            Assert.Equal(new[] { "n", "r" }, ranked.Select(r => r.Id));
+        }
+
+        [Fact]
+        public void Relleno_un_8K_la_Fed_y_Finnhub_nunca_se_penalizan()
+        {
+            var universe = Universe(NewsRelevance.Position("NVDA"));
+            var items = new[]
+            {
+                Filler("f", "Should you buy this? 8-K", "Motley Fool", "sec", "filing"),
+                Filler("fed", "Warren Buffett millionaire", "Zacks", "fed", "fed", "SPY"),
+                Filler("fh", "3 stocks to buy", "Motley Fool", "finnhub"),
+            };
+
+            var ranked = NewsRelevance.Rank(items, universe, Now, 10);
+
+            Assert.Equal(1.3, ranked.Single(r => r.Id == "f").Score, 4);
+            Assert.Equal(0.5, ranked.Single(r => r.Id == "fed").Score, 4);
+            Assert.Equal(1.0, ranked.Single(r => r.Id == "fh").Score, 4);
+        }
+
+        [Fact]
+        public void Relleno_un_titular_normal_no_se_confunde()
+        {
+            Assert.False(NewsRelevance.IsFiller(Filler("a", "Nvidia buys back 10 million shares", "Reuters")));
+            Assert.False(NewsRelevance.IsFiller(Filler("b", "Best Buy reports earnings", "Reuters")));
+        }
+
         // ── tope de 30 tickers ───────────────────────────────────────────────────────────────────────────────
 
         [Fact]
@@ -265,7 +336,7 @@ namespace DataFeed.Tests
         }
 
         private static BrokerPositionsReader Broker(string id, params string[] symbols)
-            => new(id, id, (_, _) => Task.FromResult<IReadOnlyList<string>>(symbols));
+            => new(id, id, (_, _) => Task.FromResult<IReadOnlyList<HeldTicker>>(symbols.Select(s => new HeldTicker(s)).ToList()));
 
         private static BrokerPositionsReader Failing(string id, Exception ex)
             => new(id, id, (_, _) => throw ex);
@@ -310,6 +381,93 @@ namespace DataFeed.Tests
             Assert.Equal(new[] { "ok", "error", "not_linked" }, result.Signals.Positions.Brokers!.Select(b => b.Status));
             Assert.Contains("no respondió", result.Signals.Positions.Brokers![1].Message);
             Assert.Equal("Tenés NVDA", Assert.Single(result.Items).Reason);
+        }
+
+        [Fact]
+        public async Task Un_broker_excluido_no_aporta_posiciones_y_signals_dice_cual()
+        {
+            var excluded = new BrokerPositionsReader("ibkr", "IBKR", (_, _) => throw new InvalidOperationException("no se debe leer"), (_, _) => Task.FromResult(false));
+            var included = new BrokerPositionsReader("tastytrade", "Tastytrade", (_, _) => Task.FromResult<IReadOnlyList<HeldTicker>>(new[] { new HeldTicker("NVDA") }),
+                (_, _) => Task.FromResult(true));
+
+            var result = await Service(new FakeStore(), new[] { included, excluded }, new NewsLog()).GetAsync(Guid.NewGuid(), null, null, null, default);
+
+            Assert.Equal(new[] { "NVDA" }, result.Signals.Positions.Tickers);
+            Assert.Equal(new[] { "ok", "excluded" }, result.Signals.Positions.Brokers!.Select(b => b.Status));
+            Assert.Contains("IBKR", result.Signals.Positions.Brokers![1].Message);
+        }
+
+        [Fact]
+        public async Task Con_todos_los_brokers_excluidos_no_hay_posiciones()
+        {
+            var excluded = new BrokerPositionsReader("iol", "IOL", (_, _) => throw new InvalidOperationException("no se debe leer"), (_, _) => Task.FromResult(false));
+
+            var result = await Service(new FakeStore(), new[] { excluded }, new NewsLog()).GetAsync(Guid.NewGuid(), null, null, null, default);
+
+            Assert.Equal("excluded", result.Signals.Positions.Status);
+            Assert.Empty(result.Signals.Positions.Tickers);
+        }
+
+        [Fact]
+        public async Task Una_posicion_de_IOL_con_ADR_muestra_el_ticker_local_en_el_motivo()
+        {
+            var iol = new BrokerPositionsReader("iol", "IOL", (_, _) => Task.FromResult<IReadOnlyList<HeldTicker>>(new[] { new HeldTicker("YPF", "YPFD"), new HeldTicker("SPY") }));
+            var items = new[] { Item("y", "YPF sube", Now, "news", "YPF"), Item("s", "SPY baja", Now.AddHours(-1), "news", "SPY") };
+
+            var result = await Service(new FakeStore(), new[] { iol }, new NewsLog(), items).GetAsync(Guid.NewGuid(), null, null, null, default);
+
+            Assert.Equal("Tenés YPFD (YPF)", result.Items.Single(i => i.Id == "y").Reason);
+            Assert.Equal("Tenés SPY", result.Items.Single(i => i.Id == "s").Reason);
+        }
+
+        [Fact]
+        public void IOL_acciones_argentinas_van_por_su_ADR_y_los_CEDEAR_por_su_ticker()
+        {
+            Assert.Equal(new HeldTicker("YPF", "YPFD"), UserNewsService.IolTickerOf("YPFD", "ACCIONES"));
+            Assert.Equal(new HeldTicker("PAM", "PAMP"), UserNewsService.IolTickerOf("pamp", null));
+            Assert.Equal(new HeldTicker("TGS", "TGSU2"), UserNewsService.IolTickerOf("TGSU2", null));
+            Assert.Equal(new HeldTicker("TEO", "TECO2"), UserNewsService.IolTickerOf("TECO2", null));
+            Assert.Equal(new HeldTicker("CRESY", "CRES"), UserNewsService.IolTickerOf("CRES", null));
+            Assert.Equal(new HeldTicker("SPY"), UserNewsService.IolTickerOf("SPY", "CEDEAR"));
+            Assert.Equal(new HeldTicker("AAPL"), UserNewsService.IolTickerOf("AAPL", "cedears"));
+        }
+
+        [Theory]
+        [InlineData("TXAR", "ACCIONES")]
+        [InlineData("ALUA", "ACCIONES")]
+        [InlineData("TZX27", "LETRAS")]
+        [InlineData("AL30", "BONO")]
+        [InlineData("IOLDOLD", "FondoComundeInversion")]
+        [InlineData("CAUCION", "CAUCIONES")]
+        [InlineData("", "CEDEAR")]
+        public void IOL_bonos_letras_FCI_y_acciones_sin_ADR_quedan_afuera(string symbol, string type)
+        {
+            Assert.Null(UserNewsService.IolTickerOf(symbol, type));
+        }
+
+        [Fact]
+        public async Task Intereses_un_ETF_conocido_vale_aunque_la_SEC_no_responda()
+        {
+            var store = new FakeStore();
+            store.Items[("convention", "intereses")] = "NVDA, SPY y XLE";
+            var service = new UserNewsService(store, new[] { Broker("tastytrade", "TSLA") }, _ => Array.Empty<ShadowTicker>(),
+                (_, _) => throw new UpstreamSourceException("sec", "caída"),
+                (_, _) => Task.FromResult(new SourcedResponse<NewsResult> { Data = new NewsResult(Array.Empty<NewsItem>(), Array.Empty<NewsSourceStatus>()) }),
+                () => Now);
+
+            var result = await service.GetAsync(Guid.NewGuid(), null, null, null, default);
+
+            Assert.Equal("ok", result.Signals.Interests.Status);
+            Assert.Equal(new[] { "SPY", "XLE" }, result.Signals.Interests.Tickers);
+            Assert.Contains("SEC", result.Signals.Interests.Message);
+        }
+
+        [Fact]
+        public void ETF_conocidos_son_unos_40_y_traen_los_de_cada_grupo()
+        {
+            foreach (var t in new[] { "SPY", "QQQ", "XLRE", "SOXX", "TLT", "HYG", "GLD", "SLV", "ARGT", "UVXY", "DBC" })
+                Assert.Contains(t, NewsRelevance.KnownEtfs);
+            Assert.InRange(NewsRelevance.KnownEtfs.Count, 35, 45);
         }
 
         [Fact]

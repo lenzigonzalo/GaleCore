@@ -34,6 +34,33 @@ namespace DataFeed.Application.App.News
         /// <summary>Cada cuántas horas el puntaje de una noticia se reduce a la mitad.</summary>
         public const double HalfLifeHours = 24;
 
+        /// <summary>
+        /// Lo que vale una noticia de relleno (opinión o listado): se baja a la mitad, no se borra. Yahoo trae mucha nota de
+        /// «5 acciones para comprar» que pega con un ticker pero no informa; el trader la ve más abajo, si le interesa.
+        /// </summary>
+        public const double FillerFactor = 0.5;
+
+        /// <summary>Medios de opinión y listados (se compara sin distinguir mayúsculas, por «contiene»). Ajustable.</summary>
+        public static readonly string[] FillerPublishers =
+        {
+            "Motley Fool", "24/7 Wall St", "GuruFocus", "Zacks", "InvestorPlace", "Benzinga Insights", "Simply Wall St",
+            "Seeking Alpha", "TipRanks", "Insider Monkey", "Yahoo Finance Video",
+        };
+
+        /// <summary>Titulares de listado u opinión («3 stocks to buy», «better buy», «passive income»…). Ajustable.</summary>
+        public static readonly Regex FillerTitle = new(
+            @"\b\d+\s+(?:\w+\s+){0,2}(?:stocks?|etfs?)\b.*\bto buy\b|\bpassive income\b|\bbetter buy\b|\bmillionaire|\bshould you buy\b|\bcould make you\b|\bdividend stocks\b|\bbest\b.*\bto buy\b|\bis it time to buy\b|\bwarren buffett\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>Un 8-K, la Fed y lo de Finnhub nunca son relleno; el resto, si el medio o el titular lo delatan.</summary>
+        public static bool IsFiller(NewsItem item)
+        {
+            if (item.Kind is "filing" or "fed" || item.Source == FinnhubNewsProvider.Source)
+                return false;
+            return FillerPublishers.Any(p => item.Publisher.Contains(p, StringComparison.OrdinalIgnoreCase))
+                || FillerTitle.IsMatch(item.Title);
+        }
+
         public const string MacroReason = "Macro: mueve el mercado";
 
         /// <summary>Se piden siempre (con exposición): las noticias del mercado en general.</summary>
@@ -42,7 +69,10 @@ namespace DataFeed.Application.App.News
         /// <summary>Los que, nombrados en una noticia, la vuelven macro.</summary>
         public static readonly string[] MacroTickers = { "SPY", "QQQ", "IWM", "DIA" };
 
-        public static NewsSignal Position(string ticker) => new(ticker, WeightPosition, $"Tenés {ticker}", NewsSignalKind.Position);
+        /// <param name="local">El ticker local si el de EE.UU. es su ADR (IOL): «Tenés YPFD (YPF)».</param>
+        public static NewsSignal Position(string ticker, string? local = null)
+            => new(ticker, WeightPosition, string.IsNullOrEmpty(local) || string.Equals(local, ticker, StringComparison.OrdinalIgnoreCase)
+                ? $"Tenés {ticker}" : $"Tenés {local} ({ticker})", NewsSignalKind.Position);
         public static NewsSignal Shadow(string ticker, string strategy) => new(ticker, WeightShadow, $"{ticker}: tu estrategia {strategy}", NewsSignalKind.Shadow);
         public static NewsSignal Watchlist(string ticker) => new(ticker, WeightWatchlist, $"Seguís {ticker}", NewsSignalKind.Watchlist);
         public static NewsSignal Interest(string ticker) => new(ticker, WeightInterests, "Está en tus intereses", NewsSignalKind.Interests);
@@ -114,7 +144,8 @@ namespace DataFeed.Application.App.News
                 if (best == null)
                     continue;
                 var filingOfPosition = item.Kind == "filing" && best.Kind == NewsSignalKind.Position;
-                var score = Math.Round(Score(best.Weight, item.PublishedAt, now, filingOfPosition), 4);
+                var score = Score(best.Weight, item.PublishedAt, now, filingOfPosition);
+                score = Math.Round(IsFiller(item) ? score * FillerFactor : score, 4);
                 ranked.Add(new RankedNewsItem(item.Id, item.Title, item.Summary, item.Publisher, item.Source, item.Kind, item.PublishedAt,
                     item.Url, item.Tickers, score, best.Reason, best.Ticker.Length == 0 ? null : best.Ticker));
             }
@@ -122,6 +153,21 @@ namespace DataFeed.Application.App.News
         }
 
         // ── tickers en texto libre ────────────────────────────────────────────────────────────────────────────
+
+        /// <summary>
+        /// ETF líquidos conocidos: valen como ticker aunque no estén en el mapa de la SEC (que lista empresas, no fondos) y
+        /// aunque la SEC no responda. Corta a propósito: los que falten se agregan acá.
+        /// </summary>
+        public static readonly HashSet<string> KnownEtfs = new(StringComparer.Ordinal)
+        {
+            "SPY", "QQQ", "IWM", "DIA", "VOO", "VTI",                                                  // índices
+            "XLK", "XLF", "XLE", "XLV", "XLY", "XLP", "XLI", "XLU", "XLB", "XLRE", "XLC", "SMH", "SOXX", // sectores
+            "TLT", "IEF", "SHY", "BND", "AGG", "HYG", "LQD",                                           // bonos
+            "GLD", "IAU", "SLV",                                                                       // oro y plata
+            "EEM", "EFA", "EWZ", "ARGT", "FXI",                                                        // internacionales
+            "VXX", "UVXY",                                                                             // volatilidad
+            "USO", "UNG", "DBC",                                                                       // commodities
+        };
 
         // Mayúsculas de 1 a 5 letras sueltas (con o sin $ delante): «NVDA», «$AAPL». No toma pedazos de palabras.
         private static readonly Regex Candidate = new(@"(?<![\p{L}\p{N}$])\$?(?<t>[A-Z]{1,5})(?![\p{L}\p{N}])", RegexOptions.Compiled);
@@ -154,8 +200,8 @@ namespace DataFeed.Application.App.News
             return found;
         }
 
-        /// <summary>Los candidatos que <paramref name="isKnown"/> reconoce (el mapa de tickers de la SEC). Sin validador no devuelve ninguno.</summary>
+        /// <summary>Los candidatos que son un ETF conocido o que <paramref name="isKnown"/> reconoce (el mapa de tickers de la SEC). Sin validador sólo quedan los ETF.</summary>
         public static List<string> ExtractTickers(string? text, Func<string, bool>? isKnown)
-            => isKnown == null ? new() : CandidateTickers(text).Where(isKnown).ToList();
+            => CandidateTickers(text).Where(t => KnownEtfs.Contains(t) || (isKnown?.Invoke(t) ?? false)).ToList();
     }
 }

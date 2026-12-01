@@ -27,8 +27,15 @@ namespace DataFeed.Application.App.News
     /// <summary>Un ticker que opera una estrategia SHADOW en RUNNING del usuario, con el nombre de la estrategia.</summary>
     public sealed record ShadowTicker(string Ticker, string Strategy);
 
-    /// <summary>De dónde salen los tickers de las posiciones de un broker: el subyacente de cada posición (las opciones cuentan por el suyo).</summary>
-    public sealed record BrokerPositionsReader(string Id, string Name, Func<Guid, CancellationToken, Task<IReadOnlyList<string>>> Read);
+    /// <summary>Una posición como ticker de EE.UU.; <paramref name="Local"/> es el ticker del broker si es otro (IOL: YPFD es el ADR YPF).</summary>
+    public sealed record HeldTicker(string Ticker, string? Local = null);
+
+    /// <summary>
+    /// De dónde salen los tickers de las posiciones de un broker: el subyacente de cada posición (las opciones cuentan por el suyo).
+    /// <paramref name="Included"/> dice si el usuario dejó el broker en su cartera (el interruptor «incluir»); sin él cuenta siempre.
+    /// </summary>
+    public sealed record BrokerPositionsReader(string Id, string Name, Func<Guid, CancellationToken, Task<IReadOnlyList<HeldTicker>>> Read,
+        Func<Guid, CancellationToken, Task<bool>>? Included = null);
 
     /// <summary>Lo que guarda el espacio del usuario (<c>trader_space_items</c>) y las noticias leen: su watchlist y sus intereses.</summary>
     public interface INewsSignalStore
@@ -94,14 +101,14 @@ namespace DataFeed.Application.App.News
             var positionsTask = ReadPositionsAsync(userId, ct);
             var watchlistTask = ReadWatchlistAsync(userId, ct);
             var interestsTask = ReadInterestsAsync(userId, ct);
-            var positions = await positionsTask;
+            var (positions, locals) = await positionsTask;
             var shadow = ReadShadow(userId, out var shadowSignals);
             var watchlist = await watchlistTask;
             var interests = await interestsTask;
             var mention = ReadMentioned(mentioned);
 
             // Orden de lectura = desempate a igual peso; el peso mayor gana en Merge.
-            var signals = positions.Tickers.Select(NewsRelevance.Position)
+            var signals = positions.Tickers.Select(t => NewsRelevance.Position(t, locals.GetValueOrDefault(t)))
                 .Concat(shadowSignals)
                 .Concat(watchlist.Tickers.Select(NewsRelevance.Watchlist))
                 .Concat(interests.Tickers.Select(NewsRelevance.Interest))
@@ -121,22 +128,38 @@ namespace DataFeed.Application.App.News
 
         // ── señales ───────────────────────────────────────────────────────────────────────────────────────────
 
-        private async Task<SignalGroup> ReadPositionsAsync(Guid userId, CancellationToken ct)
+        private async Task<(SignalGroup Group, Dictionary<string, string> Locals)> ReadPositionsAsync(Guid userId, CancellationToken ct)
         {
-            var results = await Task.WhenAll(_brokers.Select(b => ReadBrokerAsync(b, userId, ct)));
+            var locals = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var results = await Task.WhenAll(_brokers.Select(b => ReadBrokerAsync(b, userId, locals, ct)));
             var tickers = results.SelectMany(r => r.Tickers).Distinct().ToList();
             var status = results.Any(r => r.Status == "ok") ? "ok"
-                : results.Any(r => r.Status is "error" or "credential_invalid") ? "error" : "not_linked";
+                : results.Any(r => r.Status is "error" or "credential_invalid") ? "error"
+                : results.Any(r => r.Status == "excluded") ? "excluded" : "not_linked";
             var message = status == "ok" && tickers.Count == 0 ? "Hay un broker vinculado, pero sin posiciones." : null;
-            return new SignalGroup(status, tickers, message, results);
+            return (new SignalGroup(status, tickers, message, results), locals);
         }
 
-        private static async Task<BrokerSignal> ReadBrokerAsync(BrokerPositionsReader broker, Guid userId, CancellationToken ct)
+        private static async Task<BrokerSignal> ReadBrokerAsync(BrokerPositionsReader broker, Guid userId, Dictionary<string, string> locals, CancellationToken ct)
         {
             try
             {
-                var symbols = await broker.Read(userId, ct);
-                return new BrokerSignal(broker.Id, "ok", Normalize(symbols), null);
+                // El interruptor «incluir» de Configuración › Conexiones: un broker excluido no aporta posiciones y se dice.
+                if (broker.Included != null && !await broker.Included(userId, ct))
+                    return new BrokerSignal(broker.Id, "excluded", Array.Empty<string>(), $"Dejaste {broker.Name} fuera de tu cartera (Configuración › Conexiones › Brokers): no cuenta.");
+                var held = await broker.Read(userId, ct);
+                var tickers = new List<string>();
+                foreach (var h in held)
+                {
+                    var t = Ticker(h.Ticker);
+                    if (t == null || tickers.Contains(t))
+                        continue;
+                    tickers.Add(t);
+                    if (!string.IsNullOrWhiteSpace(h.Local))
+                        lock (locals)
+                            locals.TryAdd(t, h.Local.Trim().ToUpperInvariant());
+                }
+                return new BrokerSignal(broker.Id, "ok", tickers, null);
             }
             catch (BrokerAccountNotLinkedException)
             {
@@ -226,20 +249,32 @@ namespace DataFeed.Application.App.News
                 var candidates = NewsRelevance.CandidateTickers(content);
                 if (candidates.Count == 0)
                     return new SignalGroup("none", Array.Empty<string>(), "No se reconoció ningún ticker en tus intereses.");
-                // Cada candidato se valida contra el mapa de tickers de la SEC. Si el mapa no está a mano no se adivina:
-                // es mejor perder los tickers de los intereses que meter falsos positivos, y se dice.
+                // Cada candidato se valida contra el mapa de tickers de la SEC; los ETF conocidos valen sin consultarla. Si el mapa
+                // no está a mano no se adivina: es mejor perder los tickers de los intereses que meter falsos positivos, y se dice.
                 var known = new List<string>();
-                try
+                var secDown = false;
+                foreach (var c in candidates)
                 {
-                    foreach (var c in candidates)
+                    if (NewsRelevance.KnownEtfs.Contains(c))
+                    {
+                        known.Add(c);
+                        continue;
+                    }
+                    if (secDown)
+                        continue;
+                    try
+                    {
                         if (await _knownTicker(c, ct))
                             known.Add(c);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        secDown = true;
+                    }
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-                {
-                    return new SignalGroup("unavailable", Array.Empty<string>(), "No se pudieron validar los tickers de tus intereses contra la SEC: no se usan.");
-                }
-                return known.Count > 0 ? new SignalGroup("ok", known, null)
+                if (known.Count > 0)
+                    return new SignalGroup("ok", known, secDown ? "No se pudieron validar los demás tickers de tus intereses contra la SEC: no se usan (sólo los ETF conocidos)." : null);
+                return secDown ? new SignalGroup("unavailable", Array.Empty<string>(), "No se pudieron validar los tickers de tus intereses contra la SEC: no se usan.")
                     : new SignalGroup("none", known, "Ningún candidato de tus intereses está en la lista de tickers de la SEC.");
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -280,6 +315,31 @@ namespace DataFeed.Application.App.News
         /// <summary>Subyacente de una posición de IBKR: el campo del reporte, o la primera palabra del símbolo de la opción («AAPL 240119C00150000»).</summary>
         public static string? FirstToken(string? symbol)
             => (symbol ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+
+        /// <summary>
+        /// ADR de EE.UU. de las acciones argentinas principales, por ticker de IOL. Tabla chica y explícita a propósito: un
+        /// ticker local que no está acá (y no es un CEDEAR) no tiene noticias en EE.UU. y queda afuera. Null = sin ADR.
+        /// </summary>
+        public static readonly IReadOnlyDictionary<string, string?> IolAdrs = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["YPFD"] = "YPF", ["GGAL"] = "GGAL", ["PAMP"] = "PAM", ["BMA"] = "BMA", ["BBAR"] = "BBAR", ["SUPV"] = "SUPV",
+            ["CEPU"] = "CEPU", ["TGSU2"] = "TGS", ["TEO"] = "TEO", ["TECO2"] = "TEO", ["LOMA"] = "LOMA", ["CRES"] = "CRESY",
+            ["EDN"] = "EDN", ["IRSA"] = "IRS", ["TXAR"] = null, ["ALUA"] = null,
+        };
+
+        /// <summary>
+        /// El ticker de EE.UU. de una posición de IOL: el ADR si está en <see cref="IolAdrs"/>; el mismo símbolo si es un CEDEAR
+        /// (SPY, GLD, AAPL…); null para lo demás (bonos, letras, cauciones, FCI, dólar), que no tiene noticias de EE.UU.
+        /// </summary>
+        public static HeldTicker? IolTickerOf(string? symbol, string? type)
+        {
+            var local = (symbol ?? "").Trim().ToUpperInvariant();
+            if (local.Length == 0)
+                return null;
+            if (IolAdrs.TryGetValue(local, out var adr))
+                return adr == null ? null : new HeldTicker(adr, local);
+            return (type ?? "").Contains("CEDEAR", StringComparison.OrdinalIgnoreCase) ? new HeldTicker(local) : null;
+        }
 
         /// <summary>Las instancias RUNNING del usuario y los símbolos de su universo, para leer las estrategias SHADOW sin base.</summary>
         public static IReadOnlyList<ShadowTicker> ShadowTickersOf(ShadowRuntimeStore store, Guid userId)

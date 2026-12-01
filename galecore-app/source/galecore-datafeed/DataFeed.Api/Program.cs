@@ -332,13 +332,18 @@ namespace DataFeed
                             using var scope = sp.CreateScope();
                             var response = await scope.ServiceProvider.GetRequiredService<IMediator>()
                                 .Send(new DataFeed.Application.Data.Tastytrade.AccountPositions.AccountPositionsRequest(), ct);
-                            return (response.Positions ?? new()).Select(p => DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.UnderlyingSymbol) ?? "").ToList();
-                        }),
+                            return (IReadOnlyList<DataFeed.Application.App.News.HeldTicker>)(response.Positions ?? new())
+                                .Select(p => new DataFeed.Application.App.News.HeldTicker(DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.UnderlyingSymbol) ?? "")).ToList();
+                        }, async (userId, ct) => (await brokers.GetAsync(userId, "tastytrade", ct))?.Include ?? true),
                         new DataFeed.Application.App.News.BrokerPositionsReader("ibkr", "IBKR", async (userId, ct) =>
-                            (await brokers.GetIbkrPortfolioAsync(userId, ct)).Positions
-                                .Select(p => DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.Underlying) ?? "").ToList()),
+                            (IReadOnlyList<DataFeed.Application.App.News.HeldTicker>)(await brokers.GetIbkrPortfolioAsync(userId, ct)).Positions
+                                .Select(p => new DataFeed.Application.App.News.HeldTicker(DataFeed.Application.App.News.UserNewsService.UnderlyingOf(p.Symbol, p.Underlying) ?? "")).ToList(),
+                            async (userId, ct) => (await brokers.GetAsync(userId, "ibkr", ct))?.Include ?? true),
+                        // IOL: las acciones argentinas van por su ADR y los CEDEAR por su ticker de EE.UU.; lo demás queda afuera.
                         new DataFeed.Application.App.News.BrokerPositionsReader("iol", "IOL", async (userId, ct) =>
-                            (await brokers.GetIolPortfolioAsync(userId, ct)).Positions.Select(p => p.Symbol).ToList()),
+                            (IReadOnlyList<DataFeed.Application.App.News.HeldTicker>)(await brokers.GetIolPortfolioAsync(userId, ct)).Positions
+                                .Select(p => DataFeed.Application.App.News.UserNewsService.IolTickerOf(p.Symbol, p.Type)).OfType<DataFeed.Application.App.News.HeldTicker>().ToList(),
+                            async (userId, ct) => (await brokers.GetAsync(userId, "iol", ct))?.Include ?? true),
                     },
                     userId => DataFeed.Application.App.News.UserNewsService.ShadowTickersOf(
                         sp.GetRequiredService<DataFeed.Application.App.Runtime.ShadowRuntimeStore>(), userId),
