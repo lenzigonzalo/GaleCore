@@ -35,6 +35,7 @@ Usage:
     python -m galecore_ai.adapters.cli analyze company --symbols A,B,C --prompt "..."
     python -m galecore_ai.adapters.cli galecore list | get CAPABILITY --symbol SYM [--param k=v ...] [--out FILE]
     python -m galecore_ai.adapters.cli space context | list [--kind K] | show K/KEY | put K/KEY --title T [--visibility V] [--format F] < content | delete K/KEY | import
+    python -m galecore_ai.adapters.cli news [--days N] [--limit N] [--mentioned NVDA,AAPL]
     python -m galecore_ai.adapters.cli inbox add --text "..." [--context "..."] [--ref REF] | list [--status S] | show ID
     python -m galecore_ai.adapters.cli inbox resolve ID --to roadmap|backlog:BL-NNN|work-item:ID|done|discarded --note "..." --prompt "..."
     python -m galecore_ai.adapters.cli contrast pack [--symbol SPY]
@@ -1002,6 +1003,16 @@ async def _cmd_space(args: argparse.Namespace) -> None:
         _error_out(str(exc), exit_code=1)
 
 
+async def _cmd_news(args: argparse.Namespace) -> None:
+    """The trader's news by relevance (positions, shadow, watchlist, interests), each with its reason; needs their login."""
+    from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
+
+    try:
+        _json_out(SpaceClient().news(args.days, args.limit, args.mentioned))
+    except SpaceError as exc:
+        _error_out(str(exc), exit_code=1)
+
+
 async def _cmd_ideas(args: argparse.Namespace) -> None:
     """Ideas, gaps and feedback of everyone using this GaleCore, read from the shared space with their author."""
     from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
@@ -1957,6 +1968,11 @@ def build_parser() -> _JsonArgumentParser:
     p_sp_agents.add_argument("--install", action="store_true",
                              help="Register the Windows task that does it every 5 minutes")
 
+    p_news = sub.add_parser("news", help="Your news by relevance with the reason of each (needs your login)")
+    p_news.add_argument("--days", type=int, help="Window back in days (API default 3)")
+    p_news.add_argument("--limit", type=int, help="At most N news (API default 30)")
+    p_news.add_argument("--mentioned", help="Tickers named in the conversation, e.g. NVDA,AAPL")
+
     p_ideas = sub.add_parser("ideas", help="Ideas, gaps and feedback of all users, from the shared space")
     ideas_sub = p_ideas.add_subparsers(dest="ideas_command", required=True)
     p_ideas_list = ideas_sub.add_parser("list", help="Each with its author (JSON)")
@@ -2390,6 +2406,8 @@ def main() -> None:
             asyncio.run(_cmd_space(args))
         elif args.command == "ideas":
             asyncio.run(_cmd_ideas(args))
+        elif args.command == "news":
+            asyncio.run(_cmd_news(args))
         elif args.command == "users":
             _cmd_users(args)
         elif args.command == "agent":

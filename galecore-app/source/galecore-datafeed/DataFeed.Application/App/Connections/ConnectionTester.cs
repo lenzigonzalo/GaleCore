@@ -6,7 +6,7 @@ namespace DataFeed.Application.App.Connections
     public sealed record ConnectionTestResult(bool Ok, string Message, DateTime At);
 
     /// <summary>
-    /// Llamada mínima real a FRED, BLS, SEC o A3 (WS-0080). El mensaje lo arma esta clase: nunca incluye la URL (FRED lleva la
+    /// Llamada mínima real a FRED, BLS, SEC, A3 o Finnhub (WS-0080). El mensaje lo arma esta clase: nunca incluye la URL (FRED y Finnhub llevan la
     /// clave en la query) ni el valor, y como red de seguridad cualquier aparición del valor se reemplaza por «••••».
     /// </summary>
     public static class ConnectionTester
@@ -28,6 +28,7 @@ namespace DataFeed.Application.App.Connections
                     "bls" => await TestBlsAsync(value, http, cts.Token),
                     "sec" => await TestSecAsync(value, http, cts.Token),
                     "a3" => await TestA3Async(value, http, cts.Token),
+                    "finnhub" => await TestFinnhubAsync(value, http, cts.Token),
                     _ => (false, $"{name} no tiene una clave que probar."),
                 };
             }
@@ -117,6 +118,29 @@ namespace DataFeed.Application.App.Connections
             var code = (int)response.StatusCode;
             if (response.IsSuccessStatusCode) return (true, "A3 Mercados respondió bien.");
             return (false, code is 401 or 403 ? $"A3 Mercados respondió {code}: clave inválida." : $"A3 Mercados respondió {code}.");
+        }
+
+        private static async Task<(bool, string)> TestFinnhubAsync(string? key, HttpClient http, CancellationToken ct)
+        {
+            if (string.IsNullOrWhiteSpace(key)) return (false, "Finnhub: falta la clave.");
+            using var response = await http.GetAsync(
+                $"https://finnhub.io/api/v1/news?category=general&token={Uri.EscapeDataString(key)}", ct);
+            var code = (int)response.StatusCode;
+            if (code is 401 or 403) return (false, $"Finnhub respondió {code}: clave inválida.");
+            if (!response.IsSuccessStatusCode) return (false, $"Finnhub respondió {code}.");
+
+            // Con clave válida devuelve un array de noticias; cualquier otra forma no es la API que esperamos.
+            try
+            {
+                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                return doc.RootElement.ValueKind == JsonValueKind.Array
+                    ? (true, "Finnhub respondió bien.")
+                    : (false, "Finnhub devolvió una respuesta inesperada.");
+            }
+            catch (JsonException)
+            {
+                return (false, "Finnhub devolvió una respuesta ilegible.");
+            }
         }
     }
 }
