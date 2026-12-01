@@ -21,6 +21,12 @@ namespace DataFeed.Application.Data.News
 
         /// <summary>Tope de noticias devueltas (1 a 200). Vacío = 50.</summary>
         public int? Limit { get; set; }
+
+        /// <summary>
+        /// Sin tope de cantidad: lo usa <c>UserNewsService</c> para rankear todo antes de cortar. Interno a propósito: así
+        /// el binding del query no lo expone y el tope de 200 sigue valiendo para quien llama a la API.
+        /// </summary>
+        internal bool Unlimited { get; init; }
     }
 
     /// <summary>Estado de una fuente en este pedido: ok | missing_key | error | skipped. Nunca se omite una fuente que falló.</summary>
@@ -32,11 +38,19 @@ namespace DataFeed.Application.Data.News
     /// Noticias de varias fuentes en un solo formato (WS-0117): Finnhub y Yahoo (titulares), SEC (8-K) y Fed (comunicados).
     /// Si una fuente no tiene clave o falla, se dice en <c>Sources</c> y las demás siguen: nunca una lista vacía que se lea
     /// como «no hay noticias». Cada lectura (fuente + ticker) se guarda 5 minutos en memoria; no hay nada periódico.
+    /// La caché no distingue la ventana: Finnhub y SEC se piden siempre con la ventana máxima (30 días) y recién después se
+    /// filtra por <c>days</c>, así un pedido de 30 días nunca recibe lo que se guardó para uno de 1.
     /// </summary>
     public class NewsHandler : IRequestHandler<NewsRequest, SourcedResponse<NewsResult>>
     {
         public const int MaxTickers = 30;
         public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(5);
+
+        /// <summary>Ventana máxima de días que acepta el pedido; es también con la que se leen y guardan las fuentes con rango.</summary>
+        public const int MaxDays = 30;
+
+        /// <summary>Tope de lecturas guardadas: al pasarse se desalojan las más viejas.</summary>
+        public const int MaxCacheEntries = 500;
 
         // Orden de preferencia al deduplicar: el primero que aparezca de esta lista es el que se queda.
         private static readonly string[] SourcePreference = { "finnhub", "yahoo", "sec", "fed" };
@@ -47,6 +61,10 @@ namespace DataFeed.Application.Data.News
 
         private sealed record Cached(DateTime At, List<NewsItem> Items);
         private static readonly ConcurrentDictionary<string, Cached> Cache = new();
+        private static readonly object CacheLock = new();
+
+        // Una sola lectura en vuelo por clave: dos pedidos a la vez comparten la llamada a la fuente. Se saca al terminar o fallar.
+        private static readonly ConcurrentDictionary<string, Lazy<Task<List<NewsItem>>>> InFlight = new();
 
         // Una fuente puede tardar o fallar: se limita cuántas lecturas van a la vez para no pasar los 60 pedidos/min de Finnhub.
         private static readonly SemaphoreSlim Parallel = new(6, 6);
@@ -66,13 +84,36 @@ namespace DataFeed.Application.Data.News
         /// <summary>Sólo para tests: vacía la caché de 5 minutos.</summary>
         public static void ClearCache() => Cache.Clear();
 
+        /// <summary>Sólo para tests: cuántas lecturas hay guardadas.</summary>
+        internal static int CacheCount => Cache.Count;
+
+        /// <summary>Sólo para tests: ¿hay una lectura guardada con esa clave?</summary>
+        internal static bool IsCached(string cacheKey) => Cache.ContainsKey(cacheKey);
+
+        /// <summary>
+        /// Guarda una lectura; al escribir barre las vencidas y, si se pasa de <see cref="MaxCacheEntries"/>, desaloja las más viejas.
+        /// </summary>
+        internal static void Remember(string cacheKey, List<NewsItem> items, DateTime at, DateTime? clock = null)
+        {
+            lock (CacheLock)
+            {
+                Cache[cacheKey] = new Cached(at, items);
+                var now = clock ?? DateTime.UtcNow;
+                foreach (var expired in Cache.Where(e => now - e.Value.At >= CacheFor).Select(e => e.Key).ToList())
+                    Cache.TryRemove(expired, out _);
+                if (Cache.Count > MaxCacheEntries)
+                    foreach (var oldest in Cache.OrderBy(e => e.Value.At).Take(Cache.Count - MaxCacheEntries).Select(e => e.Key).ToList())
+                        Cache.TryRemove(oldest, out _);
+            }
+        }
+
         private sealed record Outcome(string Source, string Status, string? Message, List<NewsItem> Items);
 
         public async Task<SourcedResponse<NewsResult>> Handle(NewsRequest request, CancellationToken cancellationToken)
         {
             var tickers = ParseTickers(request.Tickers);
             var days = request.Days ?? 3;
-            if (days is < 1 or > 30)
+            if (days is < 1 or > MaxDays)
                 throw new ValidationException("Days debe estar entre 1 y 30");
             var limit = request.Limit ?? 50;
             if (limit is < 1 or > 200)
@@ -80,6 +121,8 @@ namespace DataFeed.Application.Data.News
 
             var now = DateTime.UtcNow;
             var since = now.AddDays(-days);
+            // Lo que se pide y se guarda siempre es la ventana máxima; `since` sólo filtra después.
+            var fetchSince = now.AddDays(-MaxDays);
             var tasks = new List<Task<Outcome>>();
 
             var finnhub = new FinnhubNewsProvider(_config, _client.CreateClient(FinnhubNewsProvider.HttpClientName));
@@ -94,11 +137,11 @@ namespace DataFeed.Application.Data.News
             var secConfigured = !string.IsNullOrWhiteSpace(_config["SecEdgar:UserAgent"]);
             foreach (var t in tickers)
             {
-                var from = DateOnly.FromDateTime(since);
+                var from = DateOnly.FromDateTime(fetchSince);
                 var to = DateOnly.FromDateTime(now);
                 tasks.Add(Read("finnhub", t, () => !finnhub.HasKey, c => finnhub.GetCompanyNewsAsync(t, from, to, c), cancellationToken));
                 tasks.Add(Read("yahoo", t, () => false, c => yahoo.GetNewsAsync(t, 20, c), cancellationToken));
-                tasks.Add(Read("sec", t, () => !secConfigured, c => Read8KAsync(sec, t, since, c), cancellationToken));
+                tasks.Add(Read("sec", t, () => !secConfigured, c => Read8KAsync(sec, t, fetchSince, c), cancellationToken));
             }
 
             // La ventana se aplica antes de contar: el count de cada fuente es lo que aportó dentro de los días pedidos
@@ -107,10 +150,9 @@ namespace DataFeed.Application.Data.News
                 .Select(o => o with { Items = o.Items.Where(i => i.PublishedAt >= since && i.PublishedAt <= now.AddMinutes(5)).ToList() })
                 .ToList();
 
-            var items = Deduplicate(outcomes.SelectMany(o => o.Items))
-                .OrderByDescending(i => i.PublishedAt)
-                .Take(limit)
-                .ToList();
+            var ordered = Deduplicate(outcomes.SelectMany(o => o.Items))
+                .OrderByDescending(i => i.PublishedAt);
+            var items = (request.Unlimited ? ordered : ordered.Take(limit)).ToList();
 
             return new SourcedResponse<NewsResult>
             {
@@ -140,7 +182,10 @@ namespace DataFeed.Application.Data.News
             return tickers;
         }
 
-        /// <summary>Una lectura (fuente + clave) con su caché de 5 minutos; el error de una fuente queda como resultado, no como excepción.</summary>
+        /// <summary>
+        /// Una lectura (fuente + clave) con su caché de 5 minutos y una sola llamada en vuelo por clave; el error de una fuente
+        /// queda como resultado, no como excepción, y un fallo no se guarda.
+        /// </summary>
         private static async Task<Outcome> Read(string source, string key, Func<bool> missingKey, Func<CancellationToken, Task<List<NewsItem>>> read, CancellationToken ct)
         {
             if (missingKey())
@@ -148,11 +193,10 @@ namespace DataFeed.Application.Data.News
             var cacheKey = $"{source}:{key}";
             if (Cache.TryGetValue(cacheKey, out var hit) && DateTime.UtcNow - hit.At < CacheFor)
                 return new Outcome(source, "ok", null, hit.Items);
-            await Parallel.WaitAsync(ct);
             try
             {
-                var items = await read(ct);
-                Cache[cacheKey] = new Cached(DateTime.UtcNow, items);
+                var flight = InFlight.GetOrAdd(cacheKey, _ => new Lazy<Task<List<NewsItem>>>(() => Fetch(cacheKey, read)));
+                var items = await flight.Value.WaitAsync(ct);
                 return new Outcome(source, "ok", null, items);
             }
             catch (SourceNoDataException ex)
@@ -169,9 +213,31 @@ namespace DataFeed.Application.Data.News
                 // Una excepción inesperada de una fuente tampoco tumba a las demás; el mensaje no incluye URL.
                 return new Outcome(source, "error", $"{key}: falló la lectura ({ex.GetType().Name})", new());
             }
+        }
+
+        /// <summary>
+        /// La llamada compartida a la fuente: no depende del token de quien la inició (si éste cancela, los demás siguen esperando).
+        /// Guarda el resultado y se saca de «en vuelo» al terminar o fallar.
+        /// </summary>
+        private static async Task<List<NewsItem>> Fetch(string cacheKey, Func<CancellationToken, Task<List<NewsItem>>> read)
+        {
+            try
+            {
+                await Parallel.WaitAsync();
+                try
+                {
+                    var items = await read(CancellationToken.None);
+                    Remember(cacheKey, items, DateTime.UtcNow);
+                    return items;
+                }
+                finally
+                {
+                    Parallel.Release();
+                }
+            }
             finally
             {
-                Parallel.Release();
+                InFlight.TryRemove(cacheKey, out _);
             }
         }
 

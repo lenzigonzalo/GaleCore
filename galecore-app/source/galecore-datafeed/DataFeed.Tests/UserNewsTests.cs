@@ -128,6 +128,24 @@ namespace DataFeed.Tests
         }
 
         [Fact]
+        public void Macro_sin_posiciones_ni_SHADOW_no_entra_aunque_haya_watchlist_intereses_o_chat()
+        {
+            var universe = NewsRelevance.WithMacro(new[] { NewsRelevance.Watchlist("AAPL"), NewsRelevance.Interest("AMD"), NewsRelevance.Mentioned("TSLA") });
+
+            Assert.Equal(new[] { "AAPL", "AMD", "TSLA" }, universe.Keys.OrderBy(k => k));
+            Assert.Empty(NewsRelevance.Rank(new[] { Item("fed", "La Fed mantiene la tasa", Now, "fed"), Item("s", "SPY sube", Now, "news", "SPY") }, universe, Now, 10));
+        }
+
+        [Fact]
+        public void Macro_con_una_estrategia_SHADOW_entra()
+        {
+            var universe = NewsRelevance.WithMacro(new[] { NewsRelevance.Shadow("PLTR", "RPF") });
+
+            Assert.Contains("QQQ", universe.Keys);
+            Assert.Equal(NewsSignalKind.Macro, universe["DIA"].Kind);
+        }
+
+        [Fact]
         public void Macro_con_exposicion_entra_con_0_5_y_los_comunicados_de_la_Fed_tambien()
         {
             var universe = Universe(NewsRelevance.Position("NVDA"));
@@ -535,7 +553,8 @@ namespace DataFeed.Tests
             Assert.Contains("SPY", asked);
             Assert.Contains("QQQ", asked);
             Assert.Contains("NVDA", asked);
-            Assert.Equal(200, log.Request.Limit);
+            Assert.True(log.Request.Unlimited);   // se rankea todo y recién después se corta
+            Assert.Null(log.Request.Limit);
 
             Assert.Equal(new[] { "nv", "sh", "wl", "fed", "in", "ch" }.OrderBy(x => x), result.Items.Select(r => r.Id).OrderBy(x => x));
             Assert.DoesNotContain(result.Items, r => r.Id == "un");
@@ -545,6 +564,22 @@ namespace DataFeed.Tests
             Assert.Equal("Macro: mueve el mercado", result.Items.Single(r => r.Id == "fed").Reason);
             Assert.Equal("nv", result.Items[0].Id);
             Assert.Single(result.Sources);
+        }
+
+        [Fact]
+        public async Task Rankea_antes_de_cortar_y_el_8K_de_una_posicion_no_queda_afuera_por_titulares_mas_nuevos()
+        {
+            var log = new NewsLog();
+            var store = new FakeStore();
+            store.Items[("preference", "watchlist")] = """{"groups":[{"name":"Tech","symbols":["AAPL"]}]}""";
+            var items = Enumerable.Range(0, 40).Select(i => Item($"a{i}", $"Apple titular {i}", Now.AddMinutes(-i), "news", "AAPL"))
+                .Append(Item("8k", "Nvidia presentó un 8-K", Now.AddHours(-30), "filing", "NVDA"))
+                .ToArray();
+
+            var result = await Service(store, new[] { Broker("tastytrade", "NVDA") }, log, items).GetAsync(Guid.NewGuid(), null, 1, null, default);
+
+            Assert.Equal("8k", Assert.Single(result.Items).Id);
+            Assert.True(log.Request!.Unlimited);
         }
 
         [Fact]

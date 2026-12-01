@@ -81,6 +81,25 @@ namespace DataFeed.Tests
             }
         }
 
+        /// <summary>Como <see cref="Routed"/>, pero todas las respuestas esperan a <see cref="Open"/>: deja los pedidos en vuelo a la vez.</summary>
+        private sealed class Gated : HttpMessageHandler
+        {
+            private readonly TaskCompletionSource _gate = new();
+            private readonly Routed _inner;
+            public List<string> Urls { get; } = new();
+
+            public Gated(Routed inner) => _inner = inner;
+
+            public void Open() => _gate.SetResult();
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                lock (Urls) Urls.Add(request.RequestUri!.ToString());
+                await _gate.Task;
+                return _inner.Answer(request) ?? new HttpResponseMessage(HttpStatusCode.NotFound);
+            }
+        }
+
         private sealed class Factory : IHttpClientFactory
         {
             private readonly HttpMessageHandler _handler;
@@ -321,6 +340,104 @@ namespace DataFeed.Tests
 
             Assert.Equal(2, first.Data.Items.Count);
             Assert.Equal(calls, http.Urls.Count);
+        }
+
+        [Fact]
+        public async Task Un_pedido_de_30_dias_despues_de_uno_de_1_dia_trae_los_items_viejos()
+        {
+            // Finnhub respeta from/to como la API real: lo que se guarda depende de la ventana que se le pide.
+            var http = new Routed(r =>
+            {
+                var url = r.RequestUri!.ToString();
+                if (!(url.Contains("finnhub.io") && url.Contains("company-news")))
+                    return AllSources().Answer(r);
+                var from = DateOnly.ParseExact(System.Text.RegularExpressions.Regex.Match(url, @"from=([\d-]+)").Groups[1].Value, "yyyy-MM-dd");
+                var old = DateTime.UtcNow.AddDays(-5);
+                var items = new List<string> { $$"""{"category":"company","datetime":{{Epoch(30)}},"headline":"Apple hoy","id":1,"related":"AAPL","source":"Reuters","summary":"","url":"https://x.test/n1"}""" };
+                if (DateOnly.FromDateTime(old) >= from)
+                    items.Add($$"""{"category":"company","datetime":{{Epoch(5 * 24 * 60)}},"headline":"Apple hace cinco días","id":2,"related":"AAPL","source":"Reuters","summary":"","url":"https://x.test/n2"}""");
+                return Ok("[" + string.Join(",", items) + "]");
+            });
+            var handler = new NewsHandler(Config(), new Factory(http));
+            NewsHandler.ClearCache();
+            SecEdgarProvider.ClearCache();
+
+            var one = await handler.Handle(new NewsRequest { Tickers = "AAPL", Days = 1 }, default);
+            var thirty = await handler.Handle(new NewsRequest { Tickers = "AAPL", Days = 30 }, default);
+
+            Assert.DoesNotContain(one.Data.Items, i => i.Title == "Apple hace cinco días");
+            Assert.Contains(one.Data.Items, i => i.Title == "Apple hoy");
+            Assert.Contains(thirty.Data.Items, i => i.Title == "Apple hace cinco días");
+            Assert.Equal(1, http.Urls.Count(u => u.Contains("company-news")));   // el segundo pedido salió de la caché
+        }
+
+        [Fact]
+        public void La_cache_barre_las_vencidas_al_escribir()
+        {
+            NewsHandler.ClearCache();
+            var t0 = DateTime.UtcNow;
+            NewsHandler.Remember("yahoo:VIEJO", new(), t0);
+            NewsHandler.Remember("yahoo:RECIENTE", new(), t0.AddMinutes(6), clock: t0.AddMinutes(6));
+
+            Assert.False(NewsHandler.IsCached("yahoo:VIEJO"));
+            Assert.True(NewsHandler.IsCached("yahoo:RECIENTE"));
+        }
+
+        [Fact]
+        public void La_cache_no_pasa_del_tope_y_desaloja_las_mas_viejas()
+        {
+            NewsHandler.ClearCache();
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < NewsHandler.MaxCacheEntries + 100; i++)
+                NewsHandler.Remember($"yahoo:T{i}", new(), now.AddSeconds(-250).AddMilliseconds(i * 100), clock: now);
+
+            Assert.Equal(NewsHandler.MaxCacheEntries, NewsHandler.CacheCount);
+            Assert.False(NewsHandler.IsCached("yahoo:T0"));
+            Assert.False(NewsHandler.IsCached("yahoo:T99"));
+            Assert.True(NewsHandler.IsCached("yahoo:T100"));
+            Assert.True(NewsHandler.IsCached($"yahoo:T{NewsHandler.MaxCacheEntries + 99}"));
+        }
+
+        [Fact]
+        public async Task Dos_pedidos_a_la_vez_hacen_una_sola_llamada_a_cada_fuente()
+        {
+            var gated = new Gated(AllSources());
+            var handler = new NewsHandler(Config(), new Factory(gated));
+            NewsHandler.ClearCache();
+            SecEdgarProvider.ClearCache();
+
+            var first = handler.Handle(new NewsRequest { Tickers = "AAPL" }, default);
+            var second = handler.Handle(new NewsRequest { Tickers = "AAPL" }, default);
+            gated.Open();
+            var results = await Task.WhenAll(first, second);
+
+            Assert.Equal(1, gated.Urls.Count(u => u.Contains("finance.yahoo.com")));
+            Assert.Equal(1, gated.Urls.Count(u => u.Contains("company-news")));
+            Assert.Equal(1, gated.Urls.Count(u => u.Contains("press_all.xml")));
+            Assert.All(results, r => Assert.All(r.Data.Sources, s => Assert.Equal("ok", s.Status)));
+            Assert.Equal(results[0].Data.Items.Select(i => i.Id), results[1].Data.Items.Select(i => i.Id));
+        }
+
+        [Fact]
+        public async Task Un_fallo_no_queda_cacheado_ni_en_vuelo()
+        {
+            var yahooCalls = 0;
+            var http = new Routed(r =>
+            {
+                if (r.RequestUri!.ToString().Contains("finance.yahoo.com"))
+                    return ++yahooCalls == 1 ? new HttpResponseMessage(HttpStatusCode.TooManyRequests) : Ok(Yahoo());
+                return AllSources().Answer(r);
+            });
+            var handler = new NewsHandler(Config(), new Factory(http));
+            NewsHandler.ClearCache();
+            SecEdgarProvider.ClearCache();
+
+            var failed = await handler.Handle(new NewsRequest { Tickers = "AAPL" }, default);
+            var retried = await handler.Handle(new NewsRequest { Tickers = "AAPL" }, default);
+
+            Assert.Equal("error", failed.Data.Sources.Single(s => s.Id == "yahoo").Status);
+            Assert.Equal("ok", retried.Data.Sources.Single(s => s.Id == "yahoo").Status);
+            Assert.Equal(2, yahooCalls);
         }
 
         [Theory]

@@ -92,13 +92,14 @@ namespace DataFeed.Application.App.News
         }
 
         /// <summary>
-        /// El universo con lo macro: sólo si el usuario ya tiene alguna señal (sin exposición, lo macro no es «suyo»).
+        /// El universo con lo macro: sólo si el usuario tiene algo expuesto al mercado, es decir una posición real o una
+        /// estrategia SHADOW (la watchlist, los intereses y lo hablado en el chat no son exposición).
         /// SPY, QQQ, IWM y DIA entran con peso 0,5, y si ya son una posición o una estrategia gana el peso mayor.
         /// </summary>
         public static Dictionary<string, NewsSignal> WithMacro(IEnumerable<NewsSignal> signals)
         {
             var list = signals.ToList();
-            if (list.Count > 0)
+            if (list.Any(s => s.Kind is NewsSignalKind.Position or NewsSignalKind.Shadow))
                 list.AddRange(MacroTickers.Select(Macro));
             return Merge(list);
         }

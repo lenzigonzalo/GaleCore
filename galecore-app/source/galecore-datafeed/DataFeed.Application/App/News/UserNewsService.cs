@@ -120,7 +120,9 @@ namespace DataFeed.Application.App.News
                     Array.Empty<NewsSourceStatus>());
 
             var (requested, truncated) = NewsRelevance.PickTickers(signals);
-            var news = await _news(new NewsRequest { Tickers = string.Join(",", requested), Days = window, Limit = 200 }, ct);
+            // Se piden todas las noticias de la ventana (sin el corte por fecha): se rankea primero y recién después se aplica `limit`,
+            // así un 8-K de una posición no queda afuera por titulares más nuevos de otra fuente.
+            var news = await _news(new NewsRequest { Tickers = string.Join(",", requested), Days = window, Unlimited = true }, ct);
             var universe = NewsRelevance.WithMacro(signals);
             var items = NewsRelevance.Rank(news.Data.Items, universe, _now(), max);
             return new UserNewsResponse(items, new NewsSignals(positions, shadow, watchlist, interests, mention, truncated), news.Data.Sources);
