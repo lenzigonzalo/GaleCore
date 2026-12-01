@@ -43,6 +43,7 @@ Usage:
     python -m galecore_ai.adapters.cli clock [--at ISO]
     python -m galecore_ai.adapters.cli gap add --need "..." --kind data|calc|analysis|cross|action|api_error [--why "..."] [--instead "..."] [--project P] | list [--bugfix]
     python -m galecore_ai.adapters.cli project show strategy:NAME|portfolio
+    python -m galecore_ai.adapters.cli project overview PROJECT_ID
     python -m galecore_ai.adapters.cli project share KEY --with USER | unshare KEY --with USER | access KEY restricted|everyone | join ID | shared | sync KEY|--all
     python -m galecore_ai.adapters.cli project add NAME|portfolio --kind thesis|story|decision|pending|done --text "..." [--ref REF] [--closes HASH] --prompt "..."
     python -m galecore_ai.adapters.cli task create --id ID [--capability ID] [--result-slug SLUG] --strategy NAME --objective "..." --expected "..."         --source "..." [--source ...] --frequency daily|weekdays|days|every_minutes [--days mon,wed] [--time HH:MM | --minutes N]         --timezone TZ --prompt "..."
@@ -1226,7 +1227,10 @@ async def _cmd_project(args: argparse.Namespace) -> None:
     from galecore_ai.application import project
     kb = _build_knowledge_base()
     try:
-        if args.project_command in ("show", "design"):
+        if args.project_command == "overview":
+            from galecore_ai.application import overview
+            _json_out(overview.overview(kb, args.id))
+        elif args.project_command in ("show", "design"):
             target = args.target
             if args.project_command == "design":
                 if not target.startswith("strategy:"):
@@ -2000,6 +2004,8 @@ def build_parser() -> _JsonArgumentParser:
                                                "and the owner's log (GC-AI-0026)")
     pj_sub = p_project.add_subparsers(dest="project_command", required=True)
     pj_sub.add_parser("show", help="strategy:<name> or portfolio").add_argument("target")
+    pj_sub.add_parser("overview", help="The front page of a Lab project: agents with their last runs, alerts, "
+                                       "strategies, files and boards (JSON)").add_argument("id")
     pj_sub.add_parser("design", help="Verified local design only, without research or market queries").add_argument("target")
     p_pj_share = pj_sub.add_parser("share", help="Share a project folder with another trader (uploads its files)")
     p_pj_share.add_argument("key", help="Project folder name in workspaces/ or strategies/")

@@ -58,3 +58,12 @@ test('WS-0071 AC-3: /strategy lee la estrategia pedida del proyecto y rechaza un
   assert.deepEqual((await get('/workspaces/argentina/informes')).informes.map(i=>i.path).sort(),['files/nueva.md','investigaciones/2026-11-01-contexto.md','memory/vieja.md']);
   assert.equal((await get('/workspaces/argentina/informes')).informes.at(-1).path,'memory/vieja.md');
 });
+test('WS-0107: /overview devuelve la portada del harness más las conversaciones del proyecto, sin caché',async t=>{
+  let calls=0;const seen=[];
+  const {kb,get,create}=setup(t,(bin,args,opts,cb)=>{calls++;seen.push(args.slice(-3));cb(null,JSON.stringify({project:args.at(-1),agents:[{id:'piso',runs:[]}],alerts:[],strategies:[],files:[],boards:[]}));});
+  const p=await create('NVDA estudio');
+  const first=await get('/workspaces/'+p.id+'/overview');
+  assert.deepEqual(seen[0],['project','overview',p.id]);assert.equal(first.agents[0].id,'piso');assert.deepEqual(first.chats,[]);
+  await get('/workspaces/'+p.id+'/overview');assert.equal(calls,2);
+  await assert.rejects(()=>get('/workspaces/nada/overview'),/desconocido/);
+});

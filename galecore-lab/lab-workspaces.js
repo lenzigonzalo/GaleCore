@@ -883,6 +883,17 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       for(const f of projectResearch(kb,p.id)){try{items.push({path:RESEARCH_DIR+'/'+f,name:f,updatedAt:fs.statSync(path.join(kb,'research',f)).mtime.toISOString()});}catch{ /* se borró mientras se leía */ }}
       json(res,200,{informes:items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))});return true;
     }
+    // Portada del proyecto (WS-0107, D-0018): agentes con sus corridas, avisos, estrategias, tableros y archivos los lee el harness (`project overview`); el Lab suma las conversaciones. Sin caché: cada apertura lee el estado de ese momento.
+    if(req.method==='GET'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='overview'&&parts.length===3){
+      const p=project(parts[1]);
+      const data=await new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli','project','overview',p.id],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},(e,out)=>{
+        let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));}
+        if(e&&!parsed?.project)return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));
+        resolve(parsed);
+      }));
+      const chats=listChats().filter(c=>c.project===p.id).map(c=>{const m=loadChat(c.id).messages;return {id:c.id,title:c.title,updated:m.at(-1)?.at||c.createdAt||null};}).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
+      json(res,200,{...data,chats});return true;
+    }
     if(req.method==='GET'&&parts[0]==='workspaces'&&parts[2]==='files'){
       const p=project(parts[1]), rel=url.searchParams.get('path');
       if(rel&&rel.startsWith(RESEARCH_DIR+'/')){json(res,200,{path:rel,text:readResearch(kb,p.id,rel)});return true;}
