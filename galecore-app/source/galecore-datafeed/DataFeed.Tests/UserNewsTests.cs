@@ -288,7 +288,7 @@ namespace DataFeed.Tests
         }
 
         [Fact]
-        public void Relleno_un_8K_la_Fed_y_Finnhub_nunca_se_penalizan()
+        public void Relleno_un_8K_y_la_Fed_nunca_se_penalizan_Finnhub_si()
         {
             var universe = Universe(NewsRelevance.Position("NVDA"));
             var items = new[]
@@ -302,7 +302,7 @@ namespace DataFeed.Tests
 
             Assert.Equal(1.3, ranked.Single(r => r.Id == "f").Score, 4);
             Assert.Equal(0.5, ranked.Single(r => r.Id == "fed").Score, 4);
-            Assert.Equal(1.0, ranked.Single(r => r.Id == "fh").Score, 4);
+            Assert.Equal(0.5, ranked.Single(r => r.Id == "fh").Score, 4);
         }
 
         [Fact]

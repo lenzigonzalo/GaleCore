@@ -51,13 +51,18 @@ namespace DataFeed.Application.App.News
 
         /// <summary>Titulares de listado u opinión («3 stocks to buy», «better buy», «passive income»…). Ajustable.</summary>
         public static readonly Regex FillerTitle = new(
-            @"\b\d+\s+(?:\w+\s+){0,2}(?:stocks?|etfs?)\b.*\bto buy\b|\bpassive income\b|\bbetter buy\b|\bmillionaire|\bshould you buy\b|\bcould make you\b|\bdividend stocks\b|\bbest\b.*\bto buy\b|\bis it time to buy\b|\bwarren buffett\b",
+            // 01/12, con Finnhub real: se suman los listados sin «to buy» («3 Nasdaq Stocks That…») y la opinión de
+            // titular («Here's Why», «No-Brainer», «Value Trap», «Can't Stop Buying», «Undervalued»).
+            @"\b\d+\s+(?:\w+\s+){0,2}(?:stocks?|etfs?)\b|\bpassive income\b|\bbetter buy\b|\bmillionaire|\bshould you buy\b|\bcould make you\b|\bdividend stocks\b|\bbest\b.*\bto buy\b|\bis it time to buy\b|\bwarren buffett\b|\bhere'?s why\b|\bno-brainer\b|\bvalue trap\b|\bcan'?t stop buying\b|\bundervalued\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        /// <summary>Un 8-K, la Fed y lo de Finnhub nunca son relleno; el resto, si el medio o el titular lo delatan.</summary>
+        /// <summary>
+        /// Un 8-K y la Fed nunca son relleno; el resto, si el medio o el titular lo delatan. Finnhub no se exime: con la
+        /// clave real (01/12) la mayoría de lo suyo es Yahoo reempaquetado («publisher» = Yahoo), con el mismo relleno.
+        /// </summary>
         public static bool IsFiller(NewsItem item)
         {
-            if (item.Kind is "filing" or "fed" || item.Source == FinnhubNewsProvider.Source)
+            if (item.Kind is "filing" or "fed")
                 return false;
             return FillerPublishers.Any(p => item.Publisher.Contains(p, StringComparison.OrdinalIgnoreCase))
                 || FillerTitle.IsMatch(item.Title);
