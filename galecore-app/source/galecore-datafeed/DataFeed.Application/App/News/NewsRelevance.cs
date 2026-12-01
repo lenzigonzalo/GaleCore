@@ -45,6 +45,8 @@ namespace DataFeed.Application.App.News
         {
             "Motley Fool", "24/7 Wall St", "GuruFocus", "Zacks", "InvestorPlace", "Benzinga Insights", "Simply Wall St",
             "Seeking Alpha", "TipRanks", "Insider Monkey", "Yahoo Finance Video",
+            // Trefis: análisis atemporal («Bought QQQ at the 2000 top…»); copaba el top del demo el 01/12.
+            "Trefis",
         };
 
         /// <summary>Titulares de listado u opinión («3 stocks to buy», «better buy», «passive income»…). Ajustable.</summary>
