@@ -62,8 +62,19 @@ def api_reader(base_url: str | None = None, api_key: str | None = None, timeout:
         headers["X-Api-Key"] = key
 
     def get(path: str):
+        from galecore_ai.adapters.galecore_space import (
+            SpaceError,
+            is_account_path,
+            user_authorization,
+        )
+        sent = headers
+        if is_account_path(path):   # BF-0026: the real account only with the user's login, never the system one
+            try:
+                sent = headers | {"Authorization": user_authorization(base, api_key)}
+            except SpaceError as exc:
+                raise SupervisorError(f"la cuenta real necesita el login del usuario y no hay ({exc})") from exc
         try:
-            r = httpx.get(base + path, headers=headers,
+            r = httpx.get(base + path, headers=sent,
                           timeout=CALENDAR_TIMEOUT_S if path.startswith(SLOW_PATHS) else timeout)
         except httpx.HTTPError as exc:
             raise SupervisorError(f"GaleCore no respondió en {base}: {type(exc).__name__}") from exc

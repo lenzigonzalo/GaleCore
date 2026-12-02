@@ -70,6 +70,20 @@ def credentials() -> tuple[str, str, str]:
     raise SpaceError("no credentials: set GALECORE_USERNAME and GALECORE_PASSWORD (or run GaleCore Dev locally)")
 
 
+# BF-0026: the real account is per user. Without the user's login GaleCore would answer with its system account (the
+# other trader's), so these paths always travel with the session of the user this harness runs as.
+ACCOUNT_PATHS = ("/App/GaleCore/Account/", "/Data/Tastytrade/Account/")
+
+
+def is_account_path(path: str) -> bool:
+    return path.startswith(ACCOUNT_PATHS)
+
+
+def user_authorization(base_url: str | None = None, api_key: str | None = None) -> str:
+    """``Authorization`` header of the user this harness runs as; raises SpaceError when there is none."""
+    return SpaceClient(base_url, api_key).authorization()
+
+
 SESSION_MARGIN = 60          # seconds: a token is reused until 60 s before it expires
 SESSION_FALLBACK_TTL = 300   # seconds, when the token carries no exp and the login gave no expires_in
 

@@ -188,11 +188,14 @@ namespace DataFeed.Controllers
         //     alguien recién dado de alta, no una falla.
         //   * `broker_credential_invalid` — vinculó una, pero Tastytrade rechaza su refresh token.
         // Ninguna de las dos es un error del servidor, y las dos las arregla él en Mi Cuenta.
+        // BF-0026: sin usuario la credencial era la de sistema, la cuenta de otro trader; la cuenta real exige login.
+        [Microsoft.AspNetCore.Authorization.Authorize]
         [Tags("Data.Account")]
         [HttpGet("Tastytrade/Account/Balances")]
         [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status409Conflict)]
         public async Task<IActionResult> AccountBalancesAsync([FromQuery] AccountBalancesRequest request) => await Handle(request);
 
+        [Microsoft.AspNetCore.Authorization.Authorize]
         [Tags("Data.Account")]
         [HttpGet("Tastytrade/Account/Positions")]
         [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status409Conflict)]
@@ -200,6 +203,7 @@ namespace DataFeed.Controllers
 
         // Las mismas posiciones armadas como spreads, con pérdida máxima, POP y griegas netas
         // calculadas acá para que el Monitor sólo las muestre (WS-0036).
+        [Microsoft.AspNetCore.Authorization.Authorize]
         [Tags("Data.Account")]
         [HttpGet("Tastytrade/Account/Spreads")]
         [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status409Conflict)]

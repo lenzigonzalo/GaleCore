@@ -222,7 +222,9 @@ def _build_dispatcher() -> CapabilityDispatcher:
     registry.register_many(KNOWN_CAPABILITIES)
 
     timeout = int(os.environ.get("GALECORE_TIMEOUT_SECONDS", "120"))
-    return CapabilityDispatcher(base_url=base_url, registry=registry, api_key=api_key, timeout=timeout)
+    from galecore_ai.adapters.galecore_space import user_authorization
+    return CapabilityDispatcher(base_url=base_url, registry=registry, api_key=api_key, timeout=timeout,
+                                user_auth=lambda: user_authorization(base_url, api_key))
 
 
 def _build_store() -> FileSnapshotStore:
