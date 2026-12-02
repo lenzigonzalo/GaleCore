@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -185,6 +186,7 @@ class CapabilityDispatcher:
         registry: CapabilityRegistry for validation
         api_key: Optional API key for GaleCore authentication
         timeout: HTTP timeout in seconds
+        user_auth: returns the user's ``Authorization`` header; the real account (``account.*``) is only asked with it
     """
 
     def __init__(
@@ -194,11 +196,13 @@ class CapabilityDispatcher:
         registry: CapabilityRegistry,
         api_key: str | None = None,
         timeout: float = 15.0,
+        user_auth: Callable[[], str] | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._registry = registry
         self._api_key = api_key
         self._timeout = timeout
+        self._user_auth = user_auth
 
     async def invoke(
         self,
@@ -239,6 +243,18 @@ class CapabilityDispatcher:
         url = f"{self._base_url}{route['path']}"
         query_params = self._build_query_params(route, parameters)
         headers = self._build_headers()
+        if capability_id.startswith("account."):
+            # BF-0026: without the user GaleCore answers with its system account, which is another trader's.
+            try:
+                if self._user_auth is None:
+                    raise ValueError("no user session")
+                headers["Authorization"] = self._user_auth()
+            except Exception as exc:  # noqa: BLE001 - any failure means: no user, so no account
+                return CapabilityResult(
+                    capability_id,
+                    error=f"The real account needs the user's GaleCore login and there is none ({exc}); not answered",
+                    latency_ms=int((time.monotonic() - t0) * 1000),
+                )
 
         # Execute
         try:
