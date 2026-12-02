@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Settings, Shield, User, LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Settings, Shield, User, LogOut } from 'lucide-react';
 import type { Tab } from './TabNav';
 import { useCurrentUserStore } from '../../store/useCurrentUserStore';
 import { NAVIGATION, isMacroTab, lastMacroTab, rememberMacroTab } from './navigation';
@@ -19,9 +19,9 @@ export function WorkspaceNav({ active, onChange, onLogout, width, onResize }: Pr
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', key); };
   }, [menu]);
   useEffect(() => { if (isMacroTab(active)) rememberMacroTab(active); }, [active]);
-  // En el Chat la barra es un riel fijo de íconos; ahí el clic en «Chat», Ctrl+B y el botón del riel muestran/ocultan la lista de proyectos.
+  // En el Chat la barra es un riel fijo de íconos; ahí el clic en «Chat», Ctrl+B y el botón de la cabecera de la lista muestran/ocultan la lista de proyectos.
   const compact = active === 'lab';
-  const listHidden = useLabLayout(s => s.listHidden), toggleList = useLabLayout(s => s.toggleList);
+  const toggleList = useLabLayout(s => s.toggleList);
   useEffect(() => {
     if (!compact) return;
     const key = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') { event.preventDefault(); toggleList(); } };
@@ -42,14 +42,13 @@ export function WorkspaceNav({ active, onChange, onLogout, width, onResize }: Pr
           <button className="workspace-nav-entry" title={label} aria-label={label} aria-expanded={children.some(child => child.id === active)} onClick={() => onChange(lastMacroTab())}><Icon size={19}/><span>{label}</span></button>
           {children.some(child => child.id === active) && <div className="workspace-nav-children" role="group" aria-label={label}>{children.map(child => <button key={child.id} className="workspace-nav-entry workspace-nav-child" title={child.label} aria-label={child.label} aria-current={active === child.id ? 'page' : undefined} onClick={() => onChange(child.id)}><span>{child.label}</span></button>)}</div>}
         </div>
-        : <button key={id} className="workspace-nav-entry" title={label} aria-label={label} aria-current={active === id ? 'page' : undefined} onClick={() => go(id)}><Icon size={19}/><span>{label}</span></button>)}
+        : <button key={id} className="workspace-nav-entry" title={compact && id === 'lab' ? 'Chat · clic para mostrar u ocultar los proyectos (Ctrl+B)' : label} aria-label={label} aria-current={active === id ? 'page' : undefined} onClick={() => go(id)}><Icon size={19}/><span>{label}</span></button>)}
     </div>)}</nav>
     {compact && <div id="workspace-rail-slot" className="workspace-rail-slot"/>}
     <div className="workspace-nav-bottom"><button className="workspace-nav-entry" title="Configuración" aria-label="Configuración" onClick={() => onChange('config')}><Settings size={19}/><span>Configuración</span></button>
       <div ref={account} className="workspace-user"><button className="workspace-nav-entry" title={user?.username || 'Usuario'} aria-label="Menú de usuario" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(value => !value)}><User size={19}/><span>{user?.username || 'Usuario'}</span></button>
         {menu && <div className="workspace-user-menu" role="menu">{user?.isAdmin && <button role="menuitem" onClick={() => { setMenu(false); onChange('admin'); }}><Shield size={17}/>Administración</button>}{onLogout && <button role="menuitem" onClick={onLogout}><LogOut size={17}/>Salir</button>}</div>}
       </div>
-      {compact && <button className="workspace-nav-entry" title={(listHidden ? 'Mostrar proyectos' : 'Ocultar proyectos') + ' (Ctrl+B)'} aria-label={listHidden ? 'Mostrar proyectos' : 'Ocultar proyectos'} aria-expanded={!listHidden} onClick={toggleList}>{listHidden ? <PanelLeftOpen size={19}/> : <PanelLeftClose size={19}/>}</button>}
     </div>
     {!compact && onResize && <div className="workspace-nav-resize" role="separator" aria-orientation="vertical" aria-label="Ancho de la barra lateral" onPointerDown={drag} />}
   </aside>;

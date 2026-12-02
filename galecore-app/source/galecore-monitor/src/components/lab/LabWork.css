@@ -30,7 +30,7 @@
 .wt-pill-name span { display:block; overflow:hidden; text-overflow:ellipsis; }
 .wt-pill-name:hover { filter:brightness(1.1); }
 .wt-pill.dragging, .wt-sub.dragging { opacity:.45; }
-.wt-block:not(.on) .wt-pill { opacity:.78; }
+/* La cápsula es siempre igual (alto, padding, sin opacidad): el grupo activo se distingue sólo por la línea de color bajo sus pestañas */
 .wt-block.collapsed .wt-pill { margin-right:0; }
 .wt-pill.drop, .wt-sub.drop { outline:2px solid var(--text-primary); outline-offset:1px; }
 .wt-pill.drop-before, .wt-sub.drop-before { box-shadow:inset 3px 0 0 var(--text-primary); }

@@ -18,7 +18,7 @@ const props = { state, projectId: 'spy', chatId: null, expanded: { spy: true }, 
 function createGroup(label: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Crear grupo' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Nombre del grupo' }), { target: { value: label } });
-  fireEvent.click(screen.getByRole('button', { name: 'Azul' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Celeste' }));
   fireEvent.click(within(screen.getByRole('form', { name: 'Nuevo grupo' })).getByRole('button', { name: 'Crear grupo' }));
 }
 function move(label: string, group: string) {
@@ -33,7 +33,7 @@ test('crea varios grupos, mueve proyecto y chat, persiste pliegue y conserva con
   move('SPY', strategies.id);
   const group = screen.getByRole('region', { name: 'Estrategias' });
   expect(within(group).getByRole('button', { name: 'SPY' })).toBeInTheDocument();
-  expect(group.style.getPropertyValue('--group-color')).toBe('#8ebcff');
+  expect(group.style.getPropertyValue('--group-color')).toBe('#93c5f2');
   move('Investigación', readings.id);
   const chatGroup = screen.getByRole('region', { name: 'Lecturas' });
   fireEvent.click(within(chatGroup).getByRole('button', { name: 'Investigación SPY' }));
@@ -55,9 +55,9 @@ test('editar color/nombre y eliminar grupo conserva todos sus proyectos y chats'
   fireEvent.click(screen.getByRole('button', { name: 'Opciones de grupo Temporal' }));
   fireEvent.click(screen.getByRole('button', { name: 'Editar nombre y color' }));
   fireEvent.change(screen.getByRole('textbox', { name: 'Nombre del grupo' }), { target: { value: 'Opciones' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Verde' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Menta' }));
   fireEvent.click(screen.getByRole('button', { name: 'Guardar grupo' }));
-  expect(screen.getByRole('region', { name: 'Opciones' }).style.getPropertyValue('--group-color')).toBe('#6bd6a3');
+  expect(screen.getByRole('region', { name: 'Opciones' }).style.getPropertyValue('--group-color')).toBe('#86dcb8');
   fireEvent.click(screen.getByRole('button', { name: 'Opciones de grupo Opciones' }));
   fireEvent.click(screen.getByRole('button', { name: 'Eliminar grupo (conservar contenido)' }));
   expect(screen.queryByRole('region', { name: 'Opciones' })).not.toBeInTheDocument();
@@ -71,7 +71,7 @@ test('sacar proyecto y elegir color propio no altera su selección ni sus chats'
   move('SPY', JSON.parse(localStorage.getItem(storage)!).groups[0].id);
   fireEvent.click(screen.getByRole('button', { name: 'Opciones de SPY' }));
   fireEvent.click(screen.getByRole('button', { name: 'Rosa' }));
-  expect(screen.getByRole('button', { name: 'SPY' }).parentElement?.parentElement?.style.getPropertyValue('--group-color')).toBe('#eda1bb');
+  expect(screen.getByRole('button', { name: 'SPY' }).parentElement?.parentElement?.style.getPropertyValue('--group-color')).toBe('#f2abc6');
   fireEvent.click(screen.getByRole('button', { name: 'Sacar del grupo' }));
   expect(within(screen.getByRole('region', { name: 'Grupo' })).queryByRole('button', { name: 'SPY' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'SPY' })); expect(props.onToggle).toHaveBeenCalledWith('spy');
@@ -143,14 +143,14 @@ test('menú compacto fuera del scroll: renombrar, eliminar, grupo y color; chat 
   expect(within(panel).queryByRole('button', { name: /Crear grupo/ })).not.toBeInTheDocument();
   expect(within(panel).getByRole('button', { name: 'Renombrar' })).toHaveFocus();
   expect(within(panel).getByRole('combobox', { name: 'Grupo de Investigación' })).toBeInTheDocument();
-  fireEvent.pointerDown(within(panel).getByRole('button', { name: 'Violeta' }));
-  fireEvent.click(within(panel).getByRole('button', { name: 'Violeta' }));
+  fireEvent.pointerDown(within(panel).getByRole('button', { name: 'Lavanda' }));
+  fireEvent.click(within(panel).getByRole('button', { name: 'Lavanda' }));
   expect(screen.getByRole('group', { name: 'Organizar Investigación' })).toBeInTheDocument();
   expect(JSON.parse(localStorage.getItem(storage)!).colors['c:research']).toBe('violet');
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.getByRole('button', { name: 'Opciones de Investigación' })).toHaveFocus();
   unmount(); render(<LabProjectList {...props}/>);
-  expect(screen.getByRole('button', { name: 'Investigación' }).closest('.lab-organized-chat')).toHaveStyle('--group-color: #b9a4ed');
+  expect(screen.getByRole('button', { name: 'Investigación' }).closest('.lab-organized-chat')).toHaveStyle('--group-color: #bcaef2');
   fireEvent.click(screen.getByRole('button', { name: 'Opciones de SPY' }));
   fireEvent.scroll(screen.getByRole('navigation', { name: 'Proyectos y conversaciones' }));
   expect(screen.queryByRole('group', { name: 'Organizar SPY' })).not.toBeInTheDocument();

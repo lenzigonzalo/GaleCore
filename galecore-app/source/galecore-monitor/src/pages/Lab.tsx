@@ -38,7 +38,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   const [headerHost, setHeaderHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeaderHost(active && !embedded ? document.getElementById('workspace-header-slot') : null); }, [active, embedded]);
   // Favoritos en el riel de la barra general (sólo con la lista de proyectos oculta): su hueco existe mientras se está en el Chat.
-  const listHidden = useLabLayout(s => s.listHidden);
+  const listHidden = useLabLayout(s => s.listHidden), toggleList = useLabLayout(s => s.toggleList);
   const organization = useLabOrganization(s => s.organization);
   const [railHost, setRailHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setRailHost(active && !embedded && listHidden ? document.getElementById('workspace-rail-slot') : null); }, [active, embedded, listHidden]);
@@ -195,7 +195,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
       <LabProjectList state={state} projectId={projectId} chatId={chatId} expanded={expanded}
         onToggle={id => setExpanded(v => ({ ...v, [id]: !v[id] }))} onProject={selectProject} onChat={selectChat}
         onNewChat={newChat} onCreateProject={() => setSharedOpen(true)}
-        name={name} onRename={startEdit} editing={editing} renameInput={renameInput} onDelete={remove} onShare={p => setSharingOpen(p)} onToggleSync={toggleSync} onSync={syncNow}/>
+        name={name} onRename={startEdit} editing={editing} renameInput={renameInput} onDelete={remove} onShare={p => setSharingOpen(p)} onToggleSync={toggleSync} onSync={syncNow} onHide={embedded ? undefined : toggleList}/>
     </aside>;
   const favorites = organization.favorites.filter(key => key.startsWith('p:')).map(key => state?.projects.find(p => p.id === key.slice(2))).filter((p): p is WorkspaceProject => !!p);
   return <div ref={workspace} className={'lab-chat-workspace' + (embedded ? ' embedded' : '') + (hideList ? ' sidebar-hidden' : '')} style={{ '--lab-sidebar-width': sidebarWidth + 'px', '--lab-chat-font-size': chatFontSize } as React.CSSProperties}>

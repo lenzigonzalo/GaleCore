@@ -60,6 +60,8 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const projectId = activeProject(ws);
   const [menu, setMenu] = useState<{ filter: OpenFilter } | null>(null);
   const [dragUid, setDragUid] = useState<string | null>(null);
+  /** Menú corto de clic derecho sobre el fondo de un panel (cerrar, quitar de la vista, abrir a la derecha). */
+  const [paneMenu, setPaneMenu] = useState<{ uid: string; x: number; y: number } | null>(null);
   const organization = useLabOrganization(s => s.organization), organize = useLabOrganization(s => s.organize), hydrate = useLabOrganization(s => s.hydrate);
   useEffect(() => { hydrate(); }, [hydrate]);
   /** El color de cada proyecto es uno solo: el de la lista del Lab. */
@@ -119,6 +121,21 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     };
   }, [ws, setWs, refresh, onError, organize]);
 
+  useEffect(() => {
+    if (!paneMenu) return;
+    const close = () => setPaneMenu(null);
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    window.addEventListener('pointerdown', close); window.addEventListener('keydown', key, true); window.addEventListener('blur', close);
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', key, true); window.removeEventListener('blur', close); };
+  }, [paneMenu]);
+  /** Clic derecho en una zona sin interacción propia del panel: el menú nativo queda para campos de texto, links, botones, texto seleccionado y lo que ya usa el clic derecho. */
+  const paneContext = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement, pane = target.closest?.('.wt-pane') as HTMLElement | null, uid = pane?.dataset.uid;
+    if (e.defaultPrevented || !uid || isTextField(target) || target.closest?.('a, button, select, [role="button"], [role="tab"], [role="menuitem"], .wt-menu') || window.getSelection?.()?.toString()) return;
+    e.preventDefault(); setPaneMenu({ uid, ...inside(root.current, e.clientX, e.clientY) });
+  };
+  const paneTab = paneMenu ? findTab(ws, paneMenu.uid)?.tab : undefined;
+
   // Ampliar: Esc restaura (en la captura, antes que el Esc del chat, que corta la respuesta).
   useEffect(() => {
     if (!expanded) return;
@@ -152,6 +169,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const limit = (r: number) => { const w = stage.current?.offsetWidth || 0, lo = w ? Math.min(0.5, MIN_SIDE / w) : MIN_RATIO; return Math.min(1 - lo, Math.max(lo, r)); };
   const dragDivider = (e: React.PointerEvent<HTMLDivElement>) => { if (e.currentTarget.hasPointerCapture(e.pointerId) && stage.current) setWs(w => setRatio(w, limit(inside(stage.current, e.clientX, 0).x / (stage.current!.offsetWidth || 1)))); };
   const paneProps = (uid: string, project: string) => ({
+    'data-uid': uid,
     style: { ...slot(uid), '--pc': colorOf(project) } as React.CSSProperties,
     onPointerDownCapture: () => { if (split && ws.focus !== uid) setWs(w => w.split && (w.split.left === uid || w.split.right === uid) ? { ...w, focus: uid } : w); },
   });
@@ -181,7 +199,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
       menuOpen={!!menu} onToggleMenu={() => setMenu(m => m ? null : { filter: 'all' })} menuButton={plus} expanded={expanded} onExpand={() => setExpanded(!expanded)}/>
     {menu && <LabOpenMenu anchor={plus} projectId={projectId} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
-    <div ref={stage} className={'wt-stage' + (split ? ' split' : '')}>
+    <div ref={stage} className={'wt-stage' + (split ? ' split' : '')} onContextMenu={paneContext}>
       {viewTabs.map(t => <div key={t.uid} className={paneClass(t.uid)} {...paneProps(t.uid, t.project)}>{viewOf(t)}</div>)}
       {chats.map(p => {
         const shown = visible.includes(p.uid), focused = live && ws.focus === p.uid;
@@ -202,5 +220,10 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setWs(w => w.split ? setRatio(w, limit(w.split.ratio + (e.key === 'ArrowLeft' ? -0.02 : 0.02))) : w); } }}/>}
       {dragUid && <div className="wt-dropzone" role="presentation" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const uid = dragUid; setDragUid(null); if (uid) setWs(w => openSplit(w, uid)); }}><span>Abrir a la derecha</span></div>}
     </div>
+    {paneMenu && paneTab && <div className="wt-menu" role="menu" aria-label="Pestaña" style={{ left: paneMenu.x, top: paneMenu.y }} onPointerDown={e => e.stopPropagation()}>
+      {paneTab.type !== 'home' && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.close(paneMenu.uid); }}>Cerrar pestaña</button>}
+      {split && visible.includes(paneMenu.uid) && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.leaveSplit(paneMenu.uid); }}>Quitar de la vista</button>}
+      {!split && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.openRight(paneMenu.uid); }}>Abrir a la derecha</button>}
+    </div>}
   </div>;
 }

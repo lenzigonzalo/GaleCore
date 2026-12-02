@@ -55,7 +55,8 @@ test('en el Chat la barra es un riel fijo de íconos, sin franja ni aparición; 
   expect(container.querySelector('.workspace-group-label')).toBeNull();
   expect(container.querySelector('#workspace-rail-slot')).toBeInTheDocument();
   const chat=screen.getByRole('button',{name:'Chat'});
-  expect(chat).toHaveAttribute('aria-current','page'); expect(chat).toHaveAttribute('title','Chat');
+  expect(chat).toHaveAttribute('aria-current','page'); expect(chat).toHaveAttribute('title','Chat · clic para mostrar u ocultar los proyectos (Ctrl+B)');
+  const nav=screen.getByRole('navigation').querySelectorAll('button'); expect(nav[nav.length-1]).toBe(chat);   // Chat es el último ícono de la navegación
   fireEvent.click(screen.getByRole('button',{name:'Mercado'}));expect(change).toHaveBeenCalledWith('gex');
   fireEvent.click(screen.getByRole('button',{name:'Configuración'}));expect(change).toHaveBeenCalledWith('config');
   fireEvent.click(screen.getByRole('button',{name:'Menú de usuario'}));
@@ -67,14 +68,12 @@ test('en el Chat la barra es un riel fijo de íconos, sin franja ni aparición; 
   expect(screen.queryByRole('button',{name:/proyectos/})).not.toBeInTheDocument();
 });
 
-test('en el Chat el botón del riel, el clic en «Chat» y Ctrl+B alternan la lista de proyectos y lo recuerdan; fuera del Chat no hacen nada', () => {
+test('en el Chat el clic en «Chat» y Ctrl+B alternan la lista de proyectos y lo recuerdan; fuera del Chat no hacen nada', () => {
   const change=jest.fn();
   const {rerender}=render(<WorkspaceNav active="lab" onChange={change}/>);
-  const toggle=()=>screen.getByRole('button',{name:/^(Ocultar|Mostrar) proyectos$/});
-  expect(toggle()).toHaveAttribute('aria-label','Ocultar proyectos'); expect(toggle().getAttribute('title')).toContain('Ctrl+B');
-  fireEvent.click(toggle());
-  expect(useLabLayout.getState().listHidden).toBe(true); expect(toggle()).toHaveAttribute('aria-label','Mostrar proyectos');
-  expect(localStorage.getItem('galecore:lab:list-hidden')).toBe('1');
+  expect(screen.queryByRole('button',{name:/proyectos$/})).not.toBeInTheDocument();   // el botón vive en la cabecera de la lista, no en el riel
+  fireEvent.click(screen.getByRole('button',{name:'Chat'}));
+  expect(useLabLayout.getState().listHidden).toBe(true); expect(localStorage.getItem('galecore:lab:list-hidden')).toBe('1');
   fireEvent.click(screen.getByRole('button',{name:'Chat'}));
   expect(useLabLayout.getState().listHidden).toBe(false); expect(change).not.toHaveBeenCalled();
   const box=document.createElement('textarea'); document.body.appendChild(box); box.focus();

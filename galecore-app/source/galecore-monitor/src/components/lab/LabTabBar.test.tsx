@@ -58,7 +58,7 @@ test('clic derecho en la etiqueta: renombra (alias local), cambia el color y cie
   expect(screen.getByRole('button', { name: /^Grupo Mesa/ })).toBeInTheDocument();
   fireEvent.contextMenu(screen.getByRole('button', { name: /^Grupo Mesa/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Color Rosa' }));
-  expect(screen.getByTestId('color')).toHaveTextContent('#eda1bb');
+  expect(screen.getByTestId('color')).toHaveTextContent('#f2abc6');
   expect(useLabOrganization.getState().organization.colors['p:a']).toBe('rose');   // el mismo color que ve la lista de la izquierda
   fireEvent.contextMenu(screen.getByRole('button', { name: /^Grupo Mesa/ }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Cerrar grupo' }));

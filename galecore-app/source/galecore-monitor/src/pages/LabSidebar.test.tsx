@@ -43,7 +43,7 @@ test('Lab mantiene proyectos y borrador, sin logo ni segundo control de barra', 
   await screen.findByRole('button', { name: 'Personal' });
   await newChat();
   expect(screen.queryByRole('button', { name: 'Ir a Monitor' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Ocultar proyectos' })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Ocultar proyectos' })).toHaveLength(1);   // el de la cabecera de la lista; ya no hay otro en el riel ni en el header
   const composer = await screen.findByRole('textbox', { name: 'Mensaje al proyecto' });
   fireEvent.change(composer, { target: { value: 'Mi borrador' } });
   rerender(<Lab {...props} sidebarHidden />);
@@ -103,9 +103,10 @@ test('una conversación que falla al cargar muestra el error sin bienvenida de c
 test('con la lista oculta desde el riel la columna no se dibuja, sin segundo botón ni tirador; al mostrarla vuelve', async () => {
   const { container } = render(<Lab onMonitor={() => {}} />);
   await screen.findByRole('button', { name: 'Personal' });
-  expect(screen.queryByRole('button', { name: /^(Ocultar|Mostrar) proyectos$/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Mostrar proyectos' })).not.toBeInTheDocument();
   expect(screen.getByRole('separator', { name: 'Ancho de proyectos' })).toBeInTheDocument();
-  act(() => useLabLayout.getState().toggleList());
+  fireEvent.click(screen.getByRole('button', { name: 'Ocultar proyectos' }));   // el botón de la cabecera de la lista
+  expect(useLabLayout.getState().listHidden).toBe(true);
   expect(container.querySelector('.lab-chat-workspace')).toHaveClass('sidebar-hidden');
   expect(container.querySelector('.lab-chat-workspace')).not.toHaveClass('sidebar-collapsed');
   expect(screen.queryByRole('separator', { name: 'Ancho de proyectos' })).not.toBeInTheDocument();
@@ -140,4 +141,20 @@ test('con la lista oculta, los favoritos aparecen en el hueco del riel y su men�
   fireEvent.keyDown(chip, { key: 'Escape' });
   expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   unmount(); host.remove();
+});
+
+test('clic derecho en el fondo de un panel abre el menú corto de la pestaña; en un campo de texto o con texto seleccionado queda el nativo', async () => {
+  render(<Lab onMonitor={() => {}} />);
+  await screen.findByRole('button', { name: 'Personal' });
+  await newChat();
+  const composer = await screen.findByRole('textbox', { name: 'Mensaje al proyecto' });
+  expect(fireEvent.contextMenu(composer)).toBe(true);   // sin preventDefault: menú nativo
+  expect(screen.queryByRole('menuitem', { name: 'Cerrar pestaña' })).not.toBeInTheDocument();
+  const pane = document.querySelector('.wt-pane:not(.off)') as HTMLElement;
+  expect(fireEvent.contextMenu(pane)).toBe(false);
+  expect(screen.getAllByRole('menuitem').map(e => e.textContent)).toEqual(['Cerrar pestaña', 'Abrir a la derecha']);
+  fireEvent.keyDown(window, { key: 'Escape' });
+  expect(screen.queryByRole('menuitem', { name: 'Cerrar pestaña' })).not.toBeInTheDocument();
+  fireEvent.contextMenu(pane); fireEvent.click(screen.getByRole('menuitem', { name: 'Cerrar pestaña' }));
+  expect(screen.queryByRole('tab', { name: 'Chat nuevo' })).not.toBeInTheDocument();
 });

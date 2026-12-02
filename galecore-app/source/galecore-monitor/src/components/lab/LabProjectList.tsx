@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, Folder, MessageSquare, MoreHorizontal, Plus, Search, Star, Users, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, MessageSquare, MoreHorizontal, PanelLeftClose, Plus, Search, Star, Users, X } from 'lucide-react';
 import type { WorkspaceProject, WorkspaceState } from '../../api/lab';
 import { COLORS, Color, projectColor, projectColorName } from './labColors';
 import { useLabOrganization } from '../../store/useLabOrganization';
@@ -34,11 +34,13 @@ interface Props {
   onToggleSync?: (project: WorkspaceProject, follow: boolean) => void;
   /** «Sincronizar» del menú «⋯» de un proyecto compartido (el mismo sync que «Actualizar» de Archivos). */
   onSync?: (project: WorkspaceProject) => void;
+  /** Botón «Ocultar proyectos» de la cabecera (sólo en el Chat, no embebido). */
+  onHide?: () => void;
 }
 /** «dd/mm hh:mm», como el resto del front. */
 const syncStamp = (iso?: string | null) => { const d = iso ? new Date(iso) : null; const t = (n: number) => String(n).padStart(2, '0'); return d && !Number.isNaN(d.getTime()) ? `${t(d.getDate())}/${t(d.getMonth() + 1)} ${t(d.getHours())}:${t(d.getMinutes())}` : ''; };
 export function LabProjectList(props: Props) {
-  const { state, projectId, chatId, expanded, onToggle, onProject, onChat, onNewChat, onCreateProject, name, onRename, editing, renameInput, onDelete, onShare, onToggleSync, onSync } = props;
+  const { state, projectId, chatId, expanded, onToggle, onProject, onChat, onNewChat, onCreateProject, name, onRename, editing, renameInput, onDelete, onShare, onToggleSync, onSync, onHide } = props;
   // Proyectos (carpetas con sus chats) o Conversaciones (todas, la más nueva arriba) — owner 17/10.
   const [query, setQuery] = useState<string | null>(null);   // owner 19/10: ya son muchos; buscar proyectos y conversaciones
   const [tab, setTab] = useState<'projects' | 'chats'>(() => { try { return localStorage.getItem('galecore:lab:list') === 'chats' ? 'chats' : 'projects'; } catch { return 'projects'; } });
@@ -162,7 +164,10 @@ export function LabProjectList(props: Props) {
   const searchButton = <button className="lab-icon lab-list-action" aria-label={'Buscar ' + what} title={'Buscar ' + what} aria-pressed={query !== null} onClick={() => setQuery(q => q === null ? '' : null)}><Search size={21}/></button>;
   const searchBox = query !== null && <label className="lab-search"><Search size={15} aria-hidden="true"/><input autoFocus aria-label={'Buscar ' + what} placeholder={'Buscar ' + what} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setQuery(null); }}/>{query && <button type="button" aria-label="Limpiar búsqueda" onClick={() => setQuery('')}><X size={14}/></button>}</label>;
   return <div className="lab-project-list" ref={root}>
-    <div className="lab-list-tabs" role="tablist" aria-label="Lista"><button role="tab" aria-selected={tab === 'projects'} onClick={() => { setTab('projects'); setQuery(null); }}>Proyectos</button><button role="tab" aria-selected={tab === 'chats'} onClick={() => { setTab('chats'); setQuery(null); }}>Conversaciones</button></div>
+    <div className="lab-list-head">
+      <div className="lab-list-tabs" role="tablist" aria-label="Lista"><button role="tab" aria-selected={tab === 'projects'} onClick={() => { setTab('projects'); setQuery(null); }}>Proyectos</button><button role="tab" aria-selected={tab === 'chats'} onClick={() => { setTab('chats'); setQuery(null); }}>Conversaciones</button></div>
+      {onHide && <button type="button" className="lab-icon lab-list-hide" aria-label="Ocultar proyectos" title="Ocultar proyectos (Ctrl+B)" onClick={onHide}><PanelLeftClose size={16}/></button>}
+    </div>
     {tab === 'chats' ? <>
     <div className="lab-project-heading"><div>{searchButton}</div></div>
     {searchBox}

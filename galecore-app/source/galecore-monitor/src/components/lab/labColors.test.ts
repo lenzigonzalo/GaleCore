@@ -8,5 +8,12 @@ test('el color de un proyecto: el propio, si no el de su grupo (si no es gris), 
   expect(projectColorName(org, 'zzz')).toBe(defaultColor('zzz'));
   expect(projectColor(org, 'b')).toBe(COLORS.rose[1]);
   expect(projectColor(emptyOrganization(), 'zzz')).toBe(projectColor(emptyOrganization(), 'zzz'));
-  expect(['green', 'blue', 'amber', 'rose', 'violet']).toContain(defaultColor('cualquiera'));   // nunca gris
+  expect(['lime', 'green', 'blue', 'violet', 'rose', 'peach', 'amber']).toContain(defaultColor('cualquiera'));   // nunca gris
+});
+
+test('la paleta pastel: 8 muestras en orden, con los nombres y hex acordados (neutral al final)', () => {
+  expect(Object.entries(COLORS).map(([k, [name, hex]]) => [k, name, hex])).toEqual([
+    ['lime', 'Lima', '#b8de8a'], ['green', 'Menta', '#86dcb8'], ['blue', 'Celeste', '#93c5f2'], ['violet', 'Lavanda', '#bcaef2'],
+    ['rose', 'Rosa', '#f2abc6'], ['peach', 'Durazno', '#f5bf96'], ['amber', 'Arena', '#ecd394'], ['neutral', 'Gris', 'var(--text-secondary)'],
+  ]);
 });
