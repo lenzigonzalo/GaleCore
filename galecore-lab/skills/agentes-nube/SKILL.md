@@ -5,7 +5,7 @@ description: Crear un agente que corre solo en la nube (una rutina de claude.ai)
 
 # Agentes en la nube
 
-Un agente en la nube es una rutina de claude.ai que corre a su hora sin la PC, lee GaleCore y deja su resultado en la pestaña Agentes. Se registra como una pieza del espacio (`runs_on: "cloud"`); vos sólo armás la rutina con `RemoteTrigger`, el resto lo arma el producto. Sólo con motor Claude: con Codex decilo y no crees nada.
+Un agente en la nube es una rutina de claude.ai que corre a su hora sin la PC, lee GaleCore y deja su resultado en la pestaña Agentes. Se registra como una pieza del espacio (`runs_on: "cloud"`); la rutina la arma el Lab con `RemoteTrigger` (Entrada 2), el resto lo arma el producto. La Entrada 1 es sólo el comando `agent new`: la hace **cualquier motor** (Claude, Codex u otro); no le digas al trader que cambie de motor. Si el Lab no tiene Claude conectado, el agente queda pendiente: decilo en una línea («queda pendiente hasta conectar Claude en Configuración › Proveedores de IA») y seguí.
 
 Todos los comandos son `python -m galecore_ai.adapters.cli agent …`.
 
