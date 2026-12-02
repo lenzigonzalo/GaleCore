@@ -1,0 +1,355 @@
+"""WS-0107 (D-0018): a board as a recipe, ``files/<name>.board.json`` of a project.
+
+A board is a list of pieces; each piece says which GaleCore capability to ask, how often, which shape draws it and
+which paths of the answer fill it. The harness checks every piece against one real answer before writing anything, so
+the monitor can redraw it from the recipe without calculating (API-first). Nothing is written if something fails.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from galecore_ai.application import gap_log
+from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
+from galecore_ai.application.overview import project_dir
+from galecore_ai.capabilities.contracts import KNOWN_CAPABILITIES
+from galecore_ai.capabilities.dispatcher import _ROUTE_TABLE, build_query_params
+
+SCHEMA = "galecore.board/1"
+SUFFIX = ".board.json"
+SHAPES = ("number", "numbers", "table", "line", "candles", "gex_profile", "list")
+NEEDS_ROWS = ("table", "list", "line", "gex_profile")
+REFRESHES = ("live", "1m", "5m", "15m", "1h", "1d", "manual")
+LIVE_CAPABILITIES = ("market_data.quote", "market_data.trade", "market_data.candles")
+UNITS = ("usd", "musd", "busd", "pct", "pts")
+FORMATS = ("price", "compact", "pct", "int", "date")
+PIECE_KEYS = {"id", "title", "shape", "refresh", "capability", "params", "fields", "rows", "sort", "limit", "series"}
+MAX_KEYS_SHOWN = 30
+_RELATIVE = re.compile(r"^[+-]\d+d$")
+_MISSING = object()
+
+
+class BoardError(Exception):
+    """A board operation was refused; ``code`` is the stable word, ``detail`` the extra facts for the model."""
+
+    def __init__(self, code: str, message: str, **detail) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.detail = detail
+
+
+Ask = Callable[[str, dict], object]   # (capability, params) -> the answer of GaleCore; raises when it fails
+
+
+def _slug(text: str) -> str:
+    return gap_log._slug(text)
+
+
+def _name(name: str) -> str:
+    slug = _slug(name or "")
+    if slug == "faltante" and "faltante" not in (name or "").lower():
+        raise BoardError("bad_name", f"nombre de tablero inválido: {name!r} (letras, números y guiones)")
+    return slug
+
+
+def _files_dir(kb: KnowledgeBase, project_id: str) -> Path:
+    folder = project_dir(kb, project_id)
+    if folder is None:
+        raise KnowledgeError(f"no project {project_id!r} (needs workspaces/{project_id}/workspace.json)")
+    return folder / "files"
+
+
+def _path(kb: KnowledgeBase, project_id: str, name: str) -> Path:
+    return _files_dir(kb, project_id) / f"{_name(name)}{SUFFIX}"
+
+
+def _load(path: Path, name: str) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        raise BoardError("board_not_found", f"no existe el tablero {name!r}") from None
+    except ValueError:
+        raise BoardError("board_broken", f"el tablero {name!r} no se puede leer (JSON roto)") from None
+    if not isinstance(data, dict) or not isinstance(data.get("pieces"), list):
+        raise BoardError("board_broken", f"el tablero {name!r} no tiene el formato esperado")
+    return data
+
+
+def _write(path: Path, board: dict, *, backup: bool) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if backup and path.is_file():
+        old = path.read_text(encoding="utf-8")
+        version = json.loads(old).get("version", 1)
+        saved = path.parent / ".boards" / path.name.removesuffix(SUFFIX) / f"v{version}.json"
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(old, encoding="utf-8")
+        board["version"] = version + 1
+    board["updated_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(board, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _result(path: Path, board: dict) -> dict:
+    return {"ok": True, "board": path.name.removesuffix(SUFFIX), "path": f"files/{path.name}",
+            "version": board["version"], "pieces": [p["id"] for p in board["pieces"]]}
+
+
+# ── Piece checks ──────────────────────────────────────────────────────────────
+
+def default_refresh(capability: str) -> str:
+    if capability in LIVE_CAPABILITIES:
+        return "live"
+    if capability.startswith("compute.") or capability == "market_data.option_chains":
+        return "5m"
+    if capability.startswith(("history.", "macro.", "rates.", "argentina.")):
+        return "1d"
+    if capability.startswith(("calendar.", "news.")):
+        return "1h"
+    return "15m"
+
+
+def _relative_date(value: str, today: date) -> str:
+    return (today + timedelta(days=int(value[:-1]))).isoformat()
+
+
+def _check_shape(piece: dict) -> None:
+    shape, fields = piece["shape"], piece.get("fields")
+    if shape not in SHAPES:
+        raise BoardError("invalid_piece", f"forma desconocida {shape!r}; válidas: {', '.join(SHAPES)}")
+    if piece["refresh"] not in REFRESHES:
+        raise BoardError("invalid_piece", f"refresh desconocido {piece['refresh']!r}; válidos: {', '.join(REFRESHES)}")
+    if piece["refresh"] == "live" and piece["capability"] not in LIVE_CAPABILITIES:
+        raise BoardError("invalid_piece", f"«live» sólo vale para {', '.join(LIVE_CAPABILITIES)}; "
+                                          f"{piece['capability']} se refresca por tiempo (1m, 5m, 15m, 1h, 1d) o manual")
+    if fields is not None:
+        if not isinstance(fields, list) or not all(isinstance(f, dict) and isinstance(f.get("path"), str) and f["path"]
+                                                   for f in fields):
+            raise BoardError("invalid_piece", "fields es una lista de {path, label, unit?, format?}")
+        for f in fields:
+            if f.get("unit") is not None and f["unit"] not in UNITS:
+                raise BoardError("invalid_piece", f"unit desconocida {f['unit']!r}; válidas: {', '.join(UNITS)}")
+            if f.get("format") is not None and f["format"] not in FORMATS:
+                raise BoardError("invalid_piece", f"format desconocido {f['format']!r}; válidos: {', '.join(FORMATS)}")
+    if shape == "number" and len(fields or []) != 1:
+        raise BoardError("invalid_piece", "«number» lleva exactamente 1 campo en fields")
+    if shape == "numbers" and not 1 <= len(fields or []) <= 6:
+        raise BoardError("invalid_piece", "«numbers» lleva de 1 a 6 campos en fields")
+    if shape in NEEDS_ROWS and not (isinstance(piece.get("rows"), str) and piece["rows"]):
+        raise BoardError("invalid_piece", f"«{shape}» necesita rows: la ruta a la lista dentro de la respuesta")
+    if shape == "line":
+        series = piece.get("series")
+        if not (isinstance(series, dict) and isinstance(series.get("x"), str) and isinstance(series.get("y"), str)):
+            raise BoardError("invalid_piece", "«line» necesita series: {x, y} con rutas dentro de cada fila")
+    if piece.get("sort") is not None and not (isinstance(piece["sort"], dict) and isinstance(piece["sort"].get("by"), str)):
+        raise BoardError("invalid_piece", "sort es {by, abs?, desc?}")
+    if piece.get("limit") is not None and not (isinstance(piece["limit"], int) and not isinstance(piece["limit"], bool)
+                                               and piece["limit"] > 0):
+        raise BoardError("invalid_piece", "limit es un entero positivo")
+
+
+def _get(data: object, path: str) -> tuple[object, list[str] | None]:
+    """The value at a dotted path (numeric segments index lists); when it does not exist, ``(_MISSING, keys)`` where
+    ``keys`` are what that level has."""
+    cur = data
+    for part in path.split("."):
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            if isinstance(cur, dict):
+                keys = [str(k) for k in cur][:MAX_KEYS_SHOWN]
+            elif isinstance(cur, list):
+                keys = [str(i) for i in range(min(len(cur), MAX_KEYS_SHOWN))]
+            else:
+                keys = []
+            return _MISSING, keys
+    return cur, None
+
+
+def _need_path(data: object, path: str, what: str) -> object:
+    value, keys = _get(data, path)
+    if value is _MISSING:
+        raise BoardError("bad_path", f"{what} {path!r} no existe en la respuesta; en ese nivel hay: "
+                                     f"{', '.join(keys) if keys else '(nada: no es un objeto ni una lista)'}",
+                         path=path, available=keys)
+    return value
+
+
+def _check_paths(piece: dict, data: object) -> None:
+    base = data
+    if piece.get("rows"):
+        rows = _need_path(data, piece["rows"], "rows")
+        if not isinstance(rows, list):
+            raise BoardError("bad_path", f"rows {piece['rows']!r} no es una lista en la respuesta", path=piece["rows"],
+                             available=None)
+        base = rows[0] if rows else None
+    if base is None:
+        return   # an empty list cannot say what a row looks like
+    for f in piece.get("fields") or []:
+        _need_path(base, f["path"], "el campo")
+    for axis in (piece.get("series") or {}).values():
+        _need_path(base, axis, "series")
+
+
+def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: str, today: date) -> dict:
+    """The piece as it is stored (with its ``request``), or a BoardError; calls GaleCore once."""
+    if not isinstance(piece, dict):
+        raise BoardError("invalid_piece", "la pieza es un objeto JSON")
+    extra = sorted(set(piece) - PIECE_KEYS)
+    if extra:
+        raise BoardError("invalid_piece", f"campos que la pieza no lleva: {', '.join(extra)}")
+    capability = piece.get("capability")
+    if not isinstance(capability, str) or not capability:
+        raise BoardError("invalid_piece", "la pieza necesita capability")
+    contract = next((c for c in KNOWN_CAPABILITIES if c.capability_id == capability), None)
+    route = _ROUTE_TABLE.get(capability)
+    if contract is None or route is None:
+        noted = gap_log.add(Path(kb.base), need=str(piece.get("title") or capability), kind="data",
+                            why=f"tablero {project_id}/{name}", instead="no se agregó la pieza", project=project_id)
+        raise BoardError("unknown_capability", f"GaleCore no tiene la capacidad {capability!r}; la pieza no se agregó",
+                         gap={"id": noted["id"], "count": noted["count"]})
+    title = piece.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise BoardError("invalid_piece", "la pieza necesita title")
+    raw = piece.get("params") or {}
+    if not isinstance(raw, dict):
+        raise BoardError("invalid_piece", "params es un objeto {Nombre: valor}")
+    refresh = piece.get("refresh") or default_refresh(capability)
+    stored = {**piece, "title": title.strip(), "refresh": refresh, "capability": capability, "params": dict(raw)}
+    stored["id"] = _slug(piece["id"]) if piece.get("id") else _slug(title)
+    if not isinstance(piece.get("shape"), str):
+        raise BoardError("invalid_piece", f"la pieza necesita shape: {', '.join(SHAPES)}")
+    _check_shape(stored)
+
+    declared = {p.name.lower() for p in contract.parameters}
+    if "symbol" in raw and "symbol" not in declared and "ticker" in declared:
+        stored["params"] = {("Ticker" if k == "symbol" else k): v for k, v in raw.items()}   # as `galecore get --symbol`
+    params = stored["params"]
+    query = build_query_params(route, params)
+    passed = {k.lower() for k in [*params, *query]}
+    missing = [p.name for p in contract.parameters if p.required and p.name.lower() not in passed]
+    if missing:
+        raise BoardError("missing_params", f"faltan parámetros: {', '.join(missing)}", missing_params=missing,
+                         accepted_params=[p.name for p in contract.parameters])
+
+    # Relative dates ("-90d") are kept as they are in the request and resolved to today only to validate.
+    source, target = route.get("source_param"), route.get("param_key")
+    relative = [target if k == source and target else k for k, v in params.items()
+                if isinstance(v, str) and _RELATIVE.match(v)]
+    resolved = {k: _relative_date(v, today) if isinstance(v, str) and _RELATIVE.match(v) else v for k, v in params.items()}
+    window = route.get("default_window_days")
+    if window and not {k.lower() for k in params} & {"from", "to"}:
+        query["From"], query["To"] = "-0d", f"+{window}d"
+        relative += ["From", "To"]
+    stored["request"] = {"path": route["path"], "query": query}
+    if relative:
+        stored["request"]["relative"] = relative
+
+    try:
+        data = ask(capability, resolved)
+    except Exception as exc:
+        first = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else exc.__class__.__name__
+        raise BoardError("api_error", f"GaleCore no respondió: {first}") from exc
+    _check_paths(stored, data)
+    return stored
+
+
+def _new_board(title: str, about: list[str] | None, from_chat: str | None, serves: str | None) -> dict:
+    return {"schema": SCHEMA, "title": title, "about": list(about or []), "from_chat": from_chat, "serves": serves,
+            "pieces": [], "version": 1, "updated_at": None}
+
+
+def _today() -> date:
+    return datetime.now(ZoneInfo("America/New_York")).date()
+
+
+# ── Operations (what the CLI calls) ───────────────────────────────────────────
+
+def new(kb: KnowledgeBase, project_id: str, name: str, *, title: str, about: list[str] | None = None,
+        from_chat: str | None = None, serves: str | None = None) -> dict:
+    path = _path(kb, project_id, name)
+    if path.exists():
+        raise BoardError("board_exists", f"ya existe el tablero {path.name.removesuffix(SUFFIX)!r}")
+    if not title.strip():
+        raise BoardError("invalid_piece", "el tablero necesita title")
+    board = _new_board(title.strip(), about, from_chat, serves)
+    _write(path, board, backup=False)
+    return _result(path, board)
+
+
+def show(kb: KnowledgeBase, project_id: str, name: str) -> dict:
+    return _load(_path(kb, project_id, name), name)
+
+
+def list_boards(kb: KnowledgeBase, project_id: str) -> dict:
+    out = []
+    folder = _files_dir(kb, project_id)
+    for f in sorted(folder.glob(f"*{SUFFIX}")) if folder.is_dir() else []:
+        try:
+            b = _load(f, f.name)
+        except BoardError:
+            out.append({"name": f.name.removesuffix(SUFFIX), "title": f.name.removesuffix(SUFFIX), "broken": True})
+            continue
+        out.append({"name": f.name.removesuffix(SUFFIX), "title": b.get("title"), "about": b.get("about") or [],
+                    "version": b.get("version"), "pieces": [p.get("id") for p in b["pieces"]]})
+    return {"ok": True, "boards": out}
+
+
+def add_piece(kb: KnowledgeBase, project_id: str, name: str, piece: dict, ask: Ask, today: date | None = None) -> dict:
+    path = _path(kb, project_id, name)
+    board = _load(path, name)
+    stored = _prepare(piece, ask, kb, project_id, path.name.removesuffix(SUFFIX), today or _today())
+    if any(p["id"] == stored["id"] for p in board["pieces"]):
+        raise BoardError("piece_exists", f"ya hay una pieza {stored['id']!r} en el tablero (usá set para cambiarla)")
+    board["pieces"].append(stored)
+    _write(path, board, backup=True)
+    return _result(path, board)
+
+
+def set_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str, piece: dict, ask: Ask,
+              today: date | None = None) -> dict:
+    path = _path(kb, project_id, name)
+    board = _load(path, name)
+    index = _index(board, piece_id)
+    if isinstance(piece, dict) and piece.get("id") not in (None, piece_id):
+        raise BoardError("invalid_piece", f"el id de la pieza ({piece['id']!r}) no coincide con --piece-id {piece_id!r}")
+    stored = _prepare({**piece, "id": piece_id} if isinstance(piece, dict) else piece, ask, kb, project_id,
+                      path.name.removesuffix(SUFFIX), today or _today())
+    board["pieces"][index] = stored
+    _write(path, board, backup=True)
+    return _result(path, board)
+
+
+def remove_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str) -> dict:
+    path = _path(kb, project_id, name)
+    board = _load(path, name)
+    del board["pieces"][_index(board, piece_id)]
+    _write(path, board, backup=True)
+    return _result(path, board)
+
+
+def move_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str, to: int) -> dict:
+    path = _path(kb, project_id, name)
+    board = _load(path, name)
+    index = _index(board, piece_id)
+    if not 0 <= to < len(board["pieces"]):
+        raise BoardError("bad_index", f"--to va de 0 a {len(board['pieces']) - 1}")
+    board["pieces"].insert(to, board["pieces"].pop(index))
+    _write(path, board, backup=True)
+    return _result(path, board)
+
+
+def _index(board: dict, piece_id: str) -> int:
+    for i, p in enumerate(board["pieces"]):
+        if p.get("id") == piece_id:
+            return i
+    raise BoardError("piece_not_found", f"no hay una pieza {piece_id!r} en el tablero; hay: "
+                                        f"{', '.join(str(p.get('id')) for p in board['pieces']) or '(ninguna)'}")

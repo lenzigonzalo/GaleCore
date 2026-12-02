@@ -1052,6 +1052,58 @@ def _cmd_gap(args: argparse.Namespace) -> None:
         _error_out(str(exc), exit_code=3)
 
 
+def _board_ask(capability: str, params: dict):
+    """One real read of GaleCore for a board piece (the same dispatcher as `galecore get`)."""
+    result = asyncio.run(_build_dispatcher().invoke(capability, params))
+    if not result.ok:
+        raise RuntimeError(str(result.error))
+    return result.data
+
+
+def _cmd_board(args: argparse.Namespace) -> None:
+    """A project's board as a recipe (WS-0107, D-0018): `files/<name>.board.json`, each piece checked against a real answer."""
+    from galecore_ai.application import board
+    kb = _build_knowledge_base()
+    project = args.project or _current_project()
+    if not project:
+        _json_out({"ok": False, "error": "no_project", "message": "falta --project (no estás dentro de un proyecto)"},
+                  exit_code=_EXIT_VALIDATION_ERROR)
+    c = args.board_command
+
+    def piece_of(text: str) -> dict:
+        try:
+            piece = json.loads(text)
+        except ValueError as exc:
+            raise board.BoardError("invalid_piece", f"--piece no es JSON válido: {exc}") from None
+        if not isinstance(piece, dict):
+            raise board.BoardError("invalid_piece", "--piece es un objeto JSON")
+        return piece
+
+    try:
+        if c == "new":
+            out = board.new(kb, project, args.name, title=args.title, about=args.about, from_chat=args.from_chat,
+                            serves=args.serves)
+        elif c == "show":
+            out = board.show(kb, project, args.name)
+        elif c == "list":
+            out = board.list_boards(kb, project)
+        elif c == "add":
+            out = board.add_piece(kb, project, args.name, piece_of(args.piece), _board_ask)
+        elif c == "set":
+            out = board.set_piece(kb, project, args.name, args.piece_id, piece_of(args.piece), _board_ask)
+        elif c == "remove":
+            out = board.remove_piece(kb, project, args.name, args.piece_id)
+        else:
+            out = board.move_piece(kb, project, args.name, args.piece_id, args.to)
+    except board.BoardError as exc:
+        _json_out({"ok": False, "error": exc.code, "message": exc.message, **exc.detail}, exit_code=_EXIT_VALIDATION_ERROR)
+        return
+    except KnowledgeError as exc:
+        _json_out({"ok": False, "error": "project_not_found", "message": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
+        return
+    _json_out(out)
+
+
 async def _cmd_inbox(args: argparse.Namespace) -> None:
     from galecore_ai.application import inbox
     kb = _build_knowledge_base()
@@ -2150,6 +2202,34 @@ def build_parser() -> _JsonArgumentParser:
     p_gap_close.add_argument("id")
     p_gap_close.add_argument("--resolution", required=True, help="What fixed it, or why it no longer applies")
 
+    p_board = sub.add_parser("board", help="A project's board as a recipe: pieces that ask GaleCore, checked on a real "
+                                           "answer before they are saved (WS-0107)")
+    bd_sub = p_board.add_subparsers(dest="board_command", required=True)
+
+    def _board_cmd(name: str, help_: str, *, board_name: bool = True) -> argparse.ArgumentParser:
+        p = bd_sub.add_parser(name, help=help_)
+        p.add_argument("--project", help="Project id (default: the project the process runs in)")
+        if board_name:
+            p.add_argument("name", help="Board name (letters, numbers, hyphens)")
+        return p
+
+    p_bd_new = _board_cmd("new", "Create an empty board")
+    p_bd_new.add_argument("--title", required=True)
+    p_bd_new.add_argument("--about", nargs="+", help="Tickers or themes it is about")
+    p_bd_new.add_argument("--from-chat", dest="from_chat")
+    p_bd_new.add_argument("--serves", help="Strategy it serves")
+    _board_cmd("show", "The board as stored (JSON)")
+    _board_cmd("list", "The project's boards", board_name=False)
+    p_bd_add = _board_cmd("add", "Add a piece (JSON); it is checked with one real call before it is written")
+    p_bd_add.add_argument("--piece", required=True, help="JSON of the piece, without request")
+    p_bd_set = _board_cmd("set", "Replace a whole piece")
+    p_bd_set.add_argument("--piece-id", required=True)
+    p_bd_set.add_argument("--piece", required=True)
+    _board_cmd("remove", "Remove a piece").add_argument("--piece-id", required=True)
+    p_bd_move = _board_cmd("move", "Move a piece to an index (0 = first)")
+    p_bd_move.add_argument("--piece-id", required=True)
+    p_bd_move.add_argument("--to", type=int, required=True)
+
     p_inbox = sub.add_parser("inbox", help="Idea inbox: note the owner's idea now, review it later (GC-AI-0018)")
     in_sub = p_inbox.add_subparsers(dest="inbox_command", required=True)
     p_in_add = in_sub.add_parser("add", help="Note an idea with the owner's words, verbatim; it is not evaluated")
@@ -2456,6 +2536,8 @@ def main() -> None:
             _cmd_clock(args)
         elif args.command == "gap":
             _cmd_gap(args)
+        elif args.command == "board":
+            _cmd_board(args)
         elif args.command == "inbox":
             asyncio.run(_cmd_inbox(args))
         elif args.command == "project":
