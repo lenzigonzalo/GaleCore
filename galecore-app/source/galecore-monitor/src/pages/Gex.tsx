@@ -127,9 +127,11 @@ interface GexProps {
   compact?: boolean;
   indicator?: MarketIndicator;
   onIndicatorChange?: (indicator: MarketIndicator) => void;
+  /** Sin Métricas (pestaña de gráfico del Lab): sólo Precio, sin selector y sin portal al header global. */
+  hideMetrics?: boolean;
 }
 
-export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, externalWatchlist = false, compact = false, indicator: controlledIndicator, onIndicatorChange }: GexProps) {
+export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, externalWatchlist = false, compact = false, indicator: controlledIndicator, onIndicatorChange, hideMetrics = false }: GexProps) {
   const {
     tickers, display, rulesLoading, rulesError, loadRules,
     cache, loading, error, errorCode, selectedExpiry, fetchGex, selectExpiry,
@@ -160,11 +162,11 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
   useEffect(() => { fetchAccountOverview().then(o => setPositions(o.positions ?? [])).catch(() => setPositions([])); }, []);
   // Una preferencia vieja 'iv' (la pestaña Volatilidad ya no existe) cae a Métricas.
   const rawIndicator = controlledIndicator ?? localIndicator;
-  const indicator: MarketIndicator = (rawIndicator as string) === 'iv' ? 'metrics' : rawIndicator;
+  const indicator: MarketIndicator = hideMetrics ? 'price' : (rawIndicator as string) === 'iv' ? 'metrics' : rawIndicator;
   const setIndicator = onIndicatorChange ?? setLocalIndicator;
   // Como el Lab con Chat/Archivos/Shell: las pestañas van en la barra superior global (si no existe, quedan en su lugar).
   const [headerHost, setHeaderHost] = useState<HTMLElement | null>(null);
-  useEffect(() => { setHeaderHost(document.getElementById('workspace-header-slot')); }, []);
+  useEffect(() => { setHeaderHost(hideMetrics ? null : document.getElementById('workspace-header-slot')); }, [hideMetrics]);
 
   // El universo del JSON más lo que el operador pineó con el buscador. Los ad-hoc van al final y no
   // se mezclan con los declarados: son de esta sesión y de esta persona.
@@ -420,7 +422,7 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
           </span>
         </div>
         {/* Owner 17/10: el ON/OFF del barrido pasó a Configuración → Plataforma. */}
-        {renderedTabs}
+        {!hideMetrics && renderedTabs}
         {switchEnabled !== false && actions}
         {ticker?.error.price && <p className="market-price-error" role="status">{ticker.error.price}</p>}
       </header>

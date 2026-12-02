@@ -8,7 +8,7 @@ export const MACRO_CHILDREN: NavChild[] = [{ id: 'macro', label: 'Global' }, { i
 export const NAVIGATION: Array<{ group: string; entries: NavEntry[] }> = [
   { group: 'Mirar', entries: [{ id: 'inicio', label: 'Inicio', Icon: LayoutDashboard }, { id: 'gex', label: 'Mercado', Icon: ChartNoAxesCombined }, { id: 'macro', label: 'Macro', Icon: Globe, children: MACRO_CHILDREN }] },
   { group: 'Operar', entries: [{ id: 'estrategias', label: 'Estrategias', Icon: Layers }] },
-  { group: 'Trabajar', entries: [{ id: 'lab', label: 'Chat', Icon: MessageSquare }, { id: 'agentes', label: 'Agentes', Icon: Bot }] },
+  { group: 'Trabajar', entries: [{ id: 'agentes', label: 'Agentes', Icon: Bot }, { id: 'lab', label: 'Chat', Icon: MessageSquare }] },
 ];
 /** Cada pantalla alcanzable (los hijos de un grupo cuentan como destinos propios, con el nombre del grupo). */
 export const DESTINATIONS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = NAVIGATION.flatMap(group => group.entries)

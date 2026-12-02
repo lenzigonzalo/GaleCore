@@ -20,9 +20,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from galecore_ai.application import project
+from galecore_ai.application import hilo, project
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
-from galecore_ai.contracts.strategy import compute_document_hash
+from galecore_ai.contracts.strategy import compute_document_hash, dump_without_empty
 from galecore_ai.contracts.supervision import (
     METRIC_LABELS,
     OPTIONS,
@@ -129,7 +129,7 @@ def add(kb: KnowledgeBase, *, symbol: str, metric: str, condition: str, threshol
         rule = WatchRule(id=f"{now.date().isoformat()}-{symbol.lower()}-{metric}-{condition}-{_fmt(threshold)}",
                          created_at=now, symbol=symbol, metric=WatchMetric(metric), condition=WatchCondition(condition),
                          threshold=threshold, words=words, prompt=prompt, until=until, host_model=host_model,
-                         thesis=thesis.strip(), strategies=strategies)
+                         thesis=thesis.strip(), strategies=strategies, **hilo.stamp())
     except (ValueError, ValidationError) as exc:
         raise KnowledgeError(f"Refusing to store the rule: {str(exc)[:200]}") from exc
     rule = _store(kb, rule, now)
@@ -149,7 +149,7 @@ def add_seguimiento(kb: KnowledgeBase, name: str, rule, role: str, *, words: str
     watch_rule = WatchRule(id=f"{now.date().isoformat()}-{w.symbol.lower()}-{w.metric.value}-{w.condition.value}-"
                               f"{_fmt(w.threshold)}", created_at=now, symbol=w.symbol, metric=w.metric,
                            condition=w.condition, threshold=w.threshold, words=words, prompt=prompt,
-                           strategies=[name], role=role)
+                           strategies=[name], role=role, **hilo.stamp())
     return _store(kb, watch_rule, now)
 
 
@@ -167,7 +167,7 @@ def _store(kb: KnowledgeBase, rule: WatchRule, now: datetime) -> WatchRule:
         path = d / f"{rule.id}.json"
     rule = rule.model_copy(update={"content_hash": compute_document_hash(rule.hashable_content())})
     with path.open("x", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(rule.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(dump_without_empty(rule, ("from_chat", "project")), indent=2, ensure_ascii=False) + "\n")
     return rule
 
 

@@ -1,0 +1,196 @@
+/* Panel de trabajo del Lab (WS-0107): paleta y barra de pestañas de la maqueta, sólo dentro del área central. */
+.lab-work {
+  --bg-primary:#0d0d0d; --bg-secondary:#141414; --bg-tertiary:#1a1a1a; --bg-elevated:#202020; --bg-hover:#202020;
+  --border-dark:#262626; --border:#2e2e2e; --border-light:#444; --focus-ring:#19d3c5;
+  --text-primary:#ececec; --text-secondary:#9a9a9a; --text-muted:#7d7d7d; --text-disabled:#5c5c5c;
+  --accent:#19d3c5; --accent-ink:#04201d; --green:#3ecf8e; --red-gc:#ed6666; --yellow-gc:#f5a524; --violet:#a78bfa;
+  --wt-p1:#141414; --wt-p2:#1a1a1a; --wt-p3:#202020;
+  display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; position:relative;
+  background:var(--bg-primary); color:var(--text-primary); font-variant-numeric:tabular-nums;
+}
+.lab-work.expanded { position:fixed; inset:0; z-index:70; }
+.lab-work ::selection { background:var(--accent); color:var(--accent-ink); }
+
+/* Barra */
+.wt-bar { display:flex; align-items:flex-end; gap:6px; height:46px; flex:none; padding:8px 10px 0; background:var(--wt-p1); border-bottom:1px solid var(--border-dark); font-size:14px; }
+.wt-bar button { font:inherit; color:inherit; background:none; border:0; cursor:pointer; text-align:left; }
+.wt-tabs { display:flex; align-items:flex-end; gap:2px; flex:0 1 auto; min-width:0; overflow-x:auto; scrollbar-width:none; }
+.wt-tabs::-webkit-scrollbar { height:0; }
+/* Un bloque por proyecto abierto (como un grupo de Chrome): píldora [casita][nombre] y sus pestañas, con una línea del color del grupo debajo de todo */
+.wt-block { display:flex; align-items:flex-end; flex:none; margin-right:10px; }
+.wt-seg { position:relative; display:flex; align-items:flex-end; gap:2px; flex:none; }
+.wt-block.has-tabs .wt-seg::after { content:''; position:absolute; left:0; right:0; bottom:0; height:2px; background:var(--pc, var(--accent)); pointer-events:none; }
+.wt-block.has-tabs .wt-seg.sub::after { background:repeating-linear-gradient(90deg, var(--pc, var(--accent)) 0 4px, transparent 4px 7px); }
+.wt-block.has-tabs .wt-seg.sub.collapsed::after { display:none; }
+.wt-pill { position:relative; align-self:center; display:flex; align-items:center; margin:0 4px 6px 0; max-width:190px; border-radius:999px; background:var(--pc, var(--accent)); color:#07110f; font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; }
+.wt-bar .wt-pill button { color:inherit; }
+.wt-pill .wt-home-btn { display:inline-flex; align-items:center; justify-content:center; align-self:stretch; padding:2px 6px 2px 9px; border-right:1px solid rgba(0,0,0,.3); }  /* la línea separa la casita (portada) del nombre (colapsar) */
+.wt-pill .wt-home-btn:hover, .wt-pill .wt-home-btn.on { background:rgba(0,0,0,.28); }
+.wt-pill .wt-pill-name { min-width:0; padding:2px 11px 2px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wt-pill-name span { display:block; overflow:hidden; text-overflow:ellipsis; }
+.wt-pill-name:hover { filter:brightness(1.1); }
+.wt-pill.dragging, .wt-sub.dragging { opacity:.45; }
+/* La cápsula es siempre igual (alto, padding, sin opacidad): el grupo activo se distingue sólo por la línea de color bajo sus pestañas */
+.wt-block.collapsed .wt-pill { margin-right:0; }
+.wt-pill.drop, .wt-sub.drop { outline:2px solid var(--text-primary); outline-offset:1px; }
+.wt-pill.drop-before, .wt-sub.drop-before { box-shadow:inset 3px 0 0 var(--text-primary); }
+.wt-pill.drop-after, .wt-sub.drop-after { box-shadow:inset -3px 0 0 var(--text-primary); }
+/* Subgrupo: pastilla más chica, del mismo color pero tenue */
+.wt-bar .wt-sub { align-self:center; margin:0 3px 6px 6px; padding:1px 9px; max-width:130px; border-radius:999px; border:1px solid var(--pc, var(--accent)); background:color-mix(in srgb, var(--pc, var(--accent)) 22%, transparent); color:var(--text-primary); font-size:12px; white-space:nowrap; overflow:hidden; }
+.wt-sub span { display:block; overflow:hidden; text-overflow:ellipsis; }
+.wt-sub.collapsed { opacity:.75; }
+.wt-sub:hover { background:color-mix(in srgb, var(--pc, var(--accent)) 34%, transparent); }
+/* Fijadas de todos los proyectos, juntas al principio: sólo ícono, cuadradas, con un punto del color de su proyecto */
+.wt-pins { display:flex; align-items:flex-end; gap:2px; flex:none; margin-right:8px; }
+.wt-tab { position:relative; display:flex; align-items:center; flex:none; max-width:220px; border-radius:8px 8px 0 0; color:var(--text-secondary); white-space:nowrap; }
+.wt-tab-main { display:flex; align-items:center; gap:7px; min-width:0; padding:8px 4px 9px 11px; }
+.wt-tab-main span { overflow:hidden; text-overflow:ellipsis; }
+.wt-tab-main svg { flex:none; }
+.wt-tab.pinned { width:36px; height:32px; justify-content:center; }
+.wt-tab.pinned .wt-tab-main { width:100%; height:100%; padding:0; justify-content:center; }
+.wt-dot { position:absolute; left:50%; bottom:3px; width:6px; height:6px; margin-left:-3px; border-radius:50%; background:var(--pc, var(--accent)); pointer-events:none; }
+.wt-tab:hover { color:var(--text-primary); background:var(--wt-p2); }
+.wt-tab.vis { background:var(--wt-p2); color:var(--text-primary); box-shadow:inset 0 2px 0 color-mix(in srgb, var(--pc, var(--accent)) 45%, transparent); }
+.wt-tab.on { background:var(--bg-primary); color:var(--text-primary); box-shadow:inset 0 1.5px 0 var(--pc, var(--accent)), inset 1.5px 0 0 var(--pc, var(--accent)), inset -1.5px 0 0 var(--pc, var(--accent)); }
+.wt-tab.dragging { opacity:.45; }
+.wt-tab.drop-before::before, .wt-tab.drop-after::after { content:''; position:absolute; top:6px; bottom:0; width:3px; border-radius:2px; background:var(--text-primary); }
+.wt-tab.drop-before::before { left:-2px; }
+.wt-tab.drop-after::after { right:-2px; }
+.wt-x { display:inline-flex; align-items:center; margin-right:6px; padding:3px; border-radius:4px; color:var(--text-muted); }
+.wt-x:hover { color:var(--red-gc); background:var(--wt-p3); }
+.wt-bar .wt-btn { display:inline-flex; align-items:center; justify-content:center; flex:none; width:30px; height:30px; margin-bottom:5px; border-radius:7px; color:var(--text-secondary); }
+.wt-btn:hover, .wt-btn.on { background:var(--wt-p3); color:var(--text-primary); }
+.wt-expand { margin-left:auto; }
+.wt-bar .wt-asst-btn { margin-left:auto; align-self:center; margin-bottom:6px; display:inline-flex; align-items:center; gap:7px; padding:5px 11px; border:1px solid #2c4f4c; border-radius:999px; background:#0f2b29; color:var(--accent); font-size:13px; font-weight:600; }
+.wt-bar .wt-asst-btn:hover { border-color:var(--accent); }
+.wt-bar .wt-asst-btn.on { background:var(--accent); color:var(--accent-ink); }
+.wt-asst-btn em { font-style:normal; font-weight:600; font-size:11.5px; padding:0 6px; border-radius:999px; background:var(--yellow-gc); color:#111; }
+.wt-asst-btn + .wt-expand { margin-left:0; }
+/* Asistente: ventana de 380 px arriba a la derecha del área de trabajo. Acoplada corre el contenido (nada queda tapado); flotando va encima con sombra. */
+.wt-asst-win { position:absolute; z-index:20; top:8px; right:14px; width:380px; max-width:calc(100% - 28px); max-height:calc(100% - 16px); display:flex; flex-direction:column; background:var(--wt-p1); border:1px solid #333; border-radius:14px; box-shadow:0 18px 50px #000c; font-size:14px; }
+.wt-asst-win.dock { top:12px; bottom:12px; right:16px; max-height:none; box-shadow:none; border-color:var(--border-dark); }
+.wt-stage.withasst > .wt-pane { padding-right:400px; }
+.wt-asst-head { display:flex; align-items:center; gap:8px; padding:10px 12px 0; font-size:12.5px; color:var(--text-secondary); }
+.wt-asst-head span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wt-asst-head b { color:var(--text-primary); font-weight:600; }
+.wt-asst-x { display:inline-flex; padding:4px; border:0; border-radius:6px; background:none; color:var(--text-secondary); cursor:pointer; }
+.wt-asst-x:hover { background:var(--wt-p3); color:var(--text-primary); }
+.wt-asst-tabs { display:flex; gap:2px; padding:8px 10px 0; border-bottom:1px solid var(--border-dark); }
+.wt-asst-tabs button { display:inline-flex; align-items:center; gap:6px; margin-bottom:-1px; padding:7px 11px; border:0; border-bottom:2px solid transparent; background:none; color:var(--text-secondary); font:inherit; font-size:13.5px; cursor:pointer; }
+.wt-asst-tabs button.on { color:var(--text-primary); border-bottom-color:var(--accent); }
+.wt-asst-tabs em { font-style:normal; color:var(--yellow-gc); }
+.wt-asst-body { flex:1; min-height:0; overflow:auto; }
+.wt-asst-body .supervisor-dock { padding:10px 12px 14px; }
+.wt-asst-empty { margin:0; padding:16px 14px; color:var(--text-muted); font-size:13.5px; }
+.wt-asst-agent { padding:8px 12px 10px; border-bottom:1px solid var(--border-dark); }
+.wt-asst-agent-open { display:grid; gap:2px; width:100%; padding:6px 6px; border:0; border-radius:8px; background:none; color:var(--text-primary); font:inherit; text-align:left; cursor:pointer; }
+.wt-asst-agent-open:hover { background:var(--wt-p2); }
+.wt-asst-agent-open b { font-size:13.5px; font-weight:600; }
+.wt-asst-meta { font-size:12.5px; color:var(--text-secondary); }
+.wt-asst-run { display:flex; align-items:center; gap:8px; padding:3px 6px; font-size:13px; }
+.wt-asst-run span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wt-asst-run small { flex:none; font-size:12px; color:var(--text-muted); }
+.wt-asst-run.none { color:var(--text-muted); }
+.wt-asst-win button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+/* ＋ de cada proyecto: justo después de su última pestaña, del color del grupo */
+.wt-bar .wt-add { display:inline-flex; align-items:center; justify-content:center; flex:none; align-self:center; width:24px; height:24px; margin:0 6px 6px 0; border-radius:6px; color:var(--pc, var(--accent)); }
+.wt-bar .wt-add:hover, .wt-bar .wt-add.on { background:var(--wt-p3); }
+.wt-bar button:focus-visible, .wt-open button:focus-visible, .wt-menu button:focus-visible, .wt-act:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+
+/* Menús (clic derecho, nombre de grupo) */
+.wt-menu { position:absolute; z-index:90; min-width:200px; max-width:280px; padding:5px; border:1px solid #333; border-radius:10px; background:var(--wt-p2); box-shadow:0 10px 30px #000a; font-size:14px; }
+.wt-menu button { display:flex; align-items:center; gap:9px; width:100%; padding:7px 10px; border-radius:7px; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wt-menu button:hover:not(:disabled) { background:var(--wt-p3); }
+.wt-menu-title { padding:6px 10px 3px; font-size:12px; color:var(--text-muted); }
+.wt-menu .wt-menu-sub { padding-left:22px; }
+.wt-menu-sep { height:1px; margin:5px 4px; background:var(--border-dark); }
+.wt-naming { display:grid; gap:10px; padding:12px; width:260px; }
+.wt-naming label { display:grid; gap:6px; font-size:12px; color:var(--text-secondary); }
+.wt-naming input { width:100%; padding:7px 9px; border:1px solid #444; border-radius:7px; background:var(--bg-primary); color:var(--text-primary); font:inherit; font-size:14px; }
+.wt-naming div { display:flex; justify-content:flex-end; gap:6px; }
+.wt-naming button { width:auto; padding:5px 11px; border:1px solid var(--border-dark); background:var(--wt-p3); }
+.wt-naming button.pri, .wt-act.pri { background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600; }
+.wt-naming button.pri:hover:not(:disabled) { background:var(--accent); filter:brightness(1.08); }
+.wt-naming button:disabled { opacity:.45; cursor:default; }
+
+/* ＋ Abrir */
+.wt-open { position:absolute; z-index:90; width:380px; max-width:calc(100% - 16px); max-height:min(520px, calc(78 * var(--vh))); display:flex; flex-direction:column; padding:8px; border:1px solid #333; border-radius:12px; background:var(--wt-p2); box-shadow:0 12px 40px #000b; font-size:14px; }
+.wt-open-head { padding:2px 4px 8px; font-size:13px; font-weight:600; color:var(--text-primary); }
+.wt-open li.wt-open-new { color:var(--accent); border-top:1px solid var(--border-dark); border-radius:0 0 7px 7px; margin-top:4px; }
+.wt-open li.wt-open-new svg { color:var(--accent); }
+.wt-open-search { display:flex; align-items:center; gap:8px; padding:0 9px; border:1px solid #3a3a3a; border-radius:8px; background:var(--bg-primary); color:var(--text-muted); }
+.wt-open-search:focus-within { border-color:var(--accent); }
+.wt-open-search input { flex:1; min-width:0; padding:8px 0; border:0; outline:0; background:none; color:var(--text-primary); font:inherit; box-shadow:none; }
+.wt-open-search input:focus { outline:0; box-shadow:none; }
+.wt-open-filters { display:flex; flex-wrap:wrap; gap:5px; margin:8px 0 6px; }
+.wt-chip { padding:3px 10px; border:1px solid var(--border-dark); border-radius:999px; background:var(--wt-p2); color:var(--text-secondary); font:inherit; font-size:12px; cursor:pointer; }
+.wt-chip:hover { color:var(--text-primary); border-color:#555; }
+.wt-chip.on { color:var(--accent); border-color:#14524d; background:#0f2b29; }
+.wt-open ul { list-style:none; margin:0; padding:0; overflow-y:auto; min-height:0; }
+.wt-open li { display:flex; align-items:center; gap:9px; padding:7px 9px; border-radius:7px; cursor:pointer; color:var(--text-primary); }
+.wt-open li svg { flex:none; color:var(--text-secondary); }
+.wt-open li.on { background:var(--wt-p3); }
+.wt-open-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wt-open li small { flex:none; max-width:42%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--text-muted); }
+.wt-open-empty, .wt-open-fail { margin:6px 9px; font-size:13px; color:var(--text-muted); }
+.wt-open-fail { color:var(--yellow-gc); display:flex; align-items:center; gap:10px; }
+.wt-open-fail button { padding:2px 9px; border:1px solid #444; border-radius:6px; background:var(--wt-p3); color:var(--text-primary); font:inherit; font-size:12px; cursor:pointer; }
+
+/* Vistas */
+.wt-stage { position:relative; flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; }
+.wt-banner { margin:10px 16px 0; flex:none; }
+.wt-scroll { flex:1; min-height:0; overflow:auto; }
+.wt-pane { position:absolute; inset:0; display:flex; flex-direction:column; min-height:0; min-width:0; }
+.wt-pane.off { visibility:hidden; pointer-events:none; }
+.wt-pane > .lab-chat-pane, .wt-pane > .lab-files { flex:1; min-height:0; }
+.wt-note { margin:auto; color:var(--text-muted); }
+.wt-file { flex:1; min-height:0; display:flex; }
+.wt-file .lab-file-panel { flex:1; border-left:0; }
+.wt-chart { flex:1; min-height:0; display:flex; flex-direction:column; }
+.wt-chart-body { flex:1; min-height:0; overflow:auto; }
+.wt-chart .lab-chat-error { margin:10px 16px 0; }
+.lab-chat-pane { background:var(--bg-primary); }
+
+/* Portada */
+.wt-home { width:100%; max-width:1180px; margin:0 auto; padding:22px 24px 36px; display:grid; gap:18px; }
+.wt-home-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.wt-home-head i { width:10px; height:10px; border-radius:50%; flex:none; }
+.wt-home-head h1 { margin:0; font-size:22px; font-weight:600; letter-spacing:-.3px; overflow-wrap:anywhere; }
+.wt-shared { padding:2px 9px; border:1px solid #14524d; border-radius:999px; background:#0f2b29; color:var(--accent); font-size:12px; }
+.wt-sp { flex:1; }
+.wt-act { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border:1px solid var(--border-dark); border-radius:7px; background:var(--wt-p2); color:var(--text-primary); font:inherit; font-size:13px; white-space:nowrap; cursor:pointer; }
+.wt-act:hover { border-color:#555; background:var(--wt-p3); }
+.wt-act.pri:hover { background:var(--accent); filter:brightness(1.08); }
+.wt-home .lab-mapa { overflow:visible; border-left:0; background:none; }
+.wt-home .lab-mapa-design { padding:0; gap:0; }
+.wt-home .lab-groups { grid-template-columns:repeat(2, minmax(0,1fr)); }
+.wt-home .lab-group, .wt-home .lab-portada-nums > div { background:var(--wt-p1); border-color:var(--border-dark); }
+.wt-home .lab-row-open:hover { background:var(--wt-p2); }
+@media (max-width:900px) { .wt-home .lab-groups { grid-template-columns:minmax(0,1fr); } }
+
+/* Tablero a todo el ancho y planillas como tabla */
+.wt-board { border-left:0; }
+.wt-board .wt-board-frame { flex:1; width:100%; min-height:0; border:0; background:#fff; }
+.wt-table-wrap { flex:1; min-height:0; overflow:auto; padding:0 20px 20px; }
+.wt-table { border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:13px; font-variant-numeric:tabular-nums; }
+.wt-table th { position:sticky; top:0; z-index:1; padding:8px 14px; background:var(--wt-p2); border-bottom:1px solid var(--border); text-align:left; font-weight:600; color:var(--text-secondary); white-space:nowrap; }
+.wt-table td { padding:6px 14px; border-bottom:1px solid var(--border-dark); white-space:nowrap; }
+.wt-table .num { text-align:right; font-variant-numeric:tabular-nums; }
+.wt-table tbody tr:hover td { background:var(--wt-p1); }
+.wt-table-note { margin:12px 0 0; color:var(--text-muted); font-size:12px; }
+
+/* Ampliado: deja libre el riel de la watchlist y, si está abierta, su ancho (nunca superpuesto). */
+.workspace-shell .lab-work.expanded { top:48px; right:48px; }   /* el header global (reloj) queda a la vista entero */
+.workspace-shell.watchlist-expanded .lab-work.expanded { right:calc(var(--watchlist-width, 420px) + 48px); }
+@media (max-width:1200px) { .workspace-shell.watchlist-expanded .lab-work.expanded { right:48px; } }
+
+/* Colores del grupo y vista dividida */
+.wt-menu { max-height:min(420px, 70vh); overflow-y:auto; }
+.wt-swatches { display:flex; flex-wrap:wrap; gap:7px; padding:6px 10px 8px; }
+.wt-bar .wt-menu .wt-swatch { width:22px; height:22px; padding:0; border-radius:50%; border:2px solid transparent; }
+.wt-bar .wt-menu .wt-swatch.on { border-color:var(--text-primary); }
+.wt-pane.focused::before { content:''; position:absolute; left:0; right:0; top:0; height:2px; z-index:2; background:var(--pc, var(--accent)); pointer-events:none; }
+.wt-stage.split .wt-pane { background:var(--bg-primary); }
+.wt-divider { position:absolute; top:0; bottom:0; width:6px; z-index:3; cursor:col-resize; background:var(--border-dark); touch-action:none; }
+.wt-divider:hover, .wt-divider:focus-visible, .wt-divider:active { background:var(--accent); outline:0; }
+.wt-dropzone { position:absolute; top:0; right:0; bottom:0; width:30%; z-index:6; display:flex; align-items:center; justify-content:center; border:2px dashed var(--accent); background:#19d3c522; color:var(--accent); font-size:15px; font-weight:600; }

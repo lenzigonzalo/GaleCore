@@ -50,6 +50,10 @@
   .lab-project-list .lab-more[aria-expanded=true] { opacity:1; pointer-events:auto; }
 }
 /* Proyectos | Conversaciones (owner 17/10) */
+.lab-list-head { display:flex; align-items:stretch; gap:6px; margin:0 4px 12px; }
+.lab-list-head .lab-list-tabs { flex:1; margin:0; }
+.lab-list-hide { display:grid; place-items:center; flex:none; width:34px; padding:0; border:1px solid var(--border-dark); border-radius:8px; background:transparent; color:var(--text-muted); cursor:pointer; }
+.lab-list-hide:hover { background:var(--bg-hover); color:var(--text-primary); }
 .lab-list-tabs { display:flex; gap:2px; margin:0 4px 12px; padding:2px; border:1px solid var(--border-dark); border-radius:8px; }
 .lab-list-tabs button { flex:1; padding:6px 8px; border:0; border-radius:6px; background:transparent; color:var(--text-muted); font:var(--font-label) var(--font-sans); cursor:pointer; }
 .lab-list-tabs button[aria-selected=true] { background:var(--bg-hover); color:var(--text-primary); }

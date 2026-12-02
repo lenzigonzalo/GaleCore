@@ -1,17 +1,19 @@
 jest.mock('../api/client', () => ({ __esModule: true, default: { get: jest.fn().mockResolvedValue({ data: { items: [] } }) } }));
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Lab } from './Lab';
+import { seedChat } from '../components/lab/labSeed.testutil';
 jest.mock('../api/space', () => ({ fetchSpace: () => Promise.resolve({ items: [], shared: [] }), saveSpaceItem: () => Promise.resolve() }));
 import { labRequest } from '../api/lab';
-jest.mock('../api/lab',()=>({labRequest:jest.fn()}));
+jest.mock('../api/lab',()=>({labRequest:jest.fn(),fetchPlatformSkills:()=>Promise.resolve([])}));
 jest.mock('./LabShadow',()=>({LabShadow:({strategy,mode}:{strategy?:string|null;mode?:string})=> <div data-strategy={strategy} data-mode={mode}>Seguimiento del proyecto</div>}));
 beforeEach(() => { global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver; });
 const projects=[{id:'personal',label:'Personal',relative:'workspaces/personal'},{id:'spy',label:'Estrategia SPY',relative:'strategies/spy',strategies: ['spy_spec']}];
-beforeEach(()=>{sessionStorage.clear();jest.clearAllMocks();Element.prototype.scrollIntoView=jest.fn();(labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>{if(path==='/workspaces')return {projects,chats:[],providers:[{id:'codex',label:'Codex',installed:true}]};if(path.endsWith('/files'))return {tree:[{name:'memory',path:'memory',kind:'folder',children:[{name:'nota.md',path:'memory/nota.md',kind:'file'}]}]};if(path.includes('/files?'))return {text:'Memoria del proyecto seleccionado'};if(path==='/chats')return {id:'chat-1',project:body.project,provider:body.provider,title:'Nueva',state:'idle',messages:[]};if(path.endsWith('/messages'))return {id:'chat-1',project:'spy',provider:'codex',state:'running',messages:[{id:'m',role:'user',text:body.text}]};return {id:'chat-1',project:'spy',provider:'codex',state:'idle',messages:[]};});});
-test('Archivos es una vista del proyecto seleccionado, al lado del chat; sin vistas duplicadas de Estrategias',async()=>{render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});expect(screen.queryByRole('navigation',{name:'Archivos del proyecto'})).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));fireEvent.click(screen.getByRole('button',{name:'Archivos'}));fireEvent.click(await screen.findByRole('button',{name:'memory'}));fireEvent.click(await screen.findByRole('button',{name:'nota.md'}));expect(await screen.findByText('Memoria del proyecto seleccionado')).toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Editar'}));expect(screen.getByDisplayValue('Memoria del proyecto seleccionado')).toBeInTheDocument();expect(labRequest).toHaveBeenCalledWith('/workspaces/spy/files?path=memory%2Fnota.md');expect(screen.queryByRole('button',{name:'Shell'})).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Chat'}));expect(screen.getByRole('textbox',{name:'Mensaje al proyecto'})).toBeInTheDocument();expect(screen.queryByRole('button',{name:'Shadow'})).not.toBeInTheDocument();});
-test('borradores separados por proyecto y envío usa el chat real con el proyecto exacto',async()=>{render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});fireEvent.change(screen.getByRole('textbox',{name:'Mensaje al proyecto'}),{target:{value:'Pedido personal'}});fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));expect(screen.getByRole('textbox',{name:'Mensaje al proyecto'})).toHaveValue('');fireEvent.change(screen.getByRole('textbox',{name:'Mensaje al proyecto'}),{target:{value:'Trabajemos una estrategia en SPY'}});fireEvent.click(screen.getByRole('button',{name:'Personal'}));expect(screen.getByRole('textbox',{name:'Mensaje al proyecto'})).toHaveValue('Pedido personal');fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));fireEvent.click(screen.getByRole('button',{name:'Enviar mensaje'}));await waitFor(()=>expect(labRequest).toHaveBeenCalledWith('/chats',{project:'spy',provider:'codex'}));expect(labRequest).toHaveBeenCalledWith('/chats/chat-1/messages',{text:'Trabajemos una estrategia en SPY',mode:'workspace-write',attachments:[]});});
-test('falla de conexión visible, sin historial ni respuestas inventadas',async()=>{(labRequest as jest.Mock).mockRejectedValue(new Error('offline'));render(<Lab onMonitor={()=>{}}/>);expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar');expect(screen.getByRole('button',{name:'Enviar mensaje'})).toBeDisabled();});
+const newChat=async()=>fireEvent.click(await screen.findByText('Nuevo chat',{selector:'.wt-act'}));
+beforeEach(()=>{sessionStorage.clear();localStorage.clear();jest.clearAllMocks();Element.prototype.scrollIntoView=jest.fn();(labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>{if(path==='/workspaces')return {projects,chats:[],providers:[{id:'codex',label:'Codex',installed:true}]};if(path.endsWith('/overview'))return {project:'x',agents:[],boards:[],files:[],chats:[],strategies:path.includes('/spy/')?[{id:'spy_spec',name:'spy_spec',stage:'idea',mode:null,updated:'2026-10-30T10:00:00Z'}]:[]};if(path.endsWith('/files'))return {tree:[{name:'memory',path:'memory',kind:'folder',children:[{name:'nota.md',path:'memory/nota.md',kind:'file'}]}]};if(path.includes('/files?'))return {text:'Memoria del proyecto seleccionado'};if(path==='/chats')return {id:'chat-1',project:body.project,provider:body.provider,title:'Nueva',state:'idle',messages:[]};if(path.endsWith('/messages'))return {id:'chat-1',project:'spy',provider:'codex',state:'running',messages:[{id:'m',role:'user',text:body.text}]};return {id:'chat-1',project:'spy',provider:'codex',state:'idle',messages:[]};});});
+test('Archivos es una vista del proyecto seleccionado, al lado del chat; sin vistas duplicadas de Estrategias',async()=>{render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});expect(screen.queryByRole('navigation',{name:'Archivos del proyecto'})).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));fireEvent.click(within(await screen.findByRole('group',{name:'Proyecto Estrategia SPY'})).getByRole('button',{name:'Agregar a Estrategia SPY'}));fireEvent.click(await screen.findByRole('option',{name:/Archivos del proyecto/}));fireEvent.click(await screen.findByRole('button',{name:'memory'}));fireEvent.click(await screen.findByRole('button',{name:'nota.md'}));expect(await screen.findByText('Memoria del proyecto seleccionado')).toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Editar'}));expect(screen.getByDisplayValue('Memoria del proyecto seleccionado')).toBeInTheDocument();expect(labRequest).toHaveBeenCalledWith('/workspaces/spy/files?path=memory%2Fnota.md');expect(screen.queryByRole('button',{name:'Shell'})).not.toBeInTheDocument();fireEvent.click(screen.getByRole('button',{name:'Agregar a Estrategia SPY'}));fireEvent.click(await screen.findByRole('option',{name:/Chat nuevo/}));expect(await screen.findByRole('textbox',{name:'Mensaje al proyecto'})).toBeInTheDocument();expect(screen.queryByRole('button',{name:'Shadow'})).not.toBeInTheDocument();});
+test('borradores separados por proyecto y envío usa el chat real con el proyecto exacto',async()=>{render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});await newChat();fireEvent.change(await screen.findByRole('textbox',{name:'Mensaje al proyecto'}),{target:{value:'Pedido personal'}});fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));await newChat();expect(await screen.findByRole('textbox',{name:'Mensaje al proyecto'})).toHaveValue('');fireEvent.change(screen.getByRole('textbox',{name:'Mensaje al proyecto'}),{target:{value:'Trabajemos una estrategia en SPY'}});fireEvent.click(screen.getByRole('button',{name:'Personal'}));expect(screen.getByRole('textbox',{name:'Mensaje al proyecto'})).toHaveValue('Pedido personal');fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));fireEvent.click(screen.getByRole('button',{name:'Enviar mensaje'}));await waitFor(()=>expect(labRequest).toHaveBeenCalledWith('/chats',{project:'spy',provider:'codex'}));expect(labRequest).toHaveBeenCalledWith('/chats/chat-1/messages',{text:'Trabajemos una estrategia en SPY',mode:'workspace-write',attachments:[]});});
+test('falla de conexión visible, sin historial ni respuestas inventadas',async()=>{seedChat('personal','c1');(labRequest as jest.Mock).mockRejectedValue(new Error('offline'));render(<Lab onMonitor={()=>{}}/>);expect((await screen.findAllByRole('alert'))[0]).toHaveTextContent('No se pudo conectar');expect(screen.getAllByRole('button',{name:'Reintentar conexión'}).length).toBeGreaterThan(0);expect(screen.getByRole('button',{name:/^Portada de /})).toBeInTheDocument();expect(screen.getByRole('button',{name:'Enviar mensaje'})).toBeDisabled();});
 
 test('proyecto recibido desde Estrategias comparte la lateral y abre su seguimiento desde el panel Proyecto',async()=>{
  const host=document.createElement('div');host.id='workspace-projects';document.body.appendChild(host);
@@ -26,7 +28,7 @@ test('proyecto recibido desde Estrategias comparte la lateral y abre su seguimie
 });
 
 test('mientras responde muestra los pasos ya hechos y el actual (owner 18/10)',async()=>{
- sessionStorage.setItem('galecore:lab:chat','chat-1');
+ seedChat('spy','chat-1');
  (labRequest as jest.Mock).mockImplementation(async(path:string)=>{if(path==='/workspaces')return {projects,chats:[{id:'chat-1',project:'spy',provider:'codex',title:'Vieja',state:'running'}],providers:[{id:'codex',label:'Codex',installed:true}]};if(path.endsWith('/mapa'))return {mapa:null};return {id:'chat-1',project:'spy',provider:'codex',state:'running',activity:'Trayendo la cadena de SPY',steps:[{label:'Primero miro tu perfil.',kind:'note',at:''},{label:'Leyendo tu perfil',detail:'galecore-ai profile show',at:''},{label:'Trayendo la cadena de SPY',detail:'galecore-ai galecore get market.option_chains --symbol SPY',at:''}],messages:[{id:'m',role:'user',text:'hola'}]};});
  render(<Lab onMonitor={()=>{}}/>);
  expect(await screen.findByText('Leyendo tu perfil')).toBeInTheDocument();
@@ -37,7 +39,7 @@ test('mientras responde muestra los pasos ya hechos y el actual (owner 18/10)',a
 });
 
 test('BF-0022: el pedido de una herramienta de conector muestra «Gmail › Send message» y ofrece Permitir una vez · Permitir siempre · Rechazar',async()=>{
- sessionStorage.setItem('galecore:lab:chat','chat-1');
+ seedChat('spy','chat-1');
  (labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>{if(path==='/workspaces')return {projects,chats:[{id:'chat-1',project:'spy',provider:'claude',title:'Vieja',state:'running'}],providers:[{id:'claude',label:'Claude',installed:true}]};if(path.endsWith('/mapa'))return {mapa:null};if(path.endsWith('/permission'))return {decision:body.decision};return {id:'chat-1',project:'spy',provider:'claude',state:'running',activity:'Esperando tu permiso',permission:{id:'p1',tool:'mcp__claude_ai_Gmail__send_message',label:'Gmail › Send message',always:true,connector:'Gmail',toolLabel:'Send message'},messages:[{id:'m',role:'user',text:'mandá un mail'}]};});
  render(<Lab onMonitor={()=>{}}/>);
  const box=await screen.findByRole('alertdialog',{name:'Pedido de permiso'});
@@ -58,46 +60,46 @@ test('nuevo proyecto pide sólo el nombre; la estrategia llega después, por int
  fireEvent.submit(dialog.querySelector('form')!);
  await waitFor(()=>expect(labRequest).toHaveBeenCalledWith('/workspaces',{label:'Idea QQQ'}));
 });
-test('Proyecto aparece en todos los proyectos, sin tipos (WS-0071)',async()=>{
+test('cada proyecto abre en su Portada, sin tipos (WS-0071, WS-0107)',async()=>{
  render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});
- expect(await screen.findByRole('button',{name:'Proyecto'})).toBeInTheDocument();   // Personal
+ expect(await screen.findByRole('button',{name:'Portada de Personal',pressed:true})).toBeInTheDocument();   // la Portada es la casita del grupo, no una pestaña
+ expect(await screen.findByRole('heading',{name:'Personal'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Estrategia SPY'}));
- expect(await screen.findByRole('button',{name:'Proyecto'})).toBeInTheDocument();   // con estrategia
+ expect(await screen.findByRole('heading',{name:'Estrategia SPY'})).toBeInTheDocument();
 });
-test('el panel Proyecto lista sus estrategias e informes, y cada clic abre lo suyo (WS-0071 AC-3)',async()=>{
+test('el panel Proyecto es la portada: lista estrategias y archivos del overview, y cada clic abre lo suyo (WS-0107)',async()=>{
  const base=(labRequest as jest.Mock).getMockImplementation()!;
  const argentina={id:'argentina',label:'Argentina',relative:'workspaces/argentina',strategies:['bonos_ar','evento_ar']};
  (labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>{
   if(path==='/workspaces')return {...(await base(path,body)),projects:[argentina]};
-  if(path.endsWith('/informes'))return {informes:[{path:'memory/contexto.md',name:'contexto.md',updatedAt:'2026-11-01T10:00:00Z'}]};
-  if(path.includes('/strategy?name=evento_ar'))return {current:{ref:'strategy:evento_ar/1.0.0',approved:false,purpose:'x',spec_hash:'sha256:a',recorded_at:'2026-10-30T10:00:00Z'},integrity_failed:[]};
-  if(path.includes('/strategy?name=bonos_ar'))return {missing:true};
+  if(path.endsWith('/overview'))return {project:'argentina',agents:[],boards:[],chats:[],
+   strategies:[{id:'evento_ar',name:'evento_ar',stage:'rules',mode:null,updated:'2026-10-30T10:00:00Z'}],
+   files:[{path:'memory/contexto.md',name:'contexto.md',modified:'2026-11-01T10:00:00Z'}]};
   return base(path,body);});
  localStorage.setItem('galecore:lab:mapa','1');
  render(<Lab onMonitor={()=>{}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Argentina'}));
- expect(await screen.findByText('En diseño · 30/10/2026')).toBeInTheDocument();
- expect(screen.getByText('Idea')).toBeInTheDocument();
- expect(screen.getByRole('button',{name:'Informe contexto.md'})).toBeInTheDocument();
+ expect(await screen.findByText('Reglas')).toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Informe contexto'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:/Diseño de Evento/}));
  const view=(await screen.findByText('Seguimiento del proyecto')) as HTMLElement;
  expect(view.dataset.strategy).toBe('evento_ar');expect(view.dataset.mode).toBe('design');   // la clickeada, no la primera
  localStorage.removeItem('galecore:lab:mapa');
 });
-test('un proyecto sin estrategias ni informes dice cómo empezar',async()=>{
+test('un proyecto sin nada muestra los grupos vacíos de la portada',async()=>{
  const base=(labRequest as jest.Mock).getMockImplementation()!;
  const idea={id:'idea',label:'Idea QQQ',relative:'workspaces/idea',strategies:[]};
- (labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>path==='/workspaces'?{...(await base(path,body)),projects:[idea]}:path.endsWith('/informes')?{informes:[]}:base(path,body));
+ (labRequest as jest.Mock).mockImplementation(async(path:string,body?:any)=>path==='/workspaces'?{...(await base(path,body)),projects:[idea]}:base(path,body));
  localStorage.setItem('galecore:lab:mapa','1');
  render(<Lab onMonitor={()=>{}}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Idea QQQ'}));
- expect(await screen.findByText(/Todavía no hay estrategias ni informes/)).toBeInTheDocument();
+ expect((await screen.findAllByText(/Ningun[ao] todavía/)).length).toBeGreaterThanOrEqual(5);
  localStorage.removeItem('galecore:lab:mapa');
 });
 
 test('el selector de permisos del chat ofrece los modos del motor y arranca en la preferencia',async()=>{
   localStorage.setItem('galecore:lab:chat-prefs',JSON.stringify({modes:{claude:'plan',codex:'read-only'}}));
-  render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});
+  render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});await newChat();
   const select=await screen.findByRole('combobox',{name:'Permisos'});
   expect(select).toHaveValue('read-only');
   expect(Array.from(select.querySelectorAll('option')).map(o=>o.textContent)).toEqual(['Sólo lectura','Preguntar','Auto']);

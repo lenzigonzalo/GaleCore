@@ -44,6 +44,7 @@ Usage:
     python -m galecore_ai.adapters.cli clock [--at ISO]
     python -m galecore_ai.adapters.cli gap add --need "..." --kind data|calc|analysis|cross|action|api_error [--why "..."] [--instead "..."] [--project P] | list [--bugfix]
     python -m galecore_ai.adapters.cli project show strategy:NAME|portfolio
+    python -m galecore_ai.adapters.cli project overview PROJECT_ID
     python -m galecore_ai.adapters.cli project share KEY --with USER | unshare KEY --with USER | access KEY restricted|everyone | join ID | shared | sync KEY|--all
     python -m galecore_ai.adapters.cli project add NAME|portfolio --kind thesis|story|decision|pending|done --text "..." [--ref REF] [--closes HASH] --prompt "..."
     python -m galecore_ai.adapters.cli task create --id ID [--capability ID] [--result-slug SLUG] --strategy NAME --objective "..." --expected "..."         --source "..." [--source ...] --frequency daily|weekdays|days|every_minutes [--days mon,wed] [--time HH:MM | --minutes N]         --timezone TZ --prompt "..."
@@ -1239,7 +1240,10 @@ async def _cmd_project(args: argparse.Namespace) -> None:
     from galecore_ai.application import project
     kb = _build_knowledge_base()
     try:
-        if args.project_command in ("show", "design"):
+        if args.project_command == "overview":
+            from galecore_ai.application import overview, supervisor
+            _json_out(overview.overview(kb, args.id, read=supervisor.api_reader()))
+        elif args.project_command in ("show", "design"):
             target = args.target
             if args.project_command == "design":
                 if not target.startswith("strategy:"):
@@ -1254,7 +1258,8 @@ async def _cmd_project(args: argparse.Namespace) -> None:
             _json_out(view, exit_code=_EXIT_VALIDATION_ERROR if view["integrity_failed"] else _EXIT_SUCCESS)
         else:
             entry, path = project.add(kb=kb, name=args.name, kind=args.kind, words=args.text, prompt=args.prompt,
-                                      refs=args.ref or [], closes=args.closes or "", host_model=args.host_model)
+                                      refs=args.ref or [], closes=args.closes or "", host_model=args.host_model,
+                                      about=args.about.split(",") if args.about else None)
             _json_out({"status": "RECORDED", "project": args.name, "kind": entry.kind.value,
                        "hash": entry.hash, "path": str(path)})
     except KnowledgeError as exc:
@@ -1744,7 +1749,8 @@ async def _cmd_task(args: argparse.Namespace) -> None:
             task = t.create(kb=kb, scheduler=sch, task_id=args.id, strategy=args.strategy, objective=args.objective,
                             expected_result=args.expected, sources=args.source, schedule=schedule(), prompt=args.prompt,
                             capability=args.capability, result_slug=args.result_slug, model=args.model,
-                            tools=args.tool or None, delivery=args.delivery.split(",") if args.delivery else None)
+                            tools=args.tool or None, delivery=args.delivery.split(",") if args.delivery else None,
+                            about=args.about.split(",") if args.about else None)
             _json_out({"status": "CREATED", "task": task.model_dump(mode="json"), "schedule": task.schedule.describe(),
                        "scheduler": sch.query(task.scheduler_name)})
         elif c == "list":
@@ -2016,6 +2022,8 @@ def build_parser() -> _JsonArgumentParser:
                                                "and the owner's log (GC-AI-0026)")
     pj_sub = p_project.add_subparsers(dest="project_command", required=True)
     pj_sub.add_parser("show", help="strategy:<name> or portfolio").add_argument("target")
+    pj_sub.add_parser("overview", help="The front page of a Lab project: agents with their last runs, alerts, "
+                                       "strategies, files and boards (JSON)").add_argument("id")
     pj_sub.add_parser("design", help="Verified local design only, without research or market queries").add_argument("target")
     p_pj_share = pj_sub.add_parser("share", help="Share a project folder with another trader (uploads its files)")
     p_pj_share.add_argument("key", help="Project folder name in workspaces/ or strategies/")
@@ -2036,6 +2044,7 @@ def build_parser() -> _JsonArgumentParser:
     p_pj_add = pj_sub.add_parser("add", help="Append the owner's words: thesis, story, decision, pending or done")
     p_pj_add.add_argument("name", help="Strategy name or portfolio")
     p_pj_add.add_argument("--kind", required=True, choices=["thesis", "story", "decision", "pending", "done"])
+    p_pj_add.add_argument("--about", help="Tickers or theme the entry is about, comma-separated (WS-0107)")
     p_pj_add.add_argument("--text", required=True, help="The owner's words, verbatim")
     p_pj_add.add_argument("--ref", action="append", help="A resolvable reference (regime:, research:, …)")
     p_pj_add.add_argument("--closes", help="done only: hash (or unique prefix) of the open item it closes")
@@ -2198,6 +2207,7 @@ def build_parser() -> _JsonArgumentParser:
     p_tc.add_argument("--model", choices=["haiku", "sonnet", "opus"], help="Owner's choice; default follows the catalog")
     p_tc.add_argument("--tool", action="append", help="Keep only this read tool of the skill (repeat); default all (see `task tools`)")
     p_tc.add_argument("--delivery", help="historial (always) and/or biblioteca, comma-separated")
+    p_tc.add_argument("--about", help="Tickers or theme the task is about, comma-separated (WS-0107)")
     schedule_args(p_tc)
     t_sub.add_parser("list", help="All tasks")
     for name in ("status", "run"):

@@ -31,7 +31,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from galecore_ai.application import market_clock, model_run
+from galecore_ai.application import hilo, market_clock, model_run
 from galecore_ai.application.catalog_check import CODE_RUNNERS, cli_commands
 from galecore_ai.application.followup import history as followup_history
 from galecore_ai.application.followup import run_followup
@@ -202,7 +202,9 @@ def _save(kb: KnowledgeBase, task: TaskDefinition) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     # Absent optional fields stay out of the file: a checkout that predates them still reads the task.
-    drop = {f for f in ("result_slug", "scan", "model", "tools") if getattr(task, f) is None}
+    drop = {f for f in ("result_slug", "scan", "model", "tools", "from_chat", "project") if getattr(task, f) is None}
+    if not task.about:
+        drop.add("about")
     if task.runs_on == "pc":
         drop.add("runs_on")
     if task.delivery == ["historial"]:
@@ -480,11 +482,21 @@ def effective_tools(task: TaskDefinition, allowed: list[str]) -> list[str]:
     return [r for r in allowed if r == "Read" or r in task.tools]
 
 
+def _about_strategy(kb: KnowledgeBase, strategy: str | None) -> list[str]:
+    """WS-0107: the ticker of the strategy the task follows (its latest version), if it has one; never guessed."""
+    keys = [k for k in kb.strategies.versions() if k.split("/")[0] == strategy] if strategy else []
+    try:
+        symbol = kb.strategies.load(keys[-1]).content.symbol if keys else ""
+    except Exception:  # noqa: BLE001  (an unreadable version just means no ticker)
+        symbol = ""
+    return [symbol] if symbol else []
+
+
 def create(*, kb: KnowledgeBase, scheduler, task_id: str, strategy: str | None, objective: str, expected_result: str,
            sources: list[str], schedule: Schedule, prompt: str, code_path: Path | None = None,
            now: datetime | None = None, capability: str = "strategy_followup",
            result_slug: str | None = None, model: str | None = None, tools: list[str] | None = None,
-           delivery: list[str] | None = None, runs_on: str = "pc") -> TaskDefinition:
+           delivery: list[str] | None = None, runs_on: str = "pc", about: list[str] | None = None) -> TaskDefinition:
     now = now or datetime.now(UTC)
     if schedule.frequency == "on_use" and runs_on != "vps":
         raise TaskError("on_use (al entrar al Lab) sólo corre en el VPS: no tiene hora ni entrada en el Programador de la PC")
@@ -508,6 +520,8 @@ def create(*, kb: KnowledgeBase, scheduler, task_id: str, strategy: str | None, 
         raise TaskError("esta tarea corre por código, sin modelo ni herramientas para elegir")
     if tools is not None and (bad := [x for x in tools if x not in available_tools(capability)]):
         raise TaskError(f"herramientas fuera de la skill {capability}: {bad}")
+    extra.update(hilo.stamp())
+    extra["about"] = [a.strip().upper() for a in about or [] if a.strip()] or _about_strategy(kb, strategy)
     extra.update({k: v for k, v in (("model", model), ("tools", tools), ("delivery", delivery)) if v is not None and (v or k == "tools")})
     task = TaskDefinition(kind=capability, id=task_id, objective=objective, strategy=strategy,
                           sources=sources, expected_result=expected_result, schedule=schedule, created_at=now,

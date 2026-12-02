@@ -1,38 +1,15 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, Folder, MessageSquare, MoreHorizontal, Plus, Search, Star, Users, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, MessageSquare, MoreHorizontal, PanelLeftClose, Plus, Search, Star, Users, X } from 'lucide-react';
 import type { WorkspaceProject, WorkspaceState } from '../../api/lab';
-import { fetchSpace, saveSpaceItem } from '../../api/space';
+import { COLORS, Color, projectColor, projectColorName } from './labColors';
+import { useLabOrganization } from '../../store/useLabOrganization';
 import { strategiesOf } from '../../api/labProjects';
 import './LabProjectList.css';
 import { cssRect, cssViewport } from '../../utils/appZoom';
 
-const STORAGE = 'galecore:lab:groups:v1';
 const DRAG_TYPE = 'application/x-galecore-lab-item';
-const COLORS = { neutral: ['Gris', 'var(--text-secondary)'], green: ['Verde', 'var(--green)'], blue: ['Azul', '#8ebcff'], amber: ['Ámbar', '#edc477'], rose: ['Rosa', '#eda1bb'], violet: ['Violeta', '#b9a4ed'] };
-type Color = keyof typeof COLORS;
-type Group = { id: string; label: string; color: Color; collapsed: boolean };
-type Organization = { groups: Group[]; members: Record<string, string>; colors: Record<string, Color>; favorites: string[] };
 type Chat = WorkspaceState['chats'][number];
-/** La organización es del usuario (preferencia en su espacio); la copia local sólo evita el parpadeo al abrir. */
-const PREFERENCE_KEY = 'chat-grupos';
-function readOrganization(): Organization {
-  try { return parseOrganization(JSON.parse(localStorage.getItem(STORAGE) || 'null')); } catch { return { groups: [], members: {}, colors: {}, favorites: [] }; }
-}
-function parseOrganization(value: any): Organization {
-  try {
-    if (!value || !Array.isArray(value.groups)) throw new Error();
-    const ids = new Set<string>();
-    const groups = value.groups.filter((g: Group) => {
-      if (!g || typeof g.id !== 'string' || !g.id || ids.has(g.id) || typeof g.label !== 'string' || !g.label.trim() || !Object.prototype.hasOwnProperty.call(COLORS, g.color)) return false;
-      ids.add(g.id); return true;
-    }).map((g: Group) => ({ id: g.id, label: g.label, color: g.color, collapsed: g.collapsed === true }));
-    const members = Object.fromEntries(Object.entries(value.members || {}).filter(([key, id]) => /^(p|c):/.test(key) && typeof id === 'string' && ids.has(id)));
-    const colors = Object.fromEntries(Object.entries(value.colors || {}).filter(([key, color]) => /^(p|c):/.test(key) && typeof color === 'string' && Object.prototype.hasOwnProperty.call(COLORS, color)));
-    const favorites = Array.isArray(value.favorites) ? Array.from(new Set(value.favorites.filter((key: unknown) => typeof key === 'string' && /^(p|c):/.test(key)))) as string[] : [];
-    return { groups, members, colors, favorites } as Organization;
-  } catch { return { groups: [], members: {}, colors: {}, favorites: [] }; }
-}
 function Palette({ value, onChange }: { value: Color; onChange: (color: Color) => void }) {
   return <div className="lab-group-palette" role="group" aria-label="Paleta de colores">{(Object.keys(COLORS) as Color[]).map(color => <button type="button" key={color} aria-label={COLORS[color][0]} title={COLORS[color][0]} aria-pressed={value === color} style={{ '--group-color': COLORS[color][1] } as React.CSSProperties} onClick={() => onChange(color)}><span/>{value === color && <b aria-hidden="true">✓</b>}</button>)}</div>;
 }
@@ -57,17 +34,20 @@ interface Props {
   onToggleSync?: (project: WorkspaceProject, follow: boolean) => void;
   /** «Sincronizar» del menú «⋯» de un proyecto compartido (el mismo sync que «Actualizar» de Archivos). */
   onSync?: (project: WorkspaceProject) => void;
+  /** Botón «Ocultar proyectos» de la cabecera (sólo en el Chat, no embebido). */
+  onHide?: () => void;
 }
 /** «dd/mm hh:mm», como el resto del front. */
 const syncStamp = (iso?: string | null) => { const d = iso ? new Date(iso) : null; const t = (n: number) => String(n).padStart(2, '0'); return d && !Number.isNaN(d.getTime()) ? `${t(d.getDate())}/${t(d.getMonth() + 1)} ${t(d.getHours())}:${t(d.getMinutes())}` : ''; };
 export function LabProjectList(props: Props) {
-  const { state, projectId, chatId, expanded, onToggle, onProject, onChat, onNewChat, onCreateProject, name, onRename, editing, renameInput, onDelete, onShare, onToggleSync, onSync } = props;
+  const { state, projectId, chatId, expanded, onToggle, onProject, onChat, onNewChat, onCreateProject, name, onRename, editing, renameInput, onDelete, onShare, onToggleSync, onSync, onHide } = props;
   // Proyectos (carpetas con sus chats) o Conversaciones (todas, la más nueva arriba) — owner 17/10.
   const [query, setQuery] = useState<string | null>(null);   // owner 19/10: ya son muchos; buscar proyectos y conversaciones
   const [tab, setTab] = useState<'projects' | 'chats'>(() => { try { return localStorage.getItem('galecore:lab:list') === 'chats' ? 'chats' : 'projects'; } catch { return 'projects'; } });
   useEffect(() => { try { localStorage.setItem('galecore:lab:list', tab); } catch { /* preferencia de vista */ } }, [tab]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  const [organization, setOrganization] = useState(readOrganization);
+  const organization = useLabOrganization(s => s.organization), organize = useLabOrganization(s => s.organize), hydrate = useLabOrganization(s => s.hydrate);
+  useEffect(() => { hydrate(); }, [hydrate]);
   const [menu, setMenu] = useState<string | null>(null);
   useEffect(() => { setConfirmDelete(null); }, [menu]);
   const [editor, setEditor] = useState<{ id?: string; label: string; color: Color } | null>(null);
@@ -92,40 +72,6 @@ export function LabProjectList(props: Props) {
     const trigger = Array.from(root.current?.querySelectorAll<HTMLButtonElement>('button') || []).find(button => button.getAttribute('aria-label') === label);
     trigger?.focus();
   }, [menu, editor]);
-  // Lo guardado en el espacio manda; hasta que llega se muestra la copia local. Sólo se escribe lo que el usuario cambió.
-  const changed = useRef(false);
-  const hydrated = useRef(false);
-  const pendingUpdates = useRef<Array<(old: Organization) => Organization>>([]);
-  const [syncReady, setSyncReady] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    fetchSpace('preference').then(({ items }) => {
-      const item = items.find(i => i.kind === 'preference' && i.key === PREFERENCE_KEY && i.isOwn);
-      if (!alive) return;
-      if (item) {
-        try {
-          const canonical = parseOrganization(JSON.parse(item.content));
-          setOrganization(pendingUpdates.current.reduce((value, update) => update(value), canonical));
-        } catch { return; }
-      }
-      pendingUpdates.current = []; hydrated.current = true; setSyncReady(true);
-    }).catch(() => { /* conserva la organización local */ });
-    return () => { alive = false; };
-  }, []);
-  useEffect(() => {
-    try { localStorage.setItem(STORAGE, JSON.stringify(organization)); } catch { /* sólo caché */ }
-    if (!changed.current || !syncReady) return;
-    const timer = setTimeout(() => {
-      saveSpaceItem('preference', PREFERENCE_KEY, { title: 'Grupos del chat', content: JSON.stringify(organization), format: 'json', visibility: 'private' })
-        .catch(() => { /* conserva la organización local */ });
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [organization, syncReady]);
-  const organize = (update: (old: Organization) => Organization) => {
-    changed.current = true;
-    if (!hydrated.current) pendingUpdates.current.push(update);
-    setOrganization(update);
-  };
   useEffect(() => {
     const close = (event: PointerEvent) => { if (menuPanel.current && !menuPanel.current.contains(event.target as Node) && !lastTrigger.current?.contains(event.target as Node)) { lastTrigger.current = null; setMenu(null); } };
     const dismiss = (event: Event) => { if (event.target instanceof Node && menuPanel.current?.contains(event.target)) return; lastTrigger.current = null; setMenu(null); };
@@ -188,7 +134,7 @@ export function LabProjectList(props: Props) {
     <hr/>
     <label>Mover a grupo<select aria-label={'Grupo de ' + label} value={organization.members[key] || ''} onChange={e => move(key, e.target.value)}><option value="">{key.startsWith('c:') ? 'Dentro de su proyecto' : 'Sin grupo'}</option>{organization.groups.map(g => <option key={g.id} value={g.id}>{g.label}</option>)}</select></label>
     {organization.members[key] && <button type="button" onClick={() => move(key, '')}>Sacar del grupo</button>}
-    <span>{key.startsWith('p:') ? 'Color de carpeta' : 'Color del chat'}</span><Palette value={organization.colors[key] || organization.groups.find(g => g.id === organization.members[key])?.color || 'neutral'} onChange={color => organize(old => ({ ...old, colors: { ...old.colors, [key]: color } }))}/>{organization.colors[key] && <button type="button" onClick={() => organize(old => { const colors = { ...old.colors }; delete colors[key]; return { ...old, colors }; })}>Usar color del grupo</button>}
+    <span>{key.startsWith('p:') ? 'Color de carpeta' : 'Color del chat'}</span><Palette value={key.startsWith('p:') ? projectColorName(organization, key.slice(2)) : organization.colors[key] || organization.groups.find(g => g.id === organization.members[key])?.color || 'neutral'} onChange={color => organize(old => ({ ...old, colors: { ...old.colors, [key]: color } }))}/>{organization.colors[key] && <button type="button" onClick={() => organize(old => { const colors = { ...old.colors }; delete colors[key]; return { ...old, colors }; })}>Usar color del grupo</button>}
   </>);
   const favoriteButton = (key: string, label: string) => <button type="button" className="lab-favorite" aria-label={'Favorito: ' + label} title={organization.favorites.includes(key) ? 'Quitar de favoritos' : 'Marcar favorito'} aria-pressed={organization.favorites.includes(key)} onClick={() => { const selected = !organization.favorites.includes(key); organize(old => ({ ...old, favorites: selected ? Array.from(new Set([...old.favorites, key])) : old.favorites.filter(id => id !== key) })); }}><Star size={16}/></button>;
   const renderChat = (c: Chat, standalone = false, color?: Color) => {
@@ -203,7 +149,7 @@ export function LabProjectList(props: Props) {
     const key = 'p:' + p.id, label = name(p.id, p.label);
     const color = organization.colors[key] || groupColor;
     return <div className="lab-project-group" key={key} style={color ? { '--group-color': COLORS[color][1] } as React.CSSProperties : undefined}>
-      <div className={'lab-project-row' + (projectId === p.id ? ' selected' : '')}>{favoriteButton(key, label)}<button className="lab-project-select lab-draggable" {...dragProps(key)} onClick={() => projectId === p.id ? onToggle(p.id) : onProject(p)}><Folder size={18} style={{ color: 'var(--group-color, currentColor)' }}/>{editing === p.id ? renameInput(p.id, p.label) : <span>{label}</span>}{p.shared && <Users size={14} className="lab-shared-badge" aria-label="Compartido"/>}</button>{optionsButton(key, label)}<button className="lab-icon" aria-label={(expanded[p.id] ? 'Contraer ' : 'Expandir ') + p.label} aria-expanded={!!expanded[p.id]} onClick={() => onToggle(p.id)}>{expanded[p.id] ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button></div>
+      <div className={'lab-project-row' + (projectId === p.id ? ' selected' : '')}>{favoriteButton(key, label)}<button className="lab-project-select lab-draggable" {...dragProps(key)} onClick={() => projectId === p.id ? onToggle(p.id) : onProject(p)}><Folder size={18} style={{ color: projectColor(organization, p.id) }}/>{editing === p.id ? renameInput(p.id, p.label) : <span>{label}</span>}{p.shared && <Users size={14} className="lab-shared-badge" aria-label="Compartido"/>}</button>{optionsButton(key, label)}<button className="lab-icon" aria-label={(expanded[p.id] ? 'Contraer ' : 'Expandir ') + p.label} aria-expanded={!!expanded[p.id]} onClick={() => onToggle(p.id)}>{expanded[p.id] ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button></div>
       {itemOptions(key, label)}
       {expanded[p.id] && <div className="lab-project-chats"><button className="lab-project-new" onClick={() => onNewChat(p)}><Plus size={14}/>Nuevo chat</button>{chats.filter(c => c.project === p.id && !organization.members['c:' + c.id]).map(c => renderChat(c))}</div>}
     </div>;
@@ -218,7 +164,10 @@ export function LabProjectList(props: Props) {
   const searchButton = <button className="lab-icon lab-list-action" aria-label={'Buscar ' + what} title={'Buscar ' + what} aria-pressed={query !== null} onClick={() => setQuery(q => q === null ? '' : null)}><Search size={21}/></button>;
   const searchBox = query !== null && <label className="lab-search"><Search size={15} aria-hidden="true"/><input autoFocus aria-label={'Buscar ' + what} placeholder={'Buscar ' + what} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setQuery(null); }}/>{query && <button type="button" aria-label="Limpiar búsqueda" onClick={() => setQuery('')}><X size={14}/></button>}</label>;
   return <div className="lab-project-list" ref={root}>
-    <div className="lab-list-tabs" role="tablist" aria-label="Lista"><button role="tab" aria-selected={tab === 'projects'} onClick={() => { setTab('projects'); setQuery(null); }}>Proyectos</button><button role="tab" aria-selected={tab === 'chats'} onClick={() => { setTab('chats'); setQuery(null); }}>Conversaciones</button></div>
+    <div className="lab-list-head">
+      <div className="lab-list-tabs" role="tablist" aria-label="Lista"><button role="tab" aria-selected={tab === 'projects'} onClick={() => { setTab('projects'); setQuery(null); }}>Proyectos</button><button role="tab" aria-selected={tab === 'chats'} onClick={() => { setTab('chats'); setQuery(null); }}>Conversaciones</button></div>
+      {onHide && <button type="button" className="lab-icon lab-list-hide" aria-label="Ocultar proyectos" title="Ocultar proyectos (Ctrl+B)" onClick={onHide}><PanelLeftClose size={16}/></button>}
+    </div>
     {tab === 'chats' ? <>
     <div className="lab-project-heading"><div>{searchButton}</div></div>
     {searchBox}
