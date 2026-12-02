@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, Cog, FileText, LayoutDashboard, Lightbulb, MessageSquare, MinusCircle } from 'lucide-react';
-import { labRequest, WorkspaceProject } from '../../api/lab';
+import { WorkspaceProject } from '../../api/lab';
+import { cachedOverview, loadOverview } from './labOverview';
 import { strategyName as prettyName } from '../shadow/panelPresentation';
 import './LabMapa.css';
 
@@ -123,15 +124,19 @@ export function AgentView({ agent, data, open }: { agent: OverviewAgent; data: O
 export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenBoard, onOpenChat, bare }: {
   bare?: boolean; onOpenBoard?: (path: string) => void; project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
 }) {
-  const [data, setData] = useState<Overview | null>(null);
+  const filled = (v: Overview): Overview => ({ ...v, agents: v.agents ?? [], strategies: v.strategies ?? [], files: v.files ?? [], boards: v.boards ?? [], chats: v.chats ?? [] });
+  const cached = cachedOverview<Overview>(project.id);
+  const [data, setData] = useState<Overview | null>(cached ? filled(cached) : null);
   const [error, setError] = useState(false);
   const [agentId, setAgentId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     setError(false);
-    labRequest<Overview>('/workspaces/' + encodeURIComponent(project.id) + '/overview', undefined, 65000)
-      .then(v => { if (active) setData({ ...v, agents: v.agents ?? [], strategies: v.strategies ?? [], files: v.files ?? [], boards: v.boards ?? [], chats: v.chats ?? [] }); }).catch(() => { if (active) setError(true); });
+    const last = cachedOverview<Overview>(project.id);
+    setData(last ? filled(last) : null);  // la última leída al instante; la fresca la reemplaza al llegar
+    loadOverview<Overview>(project.id)
+      .then(v => { if (active) setData(filled(v)); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [project.id, running]);
   useEffect(() => setAgentId(null), [project.id]);

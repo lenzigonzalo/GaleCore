@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { LabProyecto } from './LabProyecto';
 import { labRequest } from '../../api/lab';
+import { resetOverviewCache } from './labOverview';
 jest.mock('../../api/lab', () => ({ labRequest: jest.fn() }));
 
 const project = { id: 'sandwich_spy', label: 'Sandwich SPY', relative: 'workspaces/sandwich_spy', strategies: ['bonos_ar', 'evento_ar'] };
@@ -24,7 +25,7 @@ const empty = { project: 'x', agents: [], strategies: [], files: [], boards: [],
 const show = (cb: Partial<{ onDesign: any; onOpenFile: any; onOpenChat: any; onResults: any }> = {}) =>
   render(<LabProyecto project={project} running={false} onDesign={cb.onDesign || jest.fn()} onOpenFile={cb.onOpenFile || jest.fn()} onOpenChat={cb.onOpenChat} onResults={cb.onResults}/>);
 
-beforeEach(() => { jest.clearAllMocks(); (labRequest as jest.Mock).mockResolvedValue(overview); });
+beforeEach(() => { jest.clearAllMocks(); resetOverviewCache(); (labRequest as jest.Mock).mockResolvedValue(overview); });
 
 test('la portada lee /overview y muestra los números y los cinco grupos', async () => {
   show();
@@ -111,4 +112,18 @@ test('las estrategias con mode «shadow» van en «Bots» con su chip; las copia
   expect(order.indexOf('Bonos Ar')).toBeLessThan(order.indexOf('Ideas y trades'));
   fireEvent.click(within(group).getByRole('button', { name: /Reversion contagio/ }));
   expect(onDesign).not.toHaveBeenCalled();
+});
+
+test('volver a la portada la muestra al instante con la última leída y la refresca por detrás (sin «Leyendo…»)', async () => {
+  const first = show();
+  expect(await screen.findByRole('heading', { name: 'Sandwich SPY' })).toBeInTheDocument();
+  first.unmount();
+  let resolve: (v: any) => void = () => {};
+  (labRequest as jest.Mock).mockReturnValue(new Promise(r => { resolve = r; }));
+  show();
+  expect(screen.getByRole('heading', { name: 'Sandwich SPY' })).toBeInTheDocument();
+  expect(screen.queryByText('Leyendo…')).not.toBeInTheDocument();
+  expect(labRequest).toHaveBeenCalledTimes(2);
+  resolve({ ...overview, label: 'Sandwich SPY' });
+  expect(await screen.findByRole('heading', { name: 'Sandwich SPY' })).toBeInTheDocument();
 });

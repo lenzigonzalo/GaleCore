@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { labRequest, WorkspaceFile, WorkspaceState } from '../../api/lab';
+import { cachedOverview, loadOverview } from './labOverview';
 import { TabType } from './labTabs';
 import { TAB_ICON } from './LabTabBar';
 import { Overview, stem, whenOf } from './LabProyecto';
@@ -36,8 +37,9 @@ export function LabOpenMenu({ anchor, projectId, state, symbols, initialFilter =
     return () => { live = false; };
   }, [projectId]);
   const loadBoards = useCallback(() => {
-    let live = true; setBoards({ status: 'loading', items: [] });
-    labRequest<Overview>('/workspaces/' + encodeURIComponent(projectId) + '/overview', undefined, 65000)
+    let live = true; const last = cachedOverview<Overview>(projectId);
+    setBoards(last ? { status: 'ok', items: last.boards ?? [] } : { status: 'loading', items: [] });
+    loadOverview<Overview>(projectId)
       .then(r => { if (live) setBoards({ status: 'ok', items: r.boards ?? [] }); }).catch(() => { if (live) setBoards({ status: 'error', items: [] }); });
     return () => { live = false; };
   }, [projectId]);
