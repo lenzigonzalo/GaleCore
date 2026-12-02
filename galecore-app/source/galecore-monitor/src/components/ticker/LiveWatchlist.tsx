@@ -24,7 +24,7 @@ export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, sock
   open:boolean; enabled:boolean; onClose:()=>void; onToggle?:()=>void; onSelect:()=>void; socketStatus:ConnectionStatus;
   subscribeSymbol:(symbol:string)=>void; unsubscribeSymbol:(symbol:string)=>void;
   onOpenSettings?:()=>void; onLogout?:()=>void; accountActive?:boolean;
-  width?:number; onWidthChange?:(width:number)=>void; compact?:boolean;   // compact (Chat): la columna sólo trae la watchlist
+  width?:number; onWidthChange?:(width:number)=>void; compact?:boolean;   // compact (Chat): la columna trae watchlist y avisos (los avisos pasan al asistente en el paso 2)
 }) {
   const { tickers, rules, rulesLoading, rulesError, loadRules, adHocSearch, adHocSymbols, pinAdHoc, unpinAdHoc, selectedSymbol, setSelectedSymbol } = useGexStore();
   const { tickers: platformTickers, loading: platformLoading, error: platformError } = useAppConfigStore();
@@ -45,7 +45,7 @@ export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, sock
   const openRef = useRef(open);
   openRef.current = open;
   // El aviso del strike pide decidir ya: suena y abre la campana, esté donde esté el usuario.
-  const openAlerts = () => { if (compact) return; setPanelMode('alerts'); if (!openRef.current) (onToggle ?? onClose)(); };
+  const openAlerts = () => { setPanelMode('alerts'); if (!openRef.current) (onToggle ?? onClose)(); };
   const { alerts: strike, notice: strikeNotice } = useStrikeAlerts(enabled, openAlerts);
   const agentAlerts = useAgentAlerts(enabled, openAlerts);
   const panel = useRef<HTMLElement>(null);
@@ -117,9 +117,9 @@ export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, sock
   };
   return <div>
     {enabled && <nav id="lw-tools" className="lw-tools" aria-label="Paneles de mercado"><button aria-label="Abrir watchlist" aria-expanded={open && panelMode === 'watchlist'} aria-controls="lw-panel" className={open && panelMode === 'watchlist' ? "active" : ""} onClick={() => togglePanel('watchlist')}><Bookmark size={23}/></button>
-      {!compact && <><button aria-label="Abrir calendario" aria-expanded={open && calendarMode} aria-controls="lw-panel" className={open && calendarMode ? 'active' : ''} onClick={() => togglePanel('calendar')}><CalendarDays size={23}/></button>
+      {!compact && <button aria-label="Abrir calendario" aria-expanded={open && calendarMode} aria-controls="lw-panel" className={open && calendarMode ? 'active' : ''} onClick={() => togglePanel('calendar')}><CalendarDays size={23}/></button>}
       <button aria-label="Abrir avisos" aria-expanded={open && alertsMode} aria-controls="lw-panel" className={open && alertsMode ? 'active' : ''} onClick={() => togglePanel('alerts')}><Bell size={23}/>{(strike.length > 0 || strikeNotice) && <i className="lw-badge" aria-label={`${strike.length} cerca del strike`} />}</button>
-      {onOpenSettings&&<div className="lw-account"><AccountMenu docked onOpenSettings={onOpenSettings} onLogout={onLogout} active={accountActive}/></div>}</>}</nav>}
+      {!compact && onOpenSettings&&<div className="lw-account"><AccountMenu docked onOpenSettings={onOpenSettings} onLogout={onLogout} active={accountActive}/></div>}</nav>}
     <aside id="lw-panel" ref={panel} className="lw-drawer" style={{width}} aria-labelledby="lw-title" hidden={!open || !enabled}>
       <div className="lw-resize" role="separator" tabIndex={0} aria-label={alertsMode ? 'Ancho de avisos' : calendarMode ? 'Ancho de calendario' : 'Ancho de watchlist'} aria-orientation="vertical" aria-valuemin={360} aria-valuemax={720} aria-valuenow={width}
         title="Arrastrá para ajustar el ancho · doble clic para restablecer"

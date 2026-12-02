@@ -22,14 +22,14 @@ function Dock({ compact = true }: { compact?: boolean }) {
 }
 beforeEach(() => { useGexStore.setState({ rules: {} as any, rulesError: null, tickers: [] }); });
 
-test('en el Chat la columna queda fija con sólo el botón de la watchlist, sin franja de aparición', async () => {
+test('en el Chat la columna queda fija con watchlist y avisos (sin calendario ni cuenta), sin franja de aparición', async () => {
   const { container } = render(<Dock/>);
   expect(container.querySelector('.lw-reveal')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Mostrar paneles de mercado' })).not.toBeInTheDocument();
   expect(screen.getByRole('navigation', { name: 'Paneles de mercado' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Abrir watchlist' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Abrir calendario' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Abrir avisos' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Abrir avisos' })).toBeInTheDocument();
   await act(async () => {});
 });
 
@@ -47,10 +47,10 @@ test('el botón abre y cierra el panel de la watchlist', async () => {
   await act(async () => {});
 });
 
-test('un aviso de strike no abre el panel de avisos en el Chat; fuera del Chat sí y trae calendario y avisos', async () => {
+test('un aviso de strike abre el panel de avisos también en el Chat (no se pierde); fuera del Chat trae además calendario', async () => {
   const { rerender } = render(<Dock/>);
   act(() => mockStrikeNotify?.());
-  expect(screen.queryByText('Avisos de la cuenta')).not.toBeInTheDocument();
+  expect(screen.getByText('Avisos de la cuenta')).toBeVisible();
   rerender(<Dock compact={false}/>);
   expect(screen.getByRole('button', { name: 'Abrir calendario' })).toBeInTheDocument();
   act(() => mockStrikeNotify?.());
