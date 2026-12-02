@@ -1091,6 +1091,16 @@ def _cmd_board(args: argparse.Namespace) -> None:
             out = board.add_piece(kb, project, args.name, piece_of(args.piece), _board_ask)
         elif c == "set":
             out = board.set_piece(kb, project, args.name, args.piece_id, piece_of(args.piece), _board_ask)
+        elif c == "apply":
+            try:
+                ops = json.loads(args.ops)
+            except ValueError as exc:
+                raise board.BoardError("invalid_ops", f"--ops no es JSON válido: {exc}") from None
+            out = board.apply_ops(kb, project, args.name, ops, _board_ask, title=args.title, about=args.about,
+                                  from_chat=args.from_chat, serves=args.serves)
+            if not out["applied"] and not out["created"]:
+                _json_out(out, exit_code=_EXIT_VALIDATION_ERROR)
+                return
         elif c == "remove":
             out = board.remove_piece(kb, project, args.name, args.piece_id)
         else:
@@ -2225,6 +2235,15 @@ def build_parser() -> _JsonArgumentParser:
     p_bd_set = _board_cmd("set", "Replace a whole piece")
     p_bd_set.add_argument("--piece-id", required=True)
     p_bd_set.add_argument("--piece", required=True)
+    p_bd_apply = _board_cmd("apply", "Several operations in one call (add/set/remove/move); creates the board with "
+                                     "--title if it does not exist; written once")
+    p_bd_apply.add_argument("--ops", required=True,
+                            help='JSON list: {"op":"add","piece":{…}} | {"op":"set","id":…,"piece":{…}} | '
+                                 '{"op":"remove","id":…} | {"op":"move","id":…,"to":n}')
+    p_bd_apply.add_argument("--title", help="Required to create the board; on an existing one it renames it")
+    p_bd_apply.add_argument("--about", nargs="+", help="Tickers or themes it is about")
+    p_bd_apply.add_argument("--from-chat", dest="from_chat")
+    p_bd_apply.add_argument("--serves", help="Strategy it serves")
     _board_cmd("remove", "Remove a piece").add_argument("--piece-id", required=True)
     p_bd_move = _board_cmd("move", "Move a piece to an index (0 = first)")
     p_bd_move.add_argument("--piece-id", required=True)

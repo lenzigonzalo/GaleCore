@@ -347,6 +347,109 @@ def move_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str, to:
     return _result(path, board)
 
 
+def _memoized(ask: Ask) -> Ask:
+    """One call to GaleCore per (capability, resolved params) within a batch; a failure is remembered too."""
+    seen: dict[str, tuple[bool, object]] = {}
+
+    def cached(capability: str, params: dict) -> object:
+        key = f"{capability}|{json.dumps(params, sort_keys=True, default=str)}"
+        if key not in seen:
+            try:
+                seen[key] = (True, ask(capability, params))
+            except Exception as exc:  # noqa: BLE001  (the same failure is replayed to each piece)
+                seen[key] = (False, exc)
+        ok, value = seen[key]
+        if not ok:
+            raise value  # type: ignore[misc]
+        return value
+
+    return cached
+
+
+def _apply_op(op: dict, board: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: str, today: date) -> str:
+    """Apply one operation to the in-memory board; returns the id it touched or raises BoardError."""
+    kind = op.get("op")
+    pieces = board["pieces"]
+    if kind == "add":
+        if not isinstance(op.get("piece"), dict):
+            raise BoardError("invalid_op", "add lleva piece (objeto JSON)")
+        stored = _prepare(op["piece"], ask, kb, project_id, name, today)
+        if any(p["id"] == stored["id"] for p in pieces):
+            raise BoardError("piece_exists", f"ya hay una pieza {stored['id']!r} en el tablero (usá set para cambiarla)")
+        pieces.append(stored)
+        return stored["id"]
+    piece_id = op.get("id")
+    if not isinstance(piece_id, str) or not piece_id:
+        raise BoardError("invalid_op", f"{kind} lleva id (texto)")
+    index = _index(board, piece_id)
+    if kind == "set":
+        piece = op.get("piece")
+        if not isinstance(piece, dict):
+            raise BoardError("invalid_op", "set lleva piece (objeto JSON)")
+        if piece.get("id") not in (None, piece_id):
+            raise BoardError("invalid_piece", f"el id de la pieza ({piece['id']!r}) no coincide con el id {piece_id!r}")
+        pieces[index] = _prepare({**piece, "id": piece_id}, ask, kb, project_id, name, today)
+    elif kind == "remove":
+        del pieces[index]
+    else:  # move
+        to = op.get("to")
+        if not isinstance(to, int) or isinstance(to, bool):
+            raise BoardError("invalid_op", "move lleva to (entero, 0 = primero)")
+        if not 0 <= to < len(pieces):
+            raise BoardError("bad_index", f"to va de 0 a {len(pieces) - 1}")
+        pieces.insert(to, pieces.pop(index))
+    return piece_id
+
+
+def apply_ops(kb: KnowledgeBase, project_id: str, name: str, ops: object, ask: Ask, *, title: str | None = None,
+              about: list[str] | None = None, from_chat: str | None = None, serves: str | None = None,
+              today: date | None = None) -> dict:
+    """Several operations in one go: applied in order on a copy, the failing ones are skipped and reported, and the
+    board is written once (one version, one backup) if something applied or the board was created."""
+    if not isinstance(ops, list) or not ops:
+        raise BoardError("invalid_ops", "ops es una lista JSON no vacía de operaciones")
+    path = _path(kb, project_id, name)
+    board_name = path.name.removesuffix(SUFFIX)
+    created = not path.exists()
+    if created:
+        if not title or not title.strip():
+            raise BoardError("board_not_found", f"no existe el tablero {board_name!r}; pasá --title para crearlo")
+        board = _new_board(title.strip(), about, from_chat, serves)
+    else:
+        board = _load(path, name)
+        if title and title.strip():
+            board["title"] = title.strip()
+        if about is not None:
+            board["about"] = list(about)
+        if from_chat is not None:
+            board["from_chat"] = from_chat
+        if serves is not None:
+            board["serves"] = serves
+    ask, day = _memoized(ask), today or _today()
+    applied: list[dict] = []
+    failed: list[dict] = []
+    for i, op in enumerate(ops):
+        kind = op.get("op") if isinstance(op, dict) else None
+        touched = op.get("id") if isinstance(op, dict) and isinstance(op.get("id"), str) else None
+        if touched is None and kind == "add" and isinstance(op.get("piece"), dict)                 and isinstance(op["piece"].get("id"), str):
+            touched = op["piece"]["id"]
+        try:
+            if kind not in ("add", "set", "remove", "move"):
+                raise BoardError("invalid_op", f"operación desconocida {kind!r}; válidas: add, set, remove, move"
+                                 if isinstance(op, dict) else "cada operación es un objeto JSON")
+            touched = _apply_op(op, board, ask, kb, project_id, board_name, day)
+            applied.append({"i": i, "op": kind, "id": touched})
+        except BoardError as exc:
+            entry = {"i": i, "op": kind}
+            if touched:
+                entry["id"] = touched
+            failed.append({**entry, "error": exc.code, "message": exc.message, **exc.detail})
+    if applied or created:
+        _write(path, board, backup=True)
+    return {**_result(path, board), "ok": not failed, "created": created, "applied": applied,
+            "failed": failed}
+
+
 def _index(board: dict, piece_id: str) -> int:
     for i, p in enumerate(board["pieces"]):
         if p.get("id") == piece_id:

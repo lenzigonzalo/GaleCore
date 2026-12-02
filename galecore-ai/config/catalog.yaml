@@ -378,9 +378,7 @@ entries:
     galecore_capabilities: []
     data_needs: []
     flow:
-      - board list
-      - board new <nombre> --title "<título>" --about <SYM> --from-chat <id>
-      - board add <nombre> --piece '<json>'   # una por pieza; si da error, corregir con lo que dice y repetir
+      - board apply <nombre> --title "<título>" --about <SYM> --ops '[{"op":"add","piece":{…}}, …]'   # todo el pedido en un comando; si algo falla, un segundo apply sólo con eso
     stored_as: none
     controls:
       - "Read-only: every piece is checked against one real GaleCore answer before it is written; nothing is written if it fails"

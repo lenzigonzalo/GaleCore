@@ -195,3 +195,77 @@ def test_overview_lists_boards_with_kind_and_the_broken_one(proj):
     assert boards["qqq"]["path"] == "files/qqq.board.json"
     assert boards["roto"]["broken"] is True and boards["roto"]["title"] == "roto"
     assert boards["viejo.html"]["kind"] == "html" and "broken" not in boards["viejo.html"]
+
+
+# ── apply: several operations, one write ──────────────────────────────────────
+
+def _add(pid, **extra):
+    return {"op": "add", "piece": {**PIECE, "id": pid, **extra}}
+
+
+def test_apply_creates_the_board_with_four_adds_in_one_write(kb):  # noqa: F811
+    d = _workspace(kb, "p")
+    ask = Ask()
+    out = board.apply_ops(kb, "p", "nuevo", [_add(x) for x in "abcd"], ask, title="Nuevo", about=["SPY"], today=TODAY)
+    # Decision: creating + applying is ONE write, so the new board is at version 1 (not 2) and leaves no backup.
+    assert out["ok"] and out["created"] and out["version"] == 1 and out["pieces"] == ["a", "b", "c", "d"]
+    assert [a["id"] for a in out["applied"]] == ["a", "b", "c", "d"] and out["failed"] == []
+    assert not (d / "files" / ".boards").exists()
+    assert board.show(kb, "p", "nuevo")["about"] == ["SPY"]
+    assert len(ask.calls) == 1   # four pieces of the same capability and params -> one call
+
+
+def test_apply_without_title_on_a_missing_board_is_refused(kb):  # noqa: F811
+    _workspace(kb, "p")
+    e = _refused("board_not_found", board.apply_ops, kb, "p", "nuevo", [_add("a")], Ask(), today=TODAY)
+    assert "--title" in e.message
+
+
+def test_apply_memoizes_ask_per_capability_and_params(proj):
+    kb, _ = proj  # noqa: F811
+    ask = Ask()
+    ops = [_add("a"), _add("b"), _add("c", params={"symbol": "SPY"})]
+    board.apply_ops(kb, "p", "qqq", ops, ask, today=TODAY)
+    assert [c[1]["symbol"] for c in ask.calls] == ["QQQ", "SPY"]
+
+
+def test_apply_mixes_ok_and_failed_and_notes_the_gap(proj):
+    kb, files = proj  # noqa: F811
+    board.apply_ops(kb, "p", "qqq", [_add("a"), _add("b")], Ask(), today=TODAY)   # version 1 -> 2
+    ops = [{"op": "remove", "id": "a"}, _add("x", capability="compute.nada", title="Magia")]
+    out = board.apply_ops(kb, "p", "qqq", ops, Ask(), title="QQQ nuevo", today=TODAY)
+    assert out["ok"] is False and out["pieces"] == ["b"] and out["version"] == 3
+    assert out["applied"] == [{"i": 0, "op": "remove", "id": "a"}]
+    (bad,) = out["failed"]
+    assert (bad["i"], bad["op"], bad["id"], bad["error"]) == (1, "add", "x", "unknown_capability")
+    assert bad["gap"]["id"] == "magia" and [g["id"] for g in gap_log.items(kb.base)] == ["magia"]
+    assert _stored(files)["title"] == "QQQ nuevo" and (files / ".boards" / "qqq" / "v2.json").is_file()
+    assert not (files / ".boards" / "qqq" / "v3.json").exists()   # one backup for the whole apply
+
+
+def test_apply_with_nothing_applied_does_not_write(proj):
+    kb, files = proj  # noqa: F811
+    before = (files / "qqq.board.json").read_text(encoding="utf-8")
+    ops = [{"op": "remove", "id": "nada"}, {"op": "bailar"}, {"op": "add"}, 7]
+    out = board.apply_ops(kb, "p", "qqq", ops, Ask(), title="Otro título", today=TODAY)
+    assert out["ok"] is False and out["applied"] == [] and out["created"] is False and out["version"] == 1
+    assert [f["error"] for f in out["failed"]] == ["piece_not_found", "invalid_op", "invalid_op", "invalid_op"]
+    assert out["failed"][0]["id"] == "nada" and [f["i"] for f in out["failed"]] == [0, 1, 2, 3]
+    assert (files / "qqq.board.json").read_text(encoding="utf-8") == before
+
+
+def test_apply_move_and_set_inside_one_apply(proj):
+    kb, files = proj  # noqa: F811
+    board.apply_ops(kb, "p", "qqq", [_add("a"), _add("b"), _add("c")], Ask(), today=TODAY)
+    ops = [{"op": "move", "id": "c", "to": 0}, {"op": "set", "id": "a", "piece": {k: v for k, v in PIECE.items() if k != "id"} | {"title": "Nueva"}},
+           {"op": "move", "id": "b", "to": 9}, {"op": "add", "piece": {**PIECE, "id": "c"}}]
+    out = board.apply_ops(kb, "p", "qqq", ops, Ask(), today=TODAY)
+    assert out["pieces"] == ["c", "a", "b"] and [a["op"] for a in out["applied"]] == ["move", "set"]
+    assert [f["error"] for f in out["failed"]] == ["bad_index", "piece_exists"]
+    assert next(p for p in _stored(files)["pieces"] if p["id"] == "a")["title"] == "Nueva"
+
+
+def test_apply_ops_must_be_a_non_empty_list(proj):
+    kb, _ = proj  # noqa: F811
+    for bad in ({"op": "add"}, [], "x"):
+        _refused("invalid_ops", board.apply_ops, kb, "p", "qqq", bad, Ask(), today=TODAY)
