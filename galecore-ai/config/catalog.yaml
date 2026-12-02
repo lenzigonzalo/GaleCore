@@ -361,18 +361,40 @@ entries:
       - One done analysis per alert, create-only and hashed; a failed one says why and can be asked again
       - "Not checked - that the reading is right; it describes what the numbers say, the decision is the owner's"
 
+  - id: tablero
+    kind: investigation
+    serves: >-
+      Armar o cambiar un tablero vivo del proyecto con comandos board: piezas con datos de GaleCore que el monitor
+      dibuja al lado del chat y refresca solo (cotización en vivo, el resto cada X), sin gastar modelo al mirarlo.
+      Una consulta puntual sigue en el chat con una tabla.
+    example_requests:
+      - Armame un tablero de QQQ con el precio y los muros de gamma
+      - Sacá el VIX del tablero
+      - Haceme un panel con los muros de SPY
+      - Armame un dashboard de volatilidad
+      - Sumale AMD al tablero
+    skill: skills/tablero/SKILL.md
+    output_contract: galecore_ai.contracts.research.ResearchContent
+    galecore_capabilities: []
+    data_needs: []
+    flow:
+      - board list
+      - board new <nombre> --title "<título>" --about <SYM> --from-chat <id>
+      - board add <nombre> --piece '<json>'   # una por pieza; si da error, corregir con lo que dice y repetir
+    stored_as: none
+    controls:
+      - "Read-only: every piece is checked against one real GaleCore answer before it is written; nothing is written if it fails"
+      - "What GaleCore does not have is noted as a gap and the piece is not added; the model cannot embed data or HTML"
+      - "Looking at or refreshing the board calls no model and no Lab: the monitor asks GaleCore with the trader's login"
+      - "Not checked - that the board shows what the trader meant; the trader changes it from the chat"
+
   - id: html_board
     kind: investigation
     serves: >-
-      Armar un tablero, panel o informe visual como un único .html autocontenido en el proyecto, con datos de GaleCore
-      embebidos y su fecha a la vista, que se abre renderizado a la derecha del chat. Una consulta puntual sigue en el
-      chat con una tabla.
+      Abrir o retocar un tablero .html autocontenido ya generado en el proyecto (foto con datos embebidos). Para un
+      tablero nuevo o vivo va tablero.
     example_requests:
-      - Armame un tablero de SPY
-      - Haceme un panel con mi cartera
-      - Un informe visual de la macro
-      - Haceme un gráfico de la curva de tasas
-      - Armame un dashboard de volatilidad
+      - Abrí el tablero html de la macro que armamos
     skill: skills/html-board/SKILL.md
     output_contract: galecore_ai.contracts.research.ResearchContent
     galecore_capabilities: []

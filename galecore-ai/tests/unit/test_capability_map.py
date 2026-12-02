@@ -107,6 +107,7 @@ def test_armar_says_html_board_is_a_snapshot():
     rows = {r["id"]: r for r in cm.armar(load_catalog())}
     assert {"html_board", "capability_builder", "scheduled_report", "skill_propia"} <= set(rows)
     assert "foto" in rows["html_board"]["queda"]
+    assert "tablero" in rows and "no gasta modelo" in rows["tablero"]["queda"]
 
 
 def test_no_text_claims_a_cadence_of_5_minutes():
