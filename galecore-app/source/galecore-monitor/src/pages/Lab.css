@@ -1,12 +1,10 @@
 .lab-chat-workspace { position:relative; display:grid; grid-template-columns:260px minmax(0,1fr); height:100%; min-height:0; font:14px var(--font-sans); color:var(--text-primary); }
-.lab-chat-workspace.sidebar-collapsed { grid-template-columns:64px minmax(0,1fr); }
 .lab-chat-sidebar { display:flex; flex-direction:column; min-height:0; padding:18px 12px; border-right:1px solid var(--border-dark); background:var(--bg-secondary); overflow-y:auto; }
 .lab-sidebar-resize { position:absolute; z-index:20; top:0; bottom:0; left:var(--lab-sidebar-width,310px); width:10px; transform:translateX(-50%); cursor:col-resize; touch-action:none; user-select:none; }
 .lab-sidebar-resize::before { content:""; position:absolute; top:50%; left:3px; width:4px; height:28px; transform:translateY(-50%); border-radius:3px; background:var(--border-light); }
 .lab-sidebar-resize::after { content:""; position:absolute; inset:0 4px; background:transparent; transition:background-color 120ms; }
 .lab-sidebar-resize:hover::after,.lab-sidebar-resize:focus-visible::after,.lab-sidebar-resize:active::after { background:var(--focus-ring); }
 .lab-sidebar-resize:focus-visible { outline:2px solid var(--focus-ring); outline-offset:-2px; }
-.lab-sidebar-heading { display:flex; align-items:center; gap:4px; margin-bottom:30px; }
 .lab-new-chat { flex:1; display:flex; align-items:center; gap:10px; padding:12px 10px; border:0; border-radius:8px; color:var(--text-primary); background:transparent; text-align:left; font:inherit; cursor:pointer; white-space:nowrap; }
 .lab-new-chat:hover,.lab-icon:hover { background:var(--bg-hover); }
 .lab-icon { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:34px; height:34px; border:0; border-radius:6px; background:transparent; color:var(--text-muted); cursor:pointer; }
@@ -33,9 +31,6 @@
   .lab-chat-sidebar > nav { flex:1; min-height:0; overflow-y:auto; }
   .lab-sidebar-heading,.lab-project-heading,.lab-sidebar-footer { flex-shrink:0; }
 }
-.sidebar-collapsed .lab-sidebar-heading { flex-direction:column; }
-.sidebar-collapsed .lab-new-chat { padding:10px; }
-.sidebar-collapsed .lab-new-chat span { display:none; }
 .lab-chat-main { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .lab-chat-header { display:flex; align-items:center; gap:16px; padding:6px 28px; min-height:48px; border-bottom:1px solid var(--border-dark); flex-shrink:0; }
 .lab-project-title { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; flex:1; min-width:0; }
@@ -194,7 +189,6 @@
 @media(max-width:1100px) { .lab-design-overview { grid-template-columns:1fr; gap:8px; } }
 @media(max-width:700px) { .lab-design-view { padding:20px 16px; } .lab-design-view h1 { font-size:22px; } .lab-design-facts,.lab-design-entry-facts,.lab-design-evaluation { grid-template-columns:1fr; gap:14px; } .lab-definition-table th,.lab-definition-table td { padding:10px 12px; } }
 .lab-chat-workspace { font-size: 16px; grid-template-columns: var(--lab-sidebar-width,310px) minmax(0, 1fr); }
-.lab-chat-workspace.sidebar-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
 .lab-project-select { font-size: 16px; }
 .lab-project-chats button { font-size: 15px; }
 .lab-project-row { align-items: center; } .lab-chat-row { display: flex; align-items: center; }
@@ -271,10 +265,8 @@
 }
 @media (max-width: 480px) {
   .lab-chat-workspace { grid-template-columns: 1fr; }
-  .lab-chat-workspace.sidebar-collapsed { grid-template-columns: 64px minmax(0, 1fr); }
-  .lab-chat-workspace:not(.sidebar-collapsed) .lab-chat-sidebar { max-height: 180px; border-right: 0; border-bottom: 1px solid var(--border-dark); }
-  .lab-chat-workspace:not(.sidebar-collapsed) { grid-template-rows: auto minmax(0, 1fr); }
-  .lab-sidebar-heading { margin-bottom: 8px; }
+  .lab-chat-workspace .lab-chat-sidebar { max-height: 180px; border-right: 0; border-bottom: 1px solid var(--border-dark); }
+  .lab-chat-workspace { grid-template-rows: auto minmax(0, 1fr); }
   .lab-sidebar-footer { padding-top: 8px; }
   .lab-chat-composer small { font-size:var(--font-label); }
   .lab-chat-composer select { min-width: 0; }
@@ -512,10 +504,7 @@ select.lab-mode { appearance:none; text-align:center; }
 
 /* «Nuevo chat» y las etiquetas salieron (owner 28/10): el botón de ocultar la barra queda sobre la fila de pestañas */
 .lab-chat-sidebar { position:relative; }
-.lab-sidebar-heading { position:absolute; top:18px; right:12px; z-index:3; margin:0; }
-.lab-chat-sidebar .lab-list-tabs { margin-right:40px; }
 .lab-project-heading { justify-content:flex-end; }
-.sidebar-collapsed .lab-sidebar-heading { position:static; }
 .lab-chat-sidebar .lab-list-tabs button { min-width:0; padding-inline:6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* Conversación abierta: el cuadro es de una sola línea (+ y micrófono, texto, controles); el chat nuevo queda alto (owner 28/10) */

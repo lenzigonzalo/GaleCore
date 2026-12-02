@@ -131,7 +131,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
   useApplyTextSizes();
 
   return (
-    <div className={'workspace-shell flex flex-col has-watchlist-dock' + (watchlistOpen ? ' watchlist-expanded' : '') + (isLabWorkspace ? ' watchlist-autohide' : '')} style={{ height: 'calc(100 * var(--vh))', backgroundColor: 'var(--bg-primary)', '--watchlist-width': `${watchlistWidth}px` } as React.CSSProperties}>
+    <div className={'workspace-shell flex flex-col has-watchlist-dock' + (watchlistOpen ? ' watchlist-expanded' : '')} style={{ height: 'calc(100 * var(--vh))', backgroundColor: 'var(--bg-primary)', '--watchlist-width': `${watchlistWidth}px` } as React.CSSProperties}>
         <WorkspaceHeader status={<StatusBar connectionStatus={socketStatus} lastUpdate={lastUpdate}/>} active={tab} onChange={setTab} onLogout={onLogout}
           onSymbol={async symbol => {
             let store = useGexStore.getState();
@@ -143,9 +143,9 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
             store.setSelectedSymbol(selected);
             if (tab !== 'gex') setMarketIndicator('price');
             setTab('gex');
-          }} navHidden={navHidden} onNavToggle={() => setNavHidden(v => !v)} />
+          }} navHidden={navHidden} onNavToggle={isLabWorkspace ? undefined : () => setNavHidden(v => !v)} />
       <div className="workspace-body flex flex-1">
-      {!navHidden && <WorkspaceNav active={tab} onChange={setTab} onLogout={onLogout} width={navWidth} onResize={setNavWidth} />}
+      {(!navHidden || isLabWorkspace) && <WorkspaceNav active={tab} onChange={setTab} onLogout={onLogout} width={navWidth} onResize={setNavWidth} />}
       <div className="flex flex-col flex-1 min-w-0" style={{ position: 'relative' }}>
 
 
@@ -171,7 +171,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
           {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} userId={userId} projectRequest={projectRequest} chartRequest={chartRequest} market={{ subscribeSymbol, unsubscribeSymbol, socketStatus }} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab}/></div>}
         </main>
       </div>
-      <LiveWatchlist open={watchlistOpen} enabled autoHide={isLabWorkspace} width={watchlistWidth} onWidthChange={setWatchlistWidth} onClose={() => setWatchlistOpen(false)} onToggle={() => setWatchlistOpen(v => !v)} onSelect={() => {
+      <LiveWatchlist open={watchlistOpen} enabled compact={isLabWorkspace} width={watchlistWidth} onWidthChange={setWatchlistWidth} onClose={() => setWatchlistOpen(false)} onToggle={() => setWatchlistOpen(v => !v)} onSelect={() => {
         // Con el Lab a la vista, el símbolo abre (o enfoca) su gráfico en el grupo activo del Lab en vez de saltar a Mercado.
         const symbol = useGexStore.getState().selectedSymbol;
         if (isLabWorkspace && symbol) { setChartRequest(previous => ({ symbol, sequence: (previous?.sequence || 0) + 1 })); return; }

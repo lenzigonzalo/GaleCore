@@ -2,6 +2,9 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Lab } from './Lab';
 import { seedChat } from '../components/lab/labSeed.testutil';
+import { useLabLayout } from '../store/useLabLayout';
+import { useLabOrganization } from '../store/useLabOrganization';
+import { emptyOrganization } from '../components/lab/labColors';
 jest.mock('../api/space', () => ({ fetchSpace: () => Promise.resolve({ items: [], shared: [] }), saveSpaceItem: () => Promise.resolve() }));
 // Sin red en el test: las sugerencias del chat pedían /Lab/Suggestions de verdad (y Node 20.9 se cae al cerrar el socket).
 jest.mock('../api/client', () => ({ __esModule: true, default: { get: jest.fn().mockResolvedValue({ data: { items: [] } }) } }));
@@ -11,6 +14,7 @@ jest.mock('../components/lab/LabMarkdown', () => ({ LabMarkdown: () => null }));
 jest.mock('./LabShadow', () => ({ LabShadow: () => null }));
 beforeEach(() => {
   sessionStorage.clear(); localStorage.clear(); jest.clearAllMocks();
+  useLabLayout.setState({ listHidden: false }); useLabOrganization.setState({ organization: emptyOrganization() });
   (labRequest as jest.Mock).mockResolvedValue({ projects: [{ id: 'personal', label: 'Personal', type: 'personal' }], chats: [], providers: [{ id: 'codex', label: 'Codex', installed: true }] });
   window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 });
@@ -94,4 +98,46 @@ test('una conversación que falla al cargar muestra el error sin bienvenida de c
   expect(screen.queryByRole('heading', { name: 'Tu espacio personal' })).not.toBeInTheDocument();
   expect(container.querySelector('.wt-pane:not(.off) .lab-chat-pane')).not.toHaveClass('empty');
   expect(screen.getByRole('button', { name: 'Enviar mensaje' })).toBeDisabled();
+});
+
+test('con la lista oculta desde el riel la columna no se dibuja, sin segundo botón ni tirador; al mostrarla vuelve', async () => {
+  const { container } = render(<Lab onMonitor={() => {}} />);
+  await screen.findByRole('button', { name: 'Personal' });
+  expect(screen.queryByRole('button', { name: /^(Ocultar|Mostrar) proyectos$/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('separator', { name: 'Ancho de proyectos' })).toBeInTheDocument();
+  act(() => useLabLayout.getState().toggleList());
+  expect(container.querySelector('.lab-chat-workspace')).toHaveClass('sidebar-hidden');
+  expect(container.querySelector('.lab-chat-workspace')).not.toHaveClass('sidebar-collapsed');
+  expect(screen.queryByRole('separator', { name: 'Ancho de proyectos' })).not.toBeInTheDocument();
+  act(() => useLabLayout.getState().toggleList());
+  expect(container.querySelector('.lab-chat-workspace')).not.toHaveClass('sidebar-hidden');
+  expect(screen.getByRole('separator', { name: 'Ancho de proyectos' })).toBeInTheDocument();
+});
+
+test('con la lista oculta, los favoritos aparecen en el hueco del riel y su menú flotante abre portada, chat y nuevo chat', async () => {
+  const host = document.createElement('div'); host.id = 'workspace-rail-slot'; document.body.appendChild(host);
+  const chats = ['uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis'].map((t, i) => ({ id: 'c' + i, project: 'spy', provider: 'codex', title: t, state: 'idle', createdAt: new Date(2026, 0, i + 1).toISOString(), messages: [] }));
+  const metadata = { projects: [{ id: 'personal', label: 'Personal', type: 'personal' }, { id: 'spy', label: 'SPY GEX', type: 'workspace' }], chats, providers: [{ id: 'codex', installed: true }] };
+  (labRequest as jest.Mock).mockImplementation((path: string) => Promise.resolve(path === '/workspaces' ? metadata : chats[0]));
+  useLabOrganization.setState({ organization: { ...emptyOrganization(), favorites: ['p:spy', 'c:c1', 'p:nada'] } });
+  const { unmount } = render(<Lab active onMonitor={() => {}} />);
+  await screen.findByRole('button', { name: 'Personal' });
+  expect(host.querySelector('.rail-fav-chip')).toBeNull();   // con la lista visible no hay favoritos en el riel
+  act(() => useLabLayout.getState().toggleList());
+  const chip = await within(host).findByRole('button', { name: 'SPY GEX' });
+  expect(host).toContainElement(chip); expect(chip).toHaveTextContent('SG'); expect(host.querySelectorAll('.rail-fav-chip')).toHaveLength(1);
+  expect(chip).not.toHaveAttribute('aria-current');   // el activo es Personal
+  fireEvent.mouseEnter(chip.parentElement!);
+  const menu = await screen.findByRole('menu', { name: 'Proyecto SPY GEX' });
+  expect(within(menu).getAllByRole('menuitem').map(b => b.textContent)).toEqual(['Portada', 'seis', 'cinco', 'cuatro', 'tres', 'dos', 'Nuevo chat']);
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Portada' }));
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  await waitFor(() => expect(chip).toHaveAttribute('aria-current', 'true'));   // abrir la portada lo vuelve el proyecto activo (barrita)
+  fireEvent.focus(chip);
+  fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Nuevo chat' }));
+  expect(await screen.findByRole('tab', { name: 'Chat nuevo' })).toBeInTheDocument();
+  fireEvent.focus(chip);
+  fireEvent.keyDown(chip, { key: 'Escape' });
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  unmount(); host.remove();
 });

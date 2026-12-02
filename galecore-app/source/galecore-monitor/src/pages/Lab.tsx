@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { Tab } from '../components/layout/TabNav';
 import { labRequest, WorkspaceProject, WorkspaceState, fetchPlatformSkills, PlatformSkill } from '../api/lab';
 import { strategyName } from '../components/shadow/panelPresentation';
@@ -15,6 +15,10 @@ import { Workspace, activeProject, activeTab, closeGroup, dropMatching, dropProj
 import { fetchSpace } from '../api/space';
 import { disabledSkillKeys } from '../api/skillsOff';
 import { useCurrentUserStore } from '../store/useCurrentUserStore';
+import { useLabLayout } from '../store/useLabLayout';
+import { useLabOrganization } from '../store/useLabOrganization';
+import { projectColor } from '../components/lab/labColors';
+import { LabRailFavorites } from '../components/lab/LabRailFavorites';
 import './Lab.css';
 import { useTextSize } from '../components/settings/TextSizeSettings';
 import { cssPx } from '../utils/appZoom';
@@ -23,7 +27,7 @@ const limitSidebarWidth = (width: number, available: number) => Math.max(200, Ma
 // Commit con el que Vercel compiló esta web (vacío en local). Una sola petición de actualización del Lab por carga de página.
 const WEB_COMMIT = process.env.REACT_APP_COMMIT || '';
 let updateAsked = false;
-export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onSidebarToggle, onLogout, embedded = false, active = false, projectRequest, chartRequest, market, userId, onFollowStrategy }: { embedded?: boolean; active?: boolean; projectRequest?: { id: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
+export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chartRequest, market, userId, onFollowStrategy }: { embedded?: boolean; active?: boolean; projectRequest?: { id: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
   const storeUser = useCurrentUserStore(s => s.user?.userId);
   const uid = userId || storeUser || 'anon';
   const [projectHost, setProjectHost] = useState<HTMLElement | null>(null);
@@ -33,6 +37,11 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   // En la página del Lab el título va en la barra superior: una franja menos para el trabajo.
   const [headerHost, setHeaderHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHeaderHost(active && !embedded ? document.getElementById('workspace-header-slot') : null); }, [active, embedded]);
+  // Favoritos en el riel de la barra general (sólo con la lista de proyectos oculta): su hueco existe mientras se está en el Chat.
+  const listHidden = useLabLayout(s => s.listHidden);
+  const organization = useLabOrganization(s => s.organization);
+  const [railHost, setRailHost] = useState<HTMLElement | null>(null);
+  useEffect(() => { setRailHost(active && !embedded && listHidden ? document.getElementById('workspace-rail-slot') : null); }, [active, embedded, listHidden]);
   const handledRequest = useRef<number | undefined>(undefined);
   const handledChart = useRef<number | undefined>(undefined);
   const [state, setState] = useState<WorkspaceState | null>(null);
@@ -44,7 +53,6 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   const [fileToOpen, setFileToOpen] = useState<string | undefined>();
   const [drafts, setDrafts] = useState<Drafts>({});
   const [queues, setQueues] = useState<Queues>({});
-  const [collapsed, setCollapsed] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     try {
       const stored = Number(localStorage.getItem('galecore:lab:sidebar-width'));
@@ -182,16 +190,19 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   const blocked = !!sharingOpen || sharedOpen;
   // El nombre del proyecto ya está en la barra de pestañas y el uso del chat está en su caja de texto: el encabezado queda vacío.
   const chatHeader = <header className={"lab-chat-header" + (headerHost ? " in-global-header" : "")}><div className="lab-project-title"/><div className="lab-header-actions"/></header>;
+  const hideList = sidebarHidden || (!embedded && listHidden);
   const projectSidebar = <aside className="lab-chat-sidebar" id="lab-project-sidebar">
-      <div className="lab-sidebar-heading">{!embedded && !onSidebarToggle && <button className="lab-icon" aria-label={collapsed ? 'Mostrar proyectos' : 'Ocultar proyectos'} onClick={()=>setCollapsed(v=>!v)}>{collapsed ? <PanelLeftOpen size={18}/> : <PanelLeftClose size={18}/>}</button>}</div>
-      {!collapsed && <LabProjectList state={state} projectId={projectId} chatId={chatId} expanded={expanded}
+      <LabProjectList state={state} projectId={projectId} chatId={chatId} expanded={expanded}
         onToggle={id => setExpanded(v => ({ ...v, [id]: !v[id] }))} onProject={selectProject} onChat={selectChat}
         onNewChat={newChat} onCreateProject={() => setSharedOpen(true)}
-        name={name} onRename={startEdit} editing={editing} renameInput={renameInput} onDelete={remove} onShare={p => setSharingOpen(p)} onToggleSync={toggleSync} onSync={syncNow}/> }
+        name={name} onRename={startEdit} editing={editing} renameInput={renameInput} onDelete={remove} onShare={p => setSharingOpen(p)} onToggleSync={toggleSync} onSync={syncNow}/>
     </aside>;
-  return <div ref={workspace} className={'lab-chat-workspace' + (embedded ? ' embedded' : '') + (sidebarHidden ? ' sidebar-hidden' : collapsed ? ' sidebar-collapsed' : '')} style={{ '--lab-sidebar-width': sidebarWidth + 'px', '--lab-chat-font-size': chatFontSize } as React.CSSProperties}>
+  const favorites = organization.favorites.filter(key => key.startsWith('p:')).map(key => state?.projects.find(p => p.id === key.slice(2))).filter((p): p is WorkspaceProject => !!p);
+  return <div ref={workspace} className={'lab-chat-workspace' + (embedded ? ' embedded' : '') + (hideList ? ' sidebar-hidden' : '')} style={{ '--lab-sidebar-width': sidebarWidth + 'px', '--lab-chat-font-size': chatFontSize } as React.CSSProperties}>
+    <LabRailFavorites host={railHost} projects={favorites} chats={state?.chats || []} activeId={projectId} name={p => name(p.id, p.label)} color={id => projectColor(organization, id)}
+      onProject={selectProject} onHome={p => setWs(w => openTab(w, makeTab('home', '', p.id)))} onChat={selectChat} onNewChat={newChat}/>
     {embedded ? (projectHost && createPortal(projectSidebar, projectHost)) : projectSidebar}
-    {!embedded && !collapsed && !sidebarHidden && <div className="lab-sidebar-resize" role="separator" tabIndex={0} aria-label="Ancho de proyectos" aria-orientation="vertical" aria-controls="lab-project-sidebar"
+    {!embedded && !hideList && <div className="lab-sidebar-resize" role="separator" tabIndex={0} aria-label="Ancho de proyectos" aria-orientation="vertical" aria-controls="lab-project-sidebar"
       aria-valuemin={200} aria-valuemax={limitSidebarWidth(480, workspace.current?.clientWidth || cssPx(window.innerWidth))} aria-valuenow={sidebarWidth}
       title="Arrastrá para ajustar · flechas para cambiar ancho · doble clic para restablecer"
       onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId); }}
