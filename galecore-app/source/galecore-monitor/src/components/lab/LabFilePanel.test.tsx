@@ -28,3 +28,13 @@ test('el botón Recargar fuerza la lectura', async () => {
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Recargar' })); });
   await waitFor(() => expect(frame(container)).toBe('b'));
 });
+
+test('un .board.json abre el tablero (LabBoard) y no un iframe', async () => {
+  (labRequest as jest.Mock).mockResolvedValue({ text: JSON.stringify({ schema: 'galecore.board/1', title: 'QQQ', pieces: [] }) });
+  const { container } = render(<LabFilePanel projectId="p" folder="p" path="files/qqq.board.json" board onOpen={() => {}}/>);
+  expect(await screen.findByRole('heading', { name: 'QQQ' })).toBeInTheDocument();
+  expect(container.querySelector('iframe')).toBeNull();
+  (labRequest as jest.Mock).mockClear();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Actualizar todo' })); });
+  await waitFor(() => expect(labRequest).toHaveBeenCalledTimes(1));   // vuelve a leer la receta
+});

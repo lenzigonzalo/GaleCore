@@ -11,14 +11,14 @@ export type Health = 'ok' | 'fired' | 'failed' | 'no_data' | 'not_due';
 export interface OverviewRun { at: string | null; health: Health; summary: string }
 export interface OverviewAgent { id: string; name: string; about?: string[]; from_chat?: string | null; serves?: string | null; schedule: string; runs_on: string; status: string; runs: OverviewRun[] }
 export interface OverviewStrategy { id: string; name: string; stage: string | null; mode: string | null; symbol?: string | null; from_chat?: string | null; updated: string | null; shared_without_design?: boolean }
-export interface OverviewFile { path: string; name: string; modified: string }
+export interface OverviewFile { path: string; name: string; modified: string; kind?: 'board' | 'html'; title?: string; about?: string[]; from_chat?: string | null; serves?: string | null; broken?: boolean }
 export interface OverviewChat { id: string; title: string; updated: string | null }
 export interface Overview { project: string; label?: string | null; agents: OverviewAgent[]; strategies: OverviewStrategy[]; files: OverviewFile[]; boards: OverviewFile[]; chats: OverviewChat[] }
 
 const STAGES: Record<string, string> = { idea: 'Idea', hypothesis: 'Hipótesis', rules: 'Reglas', ready: 'Lista', complete: 'Completa' };
 export const HEALTH: Record<Health, string> = { ok: 'Todo bien', fired: 'Avisó', failed: 'Falló', no_data: 'Sin datos', not_due: 'No le tocaba' };
 /** El ícono dice el tipo de archivo (§A16): el nombre va sin la extensión; el tooltip conserva el completo. */
-export const stem = (name: string) => name.replace(/\.[^./]+$/, '') || name;
+export const stem = (name: string) => name.replace(/\.board\.json$/i, '').replace(/\.[^./]+$/, '') || name;
 export const RUNS_ON: Record<string, string> = { pc: 'Esta PC', vps: 'Servidor' };
 export const STATUS: Record<string, string> = { active: 'Activo', paused: 'Pausado' };
 
@@ -76,7 +76,7 @@ function Portada({ data, name, open, onResults, bare }: { data: Overview; name: 
         {data.chats.length ? data.chats.map(c => <Row key={c.id} icon={<MessageSquare size={16}/>} title={c.title} label={'Chat ' + c.title} right={whenOf(c.updated)} tip={fullWhen(c.updated)} onClick={() => open.chat?.(c.id)}/>) : <Empty what="Ninguno todavía"/>}
       </Group>
       <Group icon={<LayoutDashboard size={16}/>} title="Tableros" count={data.boards.length}>
-        {data.boards.length ? data.boards.map(b => <Row key={b.path} icon={<LayoutDashboard size={16}/>} title={stem(b.name)} label={'Tablero ' + stem(b.name)} right={whenOf(b.modified)} tip={b.name + ' · ' + fullWhen(b.modified)} onClick={() => (open.board ?? open.file)(b.path)}/>) : <Empty what="Ninguno todavía"/>}
+        {data.boards.length ? data.boards.map(b => <Row key={b.path} icon={<LayoutDashboard size={16}/>} title={b.title || stem(b.name)} label={'Tablero ' + (b.title || stem(b.name))} right={whenOf(b.modified)} tip={b.name + ' · ' + fullWhen(b.modified)} onClick={() => (open.board ?? open.file)(b.path)}/>) : <Empty what="Ninguno todavía"/>}
       </Group>
       <Group icon={<Lightbulb size={16}/>} title="Estrategias" count={data.strategies.length}>
         {bots.length > 0 && <><div className="lab-sub">Bots</div>{bots.map(stratRow)}</>}

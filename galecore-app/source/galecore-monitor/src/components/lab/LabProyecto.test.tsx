@@ -127,3 +127,14 @@ test('volver a la portada la muestra al instante con la última leída y la refr
   resolve({ ...overview, label: 'Sandwich SPY' });
   expect(await screen.findByRole('heading', { name: 'Sandwich SPY' })).toBeInTheDocument();
 });
+
+test('un tablero como receta se lista con su título; uno roto se lista igual', async () => {
+  (labRequest as jest.Mock).mockResolvedValue({ ...overview, boards: [
+    { path: 'files/qqq.board.json', name: 'qqq', kind: 'board', title: 'QQQ', modified: '2026-11-21T09:00:00Z' },
+    { path: 'files/roto.board.json', name: 'roto', kind: 'board', title: 'roto', broken: true, modified: '2026-11-21T09:00:00Z' }] });
+  const onOpenFile = jest.fn();
+  render(<LabProyecto project={project} running={false} onDesign={jest.fn()} onOpenFile={onOpenFile}/>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Tablero QQQ' }));
+  expect(onOpenFile).toHaveBeenCalledWith('files/qqq.board.json');
+  expect(screen.getByRole('button', { name: 'Tablero roto' })).toBeInTheDocument();
+});

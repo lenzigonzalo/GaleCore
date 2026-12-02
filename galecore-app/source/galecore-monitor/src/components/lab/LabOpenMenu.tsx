@@ -26,7 +26,7 @@ export function LabOpenMenu({ anchor, projectId, title, state, symbols, initialF
   const [filter, setFilter] = useState<OpenFilter>(initialFilter);
   const [cursor, setCursor] = useState(0);
   const [files, setFiles] = useState<Source<{ path: string; name: string; folder: string }>>({ status: 'loading', items: [] });
-  const [boards, setBoards] = useState<Source<{ path: string; name: string; modified: string }>>({ status: 'loading', items: [] });
+  const [boards, setBoards] = useState<Source<{ path: string; name: string; modified: string; title?: string }>>({ status: 'loading', items: [] });
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -72,7 +72,7 @@ export function LabOpenMenu({ anchor, projectId, title, state, symbols, initialF
     const upper = query.trim().toUpperCase();
     symbols.filter(s => match(s)).forEach(s => out.push({ key: 's:' + s, kind: 'chart', type: 'chart', id: s, label: s, context: 'Gráfico', icon: 'chart' }));
     if (q && SYMBOL.test(query.trim()) && !symbols.includes(upper)) out.push({ key: 's:' + upper, kind: 'chart', type: 'chart', id: upper, label: 'Abrir gráfico de ' + upper, context: 'Gráfico', icon: 'chart' });
-    boards.items.filter(b => match(stem(b.name), b.path, 'tablero')).forEach(b => out.push({ key: 'b:' + b.path, kind: 'board', type: 'board', id: b.path, label: stem(b.name), context: 'Tablero · ' + whenOf(b.modified), icon: 'board' }));
+    boards.items.filter(b => match(b.title || stem(b.name), b.path, 'tablero')).forEach(b => out.push({ key: 'b:' + b.path, kind: 'board', type: 'board', id: b.path, label: b.title || stem(b.name), context: 'Tablero · ' + whenOf(b.modified), icon: 'board' }));
     if (match('archivos del proyecto', 'explorador')) out.push({ key: 'files', kind: 'doc', type: 'files', id: 'files', label: 'Archivos del proyecto', context: 'Explorador', icon: 'files' });
     files.items.filter(f => match(f.name, f.path)).forEach(f => out.push({ key: 'f:' + f.path, kind: 'doc', type: 'file', id: f.path, label: f.name, context: f.folder || 'Raíz', icon: 'file' }));
     if (match('agentes', 'agente')) out.push({ key: 'agents', kind: 'agents', type: 'agents', id: 'agents', label: 'Agentes', context: 'Fichas e historial', icon: 'agents' });

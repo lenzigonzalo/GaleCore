@@ -184,3 +184,50 @@ export function groupPositions(positions: PositionResponse[]): GroupedPosition[]
     return { underlyingSymbol: sym, legs, legCount: legs.length, unrealizedPnl, realizedToday, typeLabel };
   });
 }
+
+// ── Tableros como receta (WS-0107, D-0018): formato de los valores de una pieza ──
+const MINUS = '−';
+
+/** Número en es-AR a mano (miles con punto, coma decimal), igual en cualquier entorno; sin signo. */
+function esNum(abs: number, decimals: number): string {
+  const [int, dec] = abs.toFixed(decimals).split('.');
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return dec ? `${grouped},${dec}` : grouped;
+}
+const signOf = (n: number, plus: boolean) => n < 0 ? MINUS : plus && n > 0 ? '+' : '';
+
+/**
+ * Valor de una pieza de tablero según la receta: `format` (price, int, pct, date, compact) y `unit` (usd, musd, busd, pct, pts).
+ * Sin `format`, la unidad decide: pct → porcentaje, plata → compacto, el resto → número de 2 decimales.
+ */
+export function fmtBoardValue(value: unknown, unit?: string | null, format?: string | null): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (format === 'date') {
+    const d = typeof value === 'number' ? new Date(value > 1e10 ? value : value * 1000) : new Date(String(value).length <= 10 ? String(value) + 'T00:00:00' : String(value));
+    if (Number.isNaN(d.getTime())) return String(value);
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return typeof value === 'string' ? value : '—';
+  const kind = format || (unit === 'pct' ? 'pct' : unit === 'usd' || unit === 'musd' || unit === 'busd' ? 'compact' : 'price');
+  const abs = Math.abs(n);
+  if (kind === 'int') return signOf(n, false) + esNum(Math.round(abs), 0);
+  if (kind === 'pct') return `${signOf(n, true)}${esNum(abs, 2)} %`;
+  if (kind === 'compact') {
+    if (unit === 'usd' || unit === 'musd' || unit === 'busd') {
+      const millions = unit === 'musd' ? abs : unit === 'busd' ? abs * 1000 : abs / 1e6;
+      const body = millions >= 1000 ? `${esNum(millions / 1000, 1)} mil M` : `${esNum(millions, 0)} M`;
+      return `${signOf(n, true)}${body}`;
+    }
+    const body = abs >= 1e6 ? `${esNum(abs / 1e6, 1)} M` : abs >= 1000 ? `${esNum(abs / 1000, 1)} mil` : esNum(abs, abs < 100 && !Number.isInteger(abs) ? 1 : 0);
+    return signOf(n, false) + body;
+  }
+  return signOf(n, false) + esNum(abs, 2);   // price, pts
+}
+
+/** Una pieza pinta verde/rojo sólo los valores de plata y de porcentaje. */
+export function boardTone(value: unknown, unit?: string | null, format?: string | null): 'up' | 'down' | undefined {
+  const signed = unit === 'usd' || unit === 'musd' || unit === 'busd' || unit === 'pct' || format === 'pct';
+  const n = typeof value === 'number' ? value : NaN;
+  return signed && Number.isFinite(n) && n !== 0 ? (n > 0 ? 'up' : 'down') : undefined;
+}
