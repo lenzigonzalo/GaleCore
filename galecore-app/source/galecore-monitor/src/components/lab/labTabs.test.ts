@@ -1,4 +1,4 @@
-import { activeProject, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, leaveSplit, loadPanel, makeTab, moveGroup, moveSub, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
+import { activeProject, allTabs, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, leaveSplit, loadPanel, makeTab, moveGroup, moveSub, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
 
 const ids = (ws: Workspace, project = activeProject(ws)) => ordered(groupOf(ws, project)!).map(t => t.type + ':' + t.id);
 const uidOf = (ws: Workspace, type: string, id: string) => ws.groups.flatMap(g => g.tabs).find(t => t.type === type && t.id === id)!.uid;
@@ -310,6 +310,20 @@ test('abrir desde una vista de la división va al otro lado y el foco queda en e
   const bar = openTab(ws, makeTab('file', 'barra.md', 'p'));     // sin origen: reemplaza el lado enfocado
   expect(bar.split).toMatchObject({ left: uidOf(bar, 'file', 'barra.md'), right: a });
   expect(openTab(charts('A'), makeTab('file', 'x.md', 'p'), { from: 'nada' }).split).toBeNull();      // sin división todo igual
+});
+
+test('abrir desde un chat sin vista dividida divide: el chat a la izquierda enfocado y lo abierto a la derecha; desde otra vista no', () => {
+  let ws = openTab(emptyWorkspace('p'), makeTab('chat', 'c1', 'p'));
+  const c1 = uidOf(ws, 'chat', 'c1');
+  const out = openTab(ws, makeTab('board', 'files/qqq.html', 'p'), { from: c1 });
+  const b = uidOf(out, 'board', 'files/qqq.html');
+  expect(out.split).toMatchObject({ left: c1, right: b });
+  expect(out.focus).toBe(c1);
+  const again = openTab(leaveSplit(out, b), makeTab('board', 'files/qqq.html', 'p'), { from: c1 });   // ya abierto: se reutiliza y se muestra al lado
+  expect(again.split).toMatchObject({ left: c1, right: b });
+  expect(allTabs(again).filter(t => t.type === 'board')).toHaveLength(1);
+  const home = allTabs(ws).find(t => t.type === 'home')!.uid;
+  expect(openTab(ws, makeTab('file', 'a.md', 'p'), { from: home }).split).toBeNull();   // desde la portada, sin cambios
 });
 
 test('«Quitar de la vista» saca la pestaña de la división sin cerrarla y la otra queda enfocada', () => {

@@ -13,7 +13,7 @@ const clock = (ms: number) => { const d = new Date(ms), t = (n: number) => Strin
 export function cacheLeft(last: { at: string; cached: number } | undefined, now = Date.now()): number | undefined {
   const at = last ? Date.parse(last.at) : NaN;
   if (!last || !(last.cached > 0) || !Number.isFinite(at)) return undefined;
-  return Math.max(0, Math.ceil((at + CACHE_MINUTES * 60000 - now) / 60000));
+  return Math.min(CACHE_MINUTES, Math.max(0, Math.ceil((at + CACHE_MINUTES * 60000 - now) / 60000)));   // con el reloj del servidor adelantado no pasa de 60 min (se veía «1 h 1 min» y luego «1 h»)
 }
 
 /** Uso del chat en la caja de texto: cronómetro con lo que falta de caché (gris, naranja con 10 min o menos, rojo vencida) y, al pasar el mouse o enfocar, el detalle. Sólo lo que el motor informa. */

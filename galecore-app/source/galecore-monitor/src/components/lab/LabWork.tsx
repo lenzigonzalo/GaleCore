@@ -85,6 +85,15 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const projectOf = useCallback((id: string) => state?.projects.find(p => p.id === id), [state]);
   const label = useCallback((id: string) => ws.prefs[id]?.alias || projectName(id), [ws.prefs, projectName]);
   const visible = visibleUids(ws);
+  // Turnos de chat terminados por proyecto (de «running» a otro estado): los archivos abiertos de ese proyecto se vuelven a leer.
+  const chatStates = useRef<Record<string, string>>({});
+  const [turns, setTurns] = useState<Record<string, number>>({});
+  useEffect(() => {
+    const prev = chatStates.current, next: Record<string, string> = {}, done: string[] = [];
+    for (const c of state?.chats || []) { next[c.id] = c.state; if (prev[c.id] === 'running' && c.state !== 'running') done.push(c.project); }
+    chatStates.current = next;
+    if (done.length) setTurns(t => { const n = { ...t }; for (const p of done) n[p] = (n[p] || 0) + 1; return n; });
+  }, [state]);
   const split = ws.split;
   // Asistente (paso 2): aparece solo con una única vista (chat o portada) y lugar; sus avisos se consultan acá mientras el Chat está a la vista.
   const focusType = findTab(ws, ws.focus)?.tab.type;
@@ -98,7 +107,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     if (t.type === 'home') return 'Portada';
     if (t.type === 'chat') return isNewChat(t) ? 'Chat nuevo' : state?.chats.find(c => c.id === t.id)?.title || 'Chat';
     if (t.type === 'chart') return t.id;
-    if (t.type === 'file') return baseName(t.id);
+    if (t.type === 'file') return stem(baseName(t.id));
     if (t.type === 'board') return stem(baseName(t.id));
     if (t.type === 'files') return 'Archivos';
     if (t.type === 'agents') return 'Agentes';
@@ -217,7 +226,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} agent={agentRequest?.project === t.project ? agentRequest : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
       case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market}/>;
-      case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={t.type + t.id} projectId={t.project} folder={project.relative} path={t.id} board={t.type === 'board'}
+      case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={t.type + t.id} projectId={t.project} folder={project.relative} path={t.id} board={t.type === 'board'} turns={turns[t.project] || 0}
         onOpen={path => open('file', path, t.project, t.uid)}/></div> : null;
       case 'agents': return <div className="wt-scroll"><Agentes/></div>;
       case 'strat': return <div className="wt-scroll"><LabShadow key={t.project + t.id} mode="design" project={project} strategy={t.id} onChat={() => open('chat', '', t.project, t.uid)} onMonitor={onMonitor}/></div>;
