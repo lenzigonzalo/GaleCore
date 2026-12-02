@@ -84,12 +84,17 @@ export function focusProject(ws: Workspace, project: string): Workspace {
 /**
  * Abre la pestaña en su proyecto, o enfoca la que ya tiene el mismo recurso.
  * Con la vista dividida y `from` (la vista desde la que se abre algo), la pestaña va al otro lado y el foco queda en `from`.
+ * Sin vista dividida y `from` un chat, se divide: el chat a la izquierda (enfocado) y lo abierto a la derecha.
  */
 export function openTab(ws: Workspace, tab: WorkTab, opts?: { from?: string }): Workspace {
   const next = ensureProject(ws, tab.project), g = groupOf(next, tab.project)!;
   const found = isNewChat(tab) ? undefined : g.tabs.find(t => sameTab(t, tab));
   const withTab = found ? next : mapGroup(next, g.id, x => ({ ...x, tabs: [...x.tabs, tab] }));
   const uid = found ? found.uid : tab.uid, from = opts?.from, sp = ws.split;
+  if (!sp && from && uid !== from && findTab(withTab, from)?.tab.type === 'chat' && !bothCharts(withTab, uid, from)) {   // desde un chat sin división: se divide, el chat a la izquierda y lo abierto a la derecha
+    const base = mapGroup(withTab, tab.project, x => ({ ...x, collapsed: false, active: uid, subs: x.subs.map(s => s.id === findTab(withTab, uid)?.tab.sub ? { ...s, collapsed: undefined } : s) }));
+    return { ...base, split: { left: from, right: uid, ratio: 0.5 }, focus: from };
+  }
   if (!sp || !from || (from !== sp.left && from !== sp.right) || !findTab(withTab, from)) return focusTab(withTab, uid);
   if (uid === from) return { ...withTab, focus: from };
   const side = from === sp.left ? 'right' : 'left';

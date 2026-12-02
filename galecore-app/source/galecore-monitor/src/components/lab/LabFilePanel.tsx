@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { labRequest } from '../../api/lab';
 import { LabMarkdown } from './LabMarkdown';
 import { LabFilePreview, isHtmlFile, isImageFile } from './LabFilePreview';
@@ -6,24 +7,35 @@ import { LabTable, isSheetFile } from './LabTable';
 import './LabMapa.css';
 
 /** Archivo del proyecto en modo lectura, en su propia pestaña (WS-0067, WS-0107): .md renderizado, planillas como tabla, imágenes y tableros .html a todo el ancho. Edición y árbol siguen en la vista Archivos. */
-export function LabFilePanel({ projectId, folder, path, board = false, onOpen }: {
+export function LabFilePanel({ projectId, folder, path, board = false, onOpen, turns = 0 }: {
   projectId: string; folder: string; path: string; board?: boolean; onOpen: (path: string) => void;
+  /** Cuántos turnos de chat del proyecto terminaron: cada vez que cambia, el archivo se vuelve a leer (el chat pudo modificarlo). */ turns?: number;
 }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const url = '/workspaces/' + encodeURIComponent(projectId) + '/files?path=' + encodeURIComponent(path);
   useEffect(() => {
     let live = true; setText(null); setError('');
     if (isImageFile(path)) return () => { live = false; };
-    labRequest<{ text: string }>('/workspaces/' + encodeURIComponent(projectId) + '/files?path=' + encodeURIComponent(path))
+    labRequest<{ text: string }>(url)
       .then(f => { if (live) setText(f.text); })
       .catch(e => { if (live) setError(e instanceof Error ? e.message : 'No se pudo abrir el archivo.'); });
     return () => { live = false; };
-  }, [projectId, path]);
+  }, [url, path]);
+  /** Vuelve a leer sin vaciar la vista: si el contenido es el mismo no se mueve nada. */
+  const reload = useCallback(() => {
+    if (isImageFile(path)) return;
+    labRequest<{ text: string }>(url).then(f => setText(f.text)).catch(() => undefined);
+  }, [url, path]);
+  const [seen, setSeen] = useState(turns);
+  useEffect(() => { if (turns !== seen) { setSeen(turns); reload(); } }, [turns, seen, reload]);
   const name = path.split('/').pop() || path;
+  const refresh = !isImageFile(path) && <button type="button" className="lab-file-reload" aria-label="Recargar" title="Recargar" onClick={reload}><RefreshCw size={15}/></button>;
   return <aside className={'lab-mapa lab-file-panel' + (board ? ' wt-board' : '')} aria-label={(board ? 'Tablero ' : 'Archivo ') + name}>
-    {!board && <header>
-      <div><h2 title={path}>{name}</h2><span>{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Raíz del proyecto'}</span></div>
-    </header>}
+    <header className={board ? 'lab-file-bar' : undefined}>
+      {!board && <div><h2 title={path}>{name}</h2><span>{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Raíz del proyecto'}</span></div>}
+      {refresh}
+    </header>
     {isImageFile(path) ? <LabFilePreview projectId={projectId} path={path} />
       : error ? <p className="lab-mapa-empty" role="alert">{error}</p>
       : text === null ? <p className="lab-mapa-empty" role="status">Abriendo…</p>

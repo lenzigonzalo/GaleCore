@@ -170,6 +170,9 @@
 
 /* Tablero a todo el ancho y planillas como tabla */
 .wt-board { border-left:0; }
+.lab-file-bar { justify-content:flex-end; padding:4px 10px; }
+.lab-file-reload { display:grid; place-items:center; width:30px; height:30px; border:0; border-radius:6px; background:transparent; color:var(--text-muted); cursor:pointer; }
+.lab-file-reload:hover { background:var(--wt-p2); color:var(--text); }
 .wt-board .wt-board-frame { flex:1; width:100%; min-height:0; border:0; background:#fff; }
 .wt-table-wrap { flex:1; min-height:0; overflow:auto; padding:0 20px 20px; }
 .wt-table { border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:13px; font-variant-numeric:tabular-nums; }

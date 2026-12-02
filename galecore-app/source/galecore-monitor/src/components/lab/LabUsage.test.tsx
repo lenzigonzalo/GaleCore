@@ -52,6 +52,7 @@ test('caché: minutos que faltan (1 h desde el último turno), vencida o sin dat
   expect(cacheLeft({ at, cached: 100 }, t(59.5))).toBe(1);
   expect(cacheLeft({ at, cached: 100 }, t(61))).toBe(0);
   expect(cacheLeft({ at, cached: 0 }, t(1))).toBeUndefined();
+  expect(cacheLeft({ at, cached: 100 }, t(-0.5))).toBe(60);   // reloj adelantado: nunca más de 60 min
   expect(cacheLeft(undefined)).toBeUndefined();
 });
 
