@@ -457,10 +457,13 @@ select.lab-mode { appearance:none; text-align:center; }
 .lab-file-panel-actions { display:flex !important; align-items:center; gap:6px; }
 .lab-file-panel-body { padding:16px 20px 28px; min-width:0; }
 .lab-file-panel-raw { margin:0; white-space:pre-wrap; word-break:break-word; font:13px/1.5 var(--font-mono, monospace); color:var(--text-primary); }
-.lab-usage { position:relative; }
-.lab-usage > button { border:0; background:transparent; color:var(--text-muted); font:13px var(--font-sans); cursor:pointer; padding:4px 6px; border-radius:6px; }
-.lab-usage > button:hover, .lab-usage > button[aria-expanded=true] { color:var(--text-primary); background:var(--bg-hover); }
-.lab-usage dl { position:absolute; right:0; top:calc(100% + 6px); z-index:80; min-width:300px; max-width:380px; margin:0; padding:12px 14px; display:grid; grid-template-columns:auto 1fr; gap:6px 14px; border:1px solid var(--border-light); border-radius:10px; background:var(--bg-secondary); box-shadow:0 8px 24px rgba(0,0,0,.4); font-size:13.5px; }
+/* Caché en la caja de texto (WS-0107): cronómetro compacto y detalle hacia arriba */
+.lab-usage { position:relative; display:inline-flex; }
+.lab-usage > button { display:inline-flex; align-items:center; gap:5px; border:0; background:transparent; color:var(--text-muted); font:13px var(--font-sans); cursor:default; padding:5px 7px; border-radius:6px; }
+.lab-usage > button:hover, .lab-usage > button:focus-visible, .lab-usage > button[aria-expanded=true] { color:var(--text-primary); background:var(--bg-hover); }
+.lab-usage > button.soon { color:#f5a524; }
+.lab-usage > button.expired { color:var(--red-gc, #ed6666); }
+.lab-usage dl { position:absolute; right:0; bottom:calc(100% + 6px); z-index:80; min-width:280px; max-width:380px; margin:0; padding:12px 14px; display:grid; grid-template-columns:auto 1fr; gap:6px 14px; border:1px solid var(--border-light); border-radius:10px; background:var(--bg-secondary); box-shadow:0 8px 24px rgba(0,0,0,.4); font-size:13.5px; }
 .lab-usage dt { color:var(--text-muted); }
 .lab-usage dd { margin:0; color:var(--text-primary); }
 /* WS-0067: menú de / y @ */
@@ -527,7 +530,8 @@ select.lab-mode { appearance:none; text-align:center; }
 .lab-chat-main:not(.empty) .lab-composer-bar .lab-composer-side { align-items:center; }
 .lab-chat-main:not(.empty) .lab-chat-composer > textarea { align-self:center; }
 
-.lab-usage > button.expired, .lab-usage dd.expired { color:var(--orange-gc,#f59e0b); }
+.lab-usage dd.soon { color:#f5a524; }
+.lab-usage dd.expired { color:var(--red-gc, #ed6666); }
 
 .lab-message-attachments { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin-top:8px; }
 .lab-message-image { min-width:0; max-width:100%; }

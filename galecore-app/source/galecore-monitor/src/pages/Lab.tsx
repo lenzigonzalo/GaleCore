@@ -2,10 +2,9 @@ import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { Tab } from '../components/layout/TabNav';
-import { labRequest, WorkspaceProject, WorkspaceState, ChatUsage, fetchPlatformSkills, PlatformSkill } from '../api/lab';
+import { labRequest, WorkspaceProject, WorkspaceState, fetchPlatformSkills, PlatformSkill } from '../api/lab';
 import { strategyName } from '../components/shadow/panelPresentation';
 import { LabProjectList } from '../components/lab/LabProjectList';
-import { LabUsage } from '../components/lab/LabUsage';
 import { LabShare, noticeText } from '../components/lab/LabShare';
 import { LabSharedProjects } from '../components/lab/LabSharedProjects';
 import { LabWork, MarketProps } from '../components/lab/LabWork';
@@ -43,7 +42,6 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   const projectId = activeProject(ws);
   const [maximized, setMaximized] = useState(false);
   const [fileToOpen, setFileToOpen] = useState<string | undefined>();
-  const [usage, setUsage] = useState<ChatUsage | undefined>();
   const [drafts, setDrafts] = useState<Drafts>({});
   const [queues, setQueues] = useState<Queues>({});
   const [collapsed, setCollapsed] = useState(false);
@@ -135,7 +133,6 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   }, []);
   const current = activeTab(ws);
   const chatId = current.type === 'chat' && !isNewChat(current) ? current.id : null;
-  useEffect(() => { if (current.type !== 'chat') setUsage(undefined); }, [current.type]);
 
   const [sharingOpen, setSharingOpen] = useState<WorkspaceProject | null>(null);
   const selectProject = (p: WorkspaceProject) => { setWs(w => focusProject(w, p.id)); setExpanded(v => ({ ...v, [p.id]: true })); setError(''); };
@@ -183,8 +180,8 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   useEffect(() => { state?.chats.forEach(c => { if (c.id === chatId && (active || embedded)) forgetChat('l:', c.id); else observeChat('l:', c.id, c.title, c.state, c.permission?.id); }); }, [state, chatId, active, embedded]);
   const projectName = useCallback((id: string) => { const p = state?.projects.find(x => x.id === id); return p ? name(p.id, p.label) : id; }, [state, aliases]); // eslint-disable-line react-hooks/exhaustive-deps
   const blocked = !!sharingOpen || sharedOpen;
-  // El nombre del proyecto ya está en la barra de pestañas: acá sólo queda lo que no se repite (el uso del chat enfocado).
-  const chatHeader = <header className={"lab-chat-header" + (headerHost ? " in-global-header" : "")}><div className="lab-project-title"/><div className="lab-header-actions"><LabUsage usage={usage}/></div></header>;
+  // El nombre del proyecto ya está en la barra de pestañas y el uso del chat está en su caja de texto: el encabezado queda vacío.
+  const chatHeader = <header className={"lab-chat-header" + (headerHost ? " in-global-header" : "")}><div className="lab-project-title"/><div className="lab-header-actions"/></header>;
   const projectSidebar = <aside className="lab-chat-sidebar" id="lab-project-sidebar">
       <div className="lab-sidebar-heading">{!embedded && !onSidebarToggle && <button className="lab-icon" aria-label={collapsed ? 'Mostrar proyectos' : 'Ocultar proyectos'} onClick={()=>setCollapsed(v=>!v)}>{collapsed ? <PanelLeftOpen size={18}/> : <PanelLeftClose size={18}/>}</button>}</div>
       {!collapsed && <LabProjectList state={state} projectId={projectId} chatId={chatId} expanded={expanded}
@@ -213,7 +210,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
       {project?.syncNotice && <p className="lab-sync-notice" role="status"><span>{noticeText(project.syncNotice)}</span><span className="lab-sync-actions">{noticeAction && <button className="lab-files-button" onClick={noticeAction.run}>{noticeAction.label}</button>}<button className="lab-icon" aria-label="Cerrar aviso" onClick={() => labRequest('/workspaces/' + project.id + '/notice', {}).then(refresh).catch(() => {})}><X size={16}/></button></span></p>}
       <LabWork ws={ws} setWs={setWs} projectName={projectName} state={state} onError={setError} live={active || embedded} blocked={blocked}
         error={error} onRetry={refresh} drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues} pieces={pieces} refresh={refresh} market={market}
-        fileToOpen={fileToOpen} setFileToOpen={setFileToOpen} onUsage={setUsage} onFollowStrategy={onFollowStrategy} onMonitor={onMonitor} expanded={maximized} setExpanded={setMaximized}/>
+        fileToOpen={fileToOpen} setFileToOpen={setFileToOpen} onFollowStrategy={onFollowStrategy} onMonitor={onMonitor} expanded={maximized} setExpanded={setMaximized}/>
     </section>
     {sharingOpen && <LabShare project={sharingOpen} onClose={() => setSharingOpen(null)} onChanged={refresh}/>}
     {sharedOpen && <LabSharedProjects localProjects={state?.projects} onClose={() => setSharedOpen(false)} onChanged={refresh} onView={viewConflict} onShare={id => { const p = state?.projects.find(x => x.id === id); if (p) { setSharedOpen(false); setSharingOpen(p); } }} onRemove={id => remove('project', id)} onOpen={async id => { const data = await labRequest<WorkspaceState>('/workspaces'); setState(data); const p = data.projects.find(p => p.id === id); if (p) { selectProject(p); setSharedOpen(false); } }}/>}

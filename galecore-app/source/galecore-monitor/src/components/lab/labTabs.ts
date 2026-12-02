@@ -9,7 +9,7 @@ export interface SubGroup { id: string; name: string; collapsed?: boolean }
 export interface ProjectGroup { id: string; collapsed: boolean; subs: SubGroup[]; tabs: WorkTab[]; /** uid de la pestaña que se ve al volver a este proyecto. */ active: string }
 /** Vista dividida: dos pestañas lado a lado (uids). Una de las dos es siempre la enfocada. */
 export interface Split { left: string; right: string; ratio: number }
-export interface Prefs { alias?: string; color?: string }
+export interface Prefs { alias?: string }
 export interface Workspace { groups: ProjectGroup[]; /** uid de la pestaña enfocada. */ focus: string; split: Split | null; prefs: Record<string, Prefs> }
 
 export const NEW_CHAT = 'nuevo';
@@ -46,16 +46,15 @@ export const activeTab = (ws: Workspace): WorkTab => findTab(ws, ws.focus)?.tab 
 export const activeProject = (ws: Workspace): string => activeTab(ws).project;
 /** Las pestañas que se ven ahora: una, o las dos de la vista dividida. */
 export const visibleUids = (ws: Workspace): string[] => ws.split ? [ws.split.left, ws.split.right] : [ws.focus];
-/** Orden en la barra: fijadas, sueltas y luego cada subgrupo con sus pestañas. */
+/** Orden en la barra: fijadas, sueltas y luego cada subgrupo con sus pestañas. La Portada no es una pestaña de la barra (es la casita del grupo). */
 export function ordered(g: ProjectGroup): WorkTab[] {
   const ids = new Set(g.subs.map(s => s.id));
-  const free = g.tabs.filter(t => !t.pinned);
-  return [...g.tabs.filter(t => t.pinned), ...free.filter(t => !t.sub || !ids.has(t.sub)), ...g.subs.flatMap(s => free.filter(t => t.sub === s.id))];
+  const free = g.tabs.filter(t => !t.pinned && t.type !== 'home');
+  return [...g.tabs.filter(t => t.pinned && t.type !== 'home'), ...free.filter(t => !t.sub || !ids.has(t.sub)), ...g.subs.flatMap(s => free.filter(t => t.sub === s.id))];
 }
 /** Lo que la barra muestra: lo colapsado (proyecto o subgrupo) no aparece. */
 export const shownTabs = (g: ProjectGroup): WorkTab[] => g.collapsed ? [] : ordered(g).filter(t => !t.sub || !g.subs.find(s => s.id === t.sub)?.collapsed);
 export const tabsOfSub = (g: ProjectGroup, sub: string) => g.tabs.filter(t => t.sub === sub && !t.pinned);
-export const colorOf = (ws: Workspace, project: string): string => ws.prefs[project]?.color || projectColor(project);
 export const findSubByName = (g: ProjectGroup, name: string): SubGroup | undefined => g.subs.find(s => norm(s.name) === norm(name));
 
 const mapGroup = (ws: Workspace, id: string, f: (g: ProjectGroup) => ProjectGroup): Workspace => ({ ...ws, groups: ws.groups.map(g => g.id === id ? f(g) : g) });
@@ -82,23 +81,34 @@ export function focusProject(ws: Workspace, project: string): Workspace {
   const next = ensureProject(ws, project), g = groupOf(next, project)!;
   return focusTab(next, g.tabs.some(t => t.uid === g.active) ? g.active : g.tabs[0].uid);
 }
-/** Abre la pestaña en su proyecto, o enfoca la que ya tiene el mismo recurso. */
-export function openTab(ws: Workspace, tab: WorkTab): Workspace {
+/**
+ * Abre la pestaña en su proyecto, o enfoca la que ya tiene el mismo recurso.
+ * Con la vista dividida y `from` (la vista desde la que se abre algo), la pestaña va al otro lado y el foco queda en `from`.
+ */
+export function openTab(ws: Workspace, tab: WorkTab, opts?: { from?: string }): Workspace {
   const next = ensureProject(ws, tab.project), g = groupOf(next, tab.project)!;
   const found = isNewChat(tab) ? undefined : g.tabs.find(t => sameTab(t, tab));
-  if (found) return focusTab(next, found.uid);
-  return focusTab(mapGroup(next, g.id, x => ({ ...x, tabs: [...x.tabs, tab] })), tab.uid);
+  const withTab = found ? next : mapGroup(next, g.id, x => ({ ...x, tabs: [...x.tabs, tab] }));
+  const uid = found ? found.uid : tab.uid, from = opts?.from, sp = ws.split;
+  if (!sp || !from || (from !== sp.left && from !== sp.right) || !findTab(withTab, from)) return focusTab(withTab, uid);
+  if (uid === from) return { ...withTab, focus: from };
+  const side = from === sp.left ? 'right' : 'left';
+  const sub = findTab(withTab, uid)?.tab.sub;
+  const base = mapGroup(withTab, tab.project, x => ({ ...x, collapsed: false, active: uid, subs: x.subs.map(s => s.id === sub ? { ...s, collapsed: undefined } : s) }));
+  if (uid === sp[side]) return { ...base, focus: from };
+  if (bothCharts(base, uid, from)) return { ...base, split: null, focus: uid };   // un solo gráfico de Mercado a la vez
+  return { ...base, split: { ...sp, [side]: uid }, focus: from };
 }
 
-/** Saca la pestaña: si era la enfocada pasa a la vecina (derecha, o izquierda si era la última); sin pestañas queda la Portada. */
+/** Saca la pestaña: si era la enfocada pasa a la vecina (derecha, o izquierda si era la última); sin pestañas queda la Portada (que no se cierra). */
 export function closeTab(ws: Workspace, uid: string): Workspace {
   const hit = findTab(ws, uid);
-  if (!hit) return ws;
+  if (!hit || hit.tab.type === 'home') return ws;
   const g = hit.group, list = ordered(g), index = list.findIndex(t => t.uid === uid);
   const rest = list.filter(t => t.uid !== uid);
-  const filler = rest.length ? null : makeTab('home', '', g.id);
-  const neighbor = rest.length ? rest[Math.min(index, rest.length - 1)].uid : filler!.uid;
-  let next = mapGroup(ws, g.id, x => ({ ...x, tabs: filler ? [filler] : x.tabs.filter(t => t.uid !== uid), active: x.active === uid ? neighbor : x.active }));
+  const home = g.tabs.find(t => t.type === 'home'), filler = rest.length || home ? null : makeTab('home', '', g.id);
+  const neighbor = rest.length ? rest[Math.min(index, rest.length - 1)].uid : (home || filler!).uid;
+  let next = mapGroup(ws, g.id, x => ({ ...x, tabs: [...x.tabs.filter(t => t.uid !== uid), ...(filler ? [filler] : [])], active: x.active === uid ? neighbor : x.active }));
   if (ws.split && (uid === ws.split.left || uid === ws.split.right)) return { ...next, split: null, focus: uid === ws.split.left ? ws.split.right : ws.split.left };
   return { ...next, focus: ws.focus === uid ? neighbor : ws.focus };
 }
@@ -106,7 +116,7 @@ export function closeTab(ws: Workspace, uid: string): Workspace {
 export function closeOthers(ws: Workspace, uid: string): Workspace {
   const hit = findTab(ws, uid);
   if (!hit) return ws;
-  return hit.group.tabs.filter(t => t.uid !== uid && !t.pinned).reduce((w, t) => closeTab(w, t.uid), focusTab(ws, uid));
+  return hit.group.tabs.filter(t => t.uid !== uid && !t.pinned && t.type !== 'home').reduce((w, t) => closeTab(w, t.uid), focusTab(ws, uid));
 }
 /** Cierra el grupo del proyecto y sus pestañas (nada se borra). Si no queda ninguno, vuelve el proyecto por defecto. */
 export function closeGroup(ws: Workspace, project: string): Workspace {
@@ -127,7 +137,7 @@ export function setCollapsed(ws: Workspace, project: string, collapsed: boolean)
   let next = mapGroup(ws, project, x => ({ ...x, collapsed }));
   if (!collapsed || !g.tabs.some(t => t.uid === ws.focus)) return next;
   const others = ws.groups.filter(x => x.id !== project && !x.collapsed);
-  if (!others.length) return ws;
+  if (!others.length) return next;                               // único grupo abierto: se colapsa y la vista queda como está
   const index = ws.groups.findIndex(x => x.id === project);
   const near = others.find(x => ws.groups.indexOf(x) > index) || others[others.length - 1];
   const gone = new Set(g.tabs.map(t => t.uid));
@@ -137,7 +147,6 @@ export function setCollapsed(ws: Workspace, project: string, collapsed: boolean)
 export function setPrefs(ws: Workspace, project: string, patch: Prefs): Workspace {
   const merged = { ...ws.prefs[project], ...patch };
   if (!merged.alias?.trim()) delete merged.alias;
-  if (!merged.color) delete merged.color;
   const prefs = { ...ws.prefs }; if (Object.keys(merged).length) prefs[project] = merged; else delete prefs[project];
   return { ...ws, prefs };
 }
@@ -187,7 +196,7 @@ export function setSubCollapsed(ws: Workspace, project: string, sub: string, col
   let next = mapGroup(ws, project, x => ({ ...x, subs: x.subs.map(s => s.id === sub ? { ...s, collapsed: collapsed || undefined } : s) }));
   const focused = g.tabs.find(t => t.uid === ws.focus);
   if (collapsed && focused?.sub === sub && !ws.split) {
-    const other = ordered(g).find(t => t.sub !== sub);
+    const other = ordered(g).find(t => t.sub !== sub) || g.tabs.find(t => t.type === 'home');
     if (other) return { ...next, focus: other.uid, groups: next.groups.map(x => x.id === project ? { ...x, active: other.uid } : x) };
   }
   return next;
@@ -211,8 +220,24 @@ export function reorder(ws: Workspace, uid: string, target: string | null, after
 export function nudge(ws: Workspace, uid: string, dir: -1 | 1): Workspace {
   const hit = findTab(ws, uid);
   if (!hit) return ws;
-  const list = shownTabs(hit.group), i = list.findIndex(t => t.uid === uid), neighbor = list[i + dir];
+  const list = shownTabs(hit.group), i = list.findIndex(t => t.uid === uid), neighbor = i < 0 ? undefined : list[i + dir];
   return neighbor ? reorder(ws, uid, neighbor.uid, dir > 0) : ws;
+}
+/** Reordena los grupos: el proyecto queda antes o después de otro. */
+export function moveGroup(ws: Workspace, project: string, target: string, after = false): Workspace {
+  const from = ws.groups.find(g => g.id === project);
+  if (!from || project === target || !ws.groups.some(g => g.id === target)) return ws;
+  const groups = ws.groups.filter(g => g.id !== project);
+  groups.splice(groups.findIndex(g => g.id === target) + (after ? 1 : 0), 0, from);
+  return { ...ws, groups };
+}
+/** Reordena los subgrupos de un proyecto. */
+export function moveSub(ws: Workspace, project: string, sub: string, target: string, after = false): Workspace {
+  const g = groupOf(ws, project), from = g?.subs.find(s => s.id === sub);
+  if (!g || !from || sub === target || !g.subs.some(s => s.id === target)) return ws;
+  const subs = g.subs.filter(s => s.id !== sub);
+  subs.splice(subs.findIndex(s => s.id === target) + (after ? 1 : 0), 0, from);
+  return mapGroup(ws, project, x => ({ ...x, subs }));
 }
 /** Un chat que cambió de proyecto (el Lab ya lo movió): su pestaña pasa al grupo del destino, suelta, antes de `before` si se indica. */
 export function moveToProject(ws: Workspace, uid: string, project: string, before?: string): Workspace {
@@ -234,11 +259,16 @@ export function openSplit(ws: Workspace, uid: string): Workspace {
   if (!findTab(ws, uid)) return ws;
   if (ws.split && (uid === ws.split.left || uid === ws.split.right)) return { ...ws, focus: uid };
   if (uid === ws.focus) {                                  // la enfocada va a la derecha y a su izquierda queda la vecina del proyecto
-    const mate = ordered(findTab(ws, uid)!.group).find(t => t.uid !== uid);
+    const g = findTab(ws, uid)!.group, mate = ordered(g).find(t => t.uid !== uid) || g.tabs.find(t => t.uid !== uid && t.type === 'home');
     return mate ? { ...ws, split: bothCharts(ws, mate.uid, uid) ? null : { left: mate.uid, right: uid, ratio: ws.split?.ratio ?? 0.5 } } : ws;
   }
   if (bothCharts(ws, ws.focus, uid)) return focusTab({ ...ws, split: null }, uid);
   return focusTab({ ...ws, split: { left: ws.focus, right: uid, ratio: ws.split?.ratio ?? 0.5 } }, uid);
+}
+/** «Quitar de la vista»: la pestaña sale de la división (no se cierra) y la otra queda como vista única enfocada. */
+export function leaveSplit(ws: Workspace, uid: string): Workspace {
+  if (!ws.split || (uid !== ws.split.left && uid !== ws.split.right)) return ws;
+  return focusTab({ ...ws, split: null }, uid === ws.split.left ? ws.split.right : ws.split.left);
 }
 export const closeSplit = (ws: Workspace): Workspace => ws.split ? { ...ws, split: null } : ws;
 export const setRatio = (ws: Workspace, ratio: number): Workspace => ws.split ? { ...ws, split: { ...ws.split, ratio: Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, ratio)) } } : ws;
@@ -283,8 +313,8 @@ export function sanitize(raw: any): Workspace | null {
   if (!groups.length) return null;
   const prefs: Record<string, Prefs> = {};
   for (const [id, p] of Object.entries(raw.prefs && typeof raw.prefs === 'object' ? raw.prefs : {}) as [string, any][]) {
-    const alias = typeof p?.alias === 'string' ? clean(p.alias) : '', color = typeof p?.color === 'string' && /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : '';
-    if (alias || color) prefs[id] = { ...(alias ? { alias } : {}), ...(color ? { color } : {}) };
+    const alias = typeof p?.alias === 'string' ? clean(p.alias) : '';   // un `color` viejo se ignora: el color es el de la lista del Lab
+    if (alias) prefs[id] = { alias };
   }
   const all = groups.flatMap(g => g.tabs);
   let split: Split | null = null;
@@ -330,11 +360,4 @@ export function loadPanel(userId: string, project = DEFAULT_PROJECT): Workspace 
 }
 export function savePanel(userId: string, ws: Workspace) {
   try { localStorage.setItem(key(userId), JSON.stringify(ws)); } catch { /* sólo comodidad */ }
-}
-
-/** Un color por defecto estable por proyecto, y la paleta de 8 para elegir otro. */
-export const PALETTE = ['#19d3c5', '#a78bfa', '#f5a524', '#3ecf8e', '#ed6666', '#8ebcff', '#eda1bb', '#c9c9c9'];
-export function projectColor(id: string): string {
-  let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return PALETTE[h % PALETTE.length];
 }

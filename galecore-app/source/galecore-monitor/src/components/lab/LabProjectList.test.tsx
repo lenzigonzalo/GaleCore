@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LabProjectList } from './LabProjectList';
+import { resetLabOrganization } from '../../store/useLabOrganization';
 const spaceItems: any[] = [];
 const saved: any[] = [];
 jest.mock('../../api/space', () => ({ fetchSpace: jest.fn(() => Promise.resolve({ items: spaceItems, shared: [] })), saveSpaceItem: (...args: any[]) => { saved.push(args); return Promise.resolve(); } }));
@@ -24,7 +25,7 @@ function move(label: string, group: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Opciones de ' + label }));
   fireEvent.change(screen.getByRole('combobox', { name: 'Grupo de ' + label }), { target: { value: group } });
 }
-beforeEach(() => { localStorage.clear(); jest.clearAllMocks(); saved.length = 0; (fetchSpace as jest.Mock).mockImplementation(() => Promise.resolve({ items: spaceItems, shared: [] })); });
+beforeEach(() => { localStorage.clear(); resetLabOrganization(); jest.clearAllMocks(); saved.length = 0; (fetchSpace as jest.Mock).mockImplementation(() => Promise.resolve({ items: spaceItems, shared: [] })); });
 test('crea varios grupos, mueve proyecto y chat, persiste pliegue y conserva contexto', () => {
   const { unmount } = render(<LabProjectList {...props}/>);
   createGroup('Estrategias'); createGroup('Lecturas');

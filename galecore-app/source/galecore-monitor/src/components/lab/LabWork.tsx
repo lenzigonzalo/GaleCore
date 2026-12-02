@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChatUsage, WorkspaceState, labRequest } from '../../api/lab';
+import { WorkspaceState, labRequest } from '../../api/lab';
 import { Mention } from './labMentions';
 import { Drafts, LabChatPane, Queues } from './LabChatPane';
 import { LabTabBar, inside } from './LabTabBar';
@@ -16,8 +16,10 @@ import { useGexStore } from '../../store/useGexStore';
 import { useAppConfigStore } from '../../store/useAppConfigStore';
 import { parseWatchlist } from '../ticker/watchlistPrefs';
 import type { ConnectionStatus } from '../../socket/useMarketSocket';
-import { MIN_RATIO, TabType, Workspace, WorkTab, activeProject, activeTab, allTabs, closeSplit, closeTab, colorOf, findTab, isNewChat, makeTab, moveToProject, nudge, openSplit, openTab, retarget, setRatio, setTabAlias, visibleUids } from './labTabs';
+import { MIN_RATIO, TabType, Workspace, WorkTab, activeProject, allTabs, closeTab, findTab, isNewChat, makeTab, moveToProject, nudge, openSplit, openTab, retarget, setRatio, setTabAlias, visibleUids } from './labTabs';
 import { isTextField, workspaceActions } from './labActions';
+import { COLORS, projectColor } from './labColors';
+import { useLabOrganization } from '../../store/useLabOrganization';
 import './LabWork.css';
 
 export interface MarketProps { subscribeSymbol: (symbol: string) => void; unsubscribeSymbol: (symbol: string) => void; socketStatus: ConnectionStatus }
@@ -48,16 +50,20 @@ const baseName = (path: string) => path.split('/').pop() || path;
 const MIN_SIDE = 360;
 
 /** Área central del Lab (WS-0107): barra de pestañas tipo Chrome y la vista (única o dividida) de lo enfocado. */
-export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onUsage, onFollowStrategy, onMonitor, expanded, setExpanded }: {
+export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onFollowStrategy, onMonitor, expanded, setExpanded }: {
   ws: Workspace; setWs: React.Dispatch<React.SetStateAction<Workspace>>; projectName: (project: string) => string; state: WorkspaceState | null;
   live: boolean; blocked: boolean; error: string; onRetry: () => void; onError: (message: string) => void;
   drafts: Drafts; setDrafts: React.Dispatch<React.SetStateAction<Drafts>>; queues: Queues; setQueues: React.Dispatch<React.SetStateAction<Queues>>; pieces: Mention[]; refresh: () => Promise<void> | void;
-  market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void; onUsage: (usage?: ChatUsage) => void; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
+  market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
   expanded: boolean; setExpanded: (value: boolean) => void;
 }) {
-  const current = activeTab(ws), projectId = activeProject(ws);
+  const projectId = activeProject(ws);
   const [menu, setMenu] = useState<{ filter: OpenFilter } | null>(null);
   const [dragUid, setDragUid] = useState<string | null>(null);
+  const organization = useLabOrganization(s => s.organization), organize = useLabOrganization(s => s.organize), hydrate = useLabOrganization(s => s.hydrate);
+  useEffect(() => { hydrate(); }, [hydrate]);
+  /** El color de cada proyecto es uno solo: el de la lista del Lab. */
+  const colorOf = useCallback((id: string) => projectColor(organization, id), [organization]);
   const plus = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -85,7 +91,8 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     return Array.from(new Set([...tickers, ...watch, ...adHoc].map(s => s.toUpperCase())));
   }, [tickers, adHoc, menu]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const open = (type: TabType, id = '', project = projectId) => { setMenu(null); setWs(w => openTab(w, makeTab(type, id, project))); };
+  /** Con la vista dividida, lo que se abre desde adentro de un panel (`from`) va al otro lado; desde la barra reemplaza el lado enfocado. */
+  const open = (type: TabType, id = '', project = projectId, from?: string) => { setMenu(null); setWs(w => openTab(w, makeTab(type, id, project), from ? { from } : undefined)); };
   const pick = (type: TabType, id: string) => { setMenu(null); open(type, id); window.setTimeout(() => plus.current?.focus(), 0); };
   const closeMenu = useCallback(() => { setMenu(null); plus.current?.focus(); }, []);
 
@@ -95,6 +102,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     return {
       ...base,
       dragging: setDragUid,
+      color: (project: string, color: string) => organize(o => ({ ...o, colors: { ...o.colors, ['p:' + project]: color as keyof typeof COLORS } })),
       renameTab: (uid: string, name: string) => {
         const hit = findTab(ws, uid), title = name.trim();
         if (!hit || !title) return;
@@ -109,7 +117,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
           .catch(e => onError(e instanceof Error ? e.message : 'No se pudo mover el chat.'));
       },
     };
-  }, [ws, setWs, refresh, onError]);
+  }, [ws, setWs, refresh, onError, organize]);
 
   // Ampliar: Esc restaura (en la captura, antes que el Esc del chat, que corta la respuesta).
   useEffect(() => {
@@ -132,7 +140,6 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);
   }, [live, setWs]);
-  useEffect(() => { if (!current || current.type !== 'chat') onUsage(undefined); }, [current?.uid, current?.type]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Vista dividida: lugar de cada pestaña visible ──
   const ratio = split?.ratio ?? 1;
@@ -145,7 +152,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const limit = (r: number) => { const w = stage.current?.offsetWidth || 0, lo = w ? Math.min(0.5, MIN_SIDE / w) : MIN_RATIO; return Math.min(1 - lo, Math.max(lo, r)); };
   const dragDivider = (e: React.PointerEvent<HTMLDivElement>) => { if (e.currentTarget.hasPointerCapture(e.pointerId) && stage.current) setWs(w => setRatio(w, limit(inside(stage.current, e.clientX, 0).x / (stage.current!.offsetWidth || 1)))); };
   const paneProps = (uid: string, project: string) => ({
-    style: { ...slot(uid), '--pc': colorOf(ws, project) } as React.CSSProperties,
+    style: { ...slot(uid), '--pc': colorOf(project) } as React.CSSProperties,
     onPointerDownCapture: () => { if (split && ws.focus !== uid) setWs(w => w.split && (w.split.left === uid || w.split.right === uid) ? { ...w, focus: uid } : w); },
   });
   const paneClass = (uid: string) => 'wt-pane' + (visible.includes(uid) ? '' : ' off') + (split && ws.focus === uid ? ' focused' : '');
@@ -153,15 +160,15 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const viewOf = (t: WorkTab): React.ReactNode => {
     const project = projectOf(t.project);
     switch (t.type) {
-      case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={label(t.project)} color={colorOf(ws, t.project)} running={!!state?.chats.some(c => c.project === t.project && c.state === 'running')}
-        onNewChat={() => open('chat', '', t.project)} onChart={() => setMenu({ filter: 'chart' })} onOpenMenu={() => setMenu({ filter: 'all' })}
-        onOpenChat={id => open('chat', id, t.project)} onOpenFile={path => open('file', path, t.project)} onOpenBoard={path => open('board', path, t.project)} onDesign={n => open('strat', n, t.project)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined}/></div>
+      case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={label(t.project)} color={colorOf(t.project)} running={!!state?.chats.some(c => c.project === t.project && c.state === 'running')}
+        onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => setMenu({ filter: 'chart' })} onOpenMenu={() => setMenu({ filter: 'all' })}
+        onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
       case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market}/>;
       case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={t.type + t.id} projectId={t.project} folder={project.relative} path={t.id} board={t.type === 'board'}
-        onOpen={path => open('file', path, t.project)}/></div> : null;
+        onOpen={path => open('file', path, t.project, t.uid)}/></div> : null;
       case 'agents': return <div className="wt-scroll"><Agentes/></div>;
-      case 'strat': return <div className="wt-scroll"><LabShadow key={t.project + t.id} mode="design" project={project} strategy={t.id} onChat={() => open('chat', '', t.project)} onMonitor={onMonitor}/></div>;
+      case 'strat': return <div className="wt-scroll"><LabShadow key={t.project + t.id} mode="design" project={project} strategy={t.id} onChat={() => open('chat', '', t.project, t.uid)} onMonitor={onMonitor}/></div>;
       default: return null;   // chats y archivos quedan montados abajo
     }
   };
@@ -170,8 +177,8 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const explorers = tabs.filter(t => t.type === 'files');
   const viewTabs = visible.map(uid => findTab(ws, uid)?.tab).filter((t): t is WorkTab => !!t && t.type !== 'chat' && t.type !== 'files');
   return <div ref={root} className={'lab-work' + (expanded ? ' expanded' : '')} data-expanded={expanded}>
-    <LabTabBar ws={ws} container={root} nameOf={label} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
-      menuOpen={!!menu} onToggleMenu={() => setMenu(m => m ? null : { filter: 'all' })} menuButton={plus} expanded={expanded} onExpand={() => setExpanded(!expanded)} onUnsplit={split ? () => setWs(closeSplit) : undefined}/>
+    <LabTabBar ws={ws} container={root} nameOf={label} colorOf={colorOf} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
+      menuOpen={!!menu} onToggleMenu={() => setMenu(m => m ? null : { filter: 'all' })} menuButton={plus} expanded={expanded} onExpand={() => setExpanded(!expanded)}/>
     {menu && <LabOpenMenu anchor={plus} projectId={projectId} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
     <div ref={stage} className={'wt-stage' + (split ? ' split' : '')}>
@@ -181,7 +188,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         return <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!shown} {...paneProps(p.uid, p.project)}>
           <LabChatPane project={projectOf(p.project)} projectId={p.project} state={state} chatId={isNewChat(p) ? null : p.id} draftId={isNewChat(p) ? 'new:' + p.uid : p.project + '/' + p.id}
             live={live && shown} focused={focused} blocked={blocked || !shown} pieces={pieces} drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues}
-            onChatId={id => setWs(w => id ? retarget(w, p.uid, id) : closeTab(w, p.uid))} onOpenFile={path => open('file', path, p.project)} onUsage={focused ? onUsage : noop} refresh={refresh}/>
+            onChatId={id => setWs(w => id ? retarget(w, p.uid, id) : closeTab(w, p.uid))} onOpenFile={path => open('file', path, p.project, p.uid)} refresh={refresh}/>
         </div>;
       })}
       {explorers.map(p => <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!visible.includes(p.uid)} {...paneProps(p.uid, p.project)}>

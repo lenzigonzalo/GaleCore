@@ -235,6 +235,8 @@ export function GexChart({
   const [renderTick, setRenderTick] = useState(0);
   const [chartH, setChartH] = useState(400);
   const [chartW, setChartW] = useState(800);
+  // Ancho total (gráfico + barras): el panel de barras se calcula de acá y no del gráfico, que depende de él (vibraba, WS-0107).
+  const [outerW, setOuterW] = useState(0);
 
   const bump = useCallback(() => setRenderTick(n => n + 1), []);
 
@@ -423,9 +425,11 @@ export function GexChart({
         setChartH(el.clientHeight);
         setChartW(el.clientWidth);
       }
+      if (outerRef.current) setOuterW(outerRef.current.clientWidth);
       bump();
     }); });
     ro.observe(el);
+    if (outerRef.current) ro.observe(outerRef.current);
 
     // ── Sincronización con el eje de PRECIO ───────────────────────────────────
     // `subscribeVisibleLogicalRangeChange` es del eje de TIEMPO: arrastrar o hacer rueda sobre la
@@ -501,6 +505,7 @@ export function GexChart({
 
     setChartH(el.clientHeight || 400);
     setChartW(el.clientWidth);
+    setOuterW(outerRef.current?.clientWidth ?? 0);
 
     return () => {
       cancelAnimationFrame(roFrame); ro.disconnect();
@@ -647,9 +652,10 @@ export function GexChart({
   const paneHeight = Math.max(0, chartH - timeH);
   const paneWidth = Math.max(0, chartW - axisWidth);
   // Tope del 60 % del gráfico (ventana angosta o watchlist abierta): se recalcula con el ancho total actual.
+  const total = outerW || chartW / 0.65;
   const sideWidth = barsW == null
-    ? Math.round(Math.max(BARS_W_MIN, (chartW * 0.35) / 0.65))
-    : Math.round(Math.max(BARS_W_MIN, Math.min(barsW, (chartW + barsW) * BARS_W_MAX_FRAC)));
+    ? Math.round(Math.max(BARS_W_MIN, total * 0.35))
+    : Math.round(Math.max(BARS_W_MIN, Math.min(barsW, total * BARS_W_MAX_FRAC)));
   sideWidthRef.current = sideWidth;
   const sideLayers = layers.filter(l => layerOn[l.id] && l.placement === 'side');
   const ctx: LayerCtx = {

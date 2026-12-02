@@ -1,17 +1,21 @@
 import React, { useRef, useState } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { LabTabBar } from './LabTabBar';
-import { Workspace, WorkTab, activeProject, activeTab, colorOf, emptyWorkspace, makeTab, openTab } from './labTabs';
+import { Workspace, WorkTab, activeProject, activeTab, createSub, emptyWorkspace, makeTab, openTab, openSplit, focusTab } from './labTabs';
+import { projectColor } from './labColors';
+import { resetLabOrganization, useLabOrganization } from '../../store/useLabOrganization';
 import { isTextField, workspaceActions } from './labActions';
 
-beforeEach(() => { Element.prototype.scrollIntoView = jest.fn(); });
+beforeEach(() => { Element.prototype.scrollIntoView = jest.fn(); localStorage.clear(); resetLabOrganization(); });
 
 function Bar({ initial }: { initial: Workspace }) {
   const [ws, setWs] = useState(initial);
   const plus = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
   const label = (t: WorkTab) => t.alias || (t.type === 'home' ? 'Portada' : t.id);
-  return <div ref={box} style={{ position: 'relative' }}><LabTabBar ws={ws} container={box} nameOf={id => ws.prefs[id]?.alias || 'Proyecto ' + id} projects={[{ id: 'a', name: 'Proyecto a' }, { id: 'b', name: 'Proyecto b' }]} labelOf={label} on={workspaceActions(setWs)}
-    menuOpen={false} onToggleMenu={() => {}} menuButton={plus} expanded={false} onExpand={() => {}}/><output data-testid="active">{activeTab(ws).id}</output><output data-testid="project">{activeProject(ws)}</output><output data-testid="color">{colorOf(ws, 'a')}</output></div>;
+  const org = useLabOrganization(s => s.organization), organize = useLabOrganization(s => s.organize);
+  const on = { ...workspaceActions(setWs), color: (project: string, c: string) => organize(o => ({ ...o, colors: { ...o.colors, ['p:' + project]: c as any } })) };
+  return <div ref={box} style={{ position: 'relative' }}><LabTabBar ws={ws} container={box} nameOf={id => ws.prefs[id]?.alias || 'Proyecto ' + id} colorOf={id => projectColor(org, id)} projects={[{ id: 'a', name: 'Proyecto a' }, { id: 'b', name: 'Proyecto b' }]} labelOf={label} on={on}
+    menuOpen={false} onToggleMenu={() => {}} menuButton={plus} expanded={false} onExpand={() => {}}/><output data-testid="active">{activeTab(ws).id}</output><output data-testid="project">{activeProject(ws)}</output><output data-testid="color">{projectColor(org, 'a')}</output></div>;
 }
 const start = () => openTab(['NVDA', 'ANT'].reduce((w, s) => openTab(w, makeTab('chart', s, 'a')), emptyWorkspace('a')), makeTab('chat', 'SPY', 'b'));
 
@@ -53,8 +57,9 @@ test('clic derecho en la etiqueta: renombra (alias local), cambia el color y cie
   fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
   expect(screen.getByRole('button', { name: /^Grupo Mesa/ })).toBeInTheDocument();
   fireEvent.contextMenu(screen.getByRole('button', { name: /^Grupo Mesa/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Color #ed6666' }));
-  expect(screen.getByTestId('color')).toHaveTextContent('#ed6666');
+  fireEvent.click(screen.getByRole('button', { name: 'Color Rosa' }));
+  expect(screen.getByTestId('color')).toHaveTextContent('#eda1bb');
+  expect(useLabOrganization.getState().organization.colors['p:a']).toBe('rose');   // el mismo color que ve la lista de la izquierda
   fireEvent.contextMenu(screen.getByRole('button', { name: /^Grupo Mesa/ }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Cerrar grupo' }));
   expect(screen.queryByRole('button', { name: /^Grupo Mesa/ })).not.toBeInTheDocument();
@@ -73,14 +78,14 @@ test('fijar deja la pestaña compacta, sin ×, con su nombre en el tooltip', () 
 test('arrastrar una pestaña antes de otra la reordena; Abrir a la derecha marca las dos pestañas visibles', () => {
   render(<Bar initial={start()}/>);
   const labels = () => screen.getAllByRole('tab').map(t => t.getAttribute('title'));
-  expect(labels()).toEqual(['Portada', 'NVDA', 'ANT', 'Portada', 'SPY']);
+  expect(labels()).toEqual(['NVDA', 'ANT', 'SPY']);                          // la Portada no es una pestaña: es la casita del grupo
   const dt = { data: {} as Record<string, string>, setData(k: string, v: string) { this.data[k] = v; }, getData(k: string) { return this.data[k]; }, effectAllowed: '' };
   const ant = screen.getByRole('tab', { name: 'ANT' }).parentElement!, nvda = screen.getByRole('tab', { name: 'NVDA' }).parentElement!;
   fireEvent.dragStart(ant, { dataTransfer: dt });
   fireEvent.dragOver(nvda, { dataTransfer: dt, clientX: 0 });
   expect(nvda.className).toContain('drop-before');                           // indicador de inserción
   fireEvent.drop(nvda, { dataTransfer: dt });
-  expect(labels()).toEqual(['Portada', 'ANT', 'NVDA', 'Portada', 'SPY']);
+  expect(labels()).toEqual(['ANT', 'NVDA', 'SPY']);
   fireEvent.contextMenu(screen.getByRole('tab', { name: 'NVDA' }));
   fireEvent.click(screen.getByRole('menuitem', { name: 'Abrir a la derecha' }));
   expect(screen.getByRole('tab', { name: 'NVDA', selected: true })).toBeInTheDocument();
@@ -95,4 +100,87 @@ test('Ctrl+Mayús+flechas no pisa la selección de texto: inputs, textareas y co
   expect(isTextField(inner)).toBe(true);
   expect(isTextField(div)).toBe(false);
   expect(isTextField(null)).toBe(false);
+});
+
+test('la casita del grupo enfoca la Portada del proyecto y se marca cuando es la vista enfocada', () => {
+  render(<Bar initial={start()}/>);
+  expect(screen.queryByRole('tab', { name: 'Portada' })).not.toBeInTheDocument();
+  const home = screen.getByRole('button', { name: 'Portada de Proyecto a' });
+  expect(home).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(home);
+  expect(screen.getByTestId('project')).toHaveTextContent('a');
+  expect(screen.getByTestId('active')).toHaveTextContent('home');
+  expect(screen.getByRole('button', { name: 'Portada de Proyecto a' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Portada de Proyecto a' })).toHaveClass('on');
+  fireEvent.click(screen.getByRole('tab', { name: 'ANT' }));                // enfocar otra pestaña suelta la marca
+  expect(screen.getByRole('button', { name: 'Portada de Proyecto a' })).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(screen.getByRole('button', { name: 'Portada de Proyecto b' }));
+  expect(screen.getByTestId('project')).toHaveTextContent('b');
+});
+
+test('las fijadas de todos los proyectos van juntas al principio, sólo ícono, con un punto del color de su proyecto, y se ven con el proyecto colapsado', () => {
+  render(<Bar initial={start()}/>);
+  for (const name of ['SPY', 'NVDA']) { fireEvent.contextMenu(screen.getByRole('tab', { name })); fireEvent.click(screen.getByRole('menuitem', { name: 'Fijar' })); }
+  const pins = screen.getByRole('group', { name: 'Pestañas fijadas' });
+  expect(Array.from(pins.querySelectorAll('[role=tab]')).map(t => t.getAttribute('title'))).toEqual(['NVDA', 'SPY']);   // en el orden de los grupos
+  expect(pins.querySelectorAll('.wt-dot')).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Cerrar NVDA' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /^Grupo Proyecto a/ }));
+  expect(screen.getByRole('tab', { name: 'NVDA' })).toBeInTheDocument();     // el proyecto está colapsado y la fijada sigue a la vista
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'NVDA' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Desfijar' }));
+  expect(screen.queryByRole('group', { name: 'Pestañas fijadas' })!.querySelectorAll('[role=tab]')).toHaveLength(1);
+});
+
+test('la × de cada pestaña está siempre en el DOM y cierra', () => {
+  render(<Bar initial={start()}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar ANT' }));
+  expect(screen.queryByRole('tab', { name: 'ANT' })).not.toBeInTheDocument();
+});
+
+test('sin botón «Una sola vista»: con la división, el clic derecho de cualquiera de las dos pestañas ofrece «Quitar de la vista»', () => {
+  const base = start(), nvda = base.groups[0].tabs[1], spy = base.groups[1].tabs[1];   // un gráfico y un chat (dos gráficos no caben)
+  const ws = openSplit(focusTab(base, nvda.uid), spy.uid);
+  render(<Bar initial={ws}/>);
+  expect(screen.queryByText('Una sola vista')).not.toBeInTheDocument();
+  fireEvent.contextMenu(screen.getAllByRole('tab').find(t => t.getAttribute('title') === 'NVDA')!);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Quitar de la vista' }));
+  expect(screen.getByTestId('active')).toHaveTextContent('SPY');                // la otra queda como vista única enfocada
+  fireEvent.contextMenu(screen.getByRole('tab', { name: 'SPY' }));
+  expect(screen.queryByRole('menuitem', { name: 'Quitar de la vista' })).not.toBeInTheDocument();   // ya no hay división
+});
+
+const dnd = () => ({ data: {} as Record<string, string>, setData(k: string, v: string) { this.data[k] = v; }, getData(k: string) { return this.data[k]; }, effectAllowed: '', types: [] as string[] });
+
+test('arrastrar la píldora de un proyecto sobre otra reordena los grupos (antes o después), con el mismo indicador que las pestañas', () => {
+  render(<Bar initial={start()}/>);
+  const names = () => screen.getAllByRole('button', { name: /^Grupo / }).map(b => b.getAttribute('aria-label'));
+  expect(names()).toEqual(['Grupo Proyecto a', 'Grupo Proyecto b']);
+  const dt = dnd(), a = screen.getByRole('button', { name: 'Grupo Proyecto a' }).parentElement!, b = screen.getByRole('button', { name: 'Grupo Proyecto b' }).parentElement!;
+  fireEvent.dragStart(b, { dataTransfer: dt });
+  fireEvent.dragOver(a, { dataTransfer: dt, clientX: 0 });
+  expect(a.className).toContain('drop-before');
+  fireEvent.drop(a, { dataTransfer: dt });
+  expect(names()).toEqual(['Grupo Proyecto b', 'Grupo Proyecto a']);
+  fireEvent.dragStart(a, { dataTransfer: dt });
+  const over = createEvent.dragOver(b, { dataTransfer: dt }); Object.defineProperty(over, 'clientX', { value: 9999 });   // jsdom no copia clientX al evento de arrastre
+  fireEvent(b, over);
+  expect(b.className).toContain('drop-after');
+  fireEvent.drop(b, { dataTransfer: dt });
+  expect(names()).toEqual(['Grupo Proyecto b', 'Grupo Proyecto a']);          // a ya estaba después de b
+});
+
+test('arrastrar la píldora de un subgrupo sobre otra del mismo proyecto reordena los subgrupos', () => {
+  let ws = start();
+  const [, nvda, ant] = ws.groups[0].tabs;
+  ws = createSub(createSub(ws, 'a', 'Uno', nvda.uid), 'a', 'Dos', ant.uid);
+  render(<Bar initial={ws}/>);
+  const pills = () => Array.from(document.querySelectorAll('.wt-sub')).map(b => b.textContent);
+  expect(pills()).toEqual(['Uno', 'Dos']);
+  const dt = dnd();
+  fireEvent.dragStart(screen.getByRole('button', { name: 'Dos' }), { dataTransfer: dt });
+  fireEvent.dragOver(screen.getByRole('button', { name: 'Uno' }), { dataTransfer: dt, clientX: 0 });
+  expect(screen.getByRole('button', { name: 'Uno' }).className).toContain('drop-before');
+  fireEvent.drop(screen.getByRole('button', { name: 'Uno' }), { dataTransfer: dt });
+  expect(pills()).toEqual(['Dos', 'Uno']);
 });

@@ -1,4 +1,4 @@
-import { activeProject, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, colorOf, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, loadPanel, makeTab, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
+import { activeProject, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, leaveSplit, loadPanel, makeTab, moveGroup, moveSub, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
 
 const ids = (ws: Workspace, project = activeProject(ws)) => ordered(groupOf(ws, project)!).map(t => t.type + ':' + t.id);
 const uidOf = (ws: Workspace, type: string, id: string) => ws.groups.flatMap(g => g.tabs).find(t => t.type === type && t.id === id)!.uid;
@@ -8,7 +8,8 @@ beforeEach(() => localStorage.clear());
 test('arranca con el proyecto y su Portada enfocada', () => {
   const ws = emptyWorkspace('p');
   expect(ws.groups.map(g => g.id)).toEqual(['p']);
-  expect(ids(ws)).toEqual(['home:home']);
+  expect(ids(ws)).toEqual([]);                                   // la Portada es la casita del grupo, no una pestaña de la barra
+  expect(groupOf(ws, 'p')!.tabs.map(t => t.type)).toEqual(['home']);
   expect(activeTab(ws).type).toBe('home');
   expect(ws.split).toBeNull();
 });
@@ -16,7 +17,7 @@ test('arranca con el proyecto y su Portada enfocada', () => {
 test('abrir un recurso del proyecto lo enfoca sin duplicar; un chat nuevo siempre abre otra pestaña', () => {
   let ws = openTab(charts('nvda'), makeTab('chat', 'c1', 'p'));
   ws = openTab(ws, makeTab('chart', 'NVDA', 'p'));
-  expect(ids(ws)).toEqual(['home:home', 'chart:NVDA', 'chat:c1']);
+  expect(ids(ws)).toEqual(['chart:NVDA', 'chat:c1']);
   expect(activeTab(ws).id).toBe('NVDA');
   ws = openTab(openTab(ws, makeTab('chat', '', 'p')), makeTab('chat', '', 'p'));
   expect(groupOf(ws, 'p')!.tabs.filter(t => t.type === 'chat' && t.id !== 'c1')).toHaveLength(2);
@@ -27,8 +28,8 @@ test('un recurso va al proyecto al que pertenece: el grupo se crea al final y se
   expect(ws.groups.map(g => g.id)).toEqual(['p', 'otro']);
   expect(activeProject(ws)).toBe('otro');
   ws = openTab(ws, makeTab('chart', 'SPY', 'otro'));          // el mismo recurso en otro proyecto es otra pestaña
-  expect(ids(ws, 'otro')).toEqual(['home:home', 'chat:c9', 'chart:SPY']);
-  expect(ids(ws, 'p')).toEqual(['home:home', 'chart:SPY']);
+  expect(ids(ws, 'otro')).toEqual(['chat:c9', 'chart:SPY']);
+  expect(ids(ws, 'p')).toEqual(['chart:SPY']);
 });
 
 test('elegir un proyecto lo agrega si no estaba y recupera su pestaña activa', () => {
@@ -50,8 +51,13 @@ test('cerrar la enfocada pasa a la vecina; cerrar una anterior conserva la enfoc
   expect(activeTab(ws).id).toBe('C');
   ws = closeTab(ws, uidOf(ws, 'chart', 'C'));
   expect(activeTab(ws).id).toBe('A');
-  ws = closeTab(closeTab(ws, uidOf(ws, 'chart', 'A')), groupOf(ws, 'p')!.tabs.find(t => t.type === 'home')!.uid);
-  expect(ids(ws)).toEqual(['home:home']);
+  ws = closeTab(ws, uidOf(ws, 'chart', 'A'));
+  expect(ids(ws)).toEqual([]);
+  expect(activeTab(ws).type).toBe('home');                       // la última pestaña cerrada deja enfocada la Portada
+  const home = groupOf(ws, 'p')!.tabs.find(t => t.type === 'home')!;
+  expect(closeTab(ws, home.uid)).toBe(ws);                       // la Portada no se cierra
+  const bare = { ...ws, groups: [{ ...ws.groups[0], tabs: ws.groups[0].tabs.filter(t => t.type !== 'home').concat(makeTab('chart', 'Q', 'p')) }] };
+  expect(activeTab(closeTab(bare, bare.groups[0].tabs[0].uid)).type).toBe('home');   // sin Portada en el grupo, se crea al cerrar la última
 });
 
 test('subgrupos: crear con una pestaña, nombre vacío no crea, repetido reutiliza; las sueltas quedan en el proyecto', () => {
@@ -62,7 +68,7 @@ test('subgrupos: crear con una pestaña, nombre vacío no crea, repetido reutili
   const g = groupOf(ws, 'p')!;
   expect(g.subs).toHaveLength(1);
   expect(g.tabs.filter(t => t.sub === g.subs[0].id).map(t => t.id)).toEqual(['NVDA', 'ANT']);
-  expect(ids(ws)).toEqual(['home:home', 'chart:SPY', 'chart:NVDA', 'chart:ANT']);   // sueltas primero, luego el subgrupo
+  expect(ids(ws)).toEqual(['chart:SPY', 'chart:NVDA', 'chart:ANT']);   // sueltas primero, luego el subgrupo
   expect(renameSub(ws, 'p', g.subs[0].id, ' ')).toBe(ws);
   ws = ungroupSub(ws, 'p', g.subs[0].id);
   expect(groupOf(ws, 'p')!.subs).toEqual([]);
@@ -75,11 +81,11 @@ test('cerrar un subgrupo cierra sus pestañas; colapsarlo las esconde y mueve el
   const sub = groupOf(ws, 'p')!.subs[0].id;
   ws = focusTab(ws, uidOf(ws, 'chart', 'A'));
   ws = setSubCollapsed(ws, 'p', sub, true);
-  expect(shownTabs(groupOf(ws, 'p')!).map(t => t.id)).toEqual(['home', 'B']);
+  expect(shownTabs(groupOf(ws, 'p')!).map(t => t.id)).toEqual(['B']);
   expect(activeTab(ws).id).not.toBe('A');
   ws = setSubCollapsed(ws, 'p', sub, false);
   ws = closeSub(ws, 'p', sub);
-  expect(ids(ws)).toEqual(['home:home', 'chart:B']);
+  expect(ids(ws)).toEqual(['chart:B']);
   expect(groupOf(ws, 'p')!.subs).toEqual([]);
 });
 
@@ -87,7 +93,7 @@ test('fijar: la pestaña pasa al principio del proyecto, sale de su subgrupo y �
   let ws = charts('A', 'B', 'C');
   ws = createSub(ws, 'p', 'S', uidOf(ws, 'chart', 'C'));
   ws = togglePin(ws, uidOf(ws, 'chart', 'C'));
-  expect(ids(ws)).toEqual(['chart:C', 'home:home', 'chart:A', 'chart:B']);
+  expect(ids(ws)).toEqual(['chart:C', 'chart:A', 'chart:B']);
   expect(findTab(ws, uidOf(ws, 'chart', 'C'))!.tab.sub).toBeUndefined();
   ws = closeOthers(ws, uidOf(ws, 'chart', 'A'));
   expect(ids(ws)).toEqual(['chart:C', 'chart:A']);
@@ -101,7 +107,7 @@ test('mover a un subgrupo y reordenar: la pestaña toma el subgrupo y el fijado 
   ws = setTabSub(ws, uidOf(ws, 'chart', 'B'), sub);
   ws = reorder(ws, uidOf(ws, 'chart', 'C'), uidOf(ws, 'chart', 'A'), false);
   expect(findTab(ws, uidOf(ws, 'chart', 'C'))!.tab.sub).toBe(sub);
-  expect(ids(ws)).toEqual(['home:home', 'chart:C', 'chart:A', 'chart:B']);
+  expect(ids(ws)).toEqual(['chart:C', 'chart:A', 'chart:B']);
   ws = reorder(ws, uidOf(ws, 'chart', 'C'), null, true);          // sin destino: suelta y al final
   expect(findTab(ws, uidOf(ws, 'chart', 'C'))!.tab.sub).toBeUndefined();
   expect(setTabSub(ws, uidOf(ws, 'chart', 'C'), 'inexistente')).toBe(ws);
@@ -111,9 +117,9 @@ test('Ctrl+Mayús+flechas: nudge mueve un lugar en el orden que se ve y respeta 
   let ws = charts('A', 'B', 'C');
   const b = uidOf(ws, 'chart', 'B');
   ws = nudge(ws, b, -1);
-  expect(ids(ws)).toEqual(['home:home', 'chart:B', 'chart:A', 'chart:C']);
+  expect(ids(ws)).toEqual(['chart:B', 'chart:A', 'chart:C']);
   ws = nudge(ws, b, -1);
-  expect(ids(ws)).toEqual(['chart:B', 'home:home', 'chart:A', 'chart:C']);
+  expect(ids(ws)).toEqual(['chart:B', 'chart:A', 'chart:C']);
   expect(nudge(ws, b, -1)).toBe(ws);
 });
 
@@ -131,14 +137,11 @@ test('colapsar un proyecto lo esconde; si tenía el foco pasa a un grupo vecino;
   expect(closeGroup(ws, 'b').groups.map(g => g.id)).toEqual(['personal']);   // siempre queda uno
 });
 
-test('colores y alias del proyecto son locales; sin color elegido hay uno estable', () => {
+test('el alias del proyecto es local; el color ya no se guarda acá (es el de la lista)', () => {
   let ws = emptyWorkspace('p');
-  const base = colorOf(ws, 'p');
-  expect(colorOf(ws, 'p')).toBe(base);
-  ws = setPrefs(ws, 'p', { color: '#ed6666', alias: 'Mi mesa' });
-  expect(colorOf(ws, 'p')).toBe('#ed6666');
+  ws = setPrefs(ws, 'p', { alias: 'Mi mesa' });
   expect(ws.prefs.p.alias).toBe('Mi mesa');
-  ws = setPrefs(setPrefs(ws, 'p', { alias: ' ' }), 'p', { color: '' });
+  ws = setPrefs(ws, 'p', { alias: ' ' });
   expect(ws.prefs.p).toBeUndefined();
   const one = charts('A');
   expect(setTabAlias(one, uidOf(one, 'chart', 'A'), 'Mi gráfico').groups[0].tabs.find(t => t.type === 'chart')!.alias).toBe('Mi gráfico');
@@ -182,8 +185,8 @@ test('un chat que cambia de proyecto pasa al grupo del destino, suelto y enfocad
   ws = createSub(ws, 'p', 'S', c1);
   ws = moveToProject(ws, c1, 'q');
   expect(ws.groups.map(g => g.id)).toEqual(['p', 'q']);
-  expect(ids(ws, 'p')).toEqual(['home:home', 'chart:A']);
-  expect(ids(ws, 'q')).toEqual(['home:home', 'chat:c1']);
+  expect(ids(ws, 'p')).toEqual(['chart:A']);
+  expect(ids(ws, 'q')).toEqual(['chat:c1']);
   expect(findTab(ws, c1)).toMatchObject({ tab: { project: 'q' }, group: { id: 'q' } });
   expect(findTab(ws, c1)!.tab.sub).toBeUndefined();
   expect(activeTab(ws).uid).toBe(c1);
@@ -206,11 +209,11 @@ test('los proyectos que ya no existen se sacan de la barra; si no queda ninguno 
   expect(dropProjects(ws, () => true)).toBe(ws);
 });
 
-test('persistencia por usuario: proyectos, orden, colapsados, color, alias, subgrupos, fijadas, división y foco vuelven al recargar', () => {
+test('persistencia por usuario: proyectos, orden, colapsados, alias, subgrupos, fijadas, división y foco vuelven al recargar', () => {
   let ws = openTab(openTab(charts('A', 'B'), makeTab('chat', 'c1', 'q')), makeTab('chart', 'Z', 'q'));
   ws = createSub(ws, 'p', 'Par', uidOf(ws, 'chart', 'A'));
   ws = togglePin(ws, uidOf(ws, 'chart', 'B'));
-  ws = setPrefs(setTabAlias(ws, uidOf(ws, 'chart', 'Z'), 'Zeta'), 'q', { color: '#a78bfa', alias: 'Quince' });
+  ws = setPrefs(setTabAlias(ws, uidOf(ws, 'chart', 'Z'), 'Zeta'), 'q', { alias: 'Quince' });
   ws = setCollapsed(ws, 'p', true);
   ws = openSplit(focusTab(ws, uidOf(ws, 'chat', 'c1')), uidOf(ws, 'chart', 'Z'));
   ws = setRatio(ws, 0.4);
@@ -243,8 +246,9 @@ test('al cargar descarta lo inválido sin romper', () => {
   expect(groupOf(ws, 'g1')!.subs.map(s => s.name)).toEqual(['Uno']);
   expect(groupOf(ws, 'g1')!.active).toBe('a');
   expect(groupOf(ws, 'g1')!.collapsed).toBe(true);
-  expect(ids(ws, 'g3')).toEqual(['home:home']);
-  expect(ws.prefs).toEqual({ g1: { alias: 'Mía' }, g3: { color: '#ed6666' } });
+  expect(ids(ws, 'g3')).toEqual([]);
+  expect(groupOf(ws, 'g3')!.tabs.map(t => t.type)).toEqual(['home']);
+  expect(ws.prefs).toEqual({ g1: { alias: 'Mía' } });          // el color viejo se ignora
   expect(ws.split).toBeNull();
   expect(ws.focus).toBe('a');
 });
@@ -274,4 +278,59 @@ test('mover un chat que no es parte de la vista dividida conserva la división',
   expect(ws.split).toMatchObject({ left: c1, right: a });
   expect(activeTab(ws).uid).toBe(a);
   expect(moveToProject(ws, a, 'q').split).toBeNull();            // si era parte de ella, vuelve a una sola vista
+});
+
+test('reordenar grupos y subgrupos: antes o después de otro, sin tocar lo demás', () => {
+  let ws = ensureProject(ensureProject(emptyWorkspace('a'), 'b'), 'c');
+  expect(moveGroup(ws, 'c', 'a', false).groups.map(g => g.id)).toEqual(['c', 'a', 'b']);
+  expect(moveGroup(ws, 'a', 'b', true).groups.map(g => g.id)).toEqual(['b', 'a', 'c']);
+  expect(moveGroup(ws, 'a', 'a')).toBe(ws);
+  expect(moveGroup(ws, 'a', 'zzz')).toBe(ws);
+  ws = ['S1', 'S2', 'S3'].reduce((w, n) => createSub(w, 'a', n), ws);
+  const [s1, s2, s3] = groupOf(ws, 'a')!.subs.map(s => s.id);
+  expect(groupOf(moveSub(ws, 'a', s3, s1, false), 'a')!.subs.map(s => s.name)).toEqual(['S3', 'S1', 'S2']);
+  expect(groupOf(moveSub(ws, 'a', s1, s2, true), 'a')!.subs.map(s => s.name)).toEqual(['S2', 'S1', 'S3']);
+  expect(moveSub(ws, 'a', s1, 'zzz')).toBe(ws);
+  expect(moveSub(ws, 'b', s1, s2)).toBe(ws);                     // otro proyecto: no es un subgrupo suyo
+});
+
+test('abrir desde una vista de la división va al otro lado y el foco queda en el origen; desde la barra reemplaza el lado enfocado', () => {
+  let ws = openTab(charts('A'), makeTab('chat', 'c1', 'p'));
+  const a = uidOf(ws, 'chart', 'A'), c1 = uidOf(ws, 'chat', 'c1');
+  ws = openSplit(focusTab(ws, c1), a);                          // chat a la izquierda, gráfico a la derecha; el foco queda en el gráfico
+  ws = focusTab(ws, c1);
+  const viaChat = openTab(ws, makeTab('file', 'notas.md', 'p'), { from: c1 });
+  const f = uidOf(viaChat, 'file', 'notas.md');
+  expect(viaChat.split).toMatchObject({ left: c1, right: f });
+  expect(viaChat.focus).toBe(c1);
+  const fromRight = openTab(viaChat, makeTab('file', 'otro.md', 'p'), { from: f });
+  expect(fromRight.split).toMatchObject({ left: uidOf(fromRight, 'file', 'otro.md'), right: f });
+  expect(fromRight.focus).toBe(f);
+  expect(openTab(viaChat, makeTab('file', 'notas.md', 'p'), { from: c1 }).split).toMatchObject({ left: c1, right: f });   // ya estaba del otro lado
+  const bar = openTab(ws, makeTab('file', 'barra.md', 'p'));     // sin origen: reemplaza el lado enfocado
+  expect(bar.split).toMatchObject({ left: uidOf(bar, 'file', 'barra.md'), right: a });
+  expect(openTab(charts('A'), makeTab('file', 'x.md', 'p'), { from: 'nada' }).split).toBeNull();      // sin división todo igual
+});
+
+test('«Quitar de la vista» saca la pestaña de la división sin cerrarla y la otra queda enfocada', () => {
+  let ws = openTab(charts('A'), makeTab('chat', 'c1', 'p'));
+  const a = uidOf(ws, 'chart', 'A'), c1 = uidOf(ws, 'chat', 'c1');
+  ws = openSplit(focusTab(ws, c1), a);
+  const out = leaveSplit(ws, a);
+  expect(out.split).toBeNull();
+  expect(out.focus).toBe(c1);
+  expect(findTab(out, a)).toBeDefined();
+  expect(leaveSplit(ws, c1).focus).toBe(a);
+  expect(leaveSplit(ws, 'nada')).toBe(ws);
+  expect(leaveSplit(out, a)).toBe(out);
+});
+
+test('la Portada nunca es vecina de nudge ni de la división salvo que no quede otra cosa', () => {
+  const ws = charts('A', 'B');
+  const a = uidOf(ws, 'chart', 'A');
+  expect(nudge(ws, a, -1)).toBe(ws);                             // A es la primera pestaña de la barra: no hay nada a su izquierda
+  const home = groupOf(ws, 'p')!.tabs.find(t => t.type === 'home')!.uid;
+  expect(nudge(ws, home, 1)).toBe(ws);
+  const solo = openTab(emptyWorkspace('p'), makeTab('chart', 'A', 'p'));
+  expect(openSplit(solo, uidOf(solo, 'chart', 'A')).split).toMatchObject({ right: uidOf(solo, 'chart', 'A') });   // sin otra pestaña, la Portada acompaña
 });
