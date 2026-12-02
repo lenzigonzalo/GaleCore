@@ -927,6 +927,8 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
         const mentions=mentionLine(b.mentions,root);if(mentions)prompt=mentions+'\n\n'+(prompt||text);
         json(res,202,send(c,words,{mode:b.mode,attachments:files,prompt:prompt||text}));return true;}
       if(req.method==='POST'&&parts[2]==='rename'){const title=String((await readBody(req)).title||'').trim();if(!title||title.length>100)throw fail('Indicá un nombre de hasta 100 caracteres.');c.title=title;c.titleLocked=true;saveChat(c);json(res,200,{id:c.id,title});return true;}
+      // Mover la conversación a otro proyecto (WS-0107): el proyecto destino tiene que existir y la conversación no puede estar respondiendo.
+      if(req.method==='POST'&&parts[2]==='move'){const to=String((await readBody(req)).project||'').trim();project(to);if(jobs.has(c.id))throw fail('La conversación está respondiendo. Detenela antes de moverla.',409);c.project=to;saveChat(c);json(res,200,{id:c.id,project:to});return true;}
       // Eliminar saca la conversación del historial; el archivo pasa a chats-borradas/ (local, no se muestra).
       if(req.method==='POST'&&parts[2]==='delete'){if(jobs.has(c.id))throw fail('La conversación está respondiendo. Detenela antes de eliminarla.',409);fs.mkdirSync(removedDir,{recursive:true});fs.renameSync(path.join(chatDir,c.id+'.json'),path.join(removedDir,c.id+'.json'));json(res,200,{deleted:c.id});return true;}
       // Respuesta del trader a un pedido de permiso: permitir, permitir siempre (la sugerencia del motor, como «no volver a

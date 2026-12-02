@@ -183,7 +183,7 @@ test('Preguntar sobre esto aparece aunque la selección termine fuera del texto 
   expect(await box()).toHaveValue('> texto largo\n\n');
 });
 
-test('un archivo de la respuesta se abre en su propia pestaña, sin perder el chat, y se puede pasar a Archivos', async () => {
+test('un archivo de la respuesta se abre en su propia pestaña, sin perder el chat', async () => {
   serve('idle', [user('hola'), reply('Mirá [la nota](notas/idea.md) del proyecto')]);
   const base = (labRequest as jest.Mock).getMockImplementation()!;
   (labRequest as jest.Mock).mockImplementation(async (path: string, body?: object) => path.includes('/files?path=') ? { text: '# Idea\n\nComprar volatilidad' } : path.endsWith('/files') ? { tree: [] } : base(path, body));
@@ -194,9 +194,8 @@ test('un archivo de la respuesta se abre en su propia pestaña, sin perder el ch
   expect(screen.getByRole('tab', { name: 'idea.md', selected: true })).toBeInTheDocument();
   expect(await screen.findByText('Comprar volatilidad')).toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: 'Mensaje al proyecto' })).not.toBeInTheDocument();   // el chat queda montado pero oculto
-  fireEvent.click(screen.getByRole('button', { name: 'Abrir en Archivos' }));
-  expect(await screen.findByRole('tab', { name: 'Archivos', selected: true })).toBeInTheDocument();
-  expect(panel).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Abrir en Archivos' })).not.toBeInTheDocument();
+  expect(panel).toBeInTheDocument();
   fireEvent.click(screen.getByRole('tab', { name: 'Hola' }));
   expect(await box()).toHaveValue('borrador sin enviar');                    // volver al chat conserva el borrador
 });

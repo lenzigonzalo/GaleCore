@@ -169,6 +169,13 @@ test('Archivos como explorador: crea, edita, renombra y borra dentro del proyect
  await route(service,'POST','/workspaces/personal/files/delete',{path:'notas'});
  assert.equal(fs.existsSync(path.join(dir,'notas')),false);
 });
+test('mover una conversación a otro proyecto: valida el destino y cambia su proyecto',async t=>{
+ const {service}=setup(t);const p=(await route(service,'POST','/workspaces',{label:'Idea',type:'analysis'})).value;
+ const c=(await route(service,'POST','/chats',{project:'personal',provider:'claude'})).value;
+ await assert.rejects(route(service,'POST','/chats/'+c.id+'/move',{project:'no-existe'}),/Proyecto desconocido/);
+ const r=await route(service,'POST','/chats/'+c.id+'/move',{project:p.id});assert.equal(r.value.project,p.id);
+ const state=(await route(service,'GET','/workspaces')).value;assert.equal(state.chats.find(x=>x.id===c.id).project,p.id);
+});
 test('proyectos y conversaciones: renombrar, eliminar y ocultar las de prueba',async t=>{
  const {kb,service}=setup(t);const p=(await route(service,'POST','/workspaces',{label:'Idea',type:'analysis'})).value;
  await route(service,'POST','/workspaces/'+p.id+'/rename',{label:'Idea nueva'});

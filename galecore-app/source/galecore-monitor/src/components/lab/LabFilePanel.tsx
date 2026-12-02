@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ExternalLink, X } from 'lucide-react';
 import { labRequest } from '../../api/lab';
 import { LabMarkdown } from './LabMarkdown';
 import { LabFilePreview, isHtmlFile, isImageFile } from './LabFilePreview';
+import { LabTable, isSheetFile } from './LabTable';
 import './LabMapa.css';
 
-/** Archivo del proyecto en modo lectura, a la derecha del chat (WS-0067). Edición y árbol siguen en la vista Archivos. */
-export function LabFilePanel({ projectId, folder, path, narrow, onOpen, onClose, onOpenInFiles }: {
-  projectId: string; folder: string; path: string; narrow: boolean;
-  onOpen: (path: string) => void; onClose: () => void; onOpenInFiles: (path: string) => void;
+/** Archivo del proyecto en modo lectura, en su propia pestaña (WS-0067, WS-0107): .md renderizado, planillas como tabla, imágenes y tableros .html a todo el ancho. Edición y árbol siguen en la vista Archivos. */
+export function LabFilePanel({ projectId, folder, path, board = false, onOpen }: {
+  projectId: string; folder: string; path: string; board?: boolean; onOpen: (path: string) => void;
 }) {
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -21,18 +20,15 @@ export function LabFilePanel({ projectId, folder, path, narrow, onOpen, onClose,
     return () => { live = false; };
   }, [projectId, path]);
   const name = path.split('/').pop() || path;
-  return <aside className="lab-mapa lab-file-panel" aria-label={'Archivo ' + name}>
-    <header>
+  return <aside className={'lab-mapa lab-file-panel' + (board ? ' wt-board' : '')} aria-label={(board ? 'Tablero ' : 'Archivo ') + name}>
+    {!board && <header>
       <div><h2 title={path}>{name}</h2><span>{path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'Raíz del proyecto'}</span></div>
-      <div className="lab-file-panel-actions">
-        <button type="button" className="lab-mapa-results" onClick={() => onOpenInFiles(path)}><ExternalLink size={14} />Abrir en Archivos</button>
-        <button type="button" className="lab-icon" aria-label={narrow ? 'Volver al chat' : 'Cerrar archivo'} onClick={onClose}>{narrow ? <ArrowLeft size={18} /> : <X size={18} />}</button>
-      </div>
-    </header>
+    </header>}
     {isImageFile(path) ? <LabFilePreview projectId={projectId} path={path} />
       : error ? <p className="lab-mapa-empty" role="alert">{error}</p>
       : text === null ? <p className="lab-mapa-empty" role="status">Abriendo…</p>
-      : isHtmlFile(path) ? <LabFilePreview projectId={projectId} path={path} text={text} />
+      : board || isHtmlFile(path) ? (board ? <iframe className="lab-file-frame wt-board-frame" title={'Tablero ' + name} sandbox="allow-scripts allow-popups" srcDoc={text} /> : <LabFilePreview projectId={projectId} path={path} text={text} />)
+      : isSheetFile(path) ? <LabTable text={text} path={path} />
       : /\.md$/i.test(path) ? <div className="lab-file-panel-body"><LabMarkdown text={text} files={{ folder, open: onOpen }} /></div>
       : <pre className="lab-file-panel-body lab-file-panel-raw">{text}</pre>}
   </aside>;

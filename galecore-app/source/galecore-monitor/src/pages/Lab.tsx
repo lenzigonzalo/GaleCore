@@ -191,7 +191,8 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   // La lista (cada 4 s) avisa por los chats que no se ven; los que se ven los avisa su propio panel (cada 1 s).
   useEffect(() => { state?.chats.forEach(c => { if (c.id === chatId && (active || embedded)) forgetChat('l:', c.id); else observeChat('l:', c.id, c.title, c.state, c.permission?.id); }); }, [state, chatId, active, embedded]);
   const blocked = !!sharingOpen || sharedOpen;
-  const chatHeader = <header className={"lab-chat-header" + (headerHost ? " in-global-header" : "")}><div className="lab-project-title"><strong>{project ? name(project.id, project.label) : 'Lab'}</strong></div><div className="lab-header-actions"><LabUsage usage={usage}/></div></header>;
+  // El nombre del proyecto ya está en la barra de pestañas: acá sólo queda lo que no se repite (el uso del chat enfocado).
+  const chatHeader = <header className={"lab-chat-header" + (headerHost ? " in-global-header" : "")}><div className="lab-project-title"/><div className="lab-header-actions"><LabUsage usage={usage}/></div></header>;
   const projectSidebar = <aside className="lab-chat-sidebar" id="lab-project-sidebar">
       <div className="lab-sidebar-heading">{!embedded && !onSidebarToggle && <button className="lab-icon" aria-label={collapsed ? 'Mostrar proyectos' : 'Ocultar proyectos'} onClick={()=>setCollapsed(v=>!v)}>{collapsed ? <PanelLeftOpen size={18}/> : <PanelLeftClose size={18}/>}</button>}</div>
       {!collapsed && <LabProjectList state={state} projectId={projectId} chatId={chatId} expanded={expanded}

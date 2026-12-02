@@ -36,7 +36,7 @@ export function HealthIcon({ health }: { health?: Health }) {
   return <span className={'lab-health ' + (health || 'not_due')} title={label} role="img" aria-label={label}>{icon}</span>;
 }
 
-interface Open { chat?: (id: string) => void; design: (strategy: string) => void; file: (path: string) => void; agent: (id: string) => void }
+interface Open { chat?: (id: string) => void; design: (strategy: string) => void; file: (path: string) => void; board?: (path: string) => void; agent: (id: string) => void }
 
 function Row({ icon, title, tip, right, chip, label, onClick, extra }: { icon: React.ReactNode; title: string; tip?: string; right?: string; chip?: React.ReactNode; label: string; onClick?: () => void; extra?: React.ReactNode }) {
   return <div className="lab-row">
@@ -75,7 +75,7 @@ function Portada({ data, name, open, onResults, bare }: { data: Overview; name: 
         {data.chats.length ? data.chats.map(c => <Row key={c.id} icon={<MessageSquare size={16}/>} title={c.title} label={'Chat ' + c.title} right={whenOf(c.updated)} tip={fullWhen(c.updated)} onClick={() => open.chat?.(c.id)}/>) : <Empty what="Ninguno todavía"/>}
       </Group>
       <Group icon={<LayoutDashboard size={16}/>} title="Tableros" count={data.boards.length}>
-        {data.boards.length ? data.boards.map(b => <Row key={b.path} icon={<LayoutDashboard size={16}/>} title={stem(b.name)} label={'Tablero ' + stem(b.name)} right={whenOf(b.modified)} tip={b.name + ' · ' + fullWhen(b.modified)} onClick={() => open.file(b.path)}/>) : <Empty what="Ninguno todavía"/>}
+        {data.boards.length ? data.boards.map(b => <Row key={b.path} icon={<LayoutDashboard size={16}/>} title={stem(b.name)} label={'Tablero ' + stem(b.name)} right={whenOf(b.modified)} tip={b.name + ' · ' + fullWhen(b.modified)} onClick={() => (open.board ?? open.file)(b.path)}/>) : <Empty what="Ninguno todavía"/>}
       </Group>
       <Group icon={<Lightbulb size={16}/>} title="Estrategias" count={data.strategies.length}>
         {bots.length > 0 && <><div className="lab-sub">Bots</div>{bots.map(stratRow)}</>}
@@ -120,8 +120,8 @@ export function AgentView({ agent, data, open }: { agent: OverviewAgent; data: O
   </div>;
 }
 
-export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenChat, bare }: {
-  bare?: boolean; project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
+export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenBoard, onOpenChat, bare }: {
+  bare?: boolean; onOpenBoard?: (path: string) => void; project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState(false);
@@ -137,7 +137,7 @@ export function LabProyecto({ project, running, onDesign, onResults, onOpenFile,
   useEffect(() => setAgentId(null), [project.id]);
 
   const name = project.label || data?.label || project.id;
-  const open: Open = { chat: onOpenChat, design: onDesign, file: onOpenFile, agent: setAgentId };
+  const open: Open = { chat: onOpenChat, design: onDesign, file: onOpenFile, board: onOpenBoard, agent: setAgentId };
   const agent = data && agentId ? data.agents.find(a => a.id === agentId) : undefined;
   return <aside className="lab-mapa lab-proyecto" aria-label="Proyecto">
     {agent && <header className="lab-proyecto-back"><button type="button" onClick={() => setAgentId(null)} aria-label={'Volver a ' + name} title={'Volver a ' + name}><ChevronLeft size={17}/>{name}</button></header>}

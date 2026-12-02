@@ -1,7 +1,7 @@
 // Pestañas de la pantalla de trabajo (WS-0107): por usuario y proyecto, grupos de pestañas, sin React.
 // Un proyecto abre en su Portada; el resto se abre con un clic en lo que el proyecto tiene. El grupo «General» siempre existe.
 
-export type TabType = 'home' | 'chat' | 'chart' | 'file' | 'files' | 'agents' | 'strat';
+export type TabType = 'home' | 'chat' | 'chart' | 'file' | 'board' | 'files' | 'agents' | 'strat';
 /** `uid` es estable (la clave de React): un chat nuevo cambia de `id` al crearse pero no se remonta. */
 export interface WorkTab { type: TabType; id: string; uid: string }
 export interface TabGroup { id: string; name: string; tabs: WorkTab[]; /** uid de la pestaña que se ve en este grupo. */ active: string }
@@ -9,7 +9,7 @@ export interface Workspace { groups: TabGroup[]; activeGroup: string }
 
 export const NEW_CHAT = 'nuevo';
 export const DEFAULT_GROUP = 'General';
-const TYPES: TabType[] = ['home', 'chat', 'chart', 'file', 'files', 'agents', 'strat'];
+const TYPES: TabType[] = ['home', 'chat', 'chart', 'file', 'board', 'files', 'agents', 'strat'];
 /** Recursos únicos por grupo: no llevan referencia propia. */
 const SINGLE: Partial<Record<TabType, string>> = { home: 'home', files: 'files', agents: 'agents' };
 

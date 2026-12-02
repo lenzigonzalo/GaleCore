@@ -10,6 +10,7 @@ import { LabFilePanel } from './LabFilePanel';
 import { LabShadow } from '../../pages/LabShadow';
 import { Gex } from '../../pages/Gex';
 import { Agentes } from '../../pages/Agentes';
+import { stem } from './LabProyecto';
 import { strategyName } from '../shadow/panelPresentation';
 import { useGexStore } from '../../store/useGexStore';
 import { useAppConfigStore } from '../../store/useAppConfigStore';
@@ -38,7 +39,7 @@ function ChartView({ symbol, market }: { symbol: string; market: MarketProps }) 
   useEffect(() => { let live = true; setFailed(false); showSymbol(symbol).then(ok => { if (live && !ok) setFailed(true); }); return () => { live = false; }; }, [symbol]);
   return <div className="wt-chart">
     {failed && <p className="lab-chat-error" role="alert">No se pudo abrir el gráfico de {symbol}: la búsqueda de símbolos nuevos no está habilitada.</p>}
-    <div className="wt-chart-body"><Gex compact externalWatchlist subscribeSymbol={market.subscribeSymbol} unsubscribeSymbol={market.unsubscribeSymbol} socketStatus={market.socketStatus}/></div>
+    <div className="wt-chart-body"><Gex compact externalWatchlist hideMetrics subscribeSymbol={market.subscribeSymbol} unsubscribeSymbol={market.unsubscribeSymbol} socketStatus={market.socketStatus}/></div>
   </div>;
 }
 
@@ -69,6 +70,7 @@ export function LabWork({ ws, setWs, project, projectId, projectName, state, liv
     if (t.type === 'chat') return isNewChat(t) ? 'Chat nuevo' : state?.chats.find(c => c.id === t.id)?.title || 'Chat';
     if (t.type === 'chart') return t.id;
     if (t.type === 'file') return baseName(t.id);
+    if (t.type === 'board') return stem(baseName(t.id));
     if (t.type === 'files') return 'Archivos';
     if (t.type === 'agents') return 'Agentes';
     return strategyName(t.id);
@@ -80,7 +82,6 @@ export function LabWork({ ws, setWs, project, projectId, projectName, state, liv
   }, [tickers, adHoc, menu]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const open = (type: TabType, id = '') => { setMenu(null); setWs(w => openTab(w, makeTab(type, id))); };
-  const openFilesAt = (path: string) => { setFileToOpen(path); open('files'); };
   const pick = (type: TabType, id: string) => { setMenu(null); open(type, id); window.setTimeout(() => plus.current?.focus(), 0); };
   const closeMenu = useCallback(() => { setMenu(null); plus.current?.focus(); }, []);
 
@@ -101,11 +102,11 @@ export function LabWork({ ws, setWs, project, projectId, projectName, state, liv
     switch (current.type) {
       case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={projectName} color={color} running={running}
         onNewChat={() => open('chat')} onChart={() => setMenu({ filter: 'chart' })} onOpenMenu={() => setMenu({ filter: 'all' })}
-        onOpenChat={id => open('chat', id)} onOpenFile={path => open('file', path)} onDesign={n => open('strat', n)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined}/></div>
+        onOpenChat={id => open('chat', id)} onOpenFile={path => open('file', path)} onOpenBoard={path => open('board', path)} onDesign={n => open('strat', n)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
       case 'chart': return <ChartView key={current.uid} symbol={current.id} market={market}/>;
-      case 'file': return project ? <div className="wt-file"><LabFilePanel key={current.id} projectId={projectId} folder={project.relative} path={current.id} narrow={false}
-        onOpen={path => open('file', path)} onClose={() => setWs(w => closeTab(w, current.uid))} onOpenInFiles={openFilesAt}/></div> : null;
+      case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={current.type + current.id} projectId={projectId} folder={project.relative} path={current.id} board={current.type === 'board'}
+        onOpen={path => open('file', path)}/></div> : null;
       case 'agents': return <div className="wt-scroll"><Agentes/></div>;
       case 'strat': return <div className="wt-scroll"><LabShadow key={projectId + current.id} mode="design" project={project} strategy={current.id} onChat={() => open('chat')} onMonitor={onMonitor}/></div>;
       default: return null;   // chats y archivos quedan montados abajo

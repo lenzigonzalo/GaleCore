@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bot, FileText, Folder, Home, Lightbulb, LineChart, Maximize2, Minimize2, MessageSquare, MoreHorizontal, Plus, X } from 'lucide-react';
+import { Bot, FileText, Folder, Home, LayoutDashboard, Lightbulb, LineChart, Maximize2, Minimize2, MessageSquare, MoreHorizontal, Plus, X } from 'lucide-react';
 import { TabType, Workspace, WorkTab, activeTab, groupOf } from './labTabs';
 
-export const TAB_ICON: Record<TabType, React.ComponentType<{ size?: number }>> = { home: Home, chat: MessageSquare, chart: LineChart, file: FileText, files: Folder, agents: Bot, strat: Lightbulb };
+export const TAB_ICON: Record<TabType, React.ComponentType<{ size?: number }>> = { home: Home, chat: MessageSquare, chart: LineChart, file: FileText, board: LayoutDashboard, files: Folder, agents: Bot, strat: Lightbulb };
 
 type Menu = { kind: 'tab'; uid: string; x: number; y: number } | { kind: 'group'; id: string; x: number; y: number };
 type Naming = { mode: 'new'; uid?: string; x: number; y: number } | { mode: 'rename'; id: string; name: string; x: number; y: number };
