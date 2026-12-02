@@ -19,7 +19,7 @@ jest.mock('./components/layout/WorkspaceNav', () => ({WorkspaceNav:({onChange}:a
 </nav>}));
 jest.mock('./pages/Resumen', () => ({Resumen:()=> <h1>Inicio del usuario</h1>}));
 jest.mock('./pages/Macro', () => ({Macro:()=>null}));
-jest.mock('./pages/Lab', () => ({Lab:()=> <h1>Chat del usuario</h1>}));
+jest.mock('./pages/Lab', () => ({Lab:({chartRequest}:any)=> <h1>Chat del usuario{chartRequest ? ' · gráfico ' + chartRequest.symbol : ''}</h1>}));
 jest.mock('./pages/Admin', () => ({Admin:()=>null}));
 jest.mock('./pages/Rpf', () => ({Rpf:()=>null}));
 jest.mock('./pages/Shadow', () => ({Shadow:()=> <h1>Estrategias del usuario</h1>}));
@@ -49,8 +49,11 @@ test('watchlist abre Precio desde Inicio y Lab y conserva el indicador al cambia
   }
   fireEvent.click(screen.getByRole('button',{name:'lab'}));
   expect(screen.getByText('Chat del usuario')).toBeVisible();
+  // Con el Lab a la vista, la watchlist abre el gráfico en el Lab y no salta a Mercado (WS-0107).
   fireEvent.click(screen.getByRole('button',{name:'SPY en watchlist'}));
-  expect(screen.getByLabelText('Mercado activo')).toHaveTextContent('price');
+  expect(screen.getByText('Chat del usuario · gráfico SPY')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'AAPL en watchlist'}));
+  expect(screen.getByText('Chat del usuario · gráfico AAPL')).toBeVisible();
   fireEvent.click(screen.getByRole('button',{name:'inicio'}));
   fireEvent.click(screen.getByRole('button',{name:'gex'}));
   expect(screen.getByLabelText('Mercado activo')).toHaveTextContent('price');

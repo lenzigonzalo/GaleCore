@@ -49,7 +49,7 @@ const Empty = ({ what }: { what: string }) => <div className="lab-row empty">{wh
 const Group = ({ icon, title, count, children }: { icon: React.ReactNode; title: string; count: number; children: React.ReactNode }) =>
   <section className="lab-group" aria-label={title}><h3>{icon}{title}<span>{count}</span></h3>{children}</section>;
 
-function Portada({ data, name, open, onResults }: { data: Overview; name: string; open: Open; onResults?: (strategy: string) => void }) {
+function Portada({ data, name, open, onResults, bare }: { data: Overview; name: string; open: Open; onResults?: (strategy: string) => void; bare?: boolean }) {
   const active = data.strategies.filter(s => s.mode === 'seguimiento' || s.mode === 'shadow').length;
   const failing = data.agents.filter(a => a.runs[0]?.health === 'failed' || a.runs[0]?.health === 'no_data').length;
   const stageChip = (s: OverviewStrategy) => s.shared_without_design ? <span className="lab-stage">No incluida en esta copia</span>
@@ -65,7 +65,7 @@ function Portada({ data, name, open, onResults }: { data: Overview; name: string
   // D-0017: SHADOW es un modo de bot; las que el overview marca «shadow» van en «Bots», el resto en «Ideas y trades».
   const bots = data.strategies.filter(s => s.mode === 'shadow'), ideas = data.strategies.filter(s => s.mode !== 'shadow');
   return <div className="lab-portada">
-    <div className="lab-portada-head"><h2>{name}</h2></div>
+    {!bare && <div className="lab-portada-head"><h2>{name}</h2></div>}
     <div className="lab-portada-nums">
       <div><span>Estrategias</span><strong>{data.strategies.length}</strong><span>{active} activas</span></div>
       <div><span>Agentes</span><strong>{data.agents.length}</strong>{failing > 0 && <span className="bad">{failing} con falla</span>}</div>
@@ -120,8 +120,8 @@ export function AgentView({ agent, data, open }: { agent: OverviewAgent; data: O
   </div>;
 }
 
-export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenChat }: {
-  project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
+export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenChat, bare }: {
+  bare?: boolean; project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState(false);
@@ -144,7 +144,7 @@ export function LabProyecto({ project, running, onDesign, onResults, onOpenFile,
     <div className="lab-mapa-design">
       {error && !data && <p className="lab-mapa-empty" role="alert">No se pudo leer el proyecto.</p>}
       {!data && !error && <p className="lab-mapa-empty" role="status">Leyendo…</p>}
-      {data && (agent ? <AgentView agent={agent} data={data} open={open}/> : <Portada data={data} name={name} open={open} onResults={onResults}/>)}
+      {data && (agent ? <AgentView agent={agent} data={data} open={open}/> : <Portada data={data} name={name} open={open} onResults={onResults} bare={bare}/>)}
     </div>
   </aside>;
 }

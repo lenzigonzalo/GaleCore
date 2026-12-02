@@ -408,7 +408,9 @@ export function GexChart({
 
     chart.timeScale().subscribeVisibleLogicalRangeChange(bump);
 
-    const ro = new ResizeObserver(() => {
+    // Un cuadro después: aplicar el tamaño dentro del propio aviso daba «ResizeObserver loop completed» al ampliar el panel (WS-0107).
+    let roFrame = 0;
+    const ro = new ResizeObserver(() => { cancelAnimationFrame(roFrame); roFrame = requestAnimationFrame(() => {
       if (el) {
         // fixLeftEdge ancla la izquierda: al angostarse el gráfico (panel de barras, watchlist) se perdían las
         // velas nuevas. Se conserva el espaciado entre velas y el borde derecho, como TradingView.
@@ -422,7 +424,7 @@ export function GexChart({
         setChartW(el.clientWidth);
       }
       bump();
-    });
+    }); });
     ro.observe(el);
 
     // ── Sincronización con el eje de PRECIO ───────────────────────────────────
@@ -501,7 +503,7 @@ export function GexChart({
     setChartW(el.clientWidth);
 
     return () => {
-      ro.disconnect();
+      cancelAnimationFrame(roFrame); ro.disconnect();
       cancelAnimationFrame(rafId);
       el.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);

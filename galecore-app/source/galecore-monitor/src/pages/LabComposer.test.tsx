@@ -3,6 +3,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Lab } from './Lab';
 import { labRequest, labUpload, labAttachment } from '../api/lab';
+import { seedChat } from '../components/lab/labSeed.testutil';
 const mockPlatform: { skills: object[] } = { skills: [] };
 
 jest.mock('../api/space', () => ({ fetchSpace: () => Promise.resolve({ items: [], shared: [] }), saveSpaceItem: () => Promise.resolve() }));
@@ -30,7 +31,7 @@ const posted = (suffix: string) => (labRequest as jest.Mock).mock.calls.filter((
 
 beforeEach(() => {
   global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
-  sessionStorage.clear(); sessionStorage.setItem('galecore:lab:chat', 'chat-1'); jest.clearAllMocks();
+  sessionStorage.clear(); localStorage.clear(); seedChat('personal', 'chat-1'); jest.clearAllMocks();
   Element.prototype.scrollIntoView = jest.fn();
   (labAttachment as jest.Mock).mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
   (labUpload as jest.Mock).mockImplementation(async (_project: string, file: File) => ({ path: 'adjuntos/1-' + file.name, name: file.name, size: 1 }));
@@ -182,18 +183,22 @@ test('Preguntar sobre esto aparece aunque la selección termine fuera del texto 
   expect(await box()).toHaveValue('> texto largo\n\n');
 });
 
-test('un archivo de la respuesta se abre a la derecha, sin salir del chat, y se puede pasar a Archivos', async () => {
+test('un archivo de la respuesta se abre en su propia pestaña, sin perder el chat, y se puede pasar a Archivos', async () => {
   serve('idle', [user('hola'), reply('Mirá [la nota](notas/idea.md) del proyecto')]);
   const base = (labRequest as jest.Mock).getMockImplementation()!;
   (labRequest as jest.Mock).mockImplementation(async (path: string, body?: object) => path.includes('/files?path=') ? { text: '# Idea\n\nComprar volatilidad' } : path.endsWith('/files') ? { tree: [] } : base(path, body));
   render(<Lab onMonitor={() => {}} />);
+  fireEvent.change(await box(), { target: { value: 'borrador sin enviar' } });
   fireEvent.click(await screen.findByRole('link', { name: 'la nota' }));
   const panel = await screen.findByRole('complementary', { name: 'Archivo idea.md' });
+  expect(screen.getByRole('tab', { name: 'idea.md', selected: true })).toBeInTheDocument();
   expect(await screen.findByText('Comprar volatilidad')).toBeInTheDocument();
-  expect(await box()).toBeInTheDocument();                                   // el chat sigue ahí
+  expect(screen.queryByRole('textbox', { name: 'Mensaje al proyecto' })).not.toBeInTheDocument();   // el chat queda montado pero oculto
   fireEvent.click(screen.getByRole('button', { name: 'Abrir en Archivos' }));
+  expect(await screen.findByRole('tab', { name: 'Archivos', selected: true })).toBeInTheDocument();
   expect(panel).not.toBeInTheDocument();
-  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Mensaje al proyecto' })).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole('tab', { name: 'Hola' }));
+  expect(await box()).toHaveValue('borrador sin enviar');                    // volver al chat conserva el borrador
 });
 
 test('«/» abre las skills del espacio, se elige con el teclado y al enviar viaja como mención', async () => {

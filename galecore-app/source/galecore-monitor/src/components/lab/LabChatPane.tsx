@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, X, ArrowUp, Square, Mic, Paperclip, Pencil } from 'lucide-react';
-import { labRequest, WorkspaceProject, WorkspaceState, WorkspaceChat, labUpload } from '../../api/lab';
+import { labRequest, WorkspaceProject, WorkspaceState, WorkspaceChat, ChatUsage, labUpload } from '../../api/lab';
 import { LabMessageAttachments, messageContent } from './LabMessageAttachments';
 import { LabMarkdown } from './LabMarkdown';
 import { LabModelPicker } from './LabModelPicker';
@@ -10,7 +10,6 @@ import { Mention, filterMentions, findTrigger, mentionsIn, Trigger } from './lab
 import { LabMessageActions } from './LabMessageActions';
 import { saveNote } from './labNotes';
 import { LabTasks } from './LabTasks';
-import { LabUsage } from './LabUsage';
 import { readChatPrefs, useChatModes } from './labChatPrefs';
 import { observeChat } from './labChatWatch';
 import { Engine, normalizeMode, PERMISSION_MODES } from './chatPermissions';
@@ -23,11 +22,11 @@ export type Queues = Record<string, { text: string; files: string[] }[]>;
 
 /** Un chat del proyecto (WS-0107): lo que antes era la pantalla entera del Lab, ahora una pestaña. Cada pestaña de chat es una
  *  instancia; el borrador y la cola viven en la pantalla para que sobrevivan al cambiar de proyecto. */
-export function LabChatPane({ project, projectId, state, chatId, draftId, live, focused, blocked, pieces, drafts, setDrafts, queues, setQueues, onChatId, onOpenFile, refresh }: {
+export function LabChatPane({ project, projectId, state, chatId, draftId, live, focused, blocked, pieces, drafts, setDrafts, queues, setQueues, onChatId, onOpenFile, onUsage, refresh }: {
   project?: WorkspaceProject; projectId: string; state: WorkspaceState | null; chatId: string | null; draftId: string;
   live: boolean; focused: boolean; blocked: boolean; pieces: Mention[];
   drafts: Drafts; setDrafts: React.Dispatch<React.SetStateAction<Drafts>>; queues: Queues; setQueues: React.Dispatch<React.SetStateAction<Queues>>;
-  onChatId: (id: string | null) => void; onOpenFile: (path: string) => void; refresh: () => Promise<void> | void;
+  onChatId: (id: string | null) => void; onOpenFile: (path: string) => void; onUsage?: (usage?: ChatUsage) => void; refresh: () => Promise<void> | void;
 }) {
   const chatSize = useTextSize('chat');
   const chatFontSize = chatSize ? `${chatSize}px` : undefined;
@@ -235,6 +234,8 @@ export function LabChatPane({ project, projectId, state, chatId, draftId, live, 
   const focusEnd = () => window.setTimeout(() => { const box = composer.current; if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); } }, 0);
   const editLast = (message: WorkspaceChat['messages'][number]) => { const { text, attachments: files } = messageContent(message); dropAttachments(); setAttachments(files.map(path => ({ path, name: path.replace(/^adjuntos\/\d+-/, '') }))); setReplacing(true); setDrafts(v => ({ ...v, [draftKey]: text })); focusEnd(); };
   useEffect(() => { if (chat) observeChat('c:', chat.id, chat.title, chat.state, chat.permission?.id); }, [chat]);
+  // El uso del chat enfocado va al encabezado de la pantalla.
+  useEffect(() => { if (focused) onUsage?.(chat?.usage); }, [focused, chat?.usage]); // eslint-disable-line react-hooks/exhaustive-deps
   // Dictado con el espacio apretado: con la caja vacía o fuera de un campo; con texto escrito, el espacio es un espacio.
   const dictate = useRef(startDictation); dictate.current = startDictation;
   useEffect(() => {
@@ -298,7 +299,6 @@ export function LabChatPane({ project, projectId, state, chatId, draftId, live, 
   else if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='s'){e.preventDefault();if(!busy)sendNow();}
   else if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='x'&&queue.length&&e.currentTarget.selectionStart===e.currentTarget.selectionEnd){e.preventDefault();unqueueLast();}}}/>{listening&&<p className="lab-interim" aria-live="polite">{interim||'Escuchando…'}</p>}<div className="lab-composer-bar"><div className="lab-composer-side"><button type="button" className="lab-tool" aria-label="Adjuntar archivo" title="Adjuntar archivo" disabled={busy || uploading || !project} onClick={() => fileInput.current?.click()}><Plus size={18}/></button><input ref={fileInput} type="file" multiple hidden onChange={e => void attach(e.target.files)}/>{Speech && <button type="button" className={'lab-tool' + (listening ? ' active' : '')} aria-label={listening ? 'Detener dictado' : 'Dictar'} title={listening ? 'Detener dictado' : 'Dictar'} onClick={toggleDictation}><Mic size={17}/></button>}{uploading && <span className="lab-uploading" role="status">Adjuntando…</span>}</div><div className="lab-composer-side">{chat?.state==='running'&&(draft.trim()||attachments.length>0)&&<><button type="button" className="lab-queue-add" aria-label="Encolar mensaje" title="Sale solo cuando termine la respuesta (Enter)" disabled={busy} onClick={()=>enqueue()}>Encolar</button><button type="button" className="lab-send-now" aria-label="Mandar ya el mensaje escrito" title="Corta la respuesta y lo manda ya (Ctrl + S)" disabled={busy} onClick={()=>sendNow()}>Mandar ya</button></>}<LabModelPicker provider={activeChoice?.provider || provider} model={chatId ? activeChoice?.model || '' : chatSettings.model} effort={chatId ? activeChoice?.effort || '' : chatSettings.effort} providers={state?.providers || []} options={state?.chatOptions} locked={!!chatId || busy} onChange={value=>{setProvider(value.provider);setChatSettings({model:value.model,effort:value.effort});}}/><select className={'lab-mode ' + mode} aria-label="Permisos" title={PERMISSION_MODES[engine].find(m => m.id === mode)?.hint} value={mode} onChange={e => changeMode(e.target.value)}>{PERMISSION_MODES[engine].map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>{chat?.state==='running'?<button type="button" className="lab-send" aria-label="Detener respuesta" onClick={stop}><Square size={15}/></button>:<button type="submit" className="lab-send" aria-label="Enviar mensaje" disabled={(!draft.trim()&&!attachments.length)||uploading||busy||!state||!!(chatId&&!chat)}><ArrowUp size={19}/></button>}</div></div></form>;
   return <section ref={root} className={'lab-chat-main lab-chat-pane' + (chatEmpty ? ' empty' : '')} style={{ '--lab-chat-font-size': chatFontSize } as React.CSSProperties}>
-    {chat?.usage && <div className="lab-pane-usage"><LabUsage usage={chat.usage}/></div>}
     <div className="lab-chat-body"><div className="lab-chat-column" onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if (e.dataTransfer.files.length) { e.preventDefault(); void attach(Array.from(e.dataTransfer.files)); } }}>
       <div className="lab-messages" ref={messages} onScroll={e => {
         const element = e.currentTarget;
