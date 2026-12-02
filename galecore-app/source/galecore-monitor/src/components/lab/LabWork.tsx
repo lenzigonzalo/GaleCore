@@ -51,15 +51,17 @@ const baseName = (path: string) => path.split('/').pop() || path;
 const MIN_SIDE = 360;
 
 /** Área central del Lab (WS-0107): barra de pestañas tipo Chrome y la vista (única o dividida) de lo enfocado. */
-export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onFollowStrategy, onMonitor, expanded, setExpanded }: {
+export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded }: {
   ws: Workspace; setWs: React.Dispatch<React.SetStateAction<Workspace>>; projectName: (project: string) => string; state: WorkspaceState | null;
   live: boolean; blocked: boolean; error: string; onRetry: () => void; onError: (message: string) => void;
   drafts: Drafts; setDrafts: React.Dispatch<React.SetStateAction<Drafts>>; queues: Queues; setQueues: React.Dispatch<React.SetStateAction<Queues>>; pieces: Mention[]; refresh: () => Promise<void> | void;
   market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
+  /** Abrir un proyecto que no estaba en la barra / crear uno nuevo (lo mismo que en la lista de proyectos). */ onOpenProject?: (id: string) => void; onCreateProject?: () => void;
   expanded: boolean; setExpanded: (value: boolean) => void;
 }) {
   const projectId = activeProject(ws);
-  const [menu, setMenu] = useState<{ filter: OpenFilter } | null>(null);
+  /** Menú «Agregar a <proyecto>»: de qué proyecto es y con qué filtro se abre. */
+  const [menu, setMenu] = useState<{ filter: OpenFilter; project: string } | null>(null);
   const [dragUid, setDragUid] = useState<string | null>(null);
   /** Menú corto de clic derecho sobre el fondo de un panel (cerrar, quitar de la vista, abrir a la derecha). */
   const [paneMenu, setPaneMenu] = useState<{ uid: string; x: number; y: number } | null>(null);
@@ -74,7 +76,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   }, [openProjects]);
   /** El color de cada proyecto es uno solo: el de la lista del Lab. */
   const colorOf = useCallback((id: string) => projectColor(organization, id), [organization]);
-  const plus = useRef<HTMLButtonElement>(null);
+  const plus = useRef<HTMLElement | null>(null);   // el botón ＋ del que cuelga el menú abierto
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const tickers = useAppConfigStore(s => s.tickers);
@@ -103,7 +105,14 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
 
   /** Con la vista dividida, lo que se abre desde adentro de un panel (`from`) va al otro lado; desde la barra reemplaza el lado enfocado. */
   const open = (type: TabType, id = '', project = projectId, from?: string) => { setMenu(null); setWs(w => openTab(w, makeTab(type, id, project), from ? { from } : undefined)); };
-  const pick = (type: TabType, id: string) => { setMenu(null); open(type, id); window.setTimeout(() => plus.current?.focus(), 0); };
+  const pick = (type: TabType, id: string) => { const project = menu?.project ?? projectId; setMenu(null); open(type, id, project); window.setTimeout(() => plus.current?.focus(), 0); };
+  /** Abre el menú «Agregar a» de un proyecto anclado a su ＋ (si el grupo está colapsado, a su bloque). */
+  const openMenuFor = useCallback((project: string, filter: OpenFilter = 'all', anchor?: HTMLElement | null) => {
+    const block = Array.from(root.current?.querySelectorAll<HTMLElement>('.wt-block') || []).find(b => b.getAttribute('aria-label') === 'Proyecto ' + label(project));
+    plus.current = anchor || block?.querySelector<HTMLElement>('.wt-add') || block || root.current?.querySelector<HTMLElement>('.wt-bar') || null;
+    setMenu({ filter, project });
+  }, [label]);
+  const onAdd = (project: string, anchor: HTMLElement) => { if (menu?.project === project) setMenu(null); else openMenuFor(project, 'all', anchor); };
   const closeMenu = useCallback(() => { setMenu(null); plus.current?.focus(); }, []);
 
   // Acciones de la barra: lo de la disposición es local; renombrar o mover un chat pasa por el Lab.
@@ -155,6 +164,16 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     window.addEventListener('keydown', on, true);
     return () => window.removeEventListener('keydown', on, true);
   }, [expanded, setExpanded]);
+  // Ctrl+T / Cmd+T: el menú «Agregar a» del proyecto de la pestaña enfocada (el navegador puede no dejarlo; no se insiste).
+  useEffect(() => {
+    if (!live) return;
+    const on = (e: KeyboardEvent) => {
+      if ((!e.ctrlKey && !e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 't') return;
+      e.preventDefault(); openMenuFor(activeProject(ws));
+    };
+    window.addEventListener('keydown', on, true);
+    return () => window.removeEventListener('keydown', on, true);
+  }, [live, ws, openMenuFor]);
   // Ctrl+Mayús+←/→ mueve la pestaña enfocada un lugar.
   useEffect(() => {
     if (!live) return;
@@ -187,7 +206,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     const project = projectOf(t.project);
     switch (t.type) {
       case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={label(t.project)} color={colorOf(t.project)} running={!!state?.chats.some(c => c.project === t.project && c.state === 'running')}
-        onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => setMenu({ filter: 'chart' })} onOpenMenu={() => setMenu({ filter: 'all' })}
+        onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => openMenuFor(t.project, 'chart')} onOpenMenu={() => openMenuFor(t.project)}
         onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
       case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market}/>;
@@ -204,8 +223,8 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const viewTabs = visible.map(uid => findTab(ws, uid)?.tab).filter((t): t is WorkTab => !!t && t.type !== 'chat' && t.type !== 'files');
   return <div ref={root} className={'lab-work' + (expanded ? ' expanded' : '')} data-expanded={expanded}>
     <LabTabBar ws={ws} container={root} nameOf={label} colorOf={colorOf} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
-      menuOpen={!!menu} onToggleMenu={() => setMenu(m => m ? null : { filter: 'all' })} menuButton={plus} expanded={expanded} onExpand={() => setExpanded(!expanded)}/>
-    {menu && <LabOpenMenu anchor={plus} projectId={projectId} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
+      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} expanded={expanded} onExpand={() => setExpanded(!expanded)}/>
+    {menu && <LabOpenMenu key={menu.project} anchor={plus} projectId={menu.project} title={'Agregar a ' + label(menu.project)} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
     <div ref={stage} className={'wt-stage' + (split ? ' split' : '')} onContextMenu={paneContext}>
       {viewTabs.map(t => <div key={t.uid} className={paneClass(t.uid)} {...paneProps(t.uid, t.project)}>{viewOf(t)}</div>)}

@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Folder, Plus, Search } from 'lucide-react';
 import { labRequest, WorkspaceFile, WorkspaceState } from '../../api/lab';
 import { cachedOverview, loadOverview } from './labOverview';
 import { TabType } from './labTabs';
-import { TAB_ICON } from './LabTabBar';
+import { TAB_ICON, inside } from './LabTabBar';
 import { Overview, stem, whenOf } from './LabProyecto';
 
 export type OpenFilter = 'all' | 'chat' | 'chart' | 'board' | 'doc' | 'agents';
@@ -17,9 +17,9 @@ const SYMBOL = /^[A-Za-z][A-Za-z0-9.^-]{0,9}$/;
 const flatten = (nodes: WorkspaceFile[], parent = ''): { path: string; name: string; folder: string }[] =>
   nodes.flatMap(n => n.kind === 'folder' ? flatten(n.children || [], n.path) : n.text === false || !isReadable(n.name) ? [] : [{ path: n.path, name: n.name, folder: parent }]);
 
-/** Selector flotante ＋ Abrir (WS-0107): búsqueda, filtros por tipo y lista navegable con el teclado. */
-export function LabOpenMenu({ anchor, projectId, state, symbols, initialFilter = 'all', onPick, onClose }: {
-  anchor: React.RefObject<HTMLElement | null>; projectId: string; state: WorkspaceState | null; symbols: string[]; initialFilter?: OpenFilter;
+/** Selector flotante «Agregar a <proyecto>» (WS-0107): búsqueda, filtros por tipo y lista navegable con el teclado. */
+export function LabOpenMenu({ anchor, projectId, title, state, symbols, initialFilter = 'all', onPick, onClose }: {
+  anchor: React.RefObject<HTMLElement | null>; projectId: string; /** Encabezado sobre el buscador («Agregar a …»). */ title?: string; state: WorkspaceState | null; symbols: string[]; initialFilter?: OpenFilter;
   onPick: (type: TabType, id: string) => void; onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
@@ -46,11 +46,12 @@ export function LabOpenMenu({ anchor, projectId, state, symbols, initialFilter =
   useEffect(() => loadFiles(), [loadFiles]);
   useEffect(() => loadBoards(), [loadBoards]);
   useEffect(() => { input.current?.focus(); }, []);
-  // Anclado al botón ＋ (en coordenadas del panel, que está posicionado), sin salirse del panel.
+  // Anclado al botón ＋ del proyecto (en coordenadas del panel, que está posicionado), sin salirse del panel.
   useEffect(() => {
     const place = () => {
       const a = anchor.current as HTMLElement | null, host = a?.offsetParent as HTMLElement | null; if (!a || !host) return;
-      setPos({ left: Math.max(8, Math.min(a.offsetLeft, host.clientWidth - 388)), top: a.offsetTop + a.offsetHeight + 6 });
+      const r = a.getBoundingClientRect(), p = inside(host, r.left, r.bottom);
+      setPos({ left: Math.max(8, Math.min(p.x, host.clientWidth - 388)), top: p.y + 6 });
     };
     place(); window.addEventListener('resize', place);
     return () => window.removeEventListener('resize', place);
@@ -94,6 +95,7 @@ export function LabOpenMenu({ anchor, projectId, state, symbols, initialFilter =
     else if (e.key === 'Enter' && shown[cursor]) { e.preventDefault(); onPick(shown[cursor].type, shown[cursor].id); }
   };
   return <div ref={box} className="wt-open" role="dialog" aria-label="Abrir" style={{ left: pos.left, top: pos.top }} onKeyDown={keys}>
+    {title && <div className="wt-open-head">{title}</div>}
     <div className="wt-open-search"><Search size={15}/><input ref={input} role="combobox" aria-expanded="true" aria-controls="wt-open-list" aria-activedescendant={shown.length ? 'wt-opt-' + cursor : undefined} aria-label="Buscar para abrir" placeholder="Buscar chats, gráficos, tableros, documentos…" value={query} onChange={e => setQuery(e.target.value)}/></div>
     <div className="wt-open-filters" role="group" aria-label="Filtrar por tipo">{FILTERS.map(f => <button key={f.id} type="button" className={'wt-chip' + (filter === f.id ? ' on' : '')} aria-pressed={filter === f.id} onClick={() => { setFilter(f.id); input.current?.focus(); }}>{f.label}</button>)}</div>
     <ul id="wt-open-list" role="listbox" aria-label="Recursos">
@@ -103,5 +105,41 @@ export function LabOpenMenu({ anchor, projectId, state, symbols, initialFilter =
     {!shown.length && !loading && !failed.length && <p className="wt-open-empty" role="status">Sin resultados</p>}
     {loading && <p className="wt-open-empty" role="status">Leyendo documentos…</p>}
     {failed.map(f => <p key={f} className="wt-open-fail" role="alert">No se pudo consultar {f}.<button type="button" onClick={f === 'Documentos' ? loadFiles : loadBoards}>Reintentar</button></p>)}
+  </div>;
+}
+
+/** Selector «Abrir proyecto»: los proyectos que no están en la barra, con buscador, y «＋ Proyecto nuevo» al final. */
+export function LabProjectPicker({ anchor, pos, projects, onPick, onCreate, onClose }: {
+  anchor: React.RefObject<HTMLElement | null>; pos: { left: number; top: number }; projects: { id: string; name: string; color: string }[];
+  onPick: (id: string) => void; onCreate: () => void; onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [cursor, setCursor] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  const q = query.trim().toLowerCase();
+  const found = projects.filter(p => !q || p.name.toLowerCase().includes(q));
+  const last = found.length;   // la fila «＋ Proyecto nuevo»
+  useEffect(() => { setCursor(0); }, [q]);
+  useEffect(() => {
+    const down = (e: PointerEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !anchor.current?.contains(t)) onClose(); };
+    window.addEventListener('pointerdown', down);
+    return () => window.removeEventListener('pointerdown', down);
+  }, [anchor, onClose]);
+  const choose = (i: number) => { if (i === last) onCreate(); else onPick(found[i].id); };
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setCursor(c => (c + 1) % (last + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor(c => (c + last) % (last + 1)); }
+    else if (e.key === 'Enter') { e.preventDefault(); choose(cursor); }
+  };
+  return <div ref={box} className="wt-open" role="dialog" aria-label="Abrir proyecto" style={{ left: pos.left, top: pos.top }} onKeyDown={keys}>
+    <div className="wt-open-head">Abrir proyecto</div>
+    <div className="wt-open-search"><Search size={15}/><input autoFocus role="combobox" aria-expanded="true" aria-controls="wt-proj-list" aria-label="Buscar proyecto" placeholder="Buscar proyectos…" value={query} onChange={e => setQuery(e.target.value)}/></div>
+    <ul id="wt-proj-list" role="listbox" aria-label="Proyectos">
+      {found.map((p, i) => <li key={p.id} role="option" aria-selected={i === cursor} className={i === cursor ? 'on' : ''} onMouseEnter={() => setCursor(i)} onMouseDown={e => e.preventDefault()} onClick={() => choose(i)}>
+        <Folder size={15} style={{ color: p.color }}/><span className="wt-open-name" title={p.name}>{p.name}</span></li>)}
+      <li role="option" aria-selected={cursor === last} className={'wt-open-new' + (cursor === last ? ' on' : '')} onMouseEnter={() => setCursor(last)} onMouseDown={e => e.preventDefault()} onClick={() => choose(last)}><Plus size={15}/><span className="wt-open-name">Proyecto nuevo</span></li>
+    </ul>
+    {!found.length && <p className="wt-open-empty" role="status">{projects.length ? 'Sin resultados' : 'Todos tus proyectos ya están abiertos'}</p>}
   </div>;
 }

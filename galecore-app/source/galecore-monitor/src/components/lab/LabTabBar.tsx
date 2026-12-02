@@ -1,8 +1,9 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bot, FileText, Folder, Home, LayoutDashboard, Lightbulb, LineChart, Maximize2, Minimize2, MessageSquare, Plus, X } from 'lucide-react';
+import { Bot, FileText, Folder, Home, LayoutDashboard, Lightbulb, LineChart, FolderPlus, Maximize2, Minimize2, MessageSquare, Plus, X } from 'lucide-react';
 import { ProjectGroup, SubGroup, TabType, Workspace, WorkTab, findTab, ordered, visibleUids } from './labTabs';
 import { COLORS, Color } from './labColors';
 import type { BarActions } from './labActions';
+import { LabProjectPicker } from './LabOpenMenu';
 
 export const TAB_ICON: Record<TabType, React.ComponentType<{ size?: number }>> = { home: Home, chat: MessageSquare, chart: LineChart, file: FileText, board: LayoutDashboard, files: Folder, agents: Bot, strat: Lightbulb };
 
@@ -19,11 +20,12 @@ export function inside(container: HTMLElement | null, x: number, y: number) {
   return { x: (x - r.left) / (k || 1), y: (y - r.top) / (k || 1) };
 }
 
-/** Barra de pestañas tipo Chrome (WS-0107): un grupo por proyecto abierto (etiqueta de color), subgrupos opcionales, fijadas, ＋ Abrir y Ampliar. */
-export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, on, menuOpen, onToggleMenu, menuButton, expanded, onExpand }: {
+/** Barra de pestañas tipo Chrome (WS-0107): un grupo por proyecto abierto (etiqueta de color), subgrupos opcionales, fijadas, ＋ por proyecto, Abrir proyecto y Ampliar. */
+export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, on, addOpen, onAdd, onOpenProject, onCreateProject, expanded, onExpand }: {
   ws: Workspace; container: React.RefObject<HTMLElement | null>; nameOf: (project: string) => string; /** Color CSS del proyecto: el de la lista del Lab. */ colorOf: (project: string) => string; projects: { id: string; name: string }[];
   labelOf: (t: WorkTab) => string; on: BarActions;
-  menuOpen: boolean; onToggleMenu: () => void; menuButton: React.RefObject<HTMLButtonElement | null>; expanded: boolean; onExpand: () => void;
+  /** Proyecto cuyo menú «Agregar a» está abierto. */ addOpen: string | null; onAdd: (project: string, anchor: HTMLButtonElement) => void;
+  /** Abre un proyecto que no estaba en la barra (grupo nuevo con su portada). */ onOpenProject: (id: string) => void; onCreateProject?: () => void; expanded: boolean; onExpand: () => void;
 }) {
   const current = findTab(ws, ws.focus)?.tab, shown = visibleUids(ws);
   const scroller = useRef<HTMLDivElement>(null);
@@ -33,6 +35,8 @@ export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, o
   const [drag, setDrag] = useState<string | null>(null);
   const [dragPill, setDragPill] = useState<DragPill | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
+  const [picker, setPicker] = useState<{ left: number; top: number } | null>(null);
+  const pickerButton = useRef<HTMLButtonElement>(null);
   // La pestaña enfocada siempre a la vista, aunque haya muchas.
   useLayoutEffect(() => { (scroller.current?.querySelector('[aria-selected="true"]') as HTMLElement | null)?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' }); }, [ws.focus]);
   useEffect(() => {
@@ -122,6 +126,7 @@ export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, o
         {!g.collapsed && loose.map(t => tabEl(t, g, color))}
       </div>
       {!g.collapsed && g.subs.map(s => { const mine = list.filter(t => t.sub === s.id); return <div key={s.id} className={'wt-seg sub' + (s.collapsed ? ' collapsed' : '')}>{subPill(g, s, color)}{!s.collapsed && mine.map(t => tabEl(t, g, color))}</div>; })}
+      {!g.collapsed && <button type="button" className={'wt-add' + (addOpen === g.id ? ' on' : '')} data-project={g.id} aria-label={'Agregar a ' + label} title={'Agregar a ' + label} aria-haspopup="dialog" aria-expanded={addOpen === g.id} onClick={e => onAdd(g.id, e.currentTarget)}><Plus size={14}/></button>}
     </div>;
   };
   // Las fijadas de todos los proyectos van juntas al principio, aunque su proyecto esté colapsado.
@@ -136,7 +141,13 @@ export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, o
       {pins.length > 0 && <div className="wt-pins" role="group" aria-label="Pestañas fijadas">{pins.map(({ t, g }) => tabEl(t, g, colorOf(g.id)))}</div>}
       {ws.groups.map(block)}
     </div>
-    <button type="button" ref={menuButton} className={'wt-btn wt-plus' + (menuOpen ? ' on' : '')} aria-label="Abrir" aria-haspopup="dialog" aria-expanded={menuOpen} title="Abrir un chat, gráfico, tablero o documento" onClick={onToggleMenu}><Plus size={16}/></button>
+    <button type="button" ref={pickerButton} className={'wt-btn wt-plus' + (picker ? ' on' : '')} aria-label="Abrir proyecto" aria-haspopup="dialog" aria-expanded={!!picker} title="Abrir un proyecto" onClick={() => {
+      if (picker) { setPicker(null); return; }
+      const r = pickerButton.current?.getBoundingClientRect(), c = container.current, p = r ? inside(c, r.left, r.bottom) : { x: 0, y: 0 };
+      setPicker({ left: Math.max(8, Math.min(p.x, (c?.clientWidth || 0) - 388)), top: p.y + 6 });
+    }}><FolderPlus size={16}/></button>
+    {picker && <LabProjectPicker anchor={pickerButton} pos={picker} projects={projects.filter(p => !ws.groups.some(g => g.id === p.id)).map(p => ({ ...p, color: colorOf(p.id) }))}
+      onPick={id => { setPicker(null); onOpenProject(id); }} onCreate={() => { setPicker(null); onCreateProject?.(); }} onClose={() => setPicker(null)}/>}
     <button type="button" className="wt-btn wt-expand" aria-pressed={expanded} aria-label={expanded ? 'Restaurar' : 'Ampliar'} title={expanded ? 'Restaurar (Esc)' : 'Ampliar'} onClick={onExpand}>{expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}</button>
     {tabMenu && menuTab && <div className="wt-menu" role="menu" style={{ left: tabMenu.x, top: tabMenu.y }} onPointerDown={e => e.stopPropagation()}>
       <button type="button" role="menuitem" onClick={() => startNaming({ mode: 'renameTab', uid: tabMenu.uid, x: tabMenu.x, y: tabMenu.y }, labelOf(menuTab.tab))}>Renombrar</button>

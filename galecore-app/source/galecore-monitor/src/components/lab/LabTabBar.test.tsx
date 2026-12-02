@@ -1,21 +1,22 @@
 import React, { useRef, useState } from 'react';
 import { createEvent, fireEvent, render, screen } from '@testing-library/react';
 import { LabTabBar } from './LabTabBar';
-import { Workspace, WorkTab, activeProject, activeTab, createSub, emptyWorkspace, makeTab, openTab, openSplit, focusTab } from './labTabs';
+import { Workspace, WorkTab, activeProject, activeTab, createSub, emptyWorkspace, focusProject, makeTab, openTab, openSplit, focusTab } from './labTabs';
 import { projectColor } from './labColors';
 import { resetLabOrganization, useLabOrganization } from '../../store/useLabOrganization';
 import { isTextField, workspaceActions } from './labActions';
 
 beforeEach(() => { Element.prototype.scrollIntoView = jest.fn(); localStorage.clear(); resetLabOrganization(); });
 
-function Bar({ initial }: { initial: Workspace }) {
+function Bar({ initial, onCreate = () => {} }: { initial: Workspace; onCreate?: () => void }) {
   const [ws, setWs] = useState(initial);
-  const plus = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
+  const [added, setAdded] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
   const label = (t: WorkTab) => t.alias || (t.type === 'home' ? 'Portada' : t.id);
   const org = useLabOrganization(s => s.organization), organize = useLabOrganization(s => s.organize);
   const on = { ...workspaceActions(setWs), color: (project: string, c: string) => organize(o => ({ ...o, colors: { ...o.colors, ['p:' + project]: c as any } })) };
-  return <div ref={box} style={{ position: 'relative' }}><LabTabBar ws={ws} container={box} nameOf={id => ws.prefs[id]?.alias || 'Proyecto ' + id} colorOf={id => projectColor(org, id)} projects={[{ id: 'a', name: 'Proyecto a' }, { id: 'b', name: 'Proyecto b' }]} labelOf={label} on={on}
-    menuOpen={false} onToggleMenu={() => {}} menuButton={plus} expanded={false} onExpand={() => {}}/><output data-testid="active">{activeTab(ws).id}</output><output data-testid="project">{activeProject(ws)}</output><output data-testid="color">{projectColor(org, 'a')}</output></div>;
+  return <div ref={box} style={{ position: 'relative' }}><LabTabBar ws={ws} container={box} nameOf={id => ws.prefs[id]?.alias || 'Proyecto ' + id} colorOf={id => projectColor(org, id)} projects={[{ id: 'a', name: 'Proyecto a' }, { id: 'b', name: 'Proyecto b' }, { id: 'c', name: 'Proyecto c' }, { id: 'd', name: 'Otro d' }]} labelOf={label} on={on}
+    addOpen={added} onAdd={project => setAdded(project)} onOpenProject={id => setWs(w => focusProject(w, id))} onCreateProject={onCreate} expanded={false} onExpand={() => {}}/><output data-testid="added">{added}</output><output data-testid="active">{activeTab(ws).id}</output><output data-testid="project">{activeProject(ws)}</output><output data-testid="color">{projectColor(org, 'a')}</output></div>;
 }
 const start = () => openTab(['NVDA', 'ANT'].reduce((w, s) => openTab(w, makeTab('chart', s, 'a')), emptyWorkspace('a')), makeTab('chat', 'SPY', 'b'));
 
@@ -183,4 +184,34 @@ test('arrastrar la píldora de un subgrupo sobre otra del mismo proyecto reorden
   expect(screen.getByRole('button', { name: 'Uno' }).className).toContain('drop-before');
   fireEvent.drop(screen.getByRole('button', { name: 'Uno' }), { dataTransfer: dt });
   expect(pills()).toEqual(['Dos', 'Uno']);
+});
+
+test('＋ por proyecto: cada grupo expandido trae el suyo, con «Agregar a <nombre>»; el colapsado no', () => {
+  render(<Bar initial={start()}/>);
+  expect(screen.getByRole('button', { name: 'Agregar a Proyecto a' })).toHaveAttribute('title', 'Agregar a Proyecto a');
+  expect(screen.getByRole('button', { name: 'Agregar a Proyecto b' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Abrir' })).not.toBeInTheDocument();
+  // va justo después de la última pestaña del grupo
+  const a = screen.getByRole('group', { name: 'Proyecto Proyecto a' });
+  expect(a.lastElementChild).toBe(screen.getByRole('button', { name: 'Agregar a Proyecto a' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Agregar a Proyecto b' }));
+  expect(screen.getByTestId('added')).toHaveTextContent('b');
+  fireEvent.click(screen.getByRole('button', { name: /^Grupo Proyecto a/ }));
+  expect(screen.queryByRole('button', { name: 'Agregar a Proyecto a' })).not.toBeInTheDocument();
+});
+
+test('Abrir proyecto: lista sólo los proyectos que no están en la barra, filtra, abre uno como grupo nuevo y ofrece «Proyecto nuevo»', () => {
+  const create = jest.fn();
+  render(<Bar initial={start()} onCreate={create}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Abrir proyecto' }));
+  const list = screen.getByRole('listbox', { name: 'Proyectos' });
+  expect(Array.from(list.querySelectorAll('li')).map(li => li.textContent)).toEqual(['Proyecto c', 'Otro d', 'Proyecto nuevo']);   // a y b ya están abiertos
+  fireEvent.change(screen.getByRole('combobox', { name: 'Buscar proyecto' }), { target: { value: 'otro' } });
+  expect(Array.from(list.querySelectorAll('li')).map(li => li.textContent)).toEqual(['Otro d', 'Proyecto nuevo']);
+  fireEvent.click(screen.getByRole('option', { name: 'Otro d' }));
+  expect(screen.queryByRole('dialog', { name: 'Abrir proyecto' })).not.toBeInTheDocument();
+  expect(screen.getByTestId('project')).toHaveTextContent('d');
+  fireEvent.click(screen.getByRole('button', { name: 'Abrir proyecto' }));
+  fireEvent.click(screen.getByRole('option', { name: 'Proyecto nuevo' }));
+  expect(create).toHaveBeenCalledTimes(1);
 });
