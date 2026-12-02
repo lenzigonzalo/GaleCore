@@ -16,11 +16,11 @@ export interface OverviewChat { id: string; title: string; updated: string | nul
 export interface Overview { project: string; label?: string | null; agents: OverviewAgent[]; strategies: OverviewStrategy[]; files: OverviewFile[]; boards: OverviewFile[]; chats: OverviewChat[] }
 
 const STAGES: Record<string, string> = { idea: 'Idea', hypothesis: 'Hipótesis', rules: 'Reglas', ready: 'Lista', complete: 'Completa' };
-const HEALTH: Record<Health, string> = { ok: 'Todo bien', fired: 'Avisó', failed: 'Falló', no_data: 'Sin datos', not_due: 'No le tocaba' };
+export const HEALTH: Record<Health, string> = { ok: 'Todo bien', fired: 'Avisó', failed: 'Falló', no_data: 'Sin datos', not_due: 'No le tocaba' };
 /** El ícono dice el tipo de archivo (§A16): el nombre va sin la extensión; el tooltip conserva el completo. */
 export const stem = (name: string) => name.replace(/\.[^./]+$/, '') || name;
-const RUNS_ON: Record<string, string> = { pc: 'Esta PC', vps: 'Servidor' };
-const STATUS: Record<string, string> = { active: 'Activo', paused: 'Pausado' };
+export const RUNS_ON: Record<string, string> = { pc: 'Esta PC', vps: 'Servidor' };
+export const STATUS: Record<string, string> = { active: 'Activo', paused: 'Pausado' };
 
 /** Hora si es de hoy, fecha si no; vacío si el dato no existe. */
 export function whenOf(iso?: string | null, now = new Date()): string {
@@ -121,8 +121,8 @@ export function AgentView({ agent, data, open }: { agent: OverviewAgent; data: O
   </div>;
 }
 
-export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenBoard, onOpenChat, bare }: {
-  bare?: boolean; onOpenBoard?: (path: string) => void; project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
+export function LabProyecto({ project, running, onDesign, onResults, onOpenFile, onOpenBoard, onOpenChat, bare, agent: request }: {
+  /** Pide abrir la vista de un agente (el asistente); `seq` distingue pedidos repetidos del mismo agente. */ agent?: { id: string; seq: number }; bare?: boolean; onOpenBoard?: (path: string) => void; project: WorkspaceProject; running: boolean; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void; onOpenFile: (path: string) => void; onOpenChat?: (id: string) => void;
 }) {
   const filled = (v: Overview): Overview => ({ ...v, agents: v.agents ?? [], strategies: v.strategies ?? [], files: v.files ?? [], boards: v.boards ?? [], chats: v.chats ?? [] });
   const cached = cachedOverview<Overview>(project.id);
@@ -140,6 +140,7 @@ export function LabProyecto({ project, running, onDesign, onResults, onOpenFile,
     return () => { active = false; };
   }, [project.id, running]);
   useEffect(() => setAgentId(null), [project.id]);
+  useEffect(() => { if (request) setAgentId(request.id); }, [request?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const name = project.label || data?.label || project.id;
   const open: Open = { chat: onOpenChat, design: onDesign, file: onOpenFile, board: onOpenBoard, agent: setAgentId };

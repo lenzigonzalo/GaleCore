@@ -5,6 +5,7 @@ import { Drafts, LabChatPane, Queues } from './LabChatPane';
 import { LabTabBar, inside } from './LabTabBar';
 import { LabOpenMenu, OpenFilter } from './LabOpenMenu';
 import { LabHome } from './LabHome';
+import { LabAssistant, useAssistant } from './LabAssistant';
 import { LabFiles } from './LabFiles';
 import { LabFilePanel } from './LabFilePanel';
 import { LabShadow } from '../../pages/LabShadow';
@@ -85,6 +86,12 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const label = useCallback((id: string) => ws.prefs[id]?.alias || projectName(id), [ws.prefs, projectName]);
   const visible = visibleUids(ws);
   const split = ws.split;
+  // Asistente (paso 2): aparece solo con una única vista (chat o portada) y lugar; sus avisos se consultan acá mientras el Chat está a la vista.
+  const focusType = findTab(ws, ws.focus)?.tab.type;
+  const asst = useAssistant({ live, stage, single: !split && (focusType === 'chat' || focusType === 'home') });
+  const [agentRequest, setAgentRequest] = useState<{ project: string; id: string; seq: number } | null>(null);
+  /** Clic en un agente del asistente: abre la portada del proyecto en la vista de ese agente. */
+  const openAgent = (id: string) => { setAgentRequest(r => ({ project: projectId, id, seq: (r?.seq || 0) + 1 })); setWs(w => openTab(w, makeTab('home', '', activeProject(w)))); };
 
   const labelOf = useCallback((t: WorkTab): string => {
     if (t.alias) return t.alias;
@@ -207,7 +214,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     switch (t.type) {
       case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={label(t.project)} color={colorOf(t.project)} running={!!state?.chats.some(c => c.project === t.project && c.state === 'running')}
         onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => openMenuFor(t.project, 'chart')} onOpenMenu={() => openMenuFor(t.project)}
-        onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined}/></div>
+        onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} agent={agentRequest?.project === t.project ? agentRequest : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
       case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market}/>;
       case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={t.type + t.id} projectId={t.project} folder={project.relative} path={t.id} board={t.type === 'board'}
@@ -223,10 +230,10 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const viewTabs = visible.map(uid => findTab(ws, uid)?.tab).filter((t): t is WorkTab => !!t && t.type !== 'chat' && t.type !== 'files');
   return <div ref={root} className={'lab-work' + (expanded ? ' expanded' : '')} data-expanded={expanded}>
     <LabTabBar ws={ws} container={root} nameOf={label} colorOf={colorOf} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
-      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} expanded={expanded} onExpand={() => setExpanded(!expanded)}/>
+      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} assistant={{ count: asst.count, open: asst.on, onToggle: asst.toggle }} expanded={expanded} onExpand={() => setExpanded(!expanded)}/>
     {menu && <LabOpenMenu key={menu.project} anchor={plus} projectId={menu.project} title={'Agregar a ' + label(menu.project)} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
-    <div ref={stage} className={'wt-stage' + (split ? ' split' : '')} onContextMenu={paneContext}>
+    <div ref={stage} className={'wt-stage' + (split ? ' split' : '') + (asst.docked ? ' withasst' : '')} onContextMenu={paneContext}>
       {viewTabs.map(t => <div key={t.uid} className={paneClass(t.uid)} {...paneProps(t.uid, t.project)}>{viewOf(t)}</div>)}
       {chats.map(p => {
         const shown = visible.includes(p.uid), focused = live && ws.focus === p.uid;
@@ -246,6 +253,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         onDoubleClick={() => setWs(w => setRatio(w, 0.5))}
         onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setWs(w => w.split ? setRatio(w, limit(w.split.ratio + (e.key === 'ArrowLeft' ? -0.02 : 0.02))) : w); } }}/>}
       {dragUid && <div className="wt-dropzone" role="presentation" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const uid = dragUid; setDragUid(null); if (uid) setWs(w => openSplit(w, uid)); }}><span>Abrir a la derecha</span></div>}
+      {asst.on && <LabAssistant assistant={asst} projectId={projectId} projectName={label(projectId)} onOpenAgent={openAgent}/>}
     </div>
     {paneMenu && paneTab && <div className="wt-menu" role="menu" aria-label="Pestaña" style={{ left: paneMenu.x, top: paneMenu.y }} onPointerDown={e => e.stopPropagation()}>
       {paneTab.type !== 'home' && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.close(paneMenu.uid); }}>Cerrar pestaña</button>}
