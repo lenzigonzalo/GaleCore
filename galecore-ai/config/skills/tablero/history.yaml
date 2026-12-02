@@ -1,0 +1,16 @@
+# Qué cambió en cada versión de tablero y qué feedback lo originó (GC-AI-0016). La más nueva primero.
+skill_id: tablero
+versions:
+  - version: "1.1.0"
+    date: 2026-12-02
+    changes: >
+      Rápido y barato (owner 02/12: «si es caro no tiene sentido»): un pedido = un `board apply` con todas las
+      operaciones; sin explorar antes (galecore list, sources query, gap add); rutas verificadas de los datos más
+      pedidos (velas, GEX, índices diarios) para no tener que buscarlas.
+    feedback: []
+  - version: "1.0.0"
+    date: 2026-12-02
+    changes: >
+      Primera versión (WS-0107, D-0018 §3, pedido del owner 02/12): el tablero es una receta que el modelo escribe con
+      comandos board y el monitor dibuja y refresca sin modelo; reemplaza a html_board para tableros nuevos.
+    feedback: []

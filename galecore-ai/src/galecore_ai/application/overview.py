@@ -20,6 +20,7 @@ SUMMARY_CHARS = 160
 SESSION_SKIP = "outside the US session"      # the one recorded skip that means "it was not due"
 FILE_FOLDERS = ("files", "memory")
 NOT_FILES = {"registro.json", "readme.md"}
+BOARD_SUFFIX = ".board.json"
 
 
 def _read(path: Path) -> dict | None:
@@ -179,7 +180,20 @@ def _files(folder: Path) -> tuple[list[dict], list[dict]]:
             except OSError:
                 continue
             item = {"path": f"{sub}/{f.name}", "name": f.name, "modified": modified, "from_chat": None, "serves": None}
-            (boards if sub == "files" and f.suffix.lower() == ".html" else files).append(item)
+            if sub == "files" and f.name.lower().endswith(BOARD_SUFFIX):
+                item["name"] = f.name[:-len(BOARD_SUFFIX)]
+                item["kind"] = "board"
+                meta = _read(f)
+                if meta is None:
+                    item.update(title=item["name"], broken=True)
+                else:
+                    item.update(title=meta.get("title") or item["name"], about=meta.get("about") or [],
+                                from_chat=meta.get("from_chat"), serves=meta.get("serves"))
+                boards.append(item)
+            elif sub == "files" and f.suffix.lower() == ".html":
+                boards.append({**item, "kind": "html"})
+            else:
+                files.append(item)
     return files, boards
 
 

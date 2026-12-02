@@ -7,7 +7,7 @@ import { LabOpenMenu, OpenFilter } from './LabOpenMenu';
 import { LabHome } from './LabHome';
 import { LabAssistant, useAssistant } from './LabAssistant';
 import { LabFiles } from './LabFiles';
-import { LabFilePanel } from './LabFilePanel';
+import { LabFilePanel, isBoardRecipe } from './LabFilePanel';
 import { LabShadow } from '../../pages/LabShadow';
 import { Gex } from '../../pages/Gex';
 import { Agentes } from '../../pages/Agentes';
@@ -102,17 +102,20 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   /** Clic en un agente del asistente: abre la portada del proyecto en la vista de ese agente. */
   const openAgent = (id: string) => { setAgentRequest(r => ({ project: projectId, id, seq: (r?.seq || 0) + 1 })); setWs(w => openTab(w, makeTab('home', '', activeProject(w)))); };
 
+  /** Título de cada tablero como receta ya leído (el nombre de su pestaña). */
+  const [boardTitles, setBoardTitles] = useState<Record<string, string>>({});
+  const onBoardTitle = useCallback((path: string, title: string) => setBoardTitles(t => t[path] === title ? t : { ...t, [path]: title }), []);
   const labelOf = useCallback((t: WorkTab): string => {
     if (t.alias) return t.alias;
     if (t.type === 'home') return 'Portada';
     if (t.type === 'chat') return isNewChat(t) ? 'Chat nuevo' : state?.chats.find(c => c.id === t.id)?.title || 'Chat';
     if (t.type === 'chart') return t.id;
     if (t.type === 'file') return stem(baseName(t.id));
-    if (t.type === 'board') return stem(baseName(t.id));
+    if (t.type === 'board') return boardTitles[t.id] || stem(baseName(t.id));
     if (t.type === 'files') return 'Archivos';
     if (t.type === 'agents') return 'Agentes';
     return strategyName(t.id);
-  }, [state]);
+  }, [state, boardTitles]);
   const symbols = useMemo(() => {
     let watch: string[] = [];
     try { const w = parseWatchlist(JSON.parse(localStorage.getItem('galecore.watchlist') || 'null')); if (w) watch = w.groups.flatMap(g => g.symbols); } catch { /* sin lista guardada */ }
@@ -120,7 +123,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   }, [tickers, adHoc, menu]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Con la vista dividida, lo que se abre desde adentro de un panel (`from`) va al otro lado; desde la barra reemplaza el lado enfocado. */
-  const open = (type: TabType, id = '', project = projectId, from?: string) => { setMenu(null); setWs(w => openTab(w, makeTab(type, id, project), from ? { from } : undefined)); };
+  const open = (type: TabType, id = '', project = projectId, from?: string) => { setMenu(null); setWs(w => openTab(w, makeTab(type === 'file' && isBoardRecipe(id) ? 'board' : type, id, project), from ? { from } : undefined)); };
   const pick = (type: TabType, id: string) => { const project = menu?.project ?? projectId; setMenu(null); open(type, id, project); window.setTimeout(() => plus.current?.focus(), 0); };
   /** Abre el menú «Agregar a» de un proyecto anclado a su ＋ (si el grupo está colapsado, a su bloque). */
   const openMenuFor = useCallback((project: string, filter: OpenFilter = 'all', anchor?: HTMLElement | null) => {
@@ -227,7 +230,8 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
       case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market}/>;
       case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={t.type + t.id} projectId={t.project} folder={project.relative} path={t.id} board={t.type === 'board'} turns={turns[t.project] || 0}
-        onOpen={path => open('file', path, t.project, t.uid)}/></div> : null;
+        onOpen={path => open('file', path, t.project, t.uid)} market={market} onTitle={onBoardTitle}
+        chats={state?.chats.filter(c => c.project === t.project)} onOpenChat={id => open('chat', id, t.project, t.uid)}/></div> : null;
       case 'agents': return <div className="wt-scroll"><Agentes/></div>;
       case 'strat': return <div className="wt-scroll"><LabShadow key={t.project + t.id} mode="design" project={project} strategy={t.id} onChat={() => open('chat', '', t.project, t.uid)} onMonitor={onMonitor}/></div>;
       default: return null;   // chats y archivos quedan montados abajo

@@ -95,6 +95,7 @@ def test_only_the_projects_alerts_strategies_files_and_boards(populated):
     assert sorted(f["path"] for f in out["files"]) == ["files/estudio.md", "memory/nota.md"]
     assert [b["path"] for b in out["boards"]] == ["files/tablero.html"]
     assert out["boards"][0]["from_chat"] is None and out["boards"][0]["modified"]
+    assert out["boards"][0]["kind"] == "html"
 
 
 def test_an_unknown_project_is_refused(kb):  # noqa: F811
