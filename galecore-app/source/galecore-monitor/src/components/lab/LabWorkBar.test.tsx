@@ -1,63 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { LabTabBar } from './LabTabBar';
 import { LabOpenMenu } from './LabOpenMenu';
-import { Workspace, activeTab, closeGroup, closeTab, createGroup, emptyWorkspace, findGroupByName, focusTab, groupOf, makeTab, moveTab, openTab, renameGroup, setActiveGroup } from './labTabs';
 import { labRequest } from '../../api/lab';
 
 jest.mock('../../api/lab', () => ({ labRequest: jest.fn() }));
 const request = labRequest as jest.Mock;
 beforeEach(() => { jest.resetAllMocks(); Element.prototype.scrollIntoView = jest.fn(); });
-
-function Bar({ initial }: { initial: Workspace }) {
-  const [ws, setWs] = useState(initial);
-  const plus = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
-  return <div ref={box} style={{ position: 'relative' }}><LabTabBar ws={ws} container={box} projectName="Mesa" color="#19d3c5" labelOf={t => t.type === 'home' ? 'Portada' : t.id}
-    onFocus={uid => setWs(w => focusTab(w, uid))} onClose={uid => setWs(w => closeTab(w, uid))} onMove={(uid, g) => setWs(w => moveTab(w, uid, g))}
-    onNewGroup={(name, uid) => setWs(w => { const made = createGroup(w, name); const g = findGroupByName(made, name); return uid && g ? moveTab(made, uid, g.id) : made; })}
-    onSwitchGroup={id => setWs(w => setActiveGroup(w, id))} onRenameGroup={(id, n) => setWs(w => renameGroup(w, id, n))} onCloseGroup={id => setWs(w => closeGroup(w, id))}
-    menuOpen={false} onToggleMenu={() => {}} menuButton={plus} expanded={false} onExpand={() => {}}/><output data-testid="active">{activeTab(ws).id}</output><output data-testid="group">{groupOf(ws).name}</output></div>;
-}
-const start = () => ['NVDA', 'ANT'].reduce((w, s) => openTab(w, makeTab('chart', s)), emptyWorkspace());
-
-test('con un solo grupo no hay pastillas; las pestañas se enfocan con clic y se cierran con el clic medio', () => {
-  render(<Bar initial={start()}/>);
-  expect(screen.queryByRole('group', { name: 'Grupos de pestañas' })).not.toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: 'ANT', selected: true })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('tab', { name: 'NVDA' }));
-  expect(screen.getByTestId('active')).toHaveTextContent('NVDA');
-  fireEvent(screen.getByRole('tab', { name: 'NVDA' }).parentElement!, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
-  expect(screen.queryByRole('tab', { name: 'NVDA' })).not.toBeInTheDocument();
-});
-
-test('clic derecho: Mover a › Nuevo grupo… pide el nombre y crea la pastilla con la pestaña adentro', () => {
-  render(<Bar initial={start()}/>);
-  fireEvent.contextMenu(screen.getByRole('tab', { name: 'ANT' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Nuevo grupo…' }));
-  const name = screen.getByRole('textbox', { name: 'Nombre del grupo' });
-  expect(screen.getByRole('button', { name: 'Crear' })).toBeDisabled();   // nombre vacío: no se crea
-  fireEvent.change(name, { target: { value: 'Comparables' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Crear' }));
-  expect(screen.getByRole('button', { name: 'Comparables', pressed: true })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'General', pressed: false })).toBeInTheDocument();
-  expect(screen.getByRole('tab', { name: 'ANT' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'General' }));
-  expect(screen.queryByRole('tab', { name: 'ANT' })).not.toBeInTheDocument();   // cada grupo tiene sus pestañas
-  expect(screen.getByTestId('group')).toHaveTextContent('General');
-});
-
-test('el menú del grupo renombra y cierra', () => {
-  render(<Bar initial={createGroup(start(), 'Comparables')}/>);
-  fireEvent.click(screen.getByRole('button', { name: 'Opciones del grupo Comparables' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Renombrar' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'Nuevo nombre del grupo' }), { target: { value: 'Pares' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
-  expect(screen.getByRole('button', { name: 'Pares' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Opciones del grupo Pares' }));
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Cerrar grupo' }));
-  expect(screen.queryByRole('button', { name: 'Pares' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('group', { name: 'Grupos de pestañas' })).not.toBeInTheDocument();   // vuelve a haber uno solo
-});
 
 const state = { chats: [{ id: 'c1', project: 'p', title: 'Idea sobre NVDA', createdAt: '2026-11-01T10:00:00Z' }, { id: 'c2', project: 'otro', title: 'Ajeno' }], projects: [], providers: [] } as any;
 function Menu({ onPick, onClose = () => {}, s = state }: { onPick: (t: string, id: string) => void; onClose?: () => void; s?: any }) {
