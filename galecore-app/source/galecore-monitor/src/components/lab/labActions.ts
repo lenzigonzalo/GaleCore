@@ -20,3 +20,9 @@ export const workspaceActions = (set: Set): BarActions => ({
   renameSub: (project, sub, name) => set(w => renameSub(w, project, sub, name)), ungroupSub: (project, sub) => set(w => ungroupSub(w, project, sub)), closeSub: (project, sub) => set(w => closeSub(w, project, sub)),
   dragging: () => {},
 });
+
+/** Campo de texto (input, textarea, contenteditable): ahí Ctrl+Mayús+flechas conserva el «seleccionar palabra» nativo. */
+export const isTextField = (el: EventTarget | null): boolean => {
+  const e = el as HTMLElement | null;
+  return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.isContentEditable || !!e.closest?.('[contenteditable="true"], [contenteditable=""]'));
+};

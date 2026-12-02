@@ -17,7 +17,7 @@ import { useAppConfigStore } from '../../store/useAppConfigStore';
 import { parseWatchlist } from '../ticker/watchlistPrefs';
 import type { ConnectionStatus } from '../../socket/useMarketSocket';
 import { MIN_RATIO, TabType, Workspace, WorkTab, activeProject, activeTab, allTabs, closeSplit, closeTab, colorOf, findTab, isNewChat, makeTab, moveToProject, nudge, openSplit, openTab, retarget, setRatio, setTabAlias, visibleUids } from './labTabs';
-import { workspaceActions } from './labActions';
+import { isTextField, workspaceActions } from './labActions';
 import './LabWork.css';
 
 export interface MarketProps { subscribeSymbol: (symbol: string) => void; unsubscribeSymbol: (symbol: string) => void; socketStatus: ConnectionStatus }
@@ -126,7 +126,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   useEffect(() => {
     if (!live) return;
     const on = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+      if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || isTextField(e.target)) return;
       e.preventDefault(); setWs(w => nudge(w, w.focus, e.key === 'ArrowLeft' ? -1 : 1));
     };
     window.addEventListener('keydown', on, true);

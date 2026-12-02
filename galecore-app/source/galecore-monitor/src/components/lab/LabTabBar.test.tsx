@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { LabTabBar } from './LabTabBar';
 import { Workspace, WorkTab, activeProject, activeTab, colorOf, emptyWorkspace, makeTab, openTab } from './labTabs';
-import { workspaceActions } from './labActions';
+import { isTextField, workspaceActions } from './labActions';
 
 beforeEach(() => { Element.prototype.scrollIntoView = jest.fn(); });
 
@@ -85,4 +85,14 @@ test('arrastrar una pestaña antes de otra la reordena; Abrir a la derecha marca
   fireEvent.click(screen.getByRole('menuitem', { name: 'Abrir a la derecha' }));
   expect(screen.getByRole('tab', { name: 'NVDA', selected: true })).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: 'SPY' }).parentElement!.className).toContain('vis');   // la otra mitad también se marca
+});
+
+test('Ctrl+Mayús+flechas no pisa la selección de texto: inputs, textareas y contenteditable cuentan como campos', () => {
+  const div = document.createElement('div'), ce = document.createElement('div'), inner = document.createElement('span');
+  ce.setAttribute('contenteditable', 'true'); ce.appendChild(inner);
+  expect(isTextField(document.createElement('textarea'))).toBe(true);
+  expect(isTextField(document.createElement('input'))).toBe(true);
+  expect(isTextField(inner)).toBe(true);
+  expect(isTextField(div)).toBe(false);
+  expect(isTextField(null)).toBe(false);
 });
