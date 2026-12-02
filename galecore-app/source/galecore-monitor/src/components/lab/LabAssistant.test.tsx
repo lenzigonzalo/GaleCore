@@ -4,11 +4,12 @@ import { LabAssistant, useAssistant } from './LabAssistant';
 import { cachedOverview, loadOverview } from './labOverview';
 
 let mockStrikeNotify: (() => void) | undefined;
+let mockAgentNotify: (() => void) | undefined;
 let mockStrike: { id: string; title: string }[] = [];
 jest.mock('../layout/SupervisorAlerts', () => ({
   SupervisorAlerts: () => <div>Avisos de la cuenta</div>,
   useStrikeAlerts: (_active: boolean, notify: () => void) => { mockStrikeNotify = notify; return { alerts: mockStrike, notice: null }; },
-  useAgentAlerts: () => [],
+  useAgentAlerts: (_active: boolean, notify: () => void) => { mockAgentNotify = notify; return []; },
 }));
 jest.mock('./labOverview', () => ({ cachedOverview: jest.fn(), loadOverview: jest.fn() }));
 const load = loadOverview as jest.Mock;
@@ -65,6 +66,14 @@ test('un aviso de strike nuevo abre el asistente en «Ahora», flotando si no ha
   expect(win()).toBeNull();
   act(() => mockStrikeNotify?.());
   expect(win()).toHaveAttribute('data-docked', 'false');
+  expect(screen.getByRole('button', { name: /^Ahora/ })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('un aviso nuevo de un agente también abre el asistente en «Ahora»', () => {
+  render(<Harness single={false}/>);
+  expect(win()).toBeNull();
+  act(() => mockAgentNotify?.());
+  expect(win()).not.toBeNull();
   expect(screen.getByRole('button', { name: /^Ahora/ })).toHaveAttribute('aria-pressed', 'true');
 });
 

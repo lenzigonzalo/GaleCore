@@ -16,7 +16,7 @@ const readSeen = (): Set<string> => { try { return new Set(JSON.parse(read(SEEN)
 
 /**
  * Estado del asistente. Aparece sola (acoplada) con una única vista —chat o portada— y lugar al costado; si no, el botón la abre flotando.
- * Cerrarla con × la deja cerrada hasta que se abra con el botón. Un aviso de strike nuevo la abre en «Ahora».
+ * Cerrarla con × la deja cerrada hasta que se abra con el botón. Un aviso nuevo (strike o de un agente) la abre en «Ahora».
  */
 export function useAssistant({ live, stage, single }: { live: boolean; stage: React.RefObject<HTMLElement | null>; /** Una sola vista y es un chat o la portada. */ single: boolean }) {
   const [width, setWidth] = useState(0);
@@ -49,9 +49,10 @@ export function useAssistant({ live, stage, single }: { live: boolean; stage: Re
     return () => window.removeEventListener('keydown', key);
   }, [on, docked]);
 
-  const onStrike = () => { setTab('now'); open(); };
-  const { alerts: strike, notice: strikeNotice } = useStrikeAlerts(live, onStrike);
-  const agentAlerts = useAgentAlerts(live);
+  // Un aviso nuevo (strike o de un agente) abre la ventana en «Ahora», como lo hacía la columna de avisos.
+  const onNew = () => { setTab('now'); open(); };
+  const { alerts: strike, notice: strikeNotice } = useStrikeAlerts(live, onNew);
+  const agentAlerts = useAgentAlerts(live, onNew);
   const ids = [...strike.map(a => 's:' + a.id), ...agentAlerts.map(a => `a:${a.agent_key}:${a.id}`)];
   const unseen = ids.filter(id => !seen.has(id));
   // Lo que se ve en «Ahora» con la ventana abierta queda visto.
