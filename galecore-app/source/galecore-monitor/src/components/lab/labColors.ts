@@ -1,7 +1,7 @@
 // Un solo color por proyecto (WS-0107): el de la lista de la izquierda, que es el del usuario (preferencia `chat-grupos` de su espacio).
 // La barra de pestañas y las portadas lo leen de acá; nadie guarda un color propio.
 
-export const COLORS = { neutral: ['Gris', 'var(--text-secondary)'], green: ['Verde', 'var(--green)'], blue: ['Azul', '#8ebcff'], amber: ['Ámbar', '#edc477'], rose: ['Rosa', '#eda1bb'], violet: ['Violeta', '#b9a4ed'] } as const;
+export const COLORS = { neutral: ['Gris', 'var(--text-secondary)'], green: ['Verde', '#6bd6a3'], blue: ['Azul', '#8ebcff'], amber: ['Ámbar', '#edc477'], rose: ['Rosa', '#eda1bb'], violet: ['Violeta', '#b9a4ed'] } as const;
 export type Color = keyof typeof COLORS;
 export type Group = { id: string; label: string; color: Color; collapsed: boolean };
 export type Organization = { groups: Group[]; members: Record<string, string>; colors: Record<string, Color>; favorites: string[] };

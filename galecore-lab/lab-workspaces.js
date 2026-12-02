@@ -888,6 +888,8 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       const p=project(parts[1]);
       const data=await new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli','project','overview',p.id],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},(e,out)=>{
         let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));}
+        // Proyectos de estrategia o heredados no tienen workspace.json en el harness: portada vacía (sólo conversaciones), no error.
+        if(!parsed?.project&&/^no project /.test(String(parsed?.error||'')))return resolve({project:p.id,label:p.label,agents:[],alerts:[],strategies:[],files:[],boards:[]});
         if(e&&!parsed?.project)return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));
         resolve(parsed);
       }));

@@ -57,7 +57,7 @@ test('editar color/nombre y eliminar grupo conserva todos sus proyectos y chats'
   fireEvent.change(screen.getByRole('textbox', { name: 'Nombre del grupo' }), { target: { value: 'Opciones' } });
   fireEvent.click(screen.getByRole('button', { name: 'Verde' }));
   fireEvent.click(screen.getByRole('button', { name: 'Guardar grupo' }));
-  expect(screen.getByRole('region', { name: 'Opciones' }).style.getPropertyValue('--group-color')).toBe('var(--green)');
+  expect(screen.getByRole('region', { name: 'Opciones' }).style.getPropertyValue('--group-color')).toBe('#6bd6a3');
   fireEvent.click(screen.getByRole('button', { name: 'Opciones de grupo Opciones' }));
   fireEvent.click(screen.getByRole('button', { name: 'Eliminar grupo (conservar contenido)' }));
   expect(screen.queryByRole('region', { name: 'Opciones' })).not.toBeInTheDocument();
@@ -220,6 +220,18 @@ test('favorite clicked before account loads merges with canonical groups before 
   expect(stored.members).toEqual(canonical.members);
   expect(stored.colors).toEqual(canonical.colors);
   expect(stored.favorites).toEqual(['p:personal', 'p:spy']);
+});
+
+test('cambio local que no llegó a la cuenta (recarga antes del guardado) manda al volver y se guarda', async () => {
+  spaceItems.push({ kind: 'preference', key: 'chat-grupos', isOwn: true, content: JSON.stringify({ groups: [], members: {}, colors: { 'p:spy': 'rose' } }) });
+  localStorage.setItem(storage, JSON.stringify({ groups: [], members: {}, colors: { 'p:spy': 'blue' } }));
+  localStorage.setItem('galecore:lab:groups:dirty', '1');
+  resetLabOrganization();
+  render(<LabProjectList {...props}/>);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)); });
+  expect(JSON.parse(saved[saved.length - 1][2].content).colors['p:spy']).toBe('blue');
+  expect(localStorage.getItem('galecore:lab:groups:dirty')).toBeNull();
+  spaceItems.length = 0;
 });
 
 test('failed account read keeps favorites local and never overwrites remote preference', async () => {

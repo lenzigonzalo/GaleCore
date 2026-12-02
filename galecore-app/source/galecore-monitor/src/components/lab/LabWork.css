@@ -24,9 +24,9 @@
 .wt-block.has-tabs .wt-seg.sub.collapsed::after { display:none; }
 .wt-pill { position:relative; align-self:center; display:flex; align-items:center; margin:0 4px 6px 0; max-width:190px; border-radius:999px; background:var(--pc, var(--accent)); color:#07110f; font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; }
 .wt-bar .wt-pill button { color:inherit; }
-.wt-pill .wt-home-btn { display:inline-flex; align-items:center; justify-content:center; align-self:stretch; padding:2px 6px 2px 9px; }
+.wt-pill .wt-home-btn { display:inline-flex; align-items:center; justify-content:center; align-self:stretch; padding:2px 6px 2px 9px; border-right:1px solid rgba(0,0,0,.3); }  /* la línea separa la casita (portada) del nombre (colapsar) */
 .wt-pill .wt-home-btn:hover, .wt-pill .wt-home-btn.on { background:rgba(0,0,0,.28); }
-.wt-pill .wt-pill-name { min-width:0; padding:2px 11px 2px 4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wt-pill .wt-pill-name { min-width:0; padding:2px 11px 2px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wt-pill-name span { display:block; overflow:hidden; text-overflow:ellipsis; }
 .wt-pill-name:hover { filter:brightness(1.1); }
 .wt-pill.dragging, .wt-sub.dragging { opacity:.45; }

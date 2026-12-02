@@ -67,3 +67,9 @@ test('WS-0107: /overview devuelve la portada del harness más las conversaciones
   await get('/workspaces/'+p.id+'/overview');assert.equal(calls,2);
   await assert.rejects(()=>get('/workspaces/nada/overview'),/desconocido/);
 });
+test('WS-0107: /overview de un proyecto sin workspace.json en el harness (estrategia) da portada vacía con chats, no 502',async t=>{
+  const {get,create}=setup(t,(bin,args,opts,cb)=>cb(Object.assign(new Error('exit 1'),{code:1}),JSON.stringify({status:'REJECTED',error:"no project '"+args.at(-1)+"' (needs workspaces/"+args.at(-1)+"/workspace.json)"})));
+  const p=await create('SPY GEX');
+  const o=await get('/workspaces/'+p.id+'/overview');
+  assert.equal(o.project,p.id);assert.deepEqual(o.agents,[]);assert.deepEqual(o.chats,[]);
+});
