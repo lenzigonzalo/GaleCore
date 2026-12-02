@@ -20,6 +20,7 @@ import { MIN_RATIO, TabType, Workspace, WorkTab, activeProject, allTabs, closeTa
 import { isTextField, workspaceActions } from './labActions';
 import { COLORS, projectColor } from './labColors';
 import { useLabOrganization } from '../../store/useLabOrganization';
+import { cachedOverview, loadOverview } from './labOverview';
 import './LabWork.css';
 
 export interface MarketProps { subscribeSymbol: (symbol: string) => void; unsubscribeSymbol: (symbol: string) => void; socketStatus: ConnectionStatus }
@@ -64,6 +65,13 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const [paneMenu, setPaneMenu] = useState<{ uid: string; x: number; y: number } | null>(null);
   const organization = useLabOrganization(s => s.organization), organize = useLabOrganization(s => s.organize), hydrate = useLabOrganization(s => s.hydrate);
   useEffect(() => { hydrate(); }, [hydrate]);
+  // Precarga de a uno las portadas de los proyectos abiertos que todavía no se leyeron: el primer clic en la casita ya la encuentra.
+  const openProjects = ws.groups.map(g => g.id).join('|');
+  useEffect(() => {
+    let live = true;
+    (async () => { for (const id of openProjects.split('|')) { if (!live) return; if (id && !cachedOverview(id)) await loadOverview(id).catch(() => undefined); } })();
+    return () => { live = false; };
+  }, [openProjects]);
   /** El color de cada proyecto es uno solo: el de la lista del Lab. */
   const colorOf = useCallback((id: string) => projectColor(organization, id), [organization]);
   const plus = useRef<HTMLButtonElement>(null);
