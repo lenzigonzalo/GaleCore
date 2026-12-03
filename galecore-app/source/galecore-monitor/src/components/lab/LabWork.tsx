@@ -17,7 +17,7 @@ import { useGexStore } from '../../store/useGexStore';
 import { useAppConfigStore } from '../../store/useAppConfigStore';
 import { parseWatchlist } from '../ticker/watchlistPrefs';
 import type { ConnectionStatus } from '../../socket/useMarketSocket';
-import { MIN_RATIO, TabType, Workspace, WorkTab, activeProject, allTabs, closeTab, findTab, isNewChat, makeTab, moveToProject, nudge, openSplit, openTab, retarget, setRatio, setTabAlias, visibleUids } from './labTabs';
+import { MIN_RATIO, TabType, Workspace, WorkTab, activeProject, allTabs, closeTab, findTab, isEmpty, isNewChat, makeTab, moveToProject, nudge, openSplit, openTab, retarget, setRatio, setTabAlias, visibleUids } from './labTabs';
 import { isTextField, workspaceActions } from './labActions';
 import { COLORS, projectColor } from './labColors';
 import { useLabOrganization } from '../../store/useLabOrganization';
@@ -250,6 +250,13 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     {menu && <LabOpenMenu key={menu.project} anchor={plus} projectId={menu.project} title={'Agregar a ' + label(menu.project)} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
     <div ref={stage} className={'wt-stage' + (split ? ' split' : '') + (asst.docked ? ' withasst' : '')} onContextMenu={paneContext}>
+      {isEmpty(ws) && <div className="wt-empty">
+        <p>No tenés nada abierto.</p>
+        <button type="button" className="wt-act pri" onClick={() => setWs(w => openTab(w, makeTab('chat', '', 'personal')))}>Nuevo chat</button>
+        {!!state?.projects.length && <div className="wt-empty-list" role="group" aria-label="Abrir un proyecto">
+          {state.projects.map(p => <button key={p.id} type="button" className="wt-act" onClick={() => onOpenProject?.(p.id)}><i style={{ background: colorOf(p.id) }}/>{label(p.id)}</button>)}
+        </div>}
+      </div>}
       {viewTabs.map(t => <div key={t.uid} className={paneClass(t.uid)} {...paneProps(t.uid, t.project)}>{viewOf(t)}</div>)}
       {chats.map(p => {
         const shown = visible.includes(p.uid), focused = live && ws.focus === p.uid;

@@ -156,6 +156,12 @@
 .wt-chart .lab-chat-error { margin:10px 16px 0; }
 .lab-chat-pane { background:var(--bg-primary); }
 
+/* Sin nada abierto: nuevo chat o abrir un proyecto */
+.wt-empty { margin:auto; display:grid; justify-items:center; gap:14px; max-width:560px; padding:24px; text-align:center; }
+.wt-empty p { margin:0; color:var(--text-secondary); font-size:15px; }
+.wt-empty-list { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; }
+.wt-empty-list i { width:9px; height:9px; border-radius:50%; }
+
 /* Portada */
 .wt-home { width:100%; max-width:1180px; margin:0 auto; padding:22px 24px 36px; display:grid; gap:18px; }
 .wt-home-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }

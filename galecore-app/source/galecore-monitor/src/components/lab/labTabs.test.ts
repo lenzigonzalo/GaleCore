@@ -1,4 +1,4 @@
-import { activeProject, allTabs, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, leaveSplit, loadPanel, makeTab, moveGroup, moveSub, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, swapSplit, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
+import { activeProject, allTabs, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, leaveSplit, loadPanel, makeTab, moveGroup, moveSub, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, sanitize, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, swapSplit, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
 
 const ids = (ws: Workspace, project = activeProject(ws)) => ordered(groupOf(ws, project)!).map(t => t.type + ':' + t.id);
 const uidOf = (ws: Workspace, type: string, id: string) => ws.groups.flatMap(g => g.tabs).find(t => t.type === type && t.id === id)!.uid;
@@ -134,7 +134,7 @@ test('colapsar un proyecto lo esconde; si tenía el foco pasa a un grupo vecino;
   ws = closeGroup(ws, 'a');
   expect(ws.groups.map(g => g.id)).toEqual(['b']);
   expect(activeProject(ws)).toBe('b');
-  expect(closeGroup(ws, 'b').groups.map(g => g.id)).toEqual(['personal']);   // siempre queda uno
+  expect(closeGroup(ws, 'b').groups).toEqual([]);   // cerrar el último deja la barra vacía
 });
 
 test('el alias del proyecto es local; el color ya no se guarda acá (es el de la lista)', () => {
@@ -357,4 +357,16 @@ test('«Mover a la izquierda/derecha» cambia de lado las dos vistas y enfoca la
   expect(out.split).toEqual({ ...ws.split, left: ws.split!.right, right: ws.split!.left });
   expect(out.focus).toBe(ws.split!.right);
   expect(swapSplit(ws, 'nada')).toBe(ws);
+});
+
+test('cerrar el último grupo deja la barra vacía y se respeta al recargar; abrir algo vuelve a armar el grupo', () => {
+  const ws = closeGroup(emptyWorkspace('p'), 'p');
+  expect(ws.groups).toEqual([]);
+  expect(ws.focus).toBe('');
+  expect(activeProject(ws)).toBe('personal');
+  expect(sanitize(JSON.parse(JSON.stringify(ws)))).toEqual({ groups: [], focus: '', split: null, prefs: {} });
+  expect(sanitize({ groups: [{ id: '' }] })).toBeNull();   // todo inválido: no es una barra vacía a propósito
+  const back = openTab(ws, makeTab('chat', 'c1', 'q'));
+  expect(back.groups.map(g => g.id)).toEqual(['q']);
+  expect(activeTab(back).id).toBe('c1');
 });
