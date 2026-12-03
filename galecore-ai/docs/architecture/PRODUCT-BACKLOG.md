@@ -2698,6 +2698,31 @@ presupuesto y qué posición lo excede, con una sola fuente de topes; el chat y 
 
 ---
 
+## BL-040 — Aviso por mail cuando el egress de Supabase o una consulta repetida se pasan de lo normal
+
+**Estado:** `CAPTURED`; sin implementación.
+**Origen:** owner, 29/11/2026, tras BF-0023 (el loop de 60 s del Lab leyó ~150 MB/día del Space durante ~1 mes y nadie
+se enteró): «quiero que tengamos una alerta o aviso para que si algo gasta más de lo que corresponde, o algo está
+corriendo cada 5 minutos de forma innecesaria, nos avise». Se abrió como WS-0115 y el owner la pasó a BL el 03/12.
+**Target:** VPS de la API (un script y un timer diario); base de prod `vsbnukptdvsyhujgtook`.
+**Qué:** un chequeo **una vez por día** que mira las últimas ~24 h y **manda un mail a los dos owners sólo si hay algo
+anormal**: (1) egress estimado del día por encima de ~100 MB (objetivo <5 GB/mes); (2) una misma consulta corrida muchas
+veces sin necesidad (p. ej. >300/día de contenido del Space fuera de rueda; BF-0023 hacía 1.440/día). El mail nombra al
+culpable en palabras, cuántas veces, MB estimados y la comparación con el día anterior.
+**Cómo medir:** foto diaria de `pg_stat_statements` (`queryid, calls, rows`) guardada en el VPS y diferencia con la
+anterior; bytes ≈ filas × tamaño medio (Space: `avg(octet_length(content))` por kind). Consultas conocidas:
+`5265335122346590372` = `GET Space?kind=`, `5848470632444495166` = `GET Space` completo, `9122856665578635134` = una pieza
+por clave. Primero verificar que el rol puede leer `pg_stat_statements` (`pg_read_all_stats`); si no, Management API de
+Supabase con token de la org.
+**Decisiones del owner antes de codear:** con qué se manda el mail (SMTP de Gmail con contraseña de aplicación, Resend
+gratis u otro: es credencial/gasto), las dos direcciones y los umbrales finales.
+**Fuera:** panel en el monitor, otros canales, corregir lo detectado (cada hallazgo es su `BF-`).
+**Entry gate:** cuando el owner la pase a Próximo.
+**Aceptación:** con un día normal no llega nada; forzando un umbral bajo llega un mail que nombra la consulta, sus
+llamadas y MB estimados; el timer no deja nada corriendo entre pasadas.
+
+---
+
 ## BL-039 — Skills por carpetas y ajustes de Agentes y Programadas (feedback UX del video 11/11)
 
 **Estado:** pendiente; sin implementación ni cambio del orden del plan.
