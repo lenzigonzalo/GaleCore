@@ -117,3 +117,12 @@ export async function labRaw(projectId: string, path: string): Promise<Blob> {
 export interface PlatformSkill { key: string; title: string; description: string; version: string; files: Record<string, string> }
 export const fetchPlatformSkills = async (): Promise<PlatformSkill[]> =>
   (await labRequest<{ skills: PlatformSkill[] }>('/skills/platform')).skills ?? [];
+
+/** WS-0107: biblioteca de piezas del tablero y edición a mano (`board apply` sin modelo). */
+export interface BoardLibraryEntry { key: string; label: string; what: string; needs_symbol: boolean; piece: { id: string; title?: string; shape?: string } }
+export interface BoardLibrary { groups: { key: string; label: string; pieces: BoardLibraryEntry[] }[]; templates: { key: string; label: string; pieces: string[] }[] }
+export interface BoardApplyResult { ok: boolean; version?: number; applied: unknown[]; failed: { i: number; op: string; id?: string; error: string; message: string }[] }
+export type BoardOp = Record<string, unknown>;
+export const fetchBoardLibrary = (project: string) => labRequest<BoardLibrary>('/workspaces/' + encodeURIComponent(project) + '/boards/library');
+export const applyBoard = (project: string, name: string, ops: BoardOp[]) =>
+  labRequest<BoardApplyResult>('/workspaces/' + encodeURIComponent(project) + '/boards/' + encodeURIComponent(name) + '/apply', { ops }, 30000);

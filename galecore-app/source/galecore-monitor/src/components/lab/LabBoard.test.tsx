@@ -2,10 +2,19 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import apiClient from '../../api/client';
 import { useMarketStore } from '../../store/useMarketStore';
-import { LabBoard, getPath, resolveQuery } from './LabBoard';
+import { applyBoard, fetchBoardLibrary } from '../../api/lab';
+import { LabBoard, getPath, layoutOf, minSize, resolveQuery } from './LabBoard';
 import { QQQ_BOARD } from './labBoardFixture.testutil';
 
 jest.mock('../../api/client', () => ({ __esModule: true, default: { get: jest.fn() } }));
+jest.mock('../../api/lab', () => ({ __esModule: true, applyBoard: jest.fn(), fetchBoardLibrary: jest.fn() }));
+// La grilla real mide con el DOM y arrastra con el mouse: acá se captura lo que recibe y se dispara lo que ella avisaría.
+const mockGrid: { props: any } = { props: null };
+jest.mock('react-grid-layout', () => ({
+  __esModule: true, verticalCompactor: {},
+  GridLayout: (props: any) => { mockGrid.props = props; return require('react').createElement('div', { 'data-testid': 'grid' }, props.children); },
+}));
+const apply = applyBoard as jest.Mock, library = fetchBoardLibrary as jest.Mock;
 const mockSeries = { setData: jest.fn(), update: jest.fn() };
 jest.mock('lightweight-charts', () => ({
   ColorType: { Solid: 'solid' }, CandlestickSeries: 'candles', LineSeries: 'line',
@@ -161,4 +170,120 @@ test('el chip del chat de origen abre ese chat; una receta rota se avisa', () =>
   expect(open).toHaveBeenCalledWith('c1');
   rerender(<LabBoard text="{no es json" market={market()}/>);
   expect(screen.getByRole('alert')).toHaveTextContent('no se puede leer');
+});
+
+const cell = (id: string) => mockGrid.props.layout.find((c: { i: string }) => c.i === id);
+const dropped = (...changes: Record<string, number | string>[]) => mockGrid.props.layout.map((c: { i: string }) => ({ ...c, ...(changes.find(x => x.i === c.i) || {}) }));
+
+test('las piezas sin posición se ubican por defecto al final y los mínimos son los del harness', () => {
+  const layout = layoutOf(QQQ_BOARD.pieces as any);
+  expect(layout.precio).toEqual({ x: 0, y: 0, w: 12, h: 4 });
+  expect(layout.top).toEqual({ x: 0, y: 4, w: 6, h: 4 });
+  expect(layout.muros).toEqual({ x: 6, y: 4, w: 6, h: 3 });
+  expect(layout.vix).toEqual({ x: 0, y: 8, w: 6, h: 3 });
+  expect(minSize({ shape: 'candles' })).toEqual([6, 3]);
+  expect(minSize({ shape: 'numbers', fields: [{ path: 'a' }, { path: 'b' }, { path: 'c' }] })).toEqual([5, 2]);
+  expect(minSize({ shape: 'table' })).toEqual([4, 4]);
+  expect(minSize({ shape: 'otra' })).toEqual([3, 2]);
+});
+
+test('soltar guarda con una sola llamada layout con todas las que cambiaron; después relee la receta', async () => {
+  apply.mockResolvedValue({ ok: true, applied: [{}], failed: [] });
+  const reload = jest.fn();
+  render(<LabBoard text={text()} project="mercado" name="qqq" market={market()} onReload={reload}/>);
+  await idle();
+  act(() => mockGrid.props.onDragStop(dropped({ i: 'vix', x: 6, y: 4 }, { i: 'muros', x: 6, y: 7 })));
+  expect(apply).toHaveBeenCalledTimes(1);
+  expect(apply).toHaveBeenCalledWith('mercado', 'qqq', [{ op: 'layout', items: [{ id: 'muros', x: 6, y: 7, w: 6, h: 3 }, { id: 'vix', x: 6, y: 4, w: 6, h: 3 }] }]);
+  expect(cell('vix')).toMatchObject({ x: 6, y: 4 });            // optimista: ya se ve ahí
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  act(() => mockGrid.props.onDragStop(mockGrid.props.layout));   // sin cambios: no se guarda
+  expect(apply).toHaveBeenCalledTimes(1);
+});
+
+test('si guardar falla vuelve a la posición anterior y avisa en una línea', async () => {
+  apply.mockResolvedValue({ ok: false, applied: [], failed: [{ i: 0, op: 'layout', error: 'invalid_layout', message: 'mínimo 4×4 para tabla (pediste 3×2)' }] });
+  const reload = jest.fn();
+  render(<LabBoard text={text()} project="mercado" name="qqq" market={market()} onReload={reload}/>);
+  await idle();
+  act(() => mockGrid.props.onResizeStop(dropped({ i: 'top', w: 3, h: 2 })));
+  expect(await screen.findByRole('alert')).toHaveTextContent('mínimo 4×4 para tabla');
+  expect(cell('top')).toMatchObject({ w: 6, h: 4 });
+  expect(reload).not.toHaveBeenCalled();
+  apply.mockRejectedValue(new Error('El Lab no responde'));
+  act(() => mockGrid.props.onDragStop(dropped({ i: 'vix', x: 6, y: 0 })));
+  expect(await screen.findByText('El Lab no responde')).toBeInTheDocument();
+  expect(cell('vix')).toMatchObject({ x: 0, y: 8 });
+});
+
+const LIB = {
+  groups: [{ key: 'precio', label: 'Precio y volatilidad', pieces: [
+    { key: 'velas', label: 'Velas diarias', what: 'Velas diarias de {symbol}, 3 meses', needs_symbol: true, piece: { id: 'velas-{symbol}', shape: 'candles' } },
+    { key: 'vix', label: 'VIX diario', what: 'Cierre diario del VIX', needs_symbol: false, piece: { id: 'vix', shape: 'line' } },
+  ] }],
+  templates: [{ key: 'gamma', label: 'Gamma de un símbolo', pieces: ['velas', 'vix'] }],
+};
+
+test('＋ Pieza lista la biblioteca con el símbolo del tablero; agregar manda add_library y marca las que ya están', async () => {
+  library.mockResolvedValue(LIB);
+  apply.mockResolvedValue({ ok: true, applied: [{}], failed: [] });
+  const reload = jest.fn();
+  render(<LabBoard text={text()} project="mercado" name="qqq" market={market()} onReload={reload}/>);
+  fireEvent.click(screen.getByRole('button', { name: '＋ Pieza' }));
+  const panel = await screen.findByRole('complementary', { name: 'Agregar una pieza' });
+  expect(within(panel).getByLabelText('Símbolo')).toHaveValue('QQQ');
+  expect(await within(panel).findByText('Velas diarias de QQQ, 3 meses')).toBeInTheDocument();
+  expect(within(panel).getByText('Pedíselo al chat')).toBeInTheDocument();
+  expect(within(panel).queryByRole('button', { name: /Cierre diario del VIX/ })).not.toBeInTheDocument();   // el VIX ya está en el tablero: sin botón
+  fireEvent.click(within(panel).getByRole('button', { name: /Velas diarias de QQQ/ }));
+  await waitFor(() => expect(apply).toHaveBeenCalledWith('mercado', 'qqq', [{ op: 'add_library', key: 'velas', symbol: 'QQQ' }]));
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  expect(screen.queryByRole('complementary', { name: 'Agregar una pieza' })).not.toBeInTheDocument();
+});
+
+test('una plantilla agrega todas sus piezas en un solo pedido; un error queda en el panel', async () => {
+  library.mockResolvedValue({ ...LIB, groups: [{ ...LIB.groups[0], pieces: [LIB.groups[0].pieces[0], { ...LIB.groups[0].pieces[1], piece: { id: 'vix9d', shape: 'line' } }] }] });
+  apply.mockResolvedValue({ ok: false, applied: [], failed: [{ i: 0, op: 'add_library', error: 'unknown_capability', message: 'GaleCore no tiene eso' }] });
+  render(<LabBoard text={text()} project="mercado" name="qqq" market={market()}/>);
+  fireEvent.click(screen.getByRole('button', { name: '＋ Pieza' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Gamma de un símbolo/ }));
+  await waitFor(() => expect(apply).toHaveBeenCalledWith('mercado', 'qqq', [{ op: 'add_library', key: 'velas', symbol: 'QQQ' }, { op: 'add_library', key: 'vix' }]));
+  expect(await screen.findByText('GaleCore no tiene eso')).toBeInTheDocument();
+  expect(screen.getByRole('complementary', { name: 'Agregar una pieza' })).toBeInTheDocument();
+});
+
+test('Pedíselo al chat abre el chat del que salió el tablero', async () => {
+  library.mockResolvedValue(LIB);
+  const open = jest.fn();
+  render(<LabBoard text={text({ ...QQQ_BOARD, from_chat: 'c1' })} project="mercado" name="qqq" market={market()} chats={[{ id: 'c1', title: 'Tablero QQQ' }]} onOpenChat={open}/>);
+  fireEvent.click(screen.getByRole('button', { name: '＋ Pieza' }));
+  fireEvent.click(await screen.findByRole('button', { name: /Pedíselo al chat/ }));
+  expect(open).toHaveBeenCalledWith('c1');
+});
+
+test('al pasar el mouse por el estado se ve de dónde sale el dato y cuándo se actualiza', async () => {
+  const info = { what: 'GEX de QQQ, calculado por GaleCore', origin: 'cadena de opciones de Tastytrade', refresh: 'cada 5 min' };
+  const board = { ...QQQ_BOARD, pieces: QQQ_BOARD.pieces.map(p => p.id === 'muros' ? { ...p, info } : p) };
+  render(<LabBoard text={text(board)} market={market()}/>);
+  const muros = screen.getByRole('region', { name: 'Muros de gamma' });
+  await within(muros).findByText('Put wall');
+  fireEvent.mouseEnter(within(muros).getByTestId('lb-status'));
+  const tip = await screen.findByRole('tooltip');
+  expect(tip).toHaveTextContent('DatoGEX de QQQ, calculado por GaleCore');
+  expect(tip).toHaveTextContent('Origencadena de opciones de Tastytrade');
+  expect(tip).toHaveTextContent('Se actualizacada 5 min');
+  expect(tip).toHaveTextContent(/Próxima\d\d:\d\d/);
+  fireEvent.mouseLeave(within(muros).getByTestId('lb-status'));
+  expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+});
+
+test('una receta sin info muestra sólo cuándo se actualiza y la próxima', async () => {
+  render(<LabBoard text={text()} market={market()}/>);
+  const vix = screen.getByRole('region', { name: 'VIX diario' });
+  await within(vix).findByText('16,68');
+  fireEvent.mouseEnter(within(vix).getByTestId('lb-status'));
+  const tip = await screen.findByRole('tooltip');
+  expect(tip).toHaveTextContent('Se actualizauna vez al día');
+  expect(tip).not.toHaveTextContent('Origen');
+  expect(tip).not.toHaveTextContent('Dato');
 });

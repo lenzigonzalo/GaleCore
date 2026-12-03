@@ -1,6 +1,13 @@
 # Qué cambió en cada versión de tablero y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: tablero
 versions:
+  - version: "1.2.0"
+    date: 2026-12-02
+    changes: >
+      Tablero editable (WS-0107 paso 4, owner 02/12): el trader también mueve, agranda y suma piezas a mano, así que la
+      skill conoce `layout` (grilla de 12 columnas, mínimos por forma) y prefiere `add_library` cuando la pieza está en
+      la biblioteca (`board library`): menos tokens que armarla con `add`.
+    feedback: []
   - version: "1.1.0"
     date: 2026-12-02
     changes: >

@@ -1,6 +1,6 @@
 ---
 name: tablero
-version: 1.1.0
+version: 1.2.0
 display_name: Tablero vivo
 description: >
   Arma o cambia un tablero vivo del proyecto con `board apply`: una receta de piezas (qué dato de GaleCore, qué
@@ -21,11 +21,20 @@ sólo con lo que falló. Nunca escribir el `.board.json` ni HTML a mano.
 ```
 board apply <nombre> [--title "<título>" --about <SYM>] --ops '[
   {"op":"add","piece":{…}}, {"op":"set","id":"<id>","piece":{…}},
-  {"op":"remove","id":"<id>"}, {"op":"move","id":"<id>","to":0}]'
+  {"op":"remove","id":"<id>"}, {"op":"move","id":"<id>","to":0},
+  {"op":"add_library","key":"<clave>","symbol":"SPY"}, {"op":"layout","items":[{"id":"<id>","x":0,"y":0,"w":12,"h":4}]}]'
 ```
 - Si el tablero no existe, `apply` lo crea (pasá `--title` y `--about`). Si ya hay uno del tema, se cambia ese.
 - Lo que GaleCore no tiene: probalo igual con `add`; si no existe vuelve en `failed` con `unknown_capability` y
   **ya quedó anotado como faltante**. Decilo en la respuesta; no hace falta `gap add` ni buscarlo.
+
+## Biblioteca y posición
+- Si la pieza existe en la biblioteca (velas, muros de gamma, top strikes, VIX…), usá `add_library` en vez de `add`:
+  el harness arma y valida la pieza, así que gasta menos tokens. `board library` la muestra (claves y qué lleva cada una).
+- Posición: el tablero es una grilla de 12 columnas; cada pieza lleva `layout {x, y, w, h}` (`w` 3–12, `h` 2–8, desde
+  `x` 0 y `y` 0). «Poné el precio arriba a todo el ancho» → `{"op":"layout","items":[{"id":"precio","x":0,"y":0,"w":12,"h":4}]}`.
+  Sólo mueve piezas, sin llamar a GaleCore. Respetá los mínimos (velas 6×3, tabla 4×4, línea 3×3, números 3×2 o más
+  según sus campos); si no, vuelve en `failed` con el mínimo. Sin `layout` el monitor ubica la pieza al final.
 
 ## Piezas
 `{"id", "title", "shape", "capability", "params", "fields"?, "rows"?, "sort"?, "limit"?, "series"?, "refresh"?}`
