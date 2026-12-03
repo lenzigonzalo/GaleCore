@@ -7,6 +7,7 @@ the monitor can redraw it from the recipe without calculating (API-first). Nothi
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections.abc import Callable
@@ -14,11 +15,14 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import yaml
+
 from galecore_ai.application import gap_log
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
 from galecore_ai.application.overview import project_dir
 from galecore_ai.capabilities.contracts import KNOWN_CAPABILITIES
 from galecore_ai.capabilities.dispatcher import _ROUTE_TABLE, build_query_params
+from galecore_ai.harness.assets import asset_root
 
 SCHEMA = "galecore.board/1"
 SUFFIX = ".board.json"
@@ -28,7 +32,20 @@ REFRESHES = ("live", "1m", "5m", "15m", "1h", "1d", "manual")
 LIVE_CAPABILITIES = ("market_data.quote", "market_data.trade", "market_data.candles")
 UNITS = ("usd", "musd", "busd", "pct", "pts")
 FORMATS = ("price", "compact", "pct", "int", "date")
-PIECE_KEYS = {"id", "title", "shape", "refresh", "capability", "params", "fields", "rows", "sort", "limit", "series"}
+PIECE_KEYS = {"id", "title", "shape", "refresh", "capability", "params", "fields", "rows", "sort", "limit", "series",
+              "layout", "info"}
+LIBRARY_PATH = "board_library.yaml"
+GRID_COLUMNS = 12
+LAYOUT_W = (3, 12)
+LAYOUT_H = (2, 8)
+REFRESH_TEXT = {"live": "en vivo", "1m": "cada 1 min", "5m": "cada 5 min", "15m": "cada 15 min", "1h": "cada hora",
+                "1d": "una vez al día", "manual": "a mano"}
+# Where a capability's data comes from, by the first segment of its GaleCore route; not in the table → "GaleCore".
+_ORIGIN_BY_ROUTE = {"/Data/Tastytrade": "Tastytrade", "/App.Analytics": "GaleCore, sobre la cadena de Tastytrade",
+                    "/App/Gex": "GaleCore, sobre la cadena de Tastytrade", "/Data/Cboe": "Cboe", "/Data/Fred": "FRED",
+                    "/Data/Bls": "BLS", "/Data/Treasury": "Tesoro de EE. UU.", "/Data/Fed": "Reserva Federal",
+                    "/Data/Sec": "SEC", "/Data/Bcra": "BCRA", "/Data/Indec": "INDEC", "/Data/Byma": "BYMA",
+                    "/Data/A3": "A3", "/App/GaleCore/Account": "Tastytrade"}
 MAX_KEYS_SHOWN = 30
 _RELATIVE = re.compile(r"^[+-]\d+d$")
 _MISSING = object()
@@ -154,6 +171,46 @@ def _check_shape(piece: dict) -> None:
         raise BoardError("invalid_piece", "limit es un entero positivo")
 
 
+def min_size(piece: dict) -> tuple[int, int]:
+    """Smallest (w, h) in grid cells where the piece still draws well (the monitor uses the same numbers)."""
+    shape = piece.get("shape")
+    if shape == "candles":
+        return 6, 3
+    if shape == "numbers":
+        return max(3, 2 * len(piece.get("fields") or []) - 1), 2
+    if shape == "table":
+        return 4, 4   # 4 rows visible whatever the limit (limit <= 5 needs 4; more rows scroll inside)
+    return {"line": (3, 3), "number": (3, 2), "list": (4, 3), "gex_profile": (4, 4)}.get(shape, (3, 2))
+
+
+_SHAPE_NAME = {"candles": "velas", "numbers": "números", "table": "tabla", "line": "línea", "number": "número",
+               "list": "lista", "gex_profile": "perfil de gamma"}
+
+
+def _check_layout(layout: object, piece: dict) -> dict:
+    """The layout as stored ({x, y, w, h} integers) or a BoardError."""
+    keys = ("x", "y", "w", "h")
+    if not (isinstance(layout, dict) and set(layout) == set(keys)
+            and all(isinstance(layout[k], int) and not isinstance(layout[k], bool) for k in keys)):
+        raise BoardError("invalid_layout", "layout es {x, y, w, h}, cuatro enteros")
+    x, y, w, h = (layout[k] for k in keys)
+    if not (LAYOUT_W[0] <= w <= LAYOUT_W[1] and LAYOUT_H[0] <= h <= LAYOUT_H[1]):
+        raise BoardError("invalid_layout", f"w va de {LAYOUT_W[0]} a {LAYOUT_W[1]} y h de {LAYOUT_H[0]} a {LAYOUT_H[1]}")
+    if not (0 <= x < GRID_COLUMNS and x + w <= GRID_COLUMNS and y >= 0):
+        raise BoardError("invalid_layout", f"la grilla tiene {GRID_COLUMNS} columnas: x de 0 a {GRID_COLUMNS - 1}, "
+                                           f"x + w hasta {GRID_COLUMNS} e y desde 0")
+    min_w, min_h = min_size(piece)
+    if w < min_w or h < min_h:
+        raise BoardError("invalid_layout", f"mínimo {min_w}×{min_h} para {_SHAPE_NAME.get(piece.get('shape'), 'esta pieza')}"
+                                           f" (pediste {w}×{h})")
+    return {k: layout[k] for k in keys}
+
+
+def _info(what: str, route: dict, refresh: str) -> dict:
+    origin = next((o for prefix, o in _ORIGIN_BY_ROUTE.items() if route["path"].startswith(prefix)), "GaleCore")
+    return {"what": what, "origin": origin, "refresh": REFRESH_TEXT[refresh]}
+
+
 def _get(data: object, path: str) -> tuple[object, list[str] | None]:
     """The value at a dotted path (numeric segments index lists); when it does not exist, ``(_MISSING, keys)`` where
     ``keys`` are what that level has."""
@@ -199,7 +256,8 @@ def _check_paths(piece: dict, data: object) -> None:
         _need_path(base, axis, "series")
 
 
-def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: str, today: date) -> dict:
+def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: str, today: date,
+             what: str | None = None) -> dict:
     """The piece as it is stored (with its ``request``), or a BoardError; calls GaleCore once."""
     if not isinstance(piece, dict):
         raise BoardError("invalid_piece", "la pieza es un objeto JSON")
@@ -228,6 +286,10 @@ def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: st
     if not isinstance(piece.get("shape"), str):
         raise BoardError("invalid_piece", f"la pieza necesita shape: {', '.join(SHAPES)}")
     _check_shape(stored)
+    if piece.get("layout") is not None:
+        stored["layout"] = _check_layout(piece["layout"], stored)
+    else:
+        stored.pop("layout", None)
 
     declared = {p.name.lower() for p in contract.parameters}
     if "symbol" in raw and "symbol" not in declared and "ticker" in declared:
@@ -259,6 +321,7 @@ def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: st
         first = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else exc.__class__.__name__
         raise BoardError("api_error", f"GaleCore no respondió: {first}") from exc
     _check_paths(stored, data)
+    stored["info"] = _info(what or stored["title"], route, refresh)   # the library says it in Spanish; else the title
     return stored
 
 
@@ -321,7 +384,8 @@ def set_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str, piec
     index = _index(board, piece_id)
     if isinstance(piece, dict) and piece.get("id") not in (None, piece_id):
         raise BoardError("invalid_piece", f"el id de la pieza ({piece['id']!r}) no coincide con --piece-id {piece_id!r}")
-    stored = _prepare({**piece, "id": piece_id} if isinstance(piece, dict) else piece, ask, kb, project_id,
+    stored = _prepare({"layout": board["pieces"][index].get("layout"), **piece, "id": piece_id}
+                      if isinstance(piece, dict) else piece, ask, kb, project_id,
                       path.name.removesuffix(SUFFIX), today or _today())
     board["pieces"][index] = stored
     _write(path, board, backup=True)
@@ -366,14 +430,70 @@ def _memoized(ask: Ask) -> Ask:
     return cached
 
 
+# ── Library (pieces and boards ready to add, no model) ────────────────────────
+
+def library() -> dict:
+    """``config/board_library.yaml``: groups of template pieces (``{symbol}`` where the ticker goes) and board templates."""
+    data = yaml.safe_load((asset_root() / LIBRARY_PATH).read_text(encoding="utf-8"))
+    return {"ok": True, "groups": data.get("groups") or [], "templates": data.get("templates") or []}
+
+
+def _fill(value: object, symbol: str) -> object:
+    if isinstance(value, str):
+        return value.replace("{symbol}", symbol)
+    if isinstance(value, list):
+        return [_fill(v, symbol) for v in value]
+    if isinstance(value, dict):
+        return {k: _fill(v, symbol) for k, v in value.items()}
+    return value
+
+
+def _library_piece(key: object, symbol: object) -> tuple[dict, str | None]:
+    """The library piece ``key`` with its symbol filled in, ready for ``_prepare``, and what it shows."""
+    entries = {e["key"]: e for g in library()["groups"] for e in g.get("pieces", [])}
+    if not isinstance(key, str) or key not in entries:
+        raise BoardError("unknown_library_key", f"no hay una pieza {key!r} en la biblioteca; hay: {', '.join(entries)}")
+    entry = entries[key]
+    if not entry.get("needs_symbol"):
+        return copy.deepcopy(entry["piece"]), entry.get("what")
+    if not isinstance(symbol, str) or not re.fullmatch(r"[A-Za-z0-9.^-]{1,12}", symbol.strip()):
+        raise BoardError("missing_symbol", f"la pieza {key!r} necesita symbol (un ticker, p. ej. SPY)")
+    symbol = symbol.strip().upper()
+    return _fill(copy.deepcopy(entry["piece"]), symbol), _fill(entry.get("what"), symbol)   # type: ignore[return-value]
+
+
+def _apply_layout(op: dict, board: dict) -> str:
+    """Positions only, no call to GaleCore; all the items are checked before any is set."""
+    items = op.get("items")
+    if not isinstance(items, list) or not items or not all(isinstance(i, dict) for i in items):
+        raise BoardError("invalid_op", "layout lleva items: lista de {id, x, y, w, h}")
+    new = []
+    for item in items:
+        piece_id = item.get("id")
+        if not isinstance(piece_id, str) or not piece_id:
+            raise BoardError("invalid_op", "cada item de layout lleva id (texto)")
+        piece = board["pieces"][_index(board, piece_id)]
+        new.append((piece, _check_layout({k: v for k, v in item.items() if k != "id"}, piece)))
+    for piece, layout in new:
+        piece["layout"] = layout
+    return ", ".join(str(i["id"]) for i in items)
+
+
 def _apply_op(op: dict, board: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: str, today: date) -> str:
     """Apply one operation to the in-memory board; returns the id it touched or raises BoardError."""
     kind = op.get("op")
     pieces = board["pieces"]
-    if kind == "add":
-        if not isinstance(op.get("piece"), dict):
+    if kind == "layout":
+        return _apply_layout(op, board)
+    if kind in ("add", "add_library"):
+        what = None
+        if kind == "add_library":
+            piece, what = _library_piece(op.get("key"), op.get("symbol"))
+        elif isinstance(op.get("piece"), dict):
+            piece = op["piece"]
+        else:
             raise BoardError("invalid_op", "add lleva piece (objeto JSON)")
-        stored = _prepare(op["piece"], ask, kb, project_id, name, today)
+        stored = _prepare(piece, ask, kb, project_id, name, today, what)
         if any(p["id"] == stored["id"] for p in pieces):
             raise BoardError("piece_exists", f"ya hay una pieza {stored['id']!r} en el tablero (usá set para cambiarla)")
         pieces.append(stored)
@@ -388,7 +508,8 @@ def _apply_op(op: dict, board: dict, ask: Ask, kb: KnowledgeBase, project_id: st
             raise BoardError("invalid_op", "set lleva piece (objeto JSON)")
         if piece.get("id") not in (None, piece_id):
             raise BoardError("invalid_piece", f"el id de la pieza ({piece['id']!r}) no coincide con el id {piece_id!r}")
-        pieces[index] = _prepare({**piece, "id": piece_id}, ask, kb, project_id, name, today)
+        pieces[index] = _prepare({"layout": pieces[index].get("layout"), **piece, "id": piece_id}, ask, kb, project_id,
+                                 name, today)   # a set without layout keeps where the piece was
     elif kind == "remove":
         del pieces[index]
     else:  # move
@@ -431,11 +552,13 @@ def apply_ops(kb: KnowledgeBase, project_id: str, name: str, ops: object, ask: A
     for i, op in enumerate(ops):
         kind = op.get("op") if isinstance(op, dict) else None
         touched = op.get("id") if isinstance(op, dict) and isinstance(op.get("id"), str) else None
-        if touched is None and kind == "add" and isinstance(op.get("piece"), dict)                 and isinstance(op["piece"].get("id"), str):
+        if touched is None and kind == "add" and isinstance(op.get("piece"), dict) \
+                and isinstance(op["piece"].get("id"), str):
             touched = op["piece"]["id"]
         try:
-            if kind not in ("add", "set", "remove", "move"):
-                raise BoardError("invalid_op", f"operación desconocida {kind!r}; válidas: add, set, remove, move"
+            if kind not in ("add", "add_library", "set", "remove", "move", "layout"):
+                raise BoardError("invalid_op", f"operación desconocida {kind!r}; válidas: add, add_library, set, remove, "
+                                               "move, layout"
                                  if isinstance(op, dict) else "cada operación es un objeto JSON")
             touched = _apply_op(op, board, ask, kb, project_id, board_name, day)
             applied.append({"i": i, "op": kind, "id": touched})

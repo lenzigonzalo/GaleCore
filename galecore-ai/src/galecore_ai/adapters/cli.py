@@ -1063,6 +1063,9 @@ def _board_ask(capability: str, params: dict):
 def _cmd_board(args: argparse.Namespace) -> None:
     """A project's board as a recipe (WS-0107, D-0018): `files/<name>.board.json`, each piece checked against a real answer."""
     from galecore_ai.application import board
+    if args.board_command == "library":
+        _json_out(board.library())
+        return
     kb = _build_knowledge_base()
     project = args.project or _current_project()
     if not project:
@@ -2230,16 +2233,18 @@ def build_parser() -> _JsonArgumentParser:
     p_bd_new.add_argument("--serves", help="Strategy it serves")
     _board_cmd("show", "The board as stored (JSON)")
     _board_cmd("list", "The project's boards", board_name=False)
+    _board_cmd("library", "Template pieces and boards ready to add with add_library (JSON)", board_name=False)
     p_bd_add = _board_cmd("add", "Add a piece (JSON); it is checked with one real call before it is written")
     p_bd_add.add_argument("--piece", required=True, help="JSON of the piece, without request")
     p_bd_set = _board_cmd("set", "Replace a whole piece")
     p_bd_set.add_argument("--piece-id", required=True)
     p_bd_set.add_argument("--piece", required=True)
-    p_bd_apply = _board_cmd("apply", "Several operations in one call (add/set/remove/move); creates the board with "
+    p_bd_apply = _board_cmd("apply", "Several operations in one call (add/add_library/set/remove/move/layout); creates the board with "
                                      "--title if it does not exist; written once")
     p_bd_apply.add_argument("--ops", required=True,
-                            help='JSON list: {"op":"add","piece":{…}} | {"op":"set","id":…,"piece":{…}} | '
-                                 '{"op":"remove","id":…} | {"op":"move","id":…,"to":n}')
+                            help='JSON list: {"op":"add","piece":{…}} | {"op":"add_library","key":…,"symbol":…} | '
+                                 '{"op":"set","id":…,"piece":{…}} | {"op":"remove","id":…} | {"op":"move","id":…,"to":n} | '
+                                 '{"op":"layout","items":[{"id":…,"x":…,"y":…,"w":…,"h":…}]}')
     p_bd_apply.add_argument("--title", help="Required to create the board; on an existing one it renames it")
     p_bd_apply.add_argument("--about", nargs="+", help="Tickers or themes it is about")
     p_bd_apply.add_argument("--from-chat", dest="from_chat")

@@ -1,0 +1,133 @@
+groups:
+  - key: precio
+    label: Precio y volatilidad
+    pieces:
+      - key: velas
+        label: Velas diarias
+        what: "Velas diarias de {symbol}, últimos 3 meses"
+        needs_symbol: true
+        piece:
+          id: velas-{symbol}
+          title: "{symbol} · velas diarias (3 meses)"
+          shape: candles
+          capability: market_data.candles
+          params: {symbol: "{symbol}", interval: 1d, fromTime: -90d}
+          refresh: live
+      - key: vix
+        label: VIX diario
+        what: "Cierre diario del VIX, últimos 3 meses"
+        needs_symbol: false
+        piece:
+          id: vix
+          title: VIX diario (3 meses)
+          shape: line
+          capability: history.index_daily
+          params: {Index: VIX, From: -90d}
+          rows: data
+          series: {x: date, y: close}
+          refresh: 1d
+      - key: iv-rank
+        label: IV rank
+        what: "IV rank y percentil de la volatilidad implícita de {symbol}"
+        needs_symbol: true
+        piece:
+          id: iv-rank-{symbol}
+          title: "{symbol} · IV rank"
+          shape: numbers
+          capability: compute.iv_rank
+          params: {symbol: "{symbol}"}
+          fields:
+            - {path: ivRank, label: IV rank}
+            - {path: ivPercentile, label: Percentil}
+          refresh: 15m
+  - key: opciones
+    label: Opciones y gamma
+    pieces:
+      - key: muros
+        label: Muros de gamma
+        what: "Strikes con más gamma de calls y de puts de {symbol} (todos los vencimientos)"
+        needs_symbol: true
+        piece:
+          id: muros-{symbol}
+          title: "{symbol} · muros de gamma"
+          shape: numbers
+          capability: compute.gex_analysis
+          params: {symbol: "{symbol}"}
+          fields:
+            - {path: gex.global.callWall, label: Muro de calls, format: price}
+            - {path: gex.global.putWall, label: Muro de puts, format: price}
+          refresh: 5m
+      - key: top-strikes
+        label: Top 5 strikes por gamma
+        what: "Los 5 strikes de {symbol} con más gamma neta, en valor absoluto"
+        needs_symbol: true
+        piece:
+          id: top-strikes-{symbol}
+          title: "{symbol} · 5 strikes con más gamma neta"
+          shape: table
+          capability: compute.gex_analysis
+          params: {symbol: "{symbol}"}
+          rows: gex.global.strikes
+          sort: {by: netGEX, abs: true, desc: true}
+          limit: 5
+          fields:
+            - {path: strike, label: Strike, format: price}
+            - {path: netGEX, label: Gamma neta, unit: musd, format: compact}
+          refresh: 5m
+  - key: macro
+    label: Macro y Argentina
+    pieces:
+      - key: dolares
+        label: Dólares en Argentina
+        what: "Cotización de compra y venta de los dólares en Argentina y su brecha"
+        needs_symbol: false
+        piece:
+          id: dolares
+          title: Dólares en Argentina
+          shape: table
+          capability: argentina.dolares
+          rows: data
+          fields:
+            - {path: nombre, label: Dólar}
+            - {path: compra, label: Compra, format: price}
+            - {path: venta, label: Venta, format: price}
+            - {path: brechaPct, label: Brecha, unit: pct}
+          refresh: 15m
+      - key: calendario-macro
+        label: Calendario macro (próximos datos)
+        what: "Próximas publicaciones de datos macro de EE. UU."
+        needs_symbol: false
+        piece:
+          id: calendario-macro
+          title: Próximos datos macro de EE. UU.
+          shape: table
+          capability: calendar.macro_releases
+          rows: data
+          limit: 8
+          fields:
+            - {path: date, label: Fecha, format: date}
+            - {path: releaseName, label: Dato}
+          refresh: 1h
+  - key: noticias
+    label: Noticias
+    pieces:
+      - key: noticias
+        label: Noticias de un símbolo
+        what: "Últimas noticias de {symbol}"
+        needs_symbol: true
+        piece:
+          id: noticias-{symbol}
+          title: "{symbol} · últimas noticias"
+          shape: list
+          capability: news.by_ticker
+          params: {tickers: "{symbol}", limit: 10}
+          rows: data.items
+          fields:
+            - {path: title, label: Titular}
+            - {path: publisher, label: Fuente}
+            - {path: publishedAt, label: Fecha, format: date}
+          refresh: 15m
+templates:
+  - key: gamma-de-un-simbolo
+    label: Gamma de un símbolo
+    pieces: [velas, muros, top-strikes]
