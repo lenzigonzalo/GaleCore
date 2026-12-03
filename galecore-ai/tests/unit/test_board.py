@@ -388,3 +388,14 @@ def test_library_piece_says_what_in_spanish_and_set_keeps_layout(proj):
     bare = {k: v for k, v in piece.items() if k not in ("request", "info", "layout")}
     _apply(kb, [{"op": "set", "id": "muros-spy", "piece": {**bare, "title": "Muros"}}], ask)
     assert board.show(kb, "p", "qqq")["pieces"][0]["layout"] == {"x": 6, "y": 0, "w": 6, "h": 2}
+
+
+def test_strategy_project_without_workspace_json(kb):  # noqa: F811
+    """El Lab abre un proyecto de estrategia (strategies/<id>) aunque no tenga workspace.json: el tablero va ahí."""
+    (kb.base / "strategies" / "spy_gex").mkdir(parents=True)
+    board.new(kb, "spy_gex", "spy", title="SPY", about=["SPY"])
+    assert (kb.base / "strategies" / "spy_gex" / "files" / "spy.board.json").is_file()
+    with pytest.raises(KnowledgeError):
+        board.new(kb, "../spy_gex", "spy", title="SPY")
+    with pytest.raises(KnowledgeError):
+        board.new(kb, "no_existe", "spy", title="SPY")

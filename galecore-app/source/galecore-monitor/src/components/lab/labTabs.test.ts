@@ -1,4 +1,4 @@
-import { activeProject, allTabs, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, leaveSplit, loadPanel, makeTab, moveGroup, moveSub, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
+import { activeProject, allTabs, activeTab, closeGroup, closeOthers, closeSplit, closeSub, closeTab, createSub, dropMatching, dropProjects, emptyWorkspace, ensureProject, findTab, focusProject, focusTab, groupOf, leaveSplit, loadPanel, makeTab, moveGroup, moveSub, moveToProject, nudge, openSplit, openTab, ordered, renameSub, reorder, retarget, savePanel, setCollapsed, setPrefs, setRatio, setSubCollapsed, setTabAlias, setTabSub, shownTabs, swapSplit, togglePin, ungroupSub, visibleUids, Workspace } from './labTabs';
 
 const ids = (ws: Workspace, project = activeProject(ws)) => ordered(groupOf(ws, project)!).map(t => t.type + ':' + t.id);
 const uidOf = (ws: Workspace, type: string, id: string) => ws.groups.flatMap(g => g.tabs).find(t => t.type === type && t.id === id)!.uid;
@@ -347,4 +347,14 @@ test('la Portada nunca es vecina de nudge ni de la división salvo que no quede 
   expect(nudge(ws, home, 1)).toBe(ws);
   const solo = openTab(emptyWorkspace('p'), makeTab('chart', 'A', 'p'));
   expect(openSplit(solo, uidOf(solo, 'chart', 'A')).split).toMatchObject({ right: uidOf(solo, 'chart', 'A') });   // sin otra pestaña, la Portada acompaña
+});
+
+test('«Mover a la izquierda/derecha» cambia de lado las dos vistas y enfoca la movida', () => {
+  let ws = openTab(charts('A'), makeTab('chat', 'c1', 'p'));
+  const a = uidOf(ws, 'chart', 'A'), c1 = uidOf(ws, 'chat', 'c1');
+  ws = openSplit(focusTab(ws, c1), a);
+  const out = swapSplit(ws, ws.split!.right);
+  expect(out.split).toEqual({ ...ws.split, left: ws.split!.right, right: ws.split!.left });
+  expect(out.focus).toBe(ws.split!.right);
+  expect(swapSplit(ws, 'nada')).toBe(ws);
 });

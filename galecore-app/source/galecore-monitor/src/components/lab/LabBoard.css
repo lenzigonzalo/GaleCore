@@ -20,6 +20,10 @@ button.lb-chip:hover { filter:brightness(1.15); }
 .lb .react-grid-item.react-grid-placeholder { border:2px dashed var(--accent); border-radius:12px; background:var(--green-muted); opacity:1; transition-duration:.12s; }
 .lb .react-grid-item > .react-resizable-handle { right:4px; bottom:4px; width:14px; height:14px; border-right:2px solid var(--text-muted); border-bottom:2px solid var(--text-muted); border-radius:0 0 4px 0; cursor:nwse-resize; }
 .lb .react-grid-item > .react-resizable-handle::after { display:none; }
+.lb .react-grid-item > .react-resizable-handle-s { left:16px; right:24px; bottom:0; width:auto; height:8px; margin:0; transform:none; border:0; border-radius:0; background:none; cursor:ns-resize; }
+.lb .react-grid-item > .react-resizable-handle-e { top:16px; bottom:24px; right:0; width:8px; height:auto; margin:0; transform:none; border:0; border-radius:0; background:none; cursor:ew-resize; }
+.lb .react-grid-item > .react-resizable-handle-s:hover { box-shadow:inset 0 -2px 0 var(--accent); }
+.lb .react-grid-item > .react-resizable-handle-e:hover { box-shadow:inset -2px 0 0 var(--accent); }
 .lb .react-grid-item:hover > .react-resizable-handle { opacity:.9; }
 .lb-piece { position:relative; overflow:hidden; display:flex; flex-direction:column; min-width:0; min-height:0; padding:11px 14px 12px; border:1px solid var(--border-dark); border-radius:12px; background:var(--wt-p1, var(--bg-secondary)); transition:border-color .4s; }
 .lb-piece.sizing { border-color:var(--accent); }
@@ -58,7 +62,10 @@ button.lb-chip:hover { filter:brightness(1.15); }
 .lb-profile b { text-align:right; font-weight:600; }
 .lb-list { list-style:none; margin:6px 0 0; padding:0; overflow:auto; font-size:14px; }
 .lb-list li { display:flex; gap:14px; padding:5px 0; border-top:1px solid var(--border-dark); font-variant-numeric:tabular-nums; }
-.lb-list .first { font-weight:700; }
+.lb-list .first { font-weight:700; flex:1; min-width:0; }
+.lb-list li > span:not(.first) { flex:none; color:var(--text-muted); font-weight:500; }
+.lb-list a, .lb-table a { color:inherit; text-decoration:none; }
+.lb-list a:hover, .lb-table a:hover { color:var(--accent); text-decoration:underline; }
 .lb-err { margin:auto 0; display:flex; flex-direction:column; align-items:flex-start; gap:8px; font-size:14px; }
 .lb-err b { color:var(--red-gc); font-weight:600; }
 .lb-err button { padding:4px 12px; border:1px solid var(--border-dark); border-radius:7px; background:var(--wt-p2, transparent); color:var(--text-primary); font:inherit; font-size:13px; cursor:pointer; }

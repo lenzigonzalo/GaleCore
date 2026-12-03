@@ -22,6 +22,8 @@ import { isTextField, workspaceActions } from './labActions';
 import { COLORS, projectColor } from './labColors';
 import { useLabOrganization } from '../../store/useLabOrganization';
 import { cachedOverview, loadOverview } from './labOverview';
+import { StatusBar } from '../layout/StatusBar';
+import { useAccountStore } from '../../store/useAccountStore';
 import './LabWork.css';
 
 export interface MarketProps { subscribeSymbol: (symbol: string) => void; unsubscribeSymbol: (symbol: string) => void; socketStatus: ConnectionStatus }
@@ -241,9 +243,10 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const chats = tabs.filter(t => t.type === 'chat');
   const explorers = tabs.filter(t => t.type === 'files');
   const viewTabs = visible.map(uid => findTab(ws, uid)?.tab).filter((t): t is WorkTab => !!t && t.type !== 'chat' && t.type !== 'files');
+  const accountUpdate = useAccountStore(s => s.lastUpdate);
   return <div ref={root} className={'lab-work' + (expanded ? ' expanded' : '')} data-expanded={expanded}>
     <LabTabBar ws={ws} container={root} nameOf={label} colorOf={colorOf} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
-      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} assistant={{ count: asst.count, open: asst.on, onToggle: asst.toggle }} expanded={expanded} onExpand={() => setExpanded(!expanded)}/>
+      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} assistant={{ count: asst.count, open: asst.on, onToggle: asst.toggle }} expanded={expanded} onExpand={() => setExpanded(!expanded)} status={expanded ? <StatusBar connectionStatus={market.socketStatus} lastUpdate={accountUpdate}/> : undefined}/>
     {menu && <LabOpenMenu key={menu.project} anchor={plus} projectId={menu.project} title={'Agregar a ' + label(menu.project)} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
     <div ref={stage} className={'wt-stage' + (split ? ' split' : '') + (asst.docked ? ' withasst' : '')} onContextMenu={paneContext}>
@@ -269,8 +272,10 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
       {asst.on && <LabAssistant assistant={asst} projectId={projectId} projectName={label(projectId)} onOpenAgent={openAgent}/>}
     </div>
     {paneMenu && paneTab && <div className="wt-menu" role="menu" aria-label="Pestaña" style={{ left: paneMenu.x, top: paneMenu.y }} onPointerDown={e => e.stopPropagation()}>
-      {paneTab.type !== 'home' && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.close(paneMenu.uid); }}>Cerrar pestaña</button>}
-      {split && visible.includes(paneMenu.uid) && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.leaveSplit(paneMenu.uid); }}>Quitar de la vista</button>}
+      {split && visible.includes(paneMenu.uid) ? <>
+        <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.leaveSplit(paneMenu.uid); }}>Quitar de la vista</button>
+        <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.swapSplit(paneMenu.uid); }}>{paneMenu.uid === split.left ? 'Mover a la derecha' : 'Mover a la izquierda'}</button>
+      </> : paneTab.type !== 'home' && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.close(paneMenu.uid); }}>Cerrar pestaña</button>}
       {!split && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.openRight(paneMenu.uid); }}>Abrir a la derecha</button>}
     </div>}
   </div>;

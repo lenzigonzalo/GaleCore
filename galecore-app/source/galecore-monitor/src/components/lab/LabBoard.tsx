@@ -253,12 +253,27 @@ function Numbers({ piece, data }: { piece: BoardPiece; data: unknown }) {
   </div>;
 }
 
+const isUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//.test(v);
+
+/** Un campo que trae un enlace no se muestra como texto: el primer campo de la fila lo abre. */
+function splitLink(fields: BoardField[], rows: unknown[]) {
+  const linkPaths = fields.filter(f => rows.some(r => isUrl(getPath(r, f.path)))).map(f => f.path);
+  const shown = fields.filter(f => !linkPaths.includes(f.path));
+  const href = (r: unknown) => linkPaths.map(p => getPath(r, p)).find(isUrl);
+  return { shown: shown.length ? shown : fields, href };
+}
+
+function Linked({ href, children }: { href?: string; children: React.ReactNode }) {
+  return href ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>;
+}
+
 function Table({ piece, data }: { piece: BoardPiece; data: unknown }) {
-  const fields = piece.fields || [], rows = rowsOf(piece, data);
-  if (!fields.length) throw new Error('sin campos');
+  const rows = rowsOf(piece, data);
+  if (!piece.fields?.length) throw new Error('sin campos');
+  const { shown: fields, href } = splitLink(piece.fields, rows);
   return <div className="lb-scroll"><table className="lb-table">
     <thead><tr>{fields.map((f, i) => <th key={f.path} className={i === 0 ? 'first' : undefined}>{f.label || f.path}</th>)}</tr></thead>
-    <tbody>{rows.map((r, i) => <tr key={i}>{fields.map((f, k) => { const v = getPath(r, f.path); return <td key={f.path} className={(k === 0 ? 'first' : '') + toneClass(boardTone(v, f.unit, f.format))}>{fmtBoardValue(v, f.unit, f.format)}</td>; })}</tr>)}</tbody>
+    <tbody>{rows.map((r, i) => <tr key={i}>{fields.map((f, k) => { const v = getPath(r, f.path); return <td key={f.path} className={(k === 0 ? 'first' : '') + toneClass(boardTone(v, f.unit, f.format))}>{k === 0 ? <Linked href={href(r)}>{fmtBoardValue(v, f.unit, f.format)}</Linked> : fmtBoardValue(v, f.unit, f.format)}</td>; })}</tr>)}</tbody>
   </table></div>;
 }
 
@@ -275,9 +290,10 @@ function Profile({ piece, data }: { piece: BoardPiece; data: unknown }) {
 }
 
 function List({ piece, data }: { piece: BoardPiece; data: unknown }) {
-  const fields = piece.fields || [];
-  if (!fields.length) throw new Error('sin campos');
-  return <ul className="lb-list">{rowsOf(piece, data).map((r, i) => <li key={i}>{fields.map((f, k) => <span key={f.path} className={k === 0 ? 'first' : undefined}>{fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</span>)}</li>)}</ul>;
+  const rows = rowsOf(piece, data);
+  if (!piece.fields?.length) throw new Error('sin campos');
+  const { shown: fields, href } = splitLink(piece.fields, rows);
+  return <ul className="lb-list">{rows.map((r, i) => <li key={i}>{fields.map((f, k) => <span key={f.path} className={k === 0 ? 'first' : undefined}>{k === 0 ? <Linked href={href(r)}>{fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</Linked> : fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</span>)}</li>)}</ul>;
 }
 
 function Body({ piece, data }: { piece: BoardPiece; data: unknown }) {
@@ -483,7 +499,7 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
           : <GridLayout width={width} layout={cells} compactor={verticalCompactor} positionStrategy={positionStrategy}
               gridConfig={{ cols: COLS, rowHeight: ROW, margin: [GAP, GAP], containerPadding: [0, 0], maxRows: Infinity }}
               dragConfig={{ enabled: editable, bounded: false, cancel: 'button, .lb-status, .react-resizable-handle', threshold: 3 }}
-              resizeConfig={{ enabled: editable, handles: ['se'] }}
+              resizeConfig={{ enabled: editable, handles: ['s', 'e', 'se'] }}
               onDragStop={commit}
               onResizeStart={(_l, _o, item) => item && setSizing({ id: item.i, w: item.w, h: item.h })}
               onResize={(_l, _o, item) => item && setSizing({ id: item.i, w: item.w, h: item.h })}

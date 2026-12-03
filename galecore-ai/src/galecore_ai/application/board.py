@@ -77,6 +77,8 @@ def _name(name: str) -> str:
 
 def _files_dir(kb: KnowledgeBase, project_id: str) -> Path:
     folder = project_dir(kb, project_id)
+    if folder is None and re.fullmatch(r"[A-Za-z0-9_-]+", project_id or "") and (kb.base / "strategies" / project_id).is_dir():
+        folder = kb.base / "strategies" / project_id   # proyecto de estrategia: el Lab lo abre sin workspace.json
     if folder is None:
         raise KnowledgeError(f"no project {project_id!r} (needs workspaces/{project_id}/workspace.json)")
     return folder / "files"

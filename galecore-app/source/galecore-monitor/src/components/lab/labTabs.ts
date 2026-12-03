@@ -275,6 +275,8 @@ export function leaveSplit(ws: Workspace, uid: string): Workspace {
   if (!ws.split || (uid !== ws.split.left && uid !== ws.split.right)) return ws;
   return focusTab({ ...ws, split: null }, uid === ws.split.left ? ws.split.right : ws.split.left);
 }
+/** «Mover a la izquierda/derecha»: las dos vistas cambian de lado (sin cambiar el ancho de cada lado) y la movida queda enfocada. */
+export const swapSplit = (ws: Workspace, uid: string): Workspace => ws.split && (uid === ws.split.left || uid === ws.split.right) ? { ...ws, split: { ...ws.split, left: ws.split.right, right: ws.split.left }, focus: uid } : ws;
 export const closeSplit = (ws: Workspace): Workspace => ws.split ? { ...ws, split: null } : ws;
 export const setRatio = (ws: Workspace, ratio: number): Workspace => ws.split ? { ...ws, split: { ...ws.split, ratio: Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, ratio)) } } : ws;
 
