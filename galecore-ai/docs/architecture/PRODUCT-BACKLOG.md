@@ -2698,6 +2698,21 @@ presupuesto y qué posición lo excede, con una sola fuente de topes; el chat y 
 
 ---
 
+## BL-041 — Chat y harness en producción: ¿suma frente a Claude sin harness, fuentes y gasto?
+
+**Estado:** `CAPTURED`; sin empezar.
+**Origen:** fase 3 de WS-0106; se abrió como WS-0112 (23/11) y el owner la pasó a BL el 03/12 para cerrar frentes.
+**Qué:** 5–6 pedidos reales de varios turnos en el Lab de producción y los mismos a Claude sin harness; por pedido,
+tiempo, llamadas, tokens y si usó las fuentes en orden (GaleCore primero). Responde: ¿el harness suma?, ¿usa bien las
+fuentes?, ¿gasta de más?, y qué se recorta del contexto. El chat arranca con Opus · esfuerzo Medio por defecto
+(hallazgo #29 de WS-0106).
+**Fuera:** arreglar lo que salga (cada hallazgo es su pieza).
+**Entry gate:** cuando el owner la pase a Próximo.
+**Aceptación:** una tabla por pedido (con harness / sin harness: tiempo, tokens, fuentes, calidad) y una lista de
+recortes o cambios propuestos, revisada con el owner.
+
+---
+
 ## BL-040 — Aviso por mail cuando el egress de Supabase o una consulta repetida se pasan de lo normal
 
 **Estado:** `CAPTURED`; sin implementación.
