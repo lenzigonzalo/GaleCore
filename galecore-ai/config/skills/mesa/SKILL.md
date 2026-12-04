@@ -1,6 +1,6 @@
 ---
 name: mesa
-version: 0.2.0
+version: 0.3.0
 display_name: Mesa (brief de apertura)
 description: >
   Cada día hábil de NYSE a las 06:30 NY, un mail de una pantalla que responde «¿tengo que hacer algo hoy con mi plata
@@ -33,7 +33,9 @@ Es «sí» cuando algo toca **una decisión que el trader ya tomó**: una regla 
 suya está cerca de su invalidación, un vencimiento de opciones es hoy o esta semana, o un evento de hoy mueve algo
 que tiene (CPI o FOMC con opciones abiertas). GaleCore no tiene el calendario de balances que vienen: un balance
 entra sólo si lo trae una noticia, y se dice de dónde salió. En cualquier otro caso es «no»,
-aunque el mercado se haya movido. Cuando algo está «cerca», se dice a qué distancia en % y contra qué cierre.
+aunque el mercado se haya movido. «Cerca» es a 5 % o menos del nivel de la regla o tesis, contra el último
+cierre, y se dice la distancia en %; más lejos no va en la tabla. Una regla que ya debió cumplirse y sigue activa
+(nadie avisó) es 🔴 y se dice que no avisó.
 
 ## Qué entrega
 Siempre el mismo orden, en español, con tablas sólo donde se lee mejor:

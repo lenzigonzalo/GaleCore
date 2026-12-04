@@ -1,6 +1,12 @@
 # Qué cambió en cada versión de mesa y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: mesa
 versions:
+  - version: "0.3.0"
+    date: 2026-12-04
+    changes: >
+      Caso 1 (owner): una tesis de selección a 20 % (LLY) salió 🟡. «Cerca» = a 5 % o menos del nivel contra el último
+      cierre; una regla que ya debió cumplirse y sigue activa es 🔴 y se dice que no avisó (H1: nadie evalúa reglas).
+    feedback: []
   - version: "0.2.0"
     date: 2026-12-04
     changes: >
