@@ -1,5 +1,5 @@
 import React, { ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { IPriceLine, ISeriesApi, LineStyle } from 'lightweight-charts';
+import { createSeriesMarkers, IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, LineStyle, MouseEventParams, Time } from 'lightweight-charts';
 import { Layers } from 'lucide-react';
 import { GexChartData } from '../../types/gex';
 import { CALL_COLOR, PUT_COLOR, sideColorAlpha } from '../../utils/optionSideColors';
@@ -7,6 +7,8 @@ import { fmtExpiry, fmtPrice } from '../../utils/formatters';
 import { expectedMove } from './GexChart';
 import { GexBarsPanel } from './GexBarsPanel';
 import type { PositionLine } from '../../api/account';
+import { chartTimeSeconds } from '../../utils/chartTime';
+import { ChartMark, MarkKind, PlacedMark, nearestMarks, snapMarks } from './chartMarks';
 
 /**
  * Capas del gráfico de Mercado. Sumar una capa nueva (EMA, eventos, posición, capas guardadas del
@@ -71,6 +73,17 @@ export interface LayerCtx {
   axisWidth: number;
   /** Ancho en píxeles de la columna lateral (barras por strike); lo fija el divisor arrastrable. */
   sideWidth: number;
+  /** Marcas sobre el precio (WS-0107): una lista por capa; se pegan a la vela de su instante. */
+  marks: Record<MarkKind, ChartMark[]>;
+  chart: () => IChartApi | null;
+  /** Tiempos (segundos Unix) de las velas cargadas, de menor a mayor. */
+  candleTimes: () => number[];
+  bucketSeconds: number;
+  /** Cambia cada vez que se cargan velas nuevas: las marcas se vuelven a pegar. */
+  candlesVersion: number;
+  /** «Ver en el chat» de una operación; sólo dentro del Lab. */
+  onOpenChat?: (chat: string, project?: string) => void;
+  onDeleteOperation?: (id: string) => Promise<void> | void;
 }
 
 /** Lo que el panel lateral le pasa a los controles propios de una capa. */
@@ -166,6 +179,63 @@ function PositionLines({ ctx }: { ctx: LayerCtx }) {
   return null;
 }
 
+// ── Marcas sobre el precio (WS-0107): mis operaciones, SHADOW y eventos ───────
+
+/** Una capa de marcas: las dibuja con los markers de la serie de velas y, al tocar una, abre su detalle chico. */
+function MarkLayer({ ctx, kind }: { ctx: LayerCtx; kind: MarkKind }) {
+  const { series, marks } = ctx;
+  const list = marks[kind];
+  const key = list.map(m => m.id).join('|');
+  const placed = useRef<PlacedMark[]>([]);
+  const [open, setOpen] = useState<{ marks: ChartMark[]; x: number; y: number } | null>(null);
+  const [failed, setFailed] = useState('');
+  useEffect(() => {
+    if (!series) return;
+    placed.current = snapMarks(list, ctx.candleTimes(), ctx.bucketSeconds);
+    let plugin: ISeriesMarkersPluginApi<Time> | null = null;
+    try {
+      plugin = createSeriesMarkers(series, placed.current.map(({ time, mark }) => ({
+        time: time as Time, position: mark.position, shape: mark.shape, color: mark.color, size: 1, id: mark.id, ...(mark.text ? { text: mark.text } : {}),
+      })));
+    } catch { /* serie destruida */ }
+    return () => { if (plugin && ctx.alive()) try { plugin.detach(); } catch { /* serie destruida */ } };
+  }, [series, ctx.seriesVersion, ctx.candlesVersion, ctx.bucketSeconds, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const chart = ctx.chart();
+    if (!chart || !series) return;
+    const onClick = (param: MouseEventParams<Time>) => {
+      const t = param.time == null ? null : chartTimeSeconds(param.time);
+      const hit = t == null || !param.point ? [] : nearestMarks(placed.current, t, ctx.bucketSeconds);
+      setFailed('');
+      setOpen(hit.length ? { marks: hit, x: param.point!.x, y: param.point!.y } : null);
+    };
+    chart.subscribeClick(onClick);
+    return () => { if (ctx.alive()) try { chart.unsubscribeClick(onClick); } catch { /* gráfico destruido */ } };
+  }, [series, ctx.seriesVersion, ctx.bucketSeconds]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!open) return null;
+  const pane = Math.max(0, ctx.paneWidth - 230);
+  return (
+    <div className="chart-mark-pop" role="dialog" aria-label="Detalle de la marca" style={{ left: Math.min(open.x + 10, pane), top: Math.max(open.y - 10, 4) }}>
+      <button type="button" className="chart-mark-close" aria-label="Cerrar" onClick={() => setOpen(null)}>×</button>
+      {open.marks.map(m => (
+        <div key={m.id} className="chart-mark-item">
+          <strong>{m.title}</strong>
+          {m.note && <span>{m.note}</span>}
+          {(m.operationId || m.chat) && (
+            <div className="chart-mark-actions">
+              {m.chat && ctx.onOpenChat && <button type="button" onClick={() => { ctx.onOpenChat!(m.chat!, m.project); setOpen(null); }}>Ver en el chat</button>}
+              {m.operationId && ctx.onDeleteOperation && <button type="button" onClick={async () => {
+                try { await ctx.onDeleteOperation!(m.operationId!); setOpen(null); } catch { setFailed('No se pudo borrar.'); }
+              }}>Borrar</button>}
+            </div>
+          )}
+        </div>
+      ))}
+      {failed && <span role="alert">{failed}</span>}
+    </div>
+  );
+}
+
 export const CHART_LAYERS: ChartLayer[] = [
   {
     id: 'walls', name: 'Muros GEX', defaultOn: true, needsGex: true,
@@ -192,6 +262,18 @@ export const CHART_LAYERS: ChartLayer[] = [
   {
     id: 'positions', name: 'Mis posiciones', defaultOn: true,
     render: (ctx) => <PositionLines key="positions" ctx={ctx} />,
+  },
+  {
+    id: 'operations', name: 'Mis operaciones', defaultOn: true,
+    render: (ctx) => <MarkLayer key="operations" ctx={ctx} kind="operation" />,
+  },
+  {
+    id: 'shadow', name: 'Shadow', defaultOn: true,
+    render: (ctx) => <MarkLayer key="shadow" ctx={ctx} kind="shadow" />,
+  },
+  {
+    id: 'events', name: 'Eventos', defaultOn: true,
+    render: (ctx) => <MarkLayer key="events" ctx={ctx} kind="event" />,
   },
   {
     id: 'alerts', name: 'Avisos', defaultOn: true,

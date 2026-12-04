@@ -9,9 +9,9 @@ import { LabAssistant, useAssistant } from './LabAssistant';
 import { LabFiles } from './LabFiles';
 import { LabFilePanel, isBoardRecipe } from './LabFilePanel';
 import { LabShadow } from '../../pages/LabShadow';
-import { Gex } from '../../pages/Gex';
+import { Gex, LabChartContext } from '../../pages/Gex';
 import { Agentes } from '../../pages/Agentes';
-import { stem } from './LabProyecto';
+import { stem, Overview } from './LabProyecto';
 import { strategyName } from '../shadow/panelPresentation';
 import { useGexStore } from '../../store/useGexStore';
 import { useAppConfigStore } from '../../store/useAppConfigStore';
@@ -41,12 +41,12 @@ async function showSymbol(symbol: string): Promise<boolean> {
 }
 
 /** Gráfico de una pestaña: al enfocarla, el símbolo de la pestaña pasa a Mercado. Se monta sólo el visible. */
-function ChartView({ symbol, market }: { symbol: string; market: MarketProps }) {
+function ChartView({ symbol, market, lab }: { symbol: string; market: MarketProps; lab?: LabChartContext }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { let live = true; setFailed(false); showSymbol(symbol).then(ok => { if (live && !ok) setFailed(true); }); return () => { live = false; }; }, [symbol]);
   return <div className="wt-chart">
     {failed && <p className="lab-chat-error" role="alert">No se pudo abrir el gráfico de {symbol}: la búsqueda de símbolos nuevos no está habilitada.</p>}
-    <div className="wt-chart-body"><Gex compact externalWatchlist hideMetrics subscribeSymbol={market.subscribeSymbol} unsubscribeSymbol={market.unsubscribeSymbol} socketStatus={market.socketStatus}/></div>
+    <div className="wt-chart-body"><Gex compact externalWatchlist hideMetrics lab={lab} subscribeSymbol={market.subscribeSymbol} unsubscribeSymbol={market.unsubscribeSymbol} socketStatus={market.socketStatus}/></div>
   </div>;
 }
 
@@ -223,6 +223,16 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   });
   const paneClass = (uid: string) => 'wt-pane' + (visible.includes(uid) ? '' : ' off') + (split && ws.focus === uid ? ' focused' : '');
 
+  /** Lo que el gráfico de una pestaña sabe de su proyecto: chats y archivos (la portada ya leída) y cómo abrirlos (WS-0107). */
+  const chartContext = (t: WorkTab): LabChartContext => {
+    const overview = cachedOverview<Overview>(t.project);
+    return {
+      chats: (state?.chats || []).filter(c => c.project === t.project).map(c => ({ id: c.id, title: c.title })),
+      files: [...(overview?.files || []), ...(overview?.boards || [])].map(f => ({ path: f.path, name: f.name, title: f.title })),
+      onOpenChat: (id, project) => open('chat', id, project || t.project, t.uid),
+      onOpenFile: path => open('file', path, t.project, t.uid),
+    };
+  };
   const viewOf = (t: WorkTab): React.ReactNode => {
     const project = projectOf(t.project);
     switch (t.type) {
@@ -230,7 +240,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => openMenuFor(t.project, 'chart')} onOpenMenu={() => openMenuFor(t.project)}
         onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} agent={agentRequest?.project === t.project ? agentRequest : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
-      case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market}/>;
+      case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market} lab={chartContext(t)}/>;
       case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={t.type + t.id} projectId={t.project} folder={project.relative} path={t.id} board={t.type === 'board'} turns={turns[t.project] || 0}
         onOpen={path => open('file', path, t.project, t.uid)} market={market} onTitle={onBoardTitle}
         chats={state?.chats.filter(c => c.project === t.project)} onOpenChat={id => open('chat', id, t.project, t.uid)}/></div> : null;

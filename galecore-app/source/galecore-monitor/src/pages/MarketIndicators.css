@@ -167,3 +167,23 @@
 
 /* Pestañas en la barra superior global (misma ubicación que Chat/Archivos/Shell del Lab). */
 .market-indicator-tabs.in-global-header { margin-left: 24px; align-self: center; flex-shrink: 0; }
+
+/* WS-0107: detalle de una marca y panel «En este gráfico» (Lab). */
+.chart-mark-pop { position: absolute; z-index: 7; width: 220px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-secondary); color: var(--text-primary); font-size: calc(13px * var(--app-zoom, 1)); box-shadow: 0 6px 18px rgba(0,0,0,.45); display: grid; gap: 8px; }
+.chart-mark-item { display: grid; gap: 3px; }
+.chart-mark-item span { color: var(--text-secondary); }
+.chart-mark-actions { display: flex; gap: 6px; margin-top: 4px; }
+.chart-mark-actions button, .chart-mark-close { border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 6px; padding: 2px 8px; font: inherit; cursor: pointer; }
+.chart-mark-actions button:hover, .chart-mark-close:hover { color: var(--text-primary); background: var(--bg-primary); }
+.chart-mark-close { position: absolute; top: 4px; right: 4px; padding: 0 6px; border: 0; }
+.chart-panel { flex: none; width: 260px; overflow-y: auto; border-left: 1px solid var(--border); background: var(--bg-secondary); padding: 10px 12px; display: grid; align-content: start; gap: 14px; font-size: 13px; }
+.chart-panel h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.chart-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.chart-panel li { display: flex; justify-content: space-between; gap: 8px; color: var(--text-secondary); white-space: nowrap; }
+.chart-panel li > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.chart-panel li b { font-weight: 500; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.chart-panel li b.up { color: #56d9ad; }
+.chart-panel li b.down { color: #ff747b; }
+.chart-panel li button { display: flex; align-items: center; gap: 6px; max-width: 100%; border: 0; background: transparent; color: var(--text-secondary); font: inherit; padding: 0; cursor: pointer; text-align: left; }
+.chart-panel li button span { overflow: hidden; text-overflow: ellipsis; }
+.chart-panel li button:hover { color: var(--text-primary); }
