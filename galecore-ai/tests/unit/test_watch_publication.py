@@ -31,8 +31,12 @@ def test_publish_only_active_rules_preserves_monitor_content(kb, galecore):  # n
     assert result["updated"] == ["agent/supervisor"]
     assert {r["id"] for r in content["watches"]} == {r.id for r in active}
     assert {met.id, cancelled.id, expired.id}.isdisjoint(r["id"] for r in content["watches"])
-    assert {k: v for k, v in content.items() if k != "watches"} == {k: v for k, v in old.items() if k != "watches"}
+    assert {k: v for k, v in content.items() if k not in REFRESHED} == {k: v for k, v in old.items() if k not in REFRESHED}
+    assert [a["kind"] for a in content["alerts"]] == ["watch"] and content["alerts"][0]["id"] != "aviso" and content["analyses"] == {}
     assert space.publish_watches(client, kb, NOW + timedelta(hours=2))["unchanged"] == ["agent/supervisor"]
+
+
+REFRESHED = ("watches", "alerts", "analyses")   # WS-0119: alerts and analyses come from the local record
 
 
 def test_first_publication_does_not_invent_a_supervisor_pass(kb, galecore):  # noqa: F811
@@ -123,7 +127,8 @@ def test_plain_agent_sync_retries_rule_publication_without_a_scan(kb, galecore):
     space.publish_agents(client, kb, None, now=NOW)
     content = json.loads(fake.rows[("agent", "supervisor")]["content"])
     assert [r["id"] for r in content["watches"]] == [rule.id]
-    assert {k: v for k, v in content.items() if k != "watches"} == {k: v for k, v in old.items() if k != "watches"}
+    assert {k: v for k, v in content.items() if k not in REFRESHED} == {k: v for k, v in old.items() if k not in REFRESHED}
+    assert content["alerts"] == [] and content["analyses"] == {}         # from the local record, not the old piece
     watch.cancel(kb, rule.id, words="sacala", prompt="sacala", now=NOW)
     space.publish_agents(client, kb, None, now=NOW)
     assert json.loads(fake.rows[("agent", "supervisor")]["content"])["watches"] == []

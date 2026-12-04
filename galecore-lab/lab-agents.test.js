@@ -23,7 +23,7 @@ function setup(t, { pending = [{ key: 'resumen-diario' }], exit = 0, skill = tru
     if (exit !== null) setImmediate(() => proc.emit('close', exit));
     return proc;
   };
-  const agents = createAgents({ root, environment: () => ({ X: '1' }), binary: 'claude', execute, spawnProcess, timeoutMs: 50, skillFile });
+  const agents = createAgents({ root, environment: () => ({ X: '1' }), binary: 'claude', execute, spawnProcess, timeoutMs: 50, skillFile, localAgents: false });
   return { agents, calls, procs };
 }
 
@@ -128,8 +128,27 @@ test('un proceso que falla o se pasa del tiempo se corta y no deja el Lab ocupad
 test('sin el motor Claude no hace nada', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-lab-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const agents = createAgents({ root, environment: () => ({}), binary: null, execute: () => assert.fail('no corre nada') });
+  const agents = createAgents({ root, environment: () => ({}), binary: null, localAgents: false, execute: () => assert.fail('no corre nada') });
   assert.equal(await agents.applyOnce(), 'busy');
   agents.start();
   agents.stop();
+});
+
+test('WS-0119: sólo un botón del monitor aplica los agentes locales (sin modelo, antes de la nube, aunque falle); el fin de turno no lee Supabase', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-lab-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const calls = [];
+  const execute = (cmd, args, opts, cb) => { calls.push({ args: args.join(' '), opts }); cb(new Error('systemctl no anda'), ''); };
+  const sinMotor = createAgents({ root, environment: () => ({ X: '1' }), binary: null, execute, side: 'vps' });
+  assert.equal(await sinMotor.applyOnce(), 'busy');      // fin de turno del chat: nada local
+  assert.equal(calls.length, 0);
+  assert.equal(await sinMotor.applyOnce({ fromMonitor: true }), 'busy');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].args, '-B -m galecore_ai.adapters.cli space agents --side vps');
+  assert.equal(calls[0].opts.timeout, 60000);
+  assert.deepEqual(calls[0].opts.env, { X: '1' });
+  calls.length = 0;
+  const conMotor = createAgents({ root, environment: () => ({}), binary: 'claude', execute, side: 'pc' });
+  assert.equal(await conMotor.applyOnce({ fromMonitor: true }), 'idle');       // el error local no frena lo de la nube: sigue con `agent pending`
+  assert.deepEqual(calls.map(c => c.args), ['-B -m galecore_ai.adapters.cli space agents --side pc', '-B -m galecore_ai.adapters.cli agent pending']);
 });

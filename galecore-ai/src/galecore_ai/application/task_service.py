@@ -127,6 +127,8 @@ def tick(kb: KnowledgeBase, now: datetime | None = None, *, directory: Path | No
         task = t.load(kb, task_id)
         if task.runs_on != "vps" or task.status != "active" or (task.schedule.frequency == "on_use") != on_use:
             continue
+        if task.script is not None:           # a script agent has its own systemd timer: never two runs (WS-0119)
+            continue
         slot = pending_slot(task, t.events(kb, task_id), now)
         if slot is not None:
             owed.append((slot, task_id))

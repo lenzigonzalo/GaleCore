@@ -235,7 +235,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (await workspaces.route(req,res,url,json,readBody)) return;
     // BF-0023: el monitor avisa que pidió algo en la nube; se aplica sin esperar (el loop ya no corre por intervalo).
-    if (req.method === 'POST' && url.pathname === '/agents/apply') { agents.applyOnce().catch(() => {}); return json(res, 202, { status: 'accepted' }); }
+    if (req.method === 'POST' && url.pathname === '/agents/apply') { agents.applyOnce({ fromMonitor: true }).catch(() => {}); return json(res, 202, { status: 'accepted' }); }
     if (req.method === 'POST' && url.pathname === '/update') return json(res, 200, { status: await updater.request((await readBody(req)).commit) });
     if (req.method === 'GET' && url.pathname === '/state') return json(res, 200, {
       projects: projects().map(({ id, label }) => ({ id, label })),

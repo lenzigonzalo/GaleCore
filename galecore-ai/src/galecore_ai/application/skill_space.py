@@ -62,7 +62,10 @@ def frontmatter(skill_md: str) -> dict:
     meta = yaml.safe_load(found.group(1)) if found else None
     if not isinstance(meta, dict) or not meta.get("name") or not meta.get("description"):
         raise SkillRunError("SKILL.md needs frontmatter with name and description")
-    return {"name": str(meta["name"]), "description": " ".join(str(meta["description"]).split())}
+    out = {"name": str(meta["name"]), "description": " ".join(str(meta["description"]).split())}
+    if meta.get("display_name"):
+        out["display_name"] = " ".join(str(meta["display_name"]).split())
+    return out
 
 
 def check_secrets(files: dict[str, str]) -> None:
@@ -151,7 +154,11 @@ def save(client, folder: Path, *, key: str | None = None, shared: bool = False, 
     if not key:
         raise SkillRunError("no se pudo armar una clave; usá --key")
     visibility = "shared" if shared else "private"
-    client.put("skill", key, title=header["name"], content=content, fmt="json", visibility=visibility)
+    title = header.get("display_name") or header["name"]
+    if set(files) == {"SKILL.md"}:   # text only: a markdown piece, editable in Configuración (BF-0024)
+        client.put("skill", key, title=title, content=files["SKILL.md"], fmt="markdown", visibility=visibility)
+    else:
+        client.put("skill", key, title=title, content=content, fmt="json", visibility=visibility)
     return {"status": "SAVED", "key": key, "version": header["version"], "visibility": visibility,
             "tested": bool(test), "files": sorted(files)}
 
