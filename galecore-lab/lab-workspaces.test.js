@@ -247,6 +247,24 @@ test('WS-0059: el contexto común conserva bloques útiles y avisa fallos sin co
  const missing=await send();assert.match(missing,/\[capacidad del pedido\] contexto no disponible/);
 });
 
+test('WS-0113: el Lab corre el respaldo desde contextDir y una falla queda a la vista en el chat',async t=>{
+ const {base,kb,local}=setup(t);const {EventEmitter}=require('events');
+ fs.mkdirSync(path.join(base,'galecore-ai'));fs.writeFileSync(path.join(base,'galecore-ai/PRODUCT.md'),'núcleo');
+ const dir=path.join(base,'lab/context');fs.mkdirSync(dir,{recursive:true});   // como en el VPS: no está bajo root/galecore-lab
+ fs.writeFileSync(path.join(dir,'commit_knowledge.py'),"print('no se pudo subir a GitHub (fixture)')\n");
+ const service=createWorkspaces({root:base,contextDir:dir,kb,local,binaries:{claude:'fixture'},environment:()=>({}),legacyProjects:()=>[],legacySessions:()=>[],spawnProcess:()=>{
+  const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.stdin={write(){},end(){}};proc.kill=()=>{};setImmediate(()=>proc.emit('close',0));return proc;
+ }});
+ const chat=(await route(service,'POST','/chats',{project:'personal',provider:'claude'})).value;
+ await route(service,'POST','/chats/'+chat.id+'/messages',{text:'consulta fixture'});
+ for(let i=0;i<200;i++){
+  const c=(await route(service,'GET','/chats/'+chat.id)).value;
+  if(c.state==='idle'&&c.notice){assert.match(c.notice,/Respaldo: no se pudo subir a GitHub \(fixture\)/);return;}
+  await new Promise(r=>setTimeout(r,20));
+ }
+ assert.fail('el aviso de respaldo no llegó al chat');
+});
+
 test('permisos en el chat como en el CLI: el pedido queda a la vista, el trader responde y puede pasar a Auto en medio (owner 24/10)',async t=>{
  const {base,kb,local}=setup(t);const {EventEmitter}=require('events');let proc;const sent=[];
  fs.mkdirSync(path.join(base,'galecore-ai'));fs.writeFileSync(path.join(base,'galecore-ai','PRODUCT.md'),'núcleo de test');
