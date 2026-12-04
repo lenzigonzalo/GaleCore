@@ -426,6 +426,7 @@ def test_vega_piece_validates_every_source(proj):
     ({"spec": {"mark": {"type": "image", "url": "https://x"}}}, "no lleva"),
     ({"spec": {"layer": [{"data": {"name": "otra"}, "mark": "bar"}]}}, "data es"),
     ({"spec": {"encoding": {}}}, "necesita spec"),
+    ({"spec": {"vconcat": [{"mark": "text"}, {"mark": "line"}]}}, "un solo gráfico"),
     ({"sources": [{"name": "main", "capability": "market_data.candles", "rows": "candles"}]}, "sources"),
 ])
 def test_vega_refuses_outside_data_and_unknown_names(proj, change, words):

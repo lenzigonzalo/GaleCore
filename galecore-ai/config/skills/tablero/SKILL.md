@@ -65,12 +65,20 @@ números grandes con variación, dispersión, mapa de calor), usá `shape: "vega
 - Los cálculos van en `transform` (no en GaleCore ni a mano): variación diaria/semanal/mensual con `window`
   (`{"op":"lag","param":5,"field":"close","as":"c5"}` + `calculate` `"datum.close/datum.c5-1"`), `filter`, `calculate`,
   `joinaggregate`, `fold` (varias columnas → series), `window` con `rank` para un top N, `sort`.
-- Varias vistas en una pieza: `hconcat`/`vconcat`. Números grandes: `mark: "text"` con `fontSize` grande.
+- Un gráfico por pieza (`mark` o `layer`, sin `hconcat`/`vconcat`): varias vistas son varias piezas en la grilla.
+- Números grandes calculados (rendimiento, variación, brecha): pieza aparte, una columna por valor:
+  `{"layer":[{"mark":{"type":"text","fontSize":30},"encoding":{"x":{"field":"serie","type":"nominal","axis":null},
+  "text":{"field":"v","format":"+.2%"},"color":{"condition":{"test":"datum.v<0","value":"#ed6666"},"value":"#3ecf8e"}}},
+  {"mark":{"type":"text","dy":26,"fontSize":12,"color":"#9a9a9a"},"encoding":{"x":{"field":"serie","type":"nominal","axis":null},"text":{"field":"serie"}}}]}`.
+  Si el valor viene tal cual de GaleCore, mejor `numbers`.
 - El monitor pone tamaño, colores del tema y números con coma decimal: no pongas `width`, `height`, `config` ni colores
   salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: `"format":",.2f"`, `".1%"`, fechas
   `"timeUnit":"yearmonthdate"`. Títulos de ejes en castellano.
 - Sin `url`, `href`, `image` ni `datasets`: los datos son sólo de GaleCore.
 - Las velas vienen en `rows: "data"` con `time` en milisegundos (`"type":"temporal"`), `open`, `high`, `low`, `close`.
+- Opciones por strike (volatilidad implícita de calls y puts, gamma, interés abierto): `compute.gex_analysis`,
+  `rows: "gex.byExpiry"` (cada vencimiento con `expiration`, `dte`, `expirationType` y su lista `strikes`): elegir el
+  vencimiento con `filter`/`window`, `flatten` de `strikes` y quedarse con los strikes cerca del precio.
 
 ## Datos más pedidos (rutas verificadas)
 - Velas: `market_data.candles`, params `{"symbol":"SPY","interval":"1d","fromTime":"-90d"}`, shape `candles`.

@@ -37,7 +37,8 @@ PIECE_KEYS = {"id", "title", "shape", "refresh", "capability", "params", "fields
 SOURCE_KEYS = {"name", "capability", "params", "rows"}
 MAX_SOURCES = 4
 # Vega-Lite: lo que arma un gráfico; sin datos de afuera (cada dato es una fuente de GaleCore con su nombre).
-_VEGA_ROOTS = ("mark", "layer", "concat", "hconcat", "vconcat", "repeat", "facet")
+_VEGA_ROOTS = ("mark", "layer")
+_VEGA_SPLIT = ("concat", "hconcat", "vconcat", "repeat", "facet")
 _VEGA_BANNED = ("url", "href", "image", "signals")
 LIBRARY_PATH = "board_library.yaml"
 GRID_COLUMNS = 12
@@ -165,6 +166,8 @@ def _check_shape(piece: dict) -> None:
         raise BoardError("invalid_piece", "«number» lleva exactamente 1 campo en fields")
     if shape == "numbers" and not 1 <= len(fields or []) <= 6:
         raise BoardError("invalid_piece", "«numbers» lleva de 1 a 6 campos en fields")
+    if shape == "gex_profile" and len(fields or []) != 2:
+        raise BoardError("invalid_piece", "«gex_profile» lleva 2 campos en fields: el strike y la gamma")
     if shape in NEEDS_ROWS and not (isinstance(piece.get("rows"), str) and piece["rows"]):
         raise BoardError("invalid_piece", f"«{shape}» necesita rows: la ruta a la lista dentro de la respuesta")
     if shape == "line":
@@ -195,9 +198,11 @@ def _walk(node: object):
 
 def _check_vega(piece: dict) -> None:
     spec, sources = piece.get("spec"), piece.get("sources") or []
+    if isinstance(spec, dict) and any(k in spec for k in _VEGA_SPLIT):
+        raise BoardError("invalid_piece", "una pieza es un solo gráfico (mark o layer): para varias vistas, una pieza por "
+                                          "vista en la grilla (los números grandes, una pieza aparte)")
     if not isinstance(spec, dict) or not any(k in spec for k in _VEGA_ROOTS):
-        raise BoardError("invalid_piece", "«vega» necesita spec: un gráfico de Vega-Lite (mark, layer, hconcat, vconcat, "
-                                          "concat, repeat o facet) sin data de afuera")
+        raise BoardError("invalid_piece", "«vega» necesita spec: un gráfico de Vega-Lite (mark o layer) sin data de afuera")
     if not isinstance(sources, list) or len(sources) > MAX_SOURCES or not all(
             isinstance(x, dict) and set(x) <= SOURCE_KEYS and isinstance(x.get("name"), str)
             and re.fullmatch(r"[a-z][a-z0-9_]{0,30}", x["name"]) and x["name"] != "main"
