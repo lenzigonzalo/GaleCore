@@ -87,6 +87,7 @@ elige solo según el pedido y lo dice en una línea al empezar: «Uso: <nombre> 
 | Guardar (prueba antes; nace privada) | `skill save skills/<nombre> --test "<script>.py [args]"` (`--shared` para compartir) |
 | Traer para cambiar | `skill pull <clave> skills/<nombre>`; después `skill save … --key <clave>` (sólo sobre una propia) |
 | Correr un script | `skill run <clave> <script>` |
+| Programar un script sin modelo (agente de script) | `task create --id <id> --script <clave>/<script> --objective "<qué vigila>" --frequency weekdays --time 16:30 --timezone America/New_York --prompt "<pedido>"`; pausar/reanudar/cancelar con `task pause\|resume\|cancel <id>` |
 | Ver una del espacio | `space show skill/<clave>` |
 | Desactivadas | convención `skills-desactivadas` del usuario (lista JSON de claves: `application/space.py`, `monitor/src/api/skillsOff.ts`); `[espacio]` las nombra y el chat no las aplica |
 
