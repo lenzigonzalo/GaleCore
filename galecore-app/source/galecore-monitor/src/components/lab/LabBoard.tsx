@@ -62,7 +62,16 @@ const DEFAULT_SIZE: Record<string, [number, number]> = { candles: [12, 4], table
 const REFRESH_TEXT: Record<string, string> = { live: 'en vivo', '1m': 'cada 1 min', '5m': 'cada 5 min', '15m': 'cada 15 min', '1h': 'cada hora', '1d': 'una vez al día', manual: 'a mano' };
 
 /** Mínimo (ancho, alto) en celdas con el que la pieza todavía se dibuja bien: el mismo que valida el harness (`board.min_size`). */
-export function minSize(piece: Pick<BoardPiece, 'shape' | 'fields'>): [number, number] {
+// Un vega hecho sólo de textos (una cifra y su fecha) se puede achicar como una tarjeta de número.
+const onlyText = (spec: unknown): boolean => {
+  const s = spec as { mark?: unknown; layer?: unknown[] } | undefined;
+  if (!s || typeof s !== 'object') return false;
+  if (Array.isArray(s.layer)) return s.layer.length > 0 && s.layer.every(onlyText);
+  const mark = typeof s.mark === 'string' ? s.mark : (s.mark as { type?: string } | undefined)?.type;
+  return mark === 'text';
+};
+
+export function minSize(piece: Pick<BoardPiece, 'shape' | 'fields'> & { spec?: unknown }): [number, number] {
   switch (piece.shape) {
     case 'candles': return [6, 3];
     case 'numbers': return [Math.max(3, 2 * (piece.fields?.length || 0) - 1), 2];
@@ -70,7 +79,7 @@ export function minSize(piece: Pick<BoardPiece, 'shape' | 'fields'>): [number, n
     case 'line': return [3, 3];
     case 'list': return [4, 3];
     case 'gex_profile': return [4, 4];
-    case 'vega': return [4, 3];
+    case 'vega': return onlyText(piece.spec) ? [2, 2] : [4, 3];
     default: return [3, 2];
   }
 }

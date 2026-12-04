@@ -188,6 +188,8 @@ test('las piezas sin posición se ubican por defecto al final y los mínimos son
   expect(minSize({ shape: 'numbers', fields: [{ path: 'a' }, { path: 'b' }, { path: 'c' }] })).toEqual([5, 2]);
   expect(minSize({ shape: 'table' })).toEqual([4, 4]);
   expect(minSize({ shape: 'otra' })).toEqual([3, 2]);
+  expect(minSize({ shape: 'vega', spec: { layer: [{ mark: { type: 'text' } }, { mark: 'text' }] } })).toEqual([2, 2]);
+  expect(minSize({ shape: 'vega', spec: { mark: 'line' } })).toEqual([4, 3]);
 });
 
 test('soltar guarda con una sola llamada layout con todas las que cambiaron; después relee la receta', async () => {
