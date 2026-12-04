@@ -569,7 +569,7 @@ EVENT_NAMES = {
 }
 EXIT_REASONS = {"TAKE_PROFIT": "toma de ganancia", "STOP_LOSS": "stop", "TIME_EXIT": "salida por tiempo",
                 "EXPIRED": "vencimiento", "MANUAL": "cierre manual"}
-CATEGORY = {AlertKind.EVENT: "eeuu", AlertKind.WATCH: "mercado"}      # the rest are about a SHADOW strategy
+CATEGORY = {AlertKind.EVENT: "eeuu", AlertKind.WATCH: "mercado", AlertKind.SCRIPT: "mercado"}      # the rest are about a SHADOW strategy
 _LABEL = re.compile(r"(?P<strikes>\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)*) (?P<exp>\d{4}-\d{2}-\d{2})")
 _WEEKDAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 

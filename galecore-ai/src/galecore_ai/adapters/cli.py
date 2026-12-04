@@ -575,6 +575,19 @@ async def _cmd_inventory(args: argparse.Namespace) -> None:
     print(inventory.render(inv))
 
 
+def _runs_as_cloud_routine() -> bool:
+    """A cloud routine has the agents key and no user login. A PC that creates agents also keeps the key in its
+    environment (BF-0024): with a login there, the trader's own space is read with the login."""
+    if not os.environ.get("GALECORE_AGENT_KEY", "").strip():
+        return False
+    from galecore_ai.adapters.galecore_space import SpaceError, credentials
+    try:
+        credentials()
+    except SpaceError:
+        return True
+    return False
+
+
 def _agent_key_skill_finder():
     """`finder(key)` for skill_space: the skill piece as the cloud routine's agents key reads it (no login)."""
     from galecore_ai.application import agent_report as ar
@@ -643,7 +656,7 @@ def _cmd_skill(args: argparse.Namespace) -> None:
             if args.skill_command == "save":
                 _json_out(skill_space.save(SpaceClient(), Path(args.folder), key=args.key, shared=args.shared, test=args.test))
             else:
-                if os.environ.get("GALECORE_AGENT_KEY", "").strip():   # a cloud routine: no login, the agents key reads it
+                if _runs_as_cloud_routine():   # a cloud routine: no login, the agents key reads it
                     pulled = skill_space.pull(None, args.key, Path(args.folder), finder=_agent_key_skill_finder())
                 else:
                     pulled = skill_space.pull(SpaceClient(), args.key, Path(args.folder))
@@ -660,7 +673,7 @@ def _cmd_skill(args: argparse.Namespace) -> None:
             from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
             from galecore_ai.application import agent_report as ar
             try:
-                if os.environ.get("GALECORE_AGENT_KEY", "").strip():   # a cloud routine: the agents key reads the skill
+                if _runs_as_cloud_routine():   # a cloud routine: the agents key reads the skill
                     folder, version = skill_space.materialize(None, args.skill, _agent_key_skill_finder())
                 else:
                     folder, version = skill_space.materialize(SpaceClient(), args.skill)
@@ -980,10 +993,10 @@ async def _cmd_space(args: argparse.Namespace) -> None:
             client.delete(kind, key)
             _json_out({"status": "DELETED", "ref": args.ref})
         elif c == "import":
-            from galecore_ai.application.tasks import WindowsScheduler
+            from galecore_ai.application import tasks as t
             kb = _build_knowledge_base()
             result = space.sync(client, [p for p in space.local_pieces(kb) if p["kind"] != "agent"])
-            agents = space.publish_agents(client, kb, WindowsScheduler(), side="pc")   # agents keep the monitor's requests
+            agents = space.publish_agents(client, kb, t.platform_scheduler(), side=t.platform_side())   # agents keep the monitor's requests
             for k in ("created", "updated", "unchanged", "deferred"):
                 result[k] = result.get(k, []) + agents[k]
             _json_out({"status": "SYNCED", "user": client.user, "credentials": client.source,
@@ -993,13 +1006,16 @@ async def _cmd_space(args: argparse.Namespace) -> None:
                 SYNC_MINUTES,
                 SYNC_TASK,
                 WindowsScheduler,
+                platform_scheduler,
+                platform_side,
                 sync_command,
             )
             if args.install:
                 WindowsScheduler().create_every(SYNC_TASK, sync_command(), SYNC_MINUTES)
                 _json_out({"status": "INSTALLED", "task": SYNC_TASK, "every_minutes": SYNC_MINUTES})
                 return
-            result = space.publish_agents(client, _build_knowledge_base(), WindowsScheduler(), side="pc")
+            result = space.publish_agents(client, _build_knowledge_base(), platform_scheduler(),
+                                          side=args.side or platform_side())
             _json_out({"status": "PUBLISHED", "user": client.user, **result})
     except SpaceError as exc:
         _error_out(str(exc), exit_code=1)
@@ -1798,9 +1814,9 @@ async def _cmd_followup(args: argparse.Namespace) -> None:
 
 async def _cmd_task(args: argparse.Namespace) -> None:
     from galecore_ai.application import tasks as t
-    from galecore_ai.contracts.task import Schedule
+    from galecore_ai.contracts.task import Schedule, ScriptSpec
     kb = _build_knowledge_base()
-    sch = t.WindowsScheduler()
+    sch = t.platform_scheduler()
     c = args.task_command
 
     def schedule() -> Schedule:
@@ -1808,11 +1824,25 @@ async def _cmd_task(args: argparse.Namespace) -> None:
                         days=args.days.split(",") if args.days else None)
     try:
         if c == "create":
-            task = t.create(kb=kb, scheduler=sch, task_id=args.id, strategy=args.strategy, objective=args.objective,
-                            expected_result=args.expected, sources=args.source, schedule=schedule(), prompt=args.prompt,
-                            capability=args.capability, result_slug=args.result_slug, model=args.model,
-                            tools=args.tool or None, delivery=args.delivery.split(",") if args.delivery else None,
-                            about=args.about.split(",") if args.about else None)
+            script = None
+            if args.script:     # WS-0119: a script agent, no model
+                skill, sep, name = args.script.partition("/")
+                if not sep:
+                    raise ValueError("--script is <skill>/<script>, e.g. gld-ief/ratio.py")
+                if args.model or args.tool:
+                    raise ValueError("un agente de script corre sin modelo ni herramientas: no lleva --model ni --tool")
+                script = ScriptSpec(skill=skill, script=name, args=args.script_arg or [], timeout_s=args.script_timeout)
+            elif not (args.expected and args.source):
+                raise ValueError("--expected y --source son obligatorios (salvo con --script)")
+            try:
+                task = t.create(kb=kb, scheduler=sch, task_id=args.id, strategy=args.strategy, objective=args.objective,
+                                expected_result=args.expected or "Una corrida por vez: estado, valores y avisos del script",
+                                sources=args.source or [], schedule=schedule(), prompt=args.prompt,
+                                capability=args.capability, result_slug=args.result_slug, model=args.model,
+                                tools=args.tool or None, delivery=args.delivery.split(",") if args.delivery else None,
+                                about=args.about.split(",") if args.about else None, script=script)
+            except t.TaskNotScheduled as exc:   # saved, but nothing will run it: said as such, never silence
+                _json_out({"status": "CREATED_NOT_SCHEDULED", "task": args.id, "error": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
             _json_out({"status": "CREATED", "task": task.model_dump(mode="json"), "schedule": task.schedule.describe(),
                        "scheduler": sch.query(task.scheduler_name)})
         elif c == "list":
@@ -2031,6 +2061,8 @@ def build_parser() -> _JsonArgumentParser:
                                                    "last run and findings (GC-AI-0023)")
     p_sp_agents.add_argument("--install", action="store_true",
                              help="Register the Windows task that does it every 5 minutes")
+    p_sp_agents.add_argument("--side", choices=["pc", "vps"],
+                             help="Whose agents to apply and publish (default: this system's: pc on Windows, vps on Linux)")
 
     p_news = sub.add_parser("news", help="Your news by relevance with the reason of each (needs your login)")
     p_news.add_argument("--days", type=int, help="Window back in days (API default 3)")
@@ -2301,8 +2333,12 @@ def build_parser() -> _JsonArgumentParser:
                       help="Model runs: the investigation each run revises (default <capability>-<strategy>)")
     p_tc.add_argument("--strategy", help="Strategy followed; an agent that watches the market has none")
     p_tc.add_argument("--objective", required=True)
-    p_tc.add_argument("--expected", required=True, help="What each run must leave")
-    p_tc.add_argument("--source", action="append", required=True)
+    p_tc.add_argument("--expected", help="What each run must leave (required unless --script)")
+    p_tc.add_argument("--source", action="append", help="Where the data comes from (required unless --script)")
+    p_tc.add_argument("--script", metavar="SKILL/SCRIPT",
+                      help="Script agent (WS-0119): run this script of a skill with no model, e.g. gld-ief/ratio.py")
+    p_tc.add_argument("--script-arg", dest="script_arg", action="append", help="Argument for the script (repeat; at most 10)")
+    p_tc.add_argument("--script-timeout", dest="script_timeout", type=int, default=120, help="Seconds before the script is cut (10..600)")
     p_tc.add_argument("--model", choices=["haiku", "sonnet", "opus"], help="Owner's choice; default follows the catalog")
     p_tc.add_argument("--tool", action="append", help="Keep only this read tool of the skill (repeat); default all (see `task tools`)")
     p_tc.add_argument("--delivery", help="historial (always) and/or biblioteca, comma-separated")

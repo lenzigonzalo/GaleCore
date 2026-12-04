@@ -207,12 +207,27 @@ def test_the_cli_pulls_a_skill_with_the_agents_key_and_no_login(folder, tmp_path
     client = saved(FakeClient(), folder)
     piece = client.own["mi-calculo"]
     monkeypatch.setenv("GALECORE_AGENT_KEY", "gca_secreto")
+    monkeypatch.setattr(cli, "_runs_as_cloud_routine", lambda: True)
     monkeypatch.setenv("GALECORE_BASE_URL", "http://localhost:7001")
     monkeypatch.setattr(cli, "_agent_key_skill_finder", lambda: (lambda key: piece))
     with pytest.raises(SystemExit):
         cli._cmd_skill(argparse.Namespace(skill_command="pull", key="mi-calculo", folder=str(tmp_path / "bajada")))
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "PULLED" and out["scripts"] is True and (tmp_path / "bajada" / "scripts" / "calc.py").is_file()
+
+
+def test_with_a_login_the_cli_reads_the_skill_with_it_even_if_the_agents_key_is_set(monkeypatch):
+    from galecore_ai.adapters import cli, galecore_space
+
+    def no_login():
+        raise galecore_space.SpaceError("no credentials")
+    monkeypatch.setenv("GALECORE_AGENT_KEY", "gca_secreto")
+    monkeypatch.setattr(galecore_space, "credentials", lambda: ("demo", "x", "GALECORE_USERNAME"))
+    assert not cli._runs_as_cloud_routine()
+    monkeypatch.setattr(galecore_space, "credentials", no_login)
+    assert cli._runs_as_cloud_routine()
+    monkeypatch.delenv("GALECORE_AGENT_KEY")
+    assert not cli._runs_as_cloud_routine()
 
 
 def test_the_context_names_skills_with_code_by_description(folder):
@@ -281,3 +296,20 @@ def test_with_a_results_dir_run_leaves_each_output_and_pull_notes_the_skill(fold
     first = json.loads((results / "01-mi-calculo-calc.py.json").read_text(encoding="utf-8"))
     assert first["ok"] is True and first["result"] == {"x": 1} and first["script"] == "calc.py"
     assert json.loads((results / "_skills.json").read_text(encoding="utf-8")) == [{"key": "mi-calculo", "scripts": True}]
+
+
+def test_a_text_only_skill_is_saved_as_markdown_with_its_display_name(tmp_path):
+    d = tmp_path / "texto"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: credit-spread\ndisplay_name: Credit spread antes de entrar\n"
+                                "description: Cómo analizo un spread\n---\n# Pasos\n", encoding="utf-8", newline="\n")
+    client = FakeClient()
+    skill_space.save(client, d)
+    row = client.own["credit-spread"]
+    assert row["format"] == "markdown" and row["title"] == "Credit spread antes de entrar"
+    assert row["content"].startswith("---\nname: credit-spread")
+
+
+def test_a_skill_with_scripts_stays_a_folder(folder):
+    client = saved(FakeClient(), folder)
+    assert client.own["mi-calculo"]["format"] == "json" and client.own["mi-calculo"]["title"] == "Mi Calculo"
