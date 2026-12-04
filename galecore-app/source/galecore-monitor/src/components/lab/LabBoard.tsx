@@ -32,7 +32,7 @@ interface BoardPiece {
 }
 interface Board { title?: string; about?: string[]; from_chat?: string | null; serves?: string | null; pieces: BoardPiece[]; version?: number }
 type Status = 'loading' | 'ok' | 'error';
-interface PieceState { sig: string; status: Status; data?: unknown; at: number; attempt: number }
+interface PieceState { sig: string; status: Status; data?: unknown; at: number; attempt: number; why?: string }
 
 const INTERVALS: Record<string, number> = { '1m': 60e3, '5m': 5 * 60e3, '15m': 15 * 60e3, '1h': 3600e3, '1d': 86400e3 };
 type PositionStrategy = NonNullable<React.ComponentProps<typeof GridLayout>['positionStrategy']>;
@@ -159,11 +159,28 @@ function ago(at: number, now: number): string {
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
 const toneClass = (tone?: 'up' | 'down') => tone ? ' ' + tone : '';
 
-class Boundary extends React.Component<{ reset: unknown; fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  componentDidUpdate(prev: { reset: unknown }) { if (prev.reset !== this.props.reset && this.state.failed) this.setState({ failed: false }); }
-  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+class Boundary extends React.Component<{ reset: unknown; fallback: (why: string) => React.ReactNode; children: React.ReactNode }, { failed: boolean; why: string }> {
+  state = { failed: false, why: '' };
+  static getDerivedStateFromError(e: unknown) { return { failed: true, why: drawWhy(e) }; }
+  componentDidUpdate(prev: { reset: unknown }) { if (prev.reset !== this.props.reset && this.state.failed) this.setState({ failed: false, why: '' }); }
+  render() { return this.state.failed ? this.props.fallback(this.state.why) : this.props.children; }
+}
+
+/** El porqué en palabras del trader: lo que la pieza esperaba y no vino (los errores propios ya lo dicen). */
+function drawWhy(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  if (e instanceof TypeError || !text) return 'el dato llegó sin los campos que esta pieza usa';
+  return { 'rows no es una lista': 'el dato no trae la lista que esta pieza usa', 'sin velas': 'el dato llegó sin velas', 'sin puntos': 'el dato llegó sin puntos para graficar', 'sin campos': 'la pieza no tiene campos para mostrar', 'faltan campos': 'la pieza no tiene campos para mostrar', 'sin gráfico': 'la pieza no tiene gráfico', 'forma desconocida': 'el monitor no conoce esta forma de pieza' }[text] || text;
+}
+
+/** Por qué no llegó el dato: lo que dice la respuesta de GaleCore, o que no hubo respuesta. */
+function fetchWhy(e: unknown): string {
+  const r = (e as { response?: { status?: number } })?.response;
+  if (!r) return 'GaleCore no respondió (sin conexión o se cortó)';
+  if (r.status === 401 || r.status === 403) return 'la sesión venció: volvé a entrar';
+  if (r.status === 404) return 'GaleCore ya no tiene este dato (la ruta cambió)';
+  if (r.status === 400) return 'GaleCore rechazó el pedido (parámetros de la pieza)';
+  return `GaleCore respondió con error ${r.status}`;
 }
 
 // ── Gráficos (lightweight-charts) ──
@@ -336,8 +353,9 @@ function Body({ piece, data }: { piece: BoardPiece; data: unknown }) {
 }
 const MemoBody = React.memo(Body);
 
-function Failure({ text, retryAt, onRetry }: { text: string; retryAt?: number; onRetry: () => void }) {
-  return <div className="lb-err" role="alert"><b>{text}</b>{retryAt !== undefined && <span>Reintenta solo a las {clock(retryAt)}.</span>}<button type="button" onClick={onRetry}>Reintentar</button></div>;
+function Failure({ text, why, hint, retryAt, onRetry }: { text: string; why?: string; hint?: string; retryAt?: number; onRetry: () => void }) {
+  return <div className="lb-err" role="alert"><b>{text}</b>{why && <span>{why[0].toUpperCase() + why.slice(1)}.</span>}{hint && <span>{hint}</span>}
+    {retryAt !== undefined && <span>Reintenta solo a las {clock(retryAt)}.</span>}<button type="button" onClick={onRetry} title="Vuelve a pedir el dato a GaleCore">Reintentar</button></div>;
 }
 
 /** Detalle de la pieza al pasar el mouse por su estado: sólo lo que la receta sabe. */
@@ -361,8 +379,8 @@ function Card({ piece, state, now, sizeLabel, onRetry }: { piece: BoardPiece; st
   return <section className={'lb-piece' + (failed ? ' err' : '') + (sizeLabel ? ' sizing' : '')} aria-label={piece.title}>
     <header><h3>{piece.title}</h3><span className="lb-status" data-testid="lb-status" onMouseEnter={e => setTip(box(e.currentTarget))} onMouseLeave={() => setTip(null)}>{status}</span></header>
     {!state || (state.status === 'loading' && state.data === undefined) ? <p className="lb-wait" role="status">Cargando…</p>
-      : state.data === undefined ? <Failure text="No llegó el dato de GaleCore" retryAt={interval ? state.attempt + interval : undefined} onRetry={onRetry}/>
-      : <Boundary reset={state.data} fallback={<Failure text="No se pudo dibujar esta pieza" onRetry={onRetry}/>}><MemoBody piece={piece} data={state.data}/></Boundary>}
+      : state.data === undefined ? <Failure text="No llegó el dato de GaleCore" why={state.why} retryAt={interval ? state.attempt + interval : undefined} onRetry={onRetry}/>
+      : <Boundary reset={state.data} fallback={why => <Failure text="No se pudo dibujar esta pieza" why={why} hint="Pedile al chat que la corrija." onRetry={onRetry}/>}><MemoBody piece={piece} data={state.data}/></Boundary>}
     {sizeLabel && <span className="lb-szl">{sizeLabel}</span>}
     {tip && status && <Detail piece={piece} state={state} anchor={tip}/>}
   </section>;
@@ -415,7 +433,7 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
       : main;
     promise.then(
       data => setState(piece.id, sig, { sig, status: 'ok', data, at: Date.now(), attempt }),
-      () => setState(piece.id, sig, { sig, status: 'error', data: undefined, at: prev?.at ?? 0, attempt }),
+      e => setState(piece.id, sig, { sig, status: 'error', data: undefined, at: prev?.at ?? 0, attempt, why: fetchWhy(e) }),
     );
   }, [setState]);
 
@@ -430,9 +448,21 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
   const [now, setNow] = useState(() => Date.now());
   const piecesRef = useRef(pieces);
   useEffect(() => { piecesRef.current = pieces; }, [pieces]);
+  // A la vista de verdad: con el Lab oculto (otra sección del monitor) o la pestaña del grupo en otra, no se pide nada
+  // ni se escucha el precio (revisión de Codex, 04/12). Sin IntersectionObserver (tests), siempre a la vista.
+  const grid = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(true);
+  const shownRef = useRef(true);
+  useEffect(() => {
+    const el = grid.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => { const on = entries[entries.length - 1].isIntersecting; shownRef.current = on; setShown(on); });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [board]);   // la grilla aparece cuando la receta se pudo leer
   /** Por tiempo: sólo con la pestaña a la vista; al volver, lo que venció se pide. */
   const tick = useCallback(() => {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || !shownRef.current) return;
     const t = Date.now();
     setNow(t);
     for (const p of piecesRef.current) {
@@ -445,22 +475,22 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
     document.addEventListener('visibilitychange', tick);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, [tick]);
+  useEffect(() => { if (shown) tick(); }, [shown, tick]);
 
   // En vivo: el precio llega por el socket del monitor; el histórico se pide una vez.
   const subscribe = market?.subscribeSymbol, unsubscribe = market?.unsubscribeSymbol, socket = market?.socketStatus;
   const symbols = useMemo(() => Array.from(new Set(pieces.filter(p => p.refresh === 'live').map(liveSymbol).filter(Boolean))), [pieces]);
   const symbolsKey = symbols.join('|');
   useEffect(() => {
-    if (!subscribe || !unsubscribe) return;
+    if (!subscribe || !unsubscribe || !shown) return;
     symbols.forEach(symbol => subscribe(symbol));
     return () => symbols.forEach(symbol => unsubscribe(symbol));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbolsKey, subscribe, unsubscribe, socket]);
+  }, [symbolsKey, subscribe, unsubscribe, socket, shown]);
 
   const refreshAll = () => { onReload?.(); setNow(Date.now()); for (const p of pieces) load(p, true); };
 
   // Ancho del tablero: menos de 640 px es una columna, sin mover ni agrandar.
-  const grid = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const positionStrategy = useMemo(() => zoomStrategy(() => grid.current?.querySelector<HTMLElement>('.react-grid-layout')), []);
   useEffect(() => {

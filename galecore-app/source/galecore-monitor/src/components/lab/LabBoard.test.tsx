@@ -90,6 +90,7 @@ test('el error de una pieza no rompe las otras y Reintentar vuelve a pedir', asy
   render(<LabBoard text={text()} market={market()}/>);
   const vix = screen.getByRole('region', { name: 'VIX diario' });
   expect(await within(vix).findByText('No llegó el dato de GaleCore')).toBeInTheDocument();
+  expect(within(vix).getByText('GaleCore no respondió (sin conexión o se cortó).')).toBeInTheDocument();
   expect(within(vix).getByText(/Reintenta solo a las \d\d:\d\d\./)).toBeInTheDocument();
   expect(await within(screen.getByRole('region', { name: 'Muros de gamma' })).findByText('Put wall')).toBeInTheDocument();
   fail = false;
@@ -103,6 +104,8 @@ test('una forma que no se puede dibujar queda como error de esa pieza', async ()
   render(<LabBoard text={text()} market={market()}/>);
   const vix = screen.getByRole('region', { name: 'VIX diario' });
   expect(await within(vix).findByText('No se pudo dibujar esta pieza')).toBeInTheDocument();
+  expect(within(vix).getByText('El dato no trae la lista que esta pieza usa.')).toBeInTheDocument();
+  expect(within(vix).getByText('Pedile al chat que la corrija.')).toBeInTheDocument();
   expect(await within(screen.getByRole('region', { name: 'Muros de gamma' })).findByText('Put wall')).toBeInTheDocument();
   quiet.mockRestore();
 });

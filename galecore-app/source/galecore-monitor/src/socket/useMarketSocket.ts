@@ -206,15 +206,24 @@ export function useMarketSocket(tickers: string[] = []) {
   // config de app). Una estrategia con su propio universo — GEX declara el suyo en su JSON — usa
   // esto para completar el delta: los símbolos que la plataforma no streamea. includeGreeks=false,
   // igual que la suscripción de plataforma.
+  // Varios lugares piden el mismo símbolo (tableros, gráficos, la lista): la baja va recién cuando lo suelta el último,
+  // y nunca para el universo de la plataforma (revisión de Codex, 04/12: quitar un tablero cortaba SPY en los demás).
+  const holdersRef = useRef(new Map<string, number>());
   const subscribeSymbol = useCallback((symbol: string) => {
+    const holders = holdersRef.current, n = (holders.get(symbol) || 0) + 1;
+    holders.set(symbol, n);
     const conn = connectionRef.current;
-    if (conn?.state === signalR.HubConnectionState.Connected) {
+    if (n === 1 && conn?.state === signalR.HubConnectionState.Connected) {
       conn.invoke('Subscribe', symbol, false).catch(console.error);
       setStreaming(symbol, true);
     }
   }, [setStreaming]);
 
   const unsubscribeSymbol = useCallback((symbol: string) => {
+    const holders = holdersRef.current, n = Math.max(0, (holders.get(symbol) || 0) - 1);
+    if (n) { holders.set(symbol, n); return; }
+    holders.delete(symbol);
+    if (tickersRef.current.includes(symbol)) return;
     const conn = connectionRef.current;
     if (conn?.state === signalR.HubConnectionState.Connected) {
       conn.invoke('Unsubscribe', symbol, false).catch(() => {});
