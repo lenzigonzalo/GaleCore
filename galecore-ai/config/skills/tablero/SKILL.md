@@ -1,6 +1,6 @@
 ---
 name: tablero
-version: 1.2.0
+version: 1.3.0
 display_name: Tablero vivo
 description: >
   Arma o cambia un tablero vivo del proyecto con `board apply`: una receta de piezas (qué dato de GaleCore, qué
@@ -13,16 +13,26 @@ output_contract: galecore_ai.contracts.research.ResearchContent
 que ya mira. Una consulta puntual (un precio, un dato) se contesta en el chat.
 
 ## Rápido y barato: un pedido = un `board apply`
-Cada comando es un paso del modelo y cuesta. Todo el pedido va en **un** `board apply` con todas las operaciones.
-No explores antes: no `galecore list`, no `sources query`, no `board show` (salvo que no sepas los ids de las piezas:
-entonces un `board list`, que ya los trae). Si algo falla, la misma respuesta dice qué corregir: un segundo `apply`
-sólo con lo que falló. Nunca escribir el `.board.json` ni HTML a mano.
+Cada comando es un paso del modelo y cuesta (~30 mil tokens cada uno). Todo el pedido va en **un** `board apply` con
+todas las operaciones. No explores antes: no `galecore list`, `galecore get`, `catalog map`, `--help`, `AGENTS.md`,
+`sources query` ni `board show` (salvo que no sepas los ids de las piezas: entonces un `board list`). `apply` ya llama a
+GaleCore con cada pieza: si una ruta o un parámetro no existe, la respuesta trae las claves que hay y se corrige con un
+segundo `apply` sólo con lo que falló. No verifiques en el monitor ni abras el navegador: lo valida `apply`. Nunca
+escribir el `.board.json` ni HTML a mano. Los tableros que terminan en `-prueba` no se tocan.
+
+El JSON va por stdin con `--ops -`, para no pelear con comillas (en PowerShell, con un here-string literal):
+```
+@'
+[{"op":"add","piece":{…}}]
+'@ | galecore-ai board apply <nombre> --title "<título>" --about SPY --ops -
+```
 
 ```
-board apply <nombre> [--title "<título>" --about <SYM>] --ops '[
+Operaciones (la lista que va por stdin):
+[
   {"op":"add","piece":{…}}, {"op":"set","id":"<id>","piece":{…}},
   {"op":"remove","id":"<id>"}, {"op":"move","id":"<id>","to":0},
-  {"op":"add_library","key":"<clave>","symbol":"SPY"}, {"op":"layout","items":[{"id":"<id>","x":0,"y":0,"w":12,"h":4}]}]'
+  {"op":"add_library","key":"<clave>","symbol":"SPY"}, {"op":"layout","items":[{"id":"<id>","x":0,"y":0,"w":12,"h":4}]}]
 ```
 - Si el tablero no existe, `apply` lo crea (pasá `--title` y `--about`). Si ya hay uno del tema, se cambia ese.
 - Lo que GaleCore no tiene: probalo igual con `add`; si no existe vuelve en `failed` con `unknown_capability` y
@@ -38,11 +48,29 @@ board apply <nombre> [--title "<título>" --about <SYM>] --ops '[
 
 ## Piezas
 `{"id", "title", "shape", "capability", "params", "fields"?, "rows"?, "sort"?, "limit"?, "series"?, "refresh"?}`
-- `shape`: `number` (1 campo), `numbers` (1–6), `table`, `list`, `line` (`series: {x, y}`), `candles`, `gex_profile`.
+- `shape`: `number` (1 campo), `numbers` (1–6), `table`, `list`, `line` (`series: {x, y}`), `candles`, `gex_profile`, `vega` (abajo).
   `table`/`list`/`line`/`gex_profile` llevan `rows` (ruta a la lista).
 - `fields`: `[{path, label, unit?, format?}]`; `unit`: `usd|musd|busd|pct|pts`; `format`: `price|compact|pct|int|date`.
 - `refresh`: no lo pongas (el harness elige: cotización en vivo, cálculos cada 5 min, series al cierre).
 - Fechas relativas para que no envejezca: `"-90d"`.
+
+## Gráfico libre: `vega`
+Si lo pedido no es una forma fija (un cálculo sobre los datos, comparar series, varias líneas, barras, torta, ranking,
+números grandes con variación, dispersión, mapa de calor), usá `shape: "vega"` con un gráfico de **Vega-Lite** en
+`spec`, sin `data` de afuera:
+- La fuente principal es la de la pieza (`capability`, `params`, `rows`): en el spec se llama `main` y es la que se usa
+  si no ponés `data`.
+- Otras fuentes de GaleCore (hasta 4): `"sources":[{"name":"qqq","capability":…,"params":…,"rows":…}]`, y en el spec
+  `{"data":{"name":"qqq"}}` (en un `layer` o con `lookup`). Cada fuente se valida con una llamada real.
+- Los cálculos van en `transform` (no en GaleCore ni a mano): variación diaria/semanal/mensual con `window`
+  (`{"op":"lag","param":5,"field":"close","as":"c5"}` + `calculate` `"datum.close/datum.c5-1"`), `filter`, `calculate`,
+  `joinaggregate`, `fold` (varias columnas → series), `window` con `rank` para un top N, `sort`.
+- Varias vistas en una pieza: `hconcat`/`vconcat`. Números grandes: `mark: "text"` con `fontSize` grande.
+- El monitor pone tamaño, colores del tema y números con coma decimal: no pongas `width`, `height`, `config` ni colores
+  salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: `"format":",.2f"`, `".1%"`, fechas
+  `"timeUnit":"yearmonthdate"`. Títulos de ejes en castellano.
+- Sin `url`, `href`, `image` ni `datasets`: los datos son sólo de GaleCore.
+- Las velas vienen en `rows: "data"` con `time` en milisegundos (`"type":"temporal"`), `open`, `high`, `low`, `close`.
 
 ## Datos más pedidos (rutas verificadas)
 - Velas: `market_data.candles`, params `{"symbol":"SPY","interval":"1d","fromTime":"-90d"}`, shape `candles`.

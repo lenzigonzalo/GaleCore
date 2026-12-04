@@ -1096,7 +1096,7 @@ def _cmd_board(args: argparse.Namespace) -> None:
             out = board.set_piece(kb, project, args.name, args.piece_id, piece_of(args.piece), _board_ask)
         elif c == "apply":
             try:
-                ops = json.loads(args.ops)
+                ops = json.loads(_read_stdin() if args.ops == "-" else args.ops)   # «-»: JSON por stdin, sin comillas que escapar
             except ValueError as exc:
                 raise board.BoardError("invalid_ops", f"--ops no es JSON válido: {exc}") from None
             out = board.apply_ops(kb, project, args.name, ops, _board_ask, title=args.title, about=args.about,
@@ -2242,7 +2242,7 @@ def build_parser() -> _JsonArgumentParser:
     p_bd_apply = _board_cmd("apply", "Several operations in one call (add/add_library/set/remove/move/layout); creates the board with "
                                      "--title if it does not exist; written once")
     p_bd_apply.add_argument("--ops", required=True,
-                            help='JSON list: {"op":"add","piece":{…}} | {"op":"add_library","key":…,"symbol":…} | '
+                            help='JSON list, or «-» to read it from stdin: {"op":"add","piece":{…}} | {"op":"add_library","key":…,"symbol":…} | '
                                  '{"op":"set","id":…,"piece":{…}} | {"op":"remove","id":…} | {"op":"move","id":…,"to":n} | '
                                  '{"op":"layout","items":[{"id":…,"x":…,"y":…,"w":…,"h":…}]}')
     p_bd_apply.add_argument("--title", help="Required to create the board; on an existing one it renames it")

@@ -12,6 +12,7 @@ import { boardTone, etDateParts, fmtBoardValue } from '../../utils/formatters';
 import type { CandleItem } from '../../types/api';
 import type { MarketProps } from './LabWork';
 import { LabBoardLibrary } from './LabBoardLibrary';
+import { LabBoardVega } from './LabBoardVega';
 import 'react-grid-layout/css/styles.css';
 import './LabBoard.css';
 import { appZoom, cssViewport } from '../../utils/appZoom';
@@ -26,6 +27,8 @@ interface BoardPiece {
   id: string; title: string; shape: string; refresh: string; capability?: string; params?: Record<string, unknown>;
   fields?: BoardField[]; rows?: string; sort?: { by: string; abs?: boolean; desc?: boolean }; limit?: number; series?: { x: string; y: string };
   request: { path: string; query?: Record<string, unknown>; relative?: string[] };
+  /** Forma «vega»: el gráfico de Vega-Lite y las fuentes extra (cada una con su nombre en el spec). */
+  spec?: Record<string, unknown>; sources?: { name: string; capability?: string; rows: string; request: BoardPiece['request'] }[];
 }
 interface Board { title?: string; about?: string[]; from_chat?: string | null; serves?: string | null; pieces: BoardPiece[]; version?: number }
 type Status = 'loading' | 'ok' | 'error';
@@ -55,7 +58,7 @@ function zoomStrategy(gridEl: () => HTMLElement | null | undefined): PositionStr
 const REUSE_MS = 3_000;
 const RELATIVE = /^([+-])(\d+)d$/;
 const COLS = 12, ROW = 58, GAP = 10, NARROW = 640;
-const DEFAULT_SIZE: Record<string, [number, number]> = { candles: [12, 4], table: [6, 4], numbers: [6, 3], number: [6, 3], line: [6, 3] };
+const DEFAULT_SIZE: Record<string, [number, number]> = { candles: [12, 4], table: [6, 4], numbers: [6, 3], number: [6, 3], line: [6, 3], vega: [6, 4] };
 const REFRESH_TEXT: Record<string, string> = { live: 'en vivo', '1m': 'cada 1 min', '5m': 'cada 5 min', '15m': 'cada 15 min', '1h': 'cada hora', '1d': 'una vez al día', manual: 'a mano' };
 
 /** Mínimo (ancho, alto) en celdas con el que la pieza todavía se dibuja bien: el mismo que valida el harness (`board.min_size`). */
@@ -67,6 +70,7 @@ export function minSize(piece: Pick<BoardPiece, 'shape' | 'fields'>): [number, n
     case 'line': return [3, 3];
     case 'list': return [4, 3];
     case 'gex_profile': return [4, 4];
+    case 'vega': return [4, 3];
     default: return [3, 2];
   }
 }
@@ -128,7 +132,7 @@ export function getPath(data: unknown, path: string): unknown {
   return cur;
 }
 
-const signature = (p: BoardPiece) => JSON.stringify([p.request, p.shape, p.fields, p.rows, p.sort, p.limit, p.series, p.refresh]);
+const signature = (p: BoardPiece) => JSON.stringify([p.request, p.shape, p.fields, p.rows, p.sort, p.limit, p.series, p.refresh, p.spec, p.sources]);
 const liveSymbol = (p: BoardPiece): string => {
   const params = p.params || {}, v = params.symbol ?? params.Symbol ?? params.Ticker ?? params.ticker ?? p.request.query?.symbol ?? p.request.query?.Symbol;
   return typeof v === 'string' ? v.toUpperCase() : '';
@@ -296,6 +300,28 @@ function List({ piece, data }: { piece: BoardPiece; data: unknown }) {
   return <ul className="lb-list">{rows.map((r, i) => <li key={i}>{fields.map((f, k) => <span key={f.path} className={k === 0 ? 'first' : undefined}>{k === 0 ? <Linked href={href(r)}>{fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</Linked> : fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</span>)}</li>)}</ul>;
 }
 
+/** Filas para Vega: las velas pasan por la misma limpieza que el gráfico de velas (DXLink manda velas con «NaN» y repetidas),
+ *  con `time` en milisegundos; en las demás, un «NaN» de texto queda vacío. */
+export function vegaRows(capability: string | undefined, response: unknown, rows: unknown): unknown[] {
+  if (capability === 'market_data.candles') return normalizeCandles(response).map(c => ({ ...c, time: c.time * 1000 }));
+  if (!Array.isArray(rows)) return [];
+  return rows.map(r => r && typeof r === 'object' && !Array.isArray(r)
+    ? Object.fromEntries(Object.entries(r as Record<string, unknown>).map(([k, v]) => [k, v === 'NaN' || v === 'Infinity' || v === '-Infinity' ? null : v]))
+    : r);
+}
+
+/** Con fuentes extra, `data` es la lista de respuestas (la principal primero). */
+function Vega({ piece, data }: { piece: BoardPiece; data: unknown }) {
+  const datasets = useMemo(() => {
+    const all = piece.sources?.length ? data as unknown[] : [data];
+    const out: Record<string, unknown[]> = { main: vegaRows(piece.capability, all[0], rowsOf(piece, all[0])) };
+    piece.sources?.forEach((s, i) => { out[s.name] = vegaRows(s.capability, all[i + 1], getPath(all[i + 1], s.rows)); });
+    return out;
+  }, [piece, data]);
+  if (!piece.spec) throw new Error('sin gráfico');
+  return <LabBoardVega spec={piece.spec} datasets={datasets}/>;
+}
+
 function Body({ piece, data }: { piece: BoardPiece; data: unknown }) {
   switch (piece.shape) {
     case 'number': case 'numbers': return <Numbers piece={piece} data={data}/>;
@@ -304,6 +330,7 @@ function Body({ piece, data }: { piece: BoardPiece; data: unknown }) {
     case 'candles': return <Candles data={data} symbol={liveSymbol(piece)} interval={String(piece.request.query?.interval ?? piece.params?.interval ?? '')}/>;
     case 'gex_profile': return <Profile piece={piece} data={data}/>;
     case 'list': return <List piece={piece} data={data}/>;
+    case 'vega': return <Vega piece={piece} data={data}/>;
     default: throw new Error('forma desconocida');
   }
 }
@@ -369,17 +396,21 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
     const key = piece.request.path + '?' + JSON.stringify(Object.keys(query).sort().map(k => [k, query[k]]));
     const attempt = Date.now();
     setState(piece.id, sig, { sig, status: 'loading', data: prev?.data, at: prev?.at ?? 0, attempt });
-    let hit = cache.current.get(key);
-    let promise: Promise<unknown>;
-    if (hit?.promise) promise = hit.promise;
-    else if (!force && hit && hit.data !== undefined && attempt - hit.at < REUSE_MS) promise = Promise.resolve(hit.data);
-    else {
+    const fetchOne = (path: string, params: Record<string, unknown>, key: string): Promise<unknown> => {
+      const hit = cache.current.get(key);
+      if (hit?.promise) return hit.promise;
+      if (!force && hit && hit.data !== undefined && attempt - hit.at < REUSE_MS) return Promise.resolve(hit.data);
       const entry: { promise?: Promise<unknown>; at: number; data?: unknown } = { at: 0 };
-      entry.promise = apiClient.get(piece.request.path, { params: query }).then(r => r.data);
+      entry.promise = apiClient.get(path, { params }).then(r => r.data);
       cache.current.set(key, entry);
       entry.promise.then(d => { entry.promise = undefined; entry.data = d; entry.at = Date.now(); }, () => { cache.current.delete(key); });
-      promise = entry.promise;
-    }
+      return entry.promise;
+    };
+    const keyOf = (path: string, q: Record<string, unknown>) => path + '?' + JSON.stringify(Object.keys(q).sort().map(k => [k, q[k]]));
+    const main = fetchOne(piece.request.path, query, key);
+    const promise: Promise<unknown> = piece.sources?.length
+      ? Promise.all([main, ...piece.sources.map(s => { const q = resolveQuery(s.request); return fetchOne(s.request.path, q, keyOf(s.request.path, q)); })])
+      : main;
     promise.then(
       data => setState(piece.id, sig, { sig, status: 'ok', data, at: Date.now(), attempt }),
       () => setState(piece.id, sig, { sig, status: 'error', data: undefined, at: prev?.at ?? 0, attempt }),

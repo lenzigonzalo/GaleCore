@@ -399,3 +399,47 @@ def test_strategy_project_without_workspace_json(kb):  # noqa: F811
         board.new(kb, "../spy_gex", "spy", title="SPY")
     with pytest.raises(KnowledgeError):
         board.new(kb, "no_existe", "spy", title="SPY")
+
+
+CANDLES = {"candles": [{"time": "2026-12-01", "close": 600.0}, {"time": "2026-12-02", "close": 606.0}]}
+VEGA = {"id": "spy-qqq", "title": "SPY contra QQQ", "shape": "vega", "capability": "market_data.candles",
+        "params": {"symbol": "SPY", "interval": "1d", "fromTime": "-90d"}, "rows": "candles",
+        "sources": [{"name": "qqq", "capability": "market_data.candles", "params": {"symbol": "QQQ", "interval": "1d", "fromTime": "-90d"},
+                     "rows": "candles"}],
+        "spec": {"layer": [{"data": {"name": "main"}, "mark": "line", "encoding": {"x": {"field": "time"}}},
+                           {"data": {"name": "qqq"}, "mark": "line", "encoding": {"x": {"field": "time"}}}]}}
+
+
+def test_vega_piece_validates_every_source(proj):
+    kb, files = proj  # noqa: F811
+    ask = Ask(CANDLES)
+    board.add_piece(kb, "p", "qqq", VEGA, ask, TODAY)
+    assert [c[1].get("symbol") for c in ask.calls] == ["SPY", "QQQ"]
+    piece = _stored(files)["pieces"][0]
+    assert piece["request"]["path"] == piece["sources"][0]["request"]["path"]
+    assert piece["sources"][0]["request"]["query"]["symbol"] == "QQQ"
+    assert board.min_size(piece) == (4, 3)
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"spec": {"mark": "line", "data": {"url": "https://x"}}}, "data es"),
+    ({"spec": {"mark": {"type": "image", "url": "https://x"}}}, "no lleva"),
+    ({"spec": {"layer": [{"data": {"name": "otra"}, "mark": "bar"}]}}, "data es"),
+    ({"spec": {"encoding": {}}}, "necesita spec"),
+    ({"sources": [{"name": "main", "capability": "market_data.candles", "rows": "candles"}]}, "sources"),
+])
+def test_vega_refuses_outside_data_and_unknown_names(proj, change, words):
+    kb, _ = proj  # noqa: F811
+    err = _refused("invalid_piece", board.add_piece, kb, "p", "qqq", {**VEGA, **change}, Ask(CANDLES), TODAY)
+    assert words in err.message
+
+
+def test_spec_only_with_vega(proj):
+    kb, _ = proj  # noqa: F811
+    _refused("invalid_piece", board.add_piece, kb, "p", "qqq", {**PIECE, "spec": {"mark": "bar"}}, Ask(), TODAY)
+
+
+def test_vega_source_with_bad_rows(proj):
+    kb, _ = proj  # noqa: F811
+    bad = {**VEGA, "sources": [{**VEGA["sources"][0], "rows": "nada"}]}
+    _refused("bad_path", board.add_piece, kb, "p", "qqq", bad, Ask(CANDLES), TODAY)

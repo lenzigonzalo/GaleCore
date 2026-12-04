@@ -102,3 +102,6 @@ button.lb-chip:hover { filter:brightness(1.15); }
 .lb-tpl button { padding:8px 10px; border:1px solid var(--border-dark); border-radius:9px; background:var(--wt-p2, transparent); color:inherit; font:inherit; font-size:13px; font-weight:600; text-align:left; cursor:pointer; }
 .lb-tpl button:hover { border-color:var(--accent); }
 .lb-tpl span { display:block; margin-top:2px; font-size:11.5px; font-weight:400; color:var(--text-muted); }
+.lb-vega { flex:1; min-height:0; width:100%; overflow:hidden; }
+.lb-vega > svg, .lb-vega > canvas { display:block; }
+.lb-vega .vega-embed { width:100%; height:100%; }

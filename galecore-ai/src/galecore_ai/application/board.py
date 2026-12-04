@@ -26,14 +26,19 @@ from galecore_ai.harness.assets import asset_root
 
 SCHEMA = "galecore.board/1"
 SUFFIX = ".board.json"
-SHAPES = ("number", "numbers", "table", "line", "candles", "gex_profile", "list")
-NEEDS_ROWS = ("table", "list", "line", "gex_profile")
+SHAPES = ("number", "numbers", "table", "line", "candles", "gex_profile", "list", "vega")
+NEEDS_ROWS = ("table", "list", "line", "gex_profile", "vega")
 REFRESHES = ("live", "1m", "5m", "15m", "1h", "1d", "manual")
 LIVE_CAPABILITIES = ("market_data.quote", "market_data.trade", "market_data.candles")
 UNITS = ("usd", "musd", "busd", "pct", "pts")
 FORMATS = ("price", "compact", "pct", "int", "date")
 PIECE_KEYS = {"id", "title", "shape", "refresh", "capability", "params", "fields", "rows", "sort", "limit", "series",
-              "layout", "info"}
+              "layout", "info", "spec", "sources"}
+SOURCE_KEYS = {"name", "capability", "params", "rows"}
+MAX_SOURCES = 4
+# Vega-Lite: lo que arma un gráfico; sin datos de afuera (cada dato es una fuente de GaleCore con su nombre).
+_VEGA_ROOTS = ("mark", "layer", "concat", "hconcat", "vconcat", "repeat", "facet")
+_VEGA_BANNED = ("url", "href", "image", "signals")
 LIBRARY_PATH = "board_library.yaml"
 GRID_COLUMNS = 12
 LAYOUT_W = (3, 12)
@@ -166,11 +171,50 @@ def _check_shape(piece: dict) -> None:
         series = piece.get("series")
         if not (isinstance(series, dict) and isinstance(series.get("x"), str) and isinstance(series.get("y"), str)):
             raise BoardError("invalid_piece", "«line» necesita series: {x, y} con rutas dentro de cada fila")
+    if shape == "vega":
+        _check_vega(piece)
+    elif piece.get("spec") is not None or piece.get("sources") is not None:
+        raise BoardError("invalid_piece", "spec y sources van sólo con la forma «vega»")
     if piece.get("sort") is not None and not (isinstance(piece["sort"], dict) and isinstance(piece["sort"].get("by"), str)):
         raise BoardError("invalid_piece", "sort es {by, abs?, desc?}")
     if piece.get("limit") is not None and not (isinstance(piece["limit"], int) and not isinstance(piece["limit"], bool)
                                                and piece["limit"] > 0):
         raise BoardError("invalid_piece", "limit es un entero positivo")
+
+
+def _walk(node: object):
+    """Every (key, value) of a JSON tree."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield k, v
+            yield from _walk(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _walk(v)
+
+
+def _check_vega(piece: dict) -> None:
+    spec, sources = piece.get("spec"), piece.get("sources") or []
+    if not isinstance(spec, dict) or not any(k in spec for k in _VEGA_ROOTS):
+        raise BoardError("invalid_piece", "«vega» necesita spec: un gráfico de Vega-Lite (mark, layer, hconcat, vconcat, "
+                                          "concat, repeat o facet) sin data de afuera")
+    if not isinstance(sources, list) or len(sources) > MAX_SOURCES or not all(
+            isinstance(x, dict) and set(x) <= SOURCE_KEYS and isinstance(x.get("name"), str)
+            and re.fullmatch(r"[a-z][a-z0-9_]{0,30}", x["name"]) and x["name"] != "main"
+            and isinstance(x.get("capability"), str) and isinstance(x.get("rows"), str) and x["rows"] for x in sources):
+        raise BoardError("invalid_piece", f"sources es una lista de hasta {MAX_SOURCES} {{name, capability, params, rows}}; "
+                                          "name en minúsculas y distinto de «main»")
+    names = {"main", *(x["name"] for x in sources)}
+    if len(names) != len(sources) + 1:
+        raise BoardError("invalid_piece", "dos sources con el mismo name")
+    for key, value in _walk(spec):
+        if key in _VEGA_BANNED:
+            raise BoardError("invalid_piece", f"el spec no lleva {key!r}: los datos vienen de GaleCore (data: {{name}})")
+        if key == "data" and not (isinstance(value, dict) and set(value) == {"name"} and value["name"] in names):
+            raise BoardError("invalid_piece", f"data es {{\"name\": X}} con X en {', '.join(sorted(names))}; "
+                                              "cálculos con transform, no con data")
+        if key == "datasets":
+            raise BoardError("invalid_piece", "el spec no lleva datasets: los pone el monitor con cada fuente")
 
 
 def min_size(piece: dict) -> tuple[int, int]:
@@ -182,11 +226,11 @@ def min_size(piece: dict) -> tuple[int, int]:
         return max(3, 2 * len(piece.get("fields") or []) - 1), 2
     if shape == "table":
         return 4, 4   # 4 rows visible whatever the limit (limit <= 5 needs 4; more rows scroll inside)
-    return {"line": (3, 3), "number": (3, 2), "list": (4, 3), "gex_profile": (4, 4)}.get(shape, (3, 2))
+    return {"line": (3, 3), "number": (3, 2), "list": (4, 3), "gex_profile": (4, 4), "vega": (4, 3)}.get(shape, (3, 2))
 
 
 _SHAPE_NAME = {"candles": "velas", "numbers": "números", "table": "tabla", "line": "línea", "number": "número",
-               "list": "lista", "gex_profile": "perfil de gamma"}
+               "list": "lista", "gex_profile": "perfil de gamma", "vega": "gráfico"}
 
 
 def _check_layout(layout: object, piece: dict) -> dict:
@@ -258,6 +302,59 @@ def _check_paths(piece: dict, data: object) -> None:
         _need_path(base, axis, "series")
 
 
+def _known(capability: str, kb: KnowledgeBase, project_id: str, name: str, need: str) -> None:
+    contract = next((c for c in KNOWN_CAPABILITIES if c.capability_id == capability), None)
+    if contract is None or _ROUTE_TABLE.get(capability) is None:
+        noted = gap_log.add(Path(kb.base), need=need or capability, kind="data",
+                            why=f"tablero {project_id}/{name}", instead="no se agregó la pieza", project=project_id)
+        raise BoardError("unknown_capability", f"GaleCore no tiene la capacidad {capability!r}; la pieza no se agregó",
+                         gap={"id": noted["id"], "count": noted["count"]})
+
+
+def _ask_source(capability: str, raw: dict, ask: Ask, today: date, label: str | None = None) -> tuple[dict, dict, object, dict]:
+    """(params as stored, request, GaleCore's answer, route) of one source; asks GaleCore once."""
+    if not isinstance(raw, dict):
+        raise BoardError("invalid_piece", "params es un objeto {Nombre: valor}")
+    contract = next(c for c in KNOWN_CAPABILITIES if c.capability_id == capability)
+    route = _ROUTE_TABLE[capability]
+    declared = {p.name.lower() for p in contract.parameters}
+    params = dict(raw)
+    if "symbol" in raw and "symbol" not in declared and "ticker" in declared:
+        params = {("Ticker" if k == "symbol" else k): v for k, v in raw.items()}   # as `galecore get --symbol`
+    query = build_query_params(route, params)
+    passed = {k.lower() for k in [*params, *query]}
+    missing = [p.name for p in contract.parameters if p.required and p.name.lower() not in passed]
+    if missing:
+        raise BoardError("missing_params", f"faltan parámetros{' de ' + label if label else ''}: {', '.join(missing)}",
+                         missing_params=missing, accepted_params=[p.name for p in contract.parameters])
+
+    # Relative dates ("-90d") are kept as they are in the request and resolved to today only to validate.
+    source, target = route.get("source_param"), route.get("param_key")
+    relative = [target if k == source and target else k for k, v in params.items()
+                if isinstance(v, str) and _RELATIVE.match(v)]
+    resolved = {k: _relative_date(v, today) if isinstance(v, str) and _RELATIVE.match(v) else v for k, v in params.items()}
+    window = route.get("default_window_days")
+    if window and not {k.lower() for k in params} & {"from", "to"}:
+        query["From"], query["To"] = "-0d", f"+{window}d"
+        relative += ["From", "To"]
+    request = {"path": route["path"], "query": query}
+    if relative:
+        request["relative"] = relative
+    try:
+        data = ask(capability, resolved)
+    except Exception as exc:
+        first = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else exc.__class__.__name__
+        raise BoardError("api_error", f"GaleCore no respondió{' (' + label + ')' if label else ''}: {first}") from exc
+    return params, request, data, route
+
+
+def _need_list(data: object, path: str, what: str) -> list:
+    rows = _need_path(data, path, what)
+    if not isinstance(rows, list):
+        raise BoardError("bad_path", f"{what} {path!r} no es una lista en la respuesta", path=path, available=None)
+    return rows
+
+
 def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: str, today: date,
              what: str | None = None) -> dict:
     """The piece as it is stored (with its ``request``), or a BoardError; calls GaleCore once."""
@@ -269,20 +366,16 @@ def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: st
     capability = piece.get("capability")
     if not isinstance(capability, str) or not capability:
         raise BoardError("invalid_piece", "la pieza necesita capability")
-    contract = next((c for c in KNOWN_CAPABILITIES if c.capability_id == capability), None)
-    route = _ROUTE_TABLE.get(capability)
-    if contract is None or route is None:
-        noted = gap_log.add(Path(kb.base), need=str(piece.get("title") or capability), kind="data",
-                            why=f"tablero {project_id}/{name}", instead="no se agregó la pieza", project=project_id)
-        raise BoardError("unknown_capability", f"GaleCore no tiene la capacidad {capability!r}; la pieza no se agregó",
-                         gap={"id": noted["id"], "count": noted["count"]})
     title = piece.get("title")
     if not isinstance(title, str) or not title.strip():
         raise BoardError("invalid_piece", "la pieza necesita title")
     raw = piece.get("params") or {}
     if not isinstance(raw, dict):
         raise BoardError("invalid_piece", "params es un objeto {Nombre: valor}")
+    _known(capability, kb, project_id, name, str(title))
     refresh = piece.get("refresh") or default_refresh(capability)
+    if piece.get("shape") == "vega" and refresh == "live":
+        refresh = "5m"   # un gráfico calculado se redibuja por tiempo; en vivo es sólo el precio por socket
     stored = {**piece, "title": title.strip(), "refresh": refresh, "capability": capability, "params": dict(raw)}
     stored["id"] = _slug(piece["id"]) if piece.get("id") else _slug(title)
     if not isinstance(piece.get("shape"), str):
@@ -293,36 +386,16 @@ def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: st
     else:
         stored.pop("layout", None)
 
-    declared = {p.name.lower() for p in contract.parameters}
-    if "symbol" in raw and "symbol" not in declared and "ticker" in declared:
-        stored["params"] = {("Ticker" if k == "symbol" else k): v for k, v in raw.items()}   # as `galecore get --symbol`
-    params = stored["params"]
-    query = build_query_params(route, params)
-    passed = {k.lower() for k in [*params, *query]}
-    missing = [p.name for p in contract.parameters if p.required and p.name.lower() not in passed]
-    if missing:
-        raise BoardError("missing_params", f"faltan parámetros: {', '.join(missing)}", missing_params=missing,
-                         accepted_params=[p.name for p in contract.parameters])
-
-    # Relative dates ("-90d") are kept as they are in the request and resolved to today only to validate.
-    source, target = route.get("source_param"), route.get("param_key")
-    relative = [target if k == source and target else k for k, v in params.items()
-                if isinstance(v, str) and _RELATIVE.match(v)]
-    resolved = {k: _relative_date(v, today) if isinstance(v, str) and _RELATIVE.match(v) else v for k, v in params.items()}
-    window = route.get("default_window_days")
-    if window and not {k.lower() for k in params} & {"from", "to"}:
-        query["From"], query["To"] = "-0d", f"+{window}d"
-        relative += ["From", "To"]
-    stored["request"] = {"path": route["path"], "query": query}
-    if relative:
-        stored["request"]["relative"] = relative
-
-    try:
-        data = ask(capability, resolved)
-    except Exception as exc:
-        first = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else exc.__class__.__name__
-        raise BoardError("api_error", f"GaleCore no respondió: {first}") from exc
+    stored["params"], stored["request"], data, route = _ask_source(capability, raw, ask, today)
     _check_paths(stored, data)
+    if stored.get("sources"):
+        sources = []
+        for src in stored["sources"]:
+            _known(src["capability"], kb, project_id, name, f"{title} · {src['name']}")
+            params, request, answer, _ = _ask_source(src["capability"], src.get("params") or {}, ask, today, src["name"])
+            _need_list(answer, src["rows"], f"rows de {src['name']}")
+            sources.append({**src, "params": params, "request": request})
+        stored["sources"] = sources
     stored["info"] = _info(what or stored["title"], route, refresh)   # the library says it in Spanish; else the title
     return stored
 
