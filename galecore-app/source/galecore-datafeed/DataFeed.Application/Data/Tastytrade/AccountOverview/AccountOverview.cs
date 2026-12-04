@@ -92,6 +92,75 @@ namespace DataFeed.Application.Data.Tastytrade.AccountOverview
         public List<PositionLineDto> Positions { get; set; } = new();
         /// <summary>Lo que no se pudo leer (fuente caída, sin cotización); se declara, no se inventa.</summary>
         public List<string> Missing { get; set; } = new();
+
+        // Inicio unificado (WS-0108): todos los brokers en USD, con filtro. Sin `broker` en la consulta queda "tastytrade"
+        // y estas listas vacías (el contrato de antes, que usa el harness).
+        /// <summary>"all" o el id del broker filtrado.</summary>
+        public string Scope { get; set; } = "tastytrade";
+        public List<OverviewBrokerDto> Brokers { get; set; } = new();
+        /// <summary>Cotización con que los pesos pasan a dólares (MEP venta); null si no se leyó.</summary>
+        public double? FxRate { get; set; }
+        public string? FxName { get; set; }
+        /// <summary>EE. UU. y Argentina: cuánto hay en cada mercado y cuánto de eso está en pesos.</summary>
+        public List<MarketTotalDto> Markets { get; set; } = new();
+        /// <summary>Acciones, ETF, CEDEAR, bonos, letras y fondos de cualquier broker (las opciones de Tastytrade van en Positions).</summary>
+        public List<HoldingLineDto> Holdings { get; set; } = new();
+        public List<CashLineDto> CashLines { get; set; } = new();
+    }
+
+    public class OverviewBrokerDto
+    {
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        /// <summary>ok | partial | error | missing | invalid | excluded | soon.</summary>
+        public string Status { get; set; } = "";
+        public string? Message { get; set; }
+        public double? ValueUsd { get; set; }
+        /// <summary>Dato de cierre (IBKR), con su fecha.</summary>
+        public bool IsClose { get; set; }
+        public string? ReportDate { get; set; }
+    }
+
+    public class MarketTotalDto
+    {
+        /// <summary>"us" (se mueve con EE. UU.: acciones, ETF, opciones y CEDEAR) o "ar" (bonos, letras, acciones locales, fondos y pesos).</summary>
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public double ValueUsd { get; set; }
+        public double? Pct { get; set; }
+        public double? PnlUsd { get; set; }
+        /// <summary>La parte valuada en pesos, ya en USD: su valor en dólares también se mueve con el MEP.</summary>
+        public double PesosUsd { get; set; }
+    }
+
+    public class HoldingLineDto
+    {
+        public string Broker { get; set; } = "";
+        public string Market { get; set; } = "";
+        /// <summary>Acción/ETF, CEDEAR, Acción, Bono, Letra, ON, Fondo u Opción.</summary>
+        public string Kind { get; set; } = "";
+        public string Symbol { get; set; } = "";
+        public string? Description { get; set; }
+        public double? Quantity { get; set; }
+        /// <summary>Precio y valor en la moneda del broker (ARS o USD).</summary>
+        public string Currency { get; set; } = "USD";
+        public double? LastPrice { get; set; }
+        public double? MarketValue { get; set; }
+        public double? MarketValueUsd { get; set; }
+        public double? PnlUsd { get; set; }
+        /// <summary>Resultado en la moneda del broker. En pesos, PnlUsd es este resultado pasado al MEP de hoy: no incluye lo que
+        /// se movió el dólar desde la compra (el broker no da el costo en dólares).</summary>
+        public double? Pnl { get; set; }
+        public double? WeightPct { get; set; }
+    }
+
+    public class CashLineDto
+    {
+        public string Broker { get; set; } = "";
+        public string Market { get; set; } = "";
+        public string Currency { get; set; } = "";
+        public double? Amount { get; set; }
+        public double? AmountUsd { get; set; }
     }
 
     public class ExposureDto
@@ -121,6 +190,7 @@ namespace DataFeed.Application.Data.Tastytrade.AccountOverview
     public class PositionLineDto
     {
         public string Id { get; set; } = "";
+        public string Broker { get; set; } = "tastytrade";
         public string Symbol { get; set; } = "";
         /// <summary>PUT_CS, CALL_CS, IC o EQUITY.</summary>
         public string Structure { get; set; } = "";

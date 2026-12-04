@@ -110,7 +110,7 @@ namespace DataFeed.Controllers
         [HttpGet("GaleCore/Account/Overview")]
         [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status409Conflict)]
         public async Task<IActionResult> AccountOverviewAsync([FromQuery] string? accountNumber,
-            [FromQuery] double? maxRiskPerTradePct, [FromQuery] double? maxOpenRiskPct,
+            [FromQuery] double? maxRiskPerTradePct, [FromQuery] double? maxOpenRiskPct, [FromQuery] string? broker,
             [FromServices] IServiceProvider services, CancellationToken ct)
         {
             // WS-0043 (owner 16/10): sin topes en la consulta, los del perfil del espacio del usuario logueado.
@@ -121,12 +121,32 @@ namespace DataFeed.Controllers
                 profile = await db.TraderSpaceItems.AsNoTracking()
                     .Where(i => i.OwnerId == userId.Value && i.Kind == "profile" && i.Key == "perfil")
                     .Select(i => i.Content).FirstOrDefaultAsync(ct);
-            return await Handle(new DataFeed.Application.Data.Tastytrade.AccountOverview.AccountOverviewRequest
+            var request = new DataFeed.Application.Data.Tastytrade.AccountOverview.AccountOverviewRequest
             {
                 AccountNumber = accountNumber,
                 MaxRiskPerTradePct = maxRiskPerTradePct, MaxOpenRiskPct = maxOpenRiskPct, ProfileJson = profile,
                 RulesJson = await LoadFileOrNullAsync("galecore_rules_core.json"),
-            });
+            };
+            // Sin `broker`: el Inicio de Tastytrade de siempre (lo usa el harness para el riesgo).
+            var brokers = services.GetService<DataFeed.Application.App.Brokers.BrokersService>();
+            if (broker == null || brokers == null || userId == null) return await Handle(request);
+
+            // WS-0108: Inicio unificado. Un broker caído no tapa a los otros: sale con su estado en `brokers`.
+            var scope = DataFeed.Application.App.Brokers.UnifiedOverview.NormalizeScope(broker);
+            var consolidatedTask = brokers.GetConsolidatedAsync(userId.Value, ct);
+            DataFeed.Application.Data.Tastytrade.AccountOverview.AccountOverviewResponse? tastytrade = null;
+            string? tastytradeMissing = null;
+            if (scope is "all" or DataFeed.Application.App.Brokers.BrokersService.Tastytrade)
+            {
+                try { tastytrade = await services.GetRequiredService<MediatR.IMediator>().Send(request, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    tastytradeMissing = "Tastytrade: no se pudo armar el detalle de opciones y riesgo; su valor sale de la cartera.";
+                }
+            }
+            var unified = DataFeed.Application.App.Brokers.UnifiedOverview.Build(scope, tastytrade, await consolidatedTask);
+            if (tastytradeMissing != null) unified.Missing.Add(tastytradeMissing);
+            return Ok(unified);
         }
 
         /// <summary>Encabezado de Mercado (WS-0036): último, cierre anterior, variación, volumen, máximo y mínimo del día.</summary>
