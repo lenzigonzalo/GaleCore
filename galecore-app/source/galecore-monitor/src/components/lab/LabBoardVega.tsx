@@ -25,9 +25,9 @@ const CONFIG = {
   line: { strokeWidth: 1.8 }, point: { filled: true, size: 30 }, bar: { cornerRadiusEnd: 2 },
   arc: { stroke: '#141414', strokeWidth: 1 },
   mark: { color: PALETTE[0] },
-  // Formatos del monitor (dd/mm, hasta 2 decimales): sin esto Vega mezcla «sáb 05» con «sep 13» y muestra 4 decimales.
+  // Formatos del monitor (dd/mm, 2 decimales fijos; cantidades enteras con «,d» en el spec): sin esto Vega mezcla «sáb 05» con «sep 13» y muestra 4 decimales.
   // Un gráfico intradiario pone su propio axis.format («%H:%M»).
-  axisTemporal: { format: '%d/%m' }, timeFormat: '%d/%m/%Y', numberFormat: ',.2~f',
+  axisTemporal: { format: '%d/%m' }, axisQuantitative: { format: ',.4~r' }, timeFormat: '%d/%m/%Y', numberFormat: ',.2f',
 };
 const FORMAT_LOCALE = { decimal: ',', thousands: '.', grouping: [3], currency: ['$ ', ''] };
 const TIME_LOCALE = {

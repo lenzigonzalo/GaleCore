@@ -72,8 +72,10 @@ números grandes con variación, dispersión, mapa de calor), usá `shape: "vega
   {"mark":{"type":"text","dy":26,"fontSize":12,"color":"#9a9a9a"},"encoding":{"x":{"field":"serie","type":"nominal","axis":null},"text":{"field":"serie"}}}]}`.
   Si el valor viene tal cual de GaleCore, mejor `numbers`.
 - El monitor pone tamaño, colores del tema y números con coma decimal: no pongas `width`, `height`, `config` ni colores
-  salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: el monitor ya pone fechas dd/mm y hasta 2
-  decimales; `".1%"` para porcentajes; en un gráfico intradiario, `"axis":{"format":"%H:%M"}`. Títulos de ejes en castellano.
+  salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: el monitor ya pone fechas dd/mm y 2
+  decimales; si ponés `format`, precios, tasas y variaciones van con 2 decimales fijos (`",.2f"`, `"+.2f"`), sin `~`
+  ni más decimales; cantidades enteras `",d"`; un número en un texto armado va con `format(datum.x, ',.2f')` (ya
+  sale con coma decimal), nunca `toString` + `replace`; en un gráfico intradiario, `"axis":{"format":"%H:%M"}`. Títulos de ejes en castellano.
 - Sin `url`, `href`, `image`, `usermeta` ni `datasets`: los datos son sólo de GaleCore.
 - Las velas vienen en `rows: "data"` con `time` en milisegundos (`"type":"temporal"`), `open`, `high`, `low`, `close`.
 - Opciones por strike (volatilidad implícita de calls y puts, gamma, interés abierto): `compute.gex_analysis`,
