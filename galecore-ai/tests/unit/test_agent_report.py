@@ -159,6 +159,7 @@ def test_skill_run_in_the_cloud_reads_the_skill_with_the_agents_key(env, monkeyp
     monkeypatch.setattr(cli, "knowledge_dir", lambda: tmp_path / "kb")
     monkeypatch.setattr("galecore_ai.adapters.galecore_space.SpaceClient",
                         lambda *a, **k: pytest.fail("cloud run must not log in"))
+    monkeypatch.setattr(cli, "_runs_as_cloud_routine", lambda: True)   # this PC may have a Dev login
     files = {"SKILL.md": "---\nname: Cierre\ndescription: x\n---\n", "scripts/c.py": "import json\nprint(json.dumps({'v': 7}))\n"}
     content, _ = skill_space.build_content(files)
     gets = []

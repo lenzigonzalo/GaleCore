@@ -575,6 +575,19 @@ async def _cmd_inventory(args: argparse.Namespace) -> None:
     print(inventory.render(inv))
 
 
+def _runs_as_cloud_routine() -> bool:
+    """A cloud routine has the agents key and no user login. A PC that creates agents also keeps the key in its
+    environment (BF-0024): with a login there, the trader's own space is read with the login."""
+    if not os.environ.get("GALECORE_AGENT_KEY", "").strip():
+        return False
+    from galecore_ai.adapters.galecore_space import SpaceError, credentials
+    try:
+        credentials()
+    except SpaceError:
+        return True
+    return False
+
+
 def _agent_key_skill_finder():
     """`finder(key)` for skill_space: the skill piece as the cloud routine's agents key reads it (no login)."""
     from galecore_ai.application import agent_report as ar
@@ -643,7 +656,7 @@ def _cmd_skill(args: argparse.Namespace) -> None:
             if args.skill_command == "save":
                 _json_out(skill_space.save(SpaceClient(), Path(args.folder), key=args.key, shared=args.shared, test=args.test))
             else:
-                if os.environ.get("GALECORE_AGENT_KEY", "").strip():   # a cloud routine: no login, the agents key reads it
+                if _runs_as_cloud_routine():   # a cloud routine: no login, the agents key reads it
                     pulled = skill_space.pull(None, args.key, Path(args.folder), finder=_agent_key_skill_finder())
                 else:
                     pulled = skill_space.pull(SpaceClient(), args.key, Path(args.folder))
@@ -660,7 +673,7 @@ def _cmd_skill(args: argparse.Namespace) -> None:
             from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
             from galecore_ai.application import agent_report as ar
             try:
-                if os.environ.get("GALECORE_AGENT_KEY", "").strip():   # a cloud routine: the agents key reads the skill
+                if _runs_as_cloud_routine():   # a cloud routine: the agents key reads the skill
                     folder, version = skill_space.materialize(None, args.skill, _agent_key_skill_finder())
                 else:
                     folder, version = skill_space.materialize(SpaceClient(), args.skill)

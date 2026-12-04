@@ -1,7 +1,7 @@
 ---
 name: capability-builder
 skill_id: capability_builder
-version: 1.1.0
+version: 1.2.0
 display_name: Crear skill
 description: >
   Convierte un pedido del trader («quiero una skill que me diga qué merece mi atención hoy», «cada mañana decime cómo
@@ -36,7 +36,10 @@ Antes de proponer qué armar o vigilar, `catalog map` (vigila_solo, capacidades,
    - un dato o un cálculo (un registro diario de GEX) → GaleCore: `gap add --kind data|calc` y decir que se le pide a
      GaleCore;
    - vigilar un nivel («avisame si cruza el gamma cero») → el supervisor (`supervise watch`, por código, sin costo);
-   - una forma de pensar o responder («así analizá un spread») → una skill (este molde);
+   - una forma de pensar o responder («así analizá un spread») → una skill (este molde): **de texto** si es criterio,
+     orden o qué mirar; **con código** sólo si hay un cálculo determinista que se repite sobre datos que GaleCore ya
+     sirve (un ratio, una media, un conteo); si el dato no está en GaleCore, o el cálculo es pesado, histórico o le
+     sirve a todos, es GaleCore (primer punto), no un script;
    - un trabajo de juicio programado («decime cada mañana…») → un agente sobre una skill (cuesta tokens por corrida);
    - una vista siempre en pantalla → front de GaleCore (no se arma acá; queda pendiente).
    Un pedido puede ser dos cosas (el reporte es un agente, el cruce del nivel es una vigilancia): ofrecer ambas.
@@ -93,8 +96,9 @@ trader.
 ### Skill con código (en el espacio del trader, no en el repo)
 Una carpeta (`SKILL.md` + `scripts/*.py`, formato `skill-folder/1`) que se guarda en el espacio y se corre como las del
 catálogo: `skill run <clave> <script>`. Comandos: `python -B -m galecore_ai.adapters.cli skill …`.
-1. **Armá la carpeta en el proyecto**, `skills/<nombre>/`: `SKILL.md` con frontmatter `name` y `description` (una frase:
-   qué calcula y cuándo usarla) y cuerpo corto (qué recibe, qué devuelve); `scripts/<x>.py` trae los datos con
+1. **Armá la carpeta en el proyecto**, `skills/<nombre>/`: `SKILL.md` con frontmatter `name` (minúsculas con guiones),
+   `display_name` (el nombre corto en palabras del trader, el que ve en Configuración y en «/») y `description` (una
+   frase: qué calcula y cuándo usarla) y cuerpo corto (qué recibe, qué devuelve); `scripts/<x>.py` trae los datos con
    `from galecore_ai import data` y `data.get("<capacidad>", symbol=…)` (capacidades de `galecore list`) e imprime
    **un JSON** por stdout. Sólo biblioteca estándar y `galecore_ai`: el agente en la nube instala sólo el harness (otra
    librería anda en la PC y falla en la nube). Si faltan datos, el JSON dice `"estado": "sin evaluar"` y qué falta;
