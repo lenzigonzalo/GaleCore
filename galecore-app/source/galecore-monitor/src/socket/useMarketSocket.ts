@@ -213,8 +213,10 @@ export function useMarketSocket(tickers: string[] = []) {
     const holders = holdersRef.current, n = (holders.get(symbol) || 0) + 1;
     holders.set(symbol, n);
     const conn = connectionRef.current;
+    if (tickersRef.current.includes(symbol)) return;   // el universo ya lo streamea la plataforma: otra alta no tiene baja
     if (n === 1 && conn?.state === signalR.HubConnectionState.Connected) {
-      conn.invoke('Subscribe', symbol, false).catch(console.error);
+      // Si el alta falla, se olvida: el próximo que lo pida lo vuelve a intentar.
+      conn.invoke('Subscribe', symbol, false).catch(e => { console.error(e); holdersRef.current.delete(symbol); setStreaming(symbol, false); });
       setStreaming(symbol, true);
     }
   }, [setStreaming]);

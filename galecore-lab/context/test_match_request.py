@@ -60,8 +60,16 @@ def test_board_word_without_confident_catalog():
     assert "[capacidad para este pedido]" not in run("abrí el tablero html de la macro", unsure)
 
 
-@pytest.mark.parametrize("prompt", ["Gracias por el tablero", "No quiero un tablero, reescribí este párrafo"])
+@pytest.mark.parametrize("prompt", ["Gracias por el tablero", "No quiero un tablero, reescribí este párrafo",
+                                    "No cambies el tablero, sólo explicame el informe", "Tablero no, sólo un resumen"])
 def test_board_mention_without_intent(prompt):
     """Una mención al pasar o una negación no cargan la skill (revisión de Codex, 04/12)."""
     unsure = {"confident": False, "options": [{"capability": "research", "serves": "x", "example": "y"}]}
     assert "[capacidad para este pedido] tablero" not in run(prompt, unsure)
+
+
+@pytest.mark.parametrize("prompt", ["Actualizá el tablero del proyecto",
+                                    "No quiero un informe. Armá un tablero de seguimiento"])
+def test_board_request_in_any_sentence(prompt):
+    unsure = {"confident": False, "options": [{"capability": "research", "serves": "x", "example": "y"}]}
+    assert "[capacidad para este pedido] tablero" in run(prompt, unsure)

@@ -1,6 +1,6 @@
 ---
 name: tablero
-version: 1.4.0
+version: 1.4.1
 display_name: Tablero vivo
 description: >
   Arma o cambia un tablero vivo del proyecto con `board apply`: una receta de piezas (qué dato de GaleCore, qué
@@ -17,7 +17,8 @@ Cada comando es un paso del modelo y cuesta (~30 mil tokens cada uno). Todo el p
 todas las operaciones. No explores antes: no `galecore list`, `galecore get`, `catalog map`, `--help`, `AGENTS.md`,
 `sources query` ni `board show` (salvo que no sepas los ids de las piezas: entonces un `board list`). `apply` ya llama a
 GaleCore con cada pieza: si una ruta o un parámetro no existe, la respuesta trae las claves que hay y se corrige con un
-segundo `apply` sólo con lo que falló. No verifiques en el monitor ni abras el navegador: lo valida `apply`. Nunca
+segundo `apply` sólo con lo que falló. No verifiques en el monitor ni abras el navegador: `apply` valida los datos (rutas, parámetros y
+`rows`), no el dibujo; en `vega`, que cada `field` del spec exista en las filas lo cuidás vos. Nunca
 escribir el `.board.json` ni HTML a mano. Los tableros que terminan en `-prueba` no se tocan.
 
 El JSON va por stdin con `--ops -`, para no pelear con comillas (en PowerShell, con un here-string literal):
@@ -49,7 +50,8 @@ Operaciones (la lista que va por stdin):
 ## Piezas
 `{"id", "title", "shape", "capability", "params", "fields"?, "rows"?, "sort"?, "limit"?, "series"?, "refresh"?}`
 - `shape`: `number` (1 campo), `numbers` (1–6), `table`, `list`, `line` (`series: {x, y}`), `candles`, `gex_profile`, `vega` (abajo).
-  `table`/`list`/`line`/`gex_profile` llevan `rows` (ruta a la lista).
+  `table`/`list`/`line`/`gex_profile` llevan `rows` (ruta a la lista); `gex_profile` lleva exactamente 2 `fields`
+  (strike y valor).
 - `fields`: `[{path, label, unit?, format?}]`; `unit`: `usd|musd|busd|pct|pts`; `format`: `price|compact|pct|int|date`.
 - `refresh`: no lo pongas (el harness elige: cotización en vivo, cálculos cada 5 min, series al cierre).
 - Fechas relativas para que no envejezca: `"-90d"`.
@@ -72,9 +74,9 @@ números grandes con variación, dispersión, mapa de calor), usá `shape: "vega
   {"mark":{"type":"text","dy":26,"fontSize":12,"color":"#9a9a9a"},"encoding":{"x":{"field":"serie","type":"nominal","axis":null},"text":{"field":"serie"}}}]}`.
   Si el valor viene tal cual de GaleCore, mejor `numbers`.
 - El monitor pone tamaño, colores del tema y números con coma decimal: no pongas `width`, `height`, `config` ni colores
-  salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: el monitor ya pone fechas dd/mm y 2
-  decimales; si ponés `format`, precios, tasas y variaciones van con 2 decimales fijos (`",.2f"`, `"+.2f"`), sin `~`
-  ni más decimales; cantidades enteras `",d"`; un número en un texto armado va con `format(datum.x, ',.2f')` (ya
+  salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: el monitor ya pone fechas dd/mm y hasta 2
+  decimales; precios, tasas y variaciones llevan `format` con 2 decimales fijos (`",.2f"`, `"+.2f"`), sin `~` ni
+  más decimales; cantidades enteras `",d"`; un número en un texto armado va con `format(datum.x, ',.2f')` (ya
   sale con coma decimal), nunca `toString` + `replace`; en un gráfico intradiario, `"axis":{"format":"%H:%M"}`. Títulos de ejes en castellano.
 - Sin `url`, `href`, `image`, `usermeta` ni `datasets`: los datos son sólo de GaleCore.
 - Las velas vienen en `rows: "data"` con `time` en milisegundos (`"type":"temporal"`), `open`, `high`, `low`, `close`.

@@ -97,10 +97,14 @@ def _files_dir(kb: KnowledgeBase, project_id: str) -> Path:
 def _path(kb: KnowledgeBase, project_id: str, name: str) -> Path:
     files = _files_dir(kb, project_id)
     path = files / f"{_name(name)}{SUFFIX}"
-    # Lo que se lee o escribe queda en el proyecto aunque files/ o el tablero sea un enlace (revisión de Codex, 04/12).
-    if not path.resolve().is_relative_to(files.parent.resolve()):
-        raise BoardError("bad_name", f"el tablero {name!r} apunta fuera del proyecto")
+    _inside(path, files.parent, name)
     return path
+
+
+def _inside(path: Path, project: Path, name: str) -> None:
+    """Lo que se lee o escribe queda en el proyecto aunque files/, .boards/ o el archivo sea un enlace (Codex, 04/12)."""
+    if not path.resolve().is_relative_to(project.resolve()):
+        raise BoardError("bad_name", f"el tablero {name!r} apunta fuera del proyecto")
 
 
 def _load(path: Path, name: str) -> dict:
@@ -121,13 +125,22 @@ def _write(path: Path, board: dict, *, backup: bool) -> None:
         old = path.read_text(encoding="utf-8")
         version = json.loads(old).get("version", 1)
         saved = path.parent / ".boards" / path.name.removesuffix(SUFFIX) / f"v{version}.json"
+        _inside(saved, path.parent.parent, path.name)
         saved.parent.mkdir(parents=True, exist_ok=True)
         saved.write_text(old, encoding="utf-8")
         board["version"] = version + 1
     board["updated_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")   # two writers never share the temp
     tmp.write_text(json.dumps(board, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    for attempt in range(20):   # Windows: falla mientras otro proceso (el Lab, el monitor) lo tiene abierto para leer
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                tmp.unlink(missing_ok=True)
+                raise BoardError("board_busy", "el tablero está abierto en otro lado; probá de nuevo") from None
+            time.sleep(0.05)
 
 
 def _result(path: Path, board: dict) -> dict:
@@ -445,6 +458,8 @@ def list_boards(kb: KnowledgeBase, project_id: str) -> dict:
     out = []
     folder = _files_dir(kb, project_id)
     for f in sorted(folder.glob(f"*{SUFFIX}")) if folder.is_dir() else []:
+        if not f.resolve().is_relative_to(folder.parent.resolve()):
+            continue
         try:
             b = _load(f, f.name)
         except BoardError:
@@ -455,49 +470,37 @@ def list_boards(kb: KnowledgeBase, project_id: str) -> dict:
     return {"ok": True, "boards": out}
 
 
+def _one(kb: KnowledgeBase, project_id: str, name: str, op: dict, ask: Ask | None, today: date | None) -> dict:
+    """A single command (add, set, remove, move) goes through apply_ops: the same lock and re-read, so it never
+    overwrites what the monitor or the chat saved meanwhile (revisión de Codex, 04/12)."""
+    out = apply_ops(kb, project_id, name, [op], ask or (lambda capability, params: None), today=today)
+    if out["failed"]:
+        bad = out["failed"][0]
+        detail = {k: v for k, v in bad.items() if k not in ("i", "op", "id", "error", "message")}
+        raise BoardError(bad["error"], bad["message"], **detail)
+    return _result(_path(kb, project_id, name), {"version": out["version"],
+                                                 "pieces": [{"id": i} for i in out["pieces"]]})
+
+
 def add_piece(kb: KnowledgeBase, project_id: str, name: str, piece: dict, ask: Ask, today: date | None = None) -> dict:
-    path = _path(kb, project_id, name)
-    board = _load(path, name)
-    stored = _prepare(piece, ask, kb, project_id, path.name.removesuffix(SUFFIX), today or _today())
-    if any(p["id"] == stored["id"] for p in board["pieces"]):
-        raise BoardError("piece_exists", f"ya hay una pieza {stored['id']!r} en el tablero (usá set para cambiarla)")
-    board["pieces"].append(stored)
-    _write(path, board, backup=True)
-    return _result(path, board)
+    if not isinstance(piece, dict):
+        raise BoardError("invalid_piece", "la pieza es un objeto JSON")
+    return _one(kb, project_id, name, {"op": "add", "piece": piece}, ask, today)
 
 
 def set_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str, piece: dict, ask: Ask,
               today: date | None = None) -> dict:
-    path = _path(kb, project_id, name)
-    board = _load(path, name)
-    index = _index(board, piece_id)
-    if isinstance(piece, dict) and piece.get("id") not in (None, piece_id):
-        raise BoardError("invalid_piece", f"el id de la pieza ({piece['id']!r}) no coincide con --piece-id {piece_id!r}")
-    stored = _prepare({"layout": board["pieces"][index].get("layout"), **piece, "id": piece_id}
-                      if isinstance(piece, dict) else piece, ask, kb, project_id,
-                      path.name.removesuffix(SUFFIX), today or _today())
-    board["pieces"][index] = stored
-    _write(path, board, backup=True)
-    return _result(path, board)
+    if not isinstance(piece, dict):
+        raise BoardError("invalid_piece", "la pieza es un objeto JSON")
+    return _one(kb, project_id, name, {"op": "set", "id": piece_id, "piece": piece}, ask, today)
 
 
 def remove_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str) -> dict:
-    path = _path(kb, project_id, name)
-    board = _load(path, name)
-    del board["pieces"][_index(board, piece_id)]
-    _write(path, board, backup=True)
-    return _result(path, board)
+    return _one(kb, project_id, name, {"op": "remove", "id": piece_id}, None, None)
 
 
 def move_piece(kb: KnowledgeBase, project_id: str, name: str, piece_id: str, to: int) -> dict:
-    path = _path(kb, project_id, name)
-    board = _load(path, name)
-    index = _index(board, piece_id)
-    if not 0 <= to < len(board["pieces"]):
-        raise BoardError("bad_index", f"--to va de 0 a {len(board['pieces']) - 1}")
-    board["pieces"].insert(to, board["pieces"].pop(index))
-    _write(path, board, backup=True)
-    return _result(path, board)
+    return _one(kb, project_id, name, {"op": "move", "id": piece_id, "to": to}, None, None)
 
 
 def _memoized(ask: Ask) -> Ask:
@@ -616,26 +619,33 @@ def _locked(path: Path, wait: float = 20.0, stale: float = 60.0):
     """An exclusive lock next to the board while it is re-read, changed and written (chat and monitor apply at once)."""
     lock = path.with_name(path.name + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
-    end = time.monotonic() + wait
+    end, mine = time.monotonic() + wait, uuid.uuid4().hex
     while True:
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, mine.encode())
             os.close(fd)
             break
         except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > stale:   # left by a process that died
-                    lock.unlink(missing_ok=True)
+            try:   # left by a process that died: whoever renames it first takes it away, the other keeps waiting
+                if time.time() - lock.stat().st_mtime > stale:
+                    gone = lock.with_name(f"{lock.name}.{mine}.stale")
+                    lock.rename(gone)
+                    gone.unlink(missing_ok=True)
                     continue
             except OSError:
-                continue
+                pass
             if time.monotonic() > end:
                 raise BoardError("board_busy", "el tablero se está guardando desde otro lado; probá de nuevo") from None
             time.sleep(0.05)
     try:
         yield
     finally:
-        lock.unlink(missing_ok=True)
+        try:   # only our own lock: never the one another process took after ours went stale
+            if lock.read_text(encoding="utf-8") == mine:
+                lock.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 

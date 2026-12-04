@@ -175,9 +175,11 @@ function drawWhy(e: unknown): string {
 
 /** Por qué no llegó el dato: lo que dice la respuesta de GaleCore, o que no hubo respuesta. */
 function fetchWhy(e: unknown): string {
+  if ((e as { outside?: boolean })?.outside) return 'la pieza pide un dato que no es de GaleCore';
   const r = (e as { response?: { status?: number } })?.response;
   if (!r) return 'GaleCore no respondió (sin conexión o se cortó)';
-  if (r.status === 401 || r.status === 403) return 'la sesión venció: volvé a entrar';
+  if (r.status === 401) return 'la sesión venció: volvé a entrar';
+  if (r.status === 403) return 'tu usuario no tiene permiso para este dato';
   if (r.status === 404) return 'GaleCore ya no tiene este dato (la ruta cambió)';
   if (r.status === 400) return 'GaleCore rechazó el pedido (parámetros de la pieza)';
   return `GaleCore respondió con error ${r.status}`;
@@ -383,7 +385,8 @@ function Card({ piece, state, now, sizeLabel, onRetry }: { piece: BoardPiece; st
   const interval = INTERVALS[piece.refresh];
   const failed = state?.status === 'error';
   const [tip, setTip] = useState<ReturnType<typeof box> | null>(null);
-  const lastX = piece.shape === 'line' && state?.data !== undefined ? (() => { try { const rows = rowsOf(piece, state.data); return String(getPath(rows[rows.length - 1], piece.series!.x) ?? ''); } catch { return ''; } })() : '';
+  // Fecha del dato de una línea: la más nueva, venga el orden que venga.
+  const lastX = piece.shape === 'line' && state?.data !== undefined ? (() => { try { const xs = rowsOf(piece, state.data).map(r => String(getPath(r, piece.series!.x) ?? '')).filter(Boolean).sort(); return xs[xs.length - 1] || ''; } catch { return ''; } })() : '';
   let status: React.ReactNode = null;
   if (piece.refresh === 'live') status = <span className="lb-live"><i/>en vivo</span>;
   else if (state?.data !== undefined && state.status !== 'loading' && dataTime(state.data) && !(piece.refresh === '1d' && lastX)) status = 'al ' + dataTime(state.data);
@@ -433,7 +436,8 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
       if (hit?.promise) return hit.promise;
       if (!force && hit && hit.data !== undefined && attempt - hit.at < REUSE_MS) return Promise.resolve(hit.data);
       const entry: { promise?: Promise<unknown>; at: number; data?: unknown } = { at: 0 };
-      entry.promise = apiClient.get(path, { params }).then(r => r.data);
+      // Sólo rutas de GaleCore: una receta tocada a mano no puede mandar el pedido (con la sesión) a otro sitio.
+      entry.promise = /^\/[A-Za-z]/.test(path) ? apiClient.get(path, { params }).then(r => r.data) : Promise.reject(Object.assign(new Error('ruta'), { outside: true }));
       cache.current.set(key, entry);
       entry.promise.then(d => { entry.promise = undefined; entry.data = d; entry.at = Date.now(); }, () => { cache.current.delete(key); });
       return entry.promise;
@@ -449,17 +453,6 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
     );
   }, [setState]);
 
-  // Al releer la receta: las piezas que no cambiaron conservan sus datos; las nuevas o cambiadas piden; las sacadas desaparecen.
-  useEffect(() => {
-    const next: Record<string, string> = {}, kept: Record<string, PieceState> = {};
-    for (const p of pieces) { next[p.id] = signature(p); if (current.current[p.id]?.sig === next[p.id]) kept[p.id] = current.current[p.id]; }
-    sigs.current = next; current.current = kept; setStates(kept);
-    for (const p of pieces) if (!kept[p.id]) load(p, false);
-  }, [pieces, load]);
-
-  const [now, setNow] = useState(() => Date.now());
-  const piecesRef = useRef(pieces);
-  useEffect(() => { piecesRef.current = pieces; }, [pieces]);
   // A la vista de verdad: con el Lab oculto (otra sección del monitor) o la pestaña del grupo en otra, no se pide nada
   // ni se escucha el precio (revisión de Codex, 04/12). Sin IntersectionObserver (tests), siempre a la vista.
   const grid = useRef<HTMLDivElement>(null);
@@ -472,6 +465,17 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
     observer.observe(el);
     return () => observer.disconnect();
   }, [board]);   // la grilla aparece cuando la receta se pudo leer
+  // Al releer la receta: las piezas que no cambiaron conservan sus datos; las nuevas o cambiadas piden; las sacadas desaparecen.
+  useEffect(() => {
+    const next: Record<string, string> = {}, kept: Record<string, PieceState> = {};
+    for (const p of pieces) { next[p.id] = signature(p); if (current.current[p.id]?.sig === next[p.id]) kept[p.id] = current.current[p.id]; }
+    sigs.current = next; current.current = kept; setStates(kept);
+    if (shownRef.current) for (const p of pieces) if (!kept[p.id]) load(p, false);   // oculto: lo pide tick al volver
+  }, [pieces, load]);
+
+  const [now, setNow] = useState(() => Date.now());
+  const piecesRef = useRef(pieces);
+  useEffect(() => { piecesRef.current = pieces; }, [pieces]);
   /** Por tiempo: sólo con la pestaña a la vista; al volver, lo que venció se pide. */
   const tick = useCallback(() => {
     if (document.visibilityState !== 'visible' || !shownRef.current) return;
@@ -479,7 +483,7 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
     setNow(t);
     for (const p of piecesRef.current) {
       const every = INTERVALS[p.refresh], s = current.current[p.id];
-      if (every && s && s.status !== 'loading' && t - s.attempt >= every) load(p, false);
+      if (!s || (every && s.status !== 'loading' && t - s.attempt >= every)) load(p, false);
     }
   }, [load]);
   useEffect(() => {

@@ -296,3 +296,11 @@ test('dataTime: la hora del dato de GaleCore (sólo hora + día de retrievedAt, 
   expect(dataTime([{ asOf: '2026-12-01' }, {}])).toBe('01/12');
   expect(dataTime({ data: [] })).toBe('');
 });
+
+test('una receta con una ruta que no es de GaleCore no pide nada y lo dice', async () => {
+  const outside = JSON.parse(text().replace('/Data/Cboe/IndexHistory', 'https://otro.sitio/robar'));
+  render(<LabBoard text={JSON.stringify(outside)} market={market()}/>);
+  const vix = screen.getByRole('region', { name: 'VIX diario' });
+  expect(await within(vix).findByText('La pieza pide un dato que no es de GaleCore.')).toBeInTheDocument();
+  expect(get.mock.calls.some(c => String(c[0]).startsWith('http'))).toBe(false);
+});

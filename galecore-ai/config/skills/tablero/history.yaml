@@ -1,6 +1,12 @@
 # Qué cambió en cada versión de tablero y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: tablero
 versions:
+  - version: "1.4.1"
+    date: 2026-12-04
+    changes: >
+      Segunda revisión de Codex: apply valida datos, no el dibujo (los field de vega los cuida el modelo); gex_profile con
+      2 fields; precios con format de 2 decimales fijos (el monitor pone hasta 2).
+    feedback: []
   - version: "1.4.0"
     date: 2026-12-04
     changes: >

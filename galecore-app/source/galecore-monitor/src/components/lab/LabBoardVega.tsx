@@ -25,9 +25,9 @@ const CONFIG = {
   line: { strokeWidth: 1.8 }, point: { filled: true, size: 30 }, bar: { cornerRadiusEnd: 2 },
   arc: { stroke: '#141414', strokeWidth: 1 },
   mark: { color: PALETTE[0] },
-  // Formatos del monitor (dd/mm, 2 decimales fijos; cantidades enteras con «,d» en el spec): sin esto Vega mezcla «sáb 05» con «sep 13» y muestra 4 decimales.
+  // Formatos del monitor (dd/mm, hasta 2 decimales; los precios con 2 fijos los pide el spec con «,.2f»): sin esto Vega mezcla «sáb 05» con «sep 13» y muestra 4 decimales.
   // Un gráfico intradiario pone su propio axis.format («%H:%M»).
-  axisTemporal: { format: '%d/%m' }, axisQuantitative: { format: ',.4~r' }, timeFormat: '%d/%m/%Y', numberFormat: ',.2f',
+  axisTemporal: { format: '%d/%m' }, timeFormat: '%d/%m/%Y', numberFormat: ',.2~f',
 };
 const FORMAT_LOCALE = { decimal: ',', thousands: '.', grouping: [3], currency: ['$ ', ''] };
 const TIME_LOCALE = {
@@ -68,6 +68,6 @@ export function LabBoardVega({ spec, datasets }: { spec: Record<string, unknown>
     }).catch((e: unknown) => { if (!gone) setError(e instanceof Error ? e.message : String(e)); });
     return () => { gone = true; ro?.disconnect(); view?.finalize(); };
   }, [spec, datasets]);
-  if (error) return <div className="lb-err" role="alert"><b>No se pudo dibujar el gráfico</b><span>{error.slice(0, 200)}</span></div>;
+  if (error) return <div className="lb-err" role="alert" title={error.slice(0, 300)}><b>No se pudo dibujar el gráfico</b><span>El gráfico de esta pieza tiene un error.</span><span>Pedile al chat que lo corrija.</span></div>;
   return <div ref={el} className="lb-vega"/>;
 }
