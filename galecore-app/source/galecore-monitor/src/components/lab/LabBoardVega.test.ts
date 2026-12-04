@@ -20,3 +20,10 @@ test('vegaSpec: saca usermeta (opciones de vega-embed) y corta las filas en MAX_
   expect(out.usermeta).toBeUndefined();
   expect((out.datasets as any).main).toHaveLength(MAX_ROWS);
 });
+
+test('vegaSpec: fechas dd/mm y hasta 2 decimales por defecto; el spec puede cambiarlos', () => {
+  const out = vegaSpec({ mark: 'line' }, { main: [] });
+  expect((out.config as any).axisTemporal.format).toBe('%d/%m');
+  expect((out.config as any).numberFormat).toBe(',.2~f');
+  expect((vegaSpec({ mark: 'line', config: { axisTemporal: { format: '%H:%M' } } }, { main: [] }).config as any).axisTemporal.format).toBe('%H:%M');
+});

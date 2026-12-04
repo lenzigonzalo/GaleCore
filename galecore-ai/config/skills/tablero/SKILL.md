@@ -1,6 +1,6 @@
 ---
 name: tablero
-version: 1.3.0
+version: 1.4.0
 display_name: Tablero vivo
 description: >
   Arma o cambia un tablero vivo del proyecto con `board apply`: una receta de piezas (qué dato de GaleCore, qué
@@ -60,7 +60,7 @@ números grandes con variación, dispersión, mapa de calor), usá `shape: "vega
 `spec`, sin `data` de afuera:
 - La fuente principal es la de la pieza (`capability`, `params`, `rows`): en el spec se llama `main` y es la que se usa
   si no ponés `data`.
-- Otras fuentes de GaleCore (hasta 4): `"sources":[{"name":"qqq","capability":…,"params":…,"rows":…}]`, y en el spec
+- Otras fuentes de GaleCore (hasta 3, más la principal): `"sources":[{"name":"qqq","capability":…,"params":…,"rows":…}]`, y en el spec
   `{"data":{"name":"qqq"}}` (en un `layer` o con `lookup`). Cada fuente se valida con una llamada real.
 - Los cálculos van en `transform` (no en GaleCore ni a mano): variación diaria/semanal/mensual con `window`
   (`{"op":"lag","param":5,"field":"close","as":"c5"}` + `calculate` `"datum.close/datum.c5-1"`), `filter`, `calculate`,
@@ -72,9 +72,9 @@ números grandes con variación, dispersión, mapa de calor), usá `shape: "vega
   {"mark":{"type":"text","dy":26,"fontSize":12,"color":"#9a9a9a"},"encoding":{"x":{"field":"serie","type":"nominal","axis":null},"text":{"field":"serie"}}}]}`.
   Si el valor viene tal cual de GaleCore, mejor `numbers`.
 - El monitor pone tamaño, colores del tema y números con coma decimal: no pongas `width`, `height`, `config` ni colores
-  salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: `"format":",.2f"`, `".1%"`, fechas
-  `"timeUnit":"yearmonthdate"`. Títulos de ejes en castellano.
-- Sin `url`, `href`, `image` ni `datasets`: los datos son sólo de GaleCore.
+  salvo verde/rojo para subas y bajas (`#3ecf8e` / `#ed6666`). Formatos: el monitor ya pone fechas dd/mm y hasta 2
+  decimales; `".1%"` para porcentajes; en un gráfico intradiario, `"axis":{"format":"%H:%M"}`. Títulos de ejes en castellano.
+- Sin `url`, `href`, `image`, `usermeta` ni `datasets`: los datos son sólo de GaleCore.
 - Las velas vienen en `rows: "data"` con `time` en milisegundos (`"type":"temporal"`), `open`, `high`, `low`, `close`.
 - Opciones por strike (volatilidad implícita de calls y puts, gamma, interés abierto): `compute.gex_analysis`,
   `rows: "gex.byExpiry"` (cada vencimiento con `expiration`, `dte`, `expirationType` y su lista `strikes`): elegir el

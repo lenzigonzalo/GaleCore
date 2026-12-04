@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import apiClient from '../../api/client';
 import { useMarketStore } from '../../store/useMarketStore';
 import { applyBoard, fetchBoardLibrary } from '../../api/lab';
-import { LabBoard, getPath, layoutOf, minSize, resolveQuery } from './LabBoard';
+import { dataTime, LabBoard, getPath, layoutOf, minSize, resolveQuery } from './LabBoard';
 import { QQQ_BOARD } from './labBoardFixture.testutil';
 
 jest.mock('../../api/client', () => ({ __esModule: true, default: { get: jest.fn() } }));
@@ -289,4 +289,10 @@ test('una receta sin info muestra sólo cuándo se actualiza y la próxima', asy
   expect(tip).toHaveTextContent('Se actualizauna vez al día');
   expect(tip).not.toHaveTextContent('Origen');
   expect(tip).not.toHaveTextContent('Dato');
+});
+
+test('dataTime: la hora del dato de GaleCore (sólo hora + día de retrievedAt, fecha, o nada)', () => {
+  expect(dataTime({ asOf: '12:27:11', retrievedAt: '2026-12-04T15:39:21Z' })).toMatch(/^04\/12 12:27$/);
+  expect(dataTime([{ asOf: '2026-12-01' }, {}])).toBe('01/12');
+  expect(dataTime({ data: [] })).toBe('');
 });

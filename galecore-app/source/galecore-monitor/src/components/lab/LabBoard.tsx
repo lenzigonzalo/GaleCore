@@ -368,6 +368,17 @@ function Detail({ piece, state, anchor }: { piece: BoardPiece; state?: PieceStat
   </div>, document.body);
 }
 
+/** La hora del dato que trae GaleCore (`asOf`; si es sólo hora, el día sale de `retrievedAt`), o nada. */
+export function dataTime(data: unknown): string {
+  const body = (Array.isArray(data) ? data[0] : data) as { asOf?: unknown; retrievedAt?: unknown } | undefined;
+  const asOf = body && typeof body === 'object' ? body.asOf : undefined;
+  if (typeof asOf !== 'string' || !asOf) return '';
+  const hm = /^(\d{2}):(\d{2})(:\d{2})?$/.exec(asOf);
+  if (!hm) { const shown = fmtBoardValue(asOf, undefined, /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? 'date' : undefined); return shown === asOf ? '' : shown; }
+  const day = typeof body?.retrievedAt === 'string' ? fmtBoardValue(body.retrievedAt).split(' ')[0] : '';
+  return (day ? day + ' ' : '') + hm[1] + ':' + hm[2];
+}
+
 function Card({ piece, state, now, sizeLabel, onRetry }: { piece: BoardPiece; state?: PieceState; now: number; sizeLabel?: string; onRetry: () => void }) {
   const interval = INTERVALS[piece.refresh];
   const failed = state?.status === 'error';
@@ -375,6 +386,7 @@ function Card({ piece, state, now, sizeLabel, onRetry }: { piece: BoardPiece; st
   const lastX = piece.shape === 'line' && state?.data !== undefined ? (() => { try { const rows = rowsOf(piece, state.data); return String(getPath(rows[rows.length - 1], piece.series!.x) ?? ''); } catch { return ''; } })() : '';
   let status: React.ReactNode = null;
   if (piece.refresh === 'live') status = <span className="lb-live"><i/>en vivo</span>;
+  else if (state?.data !== undefined && state.status !== 'loading' && dataTime(state.data) && !(piece.refresh === '1d' && lastX)) status = 'al ' + dataTime(state.data);
   else if (state?.at && state.status !== 'loading') status = piece.refresh === '1d' && lastX ? 'cierre ' + fmtBoardValue(lastX, undefined, 'date') : ago(state.at, now);   // sin fecha del dato, cuándo se trajo: nunca la de hoy como cierre
   return <section className={'lb-piece' + (failed ? ' err' : '') + (sizeLabel ? ' sizing' : '')} aria-label={piece.title}>
     <header><h3>{piece.title}</h3><span className="lb-status" data-testid="lb-status" onMouseEnter={e => setTip(box(e.currentTarget))} onMouseLeave={() => setTip(null)}>{status}</span></header>

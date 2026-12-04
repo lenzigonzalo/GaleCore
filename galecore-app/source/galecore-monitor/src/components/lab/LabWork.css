@@ -68,6 +68,7 @@
 /* Ampliado: el Asistente flota dentro de la vista abierta, abajo a la derecha */
 .wt-asst-btn.wt-asst-float { position:absolute; z-index:15; right:18px; bottom:18px; display:inline-flex; align-items:center; gap:7px; padding:7px 13px; border:1px solid #2c4f4c; border-radius:999px; background:#0f2b29; color:var(--accent); font:inherit; font-size:13px; font-weight:500; cursor:pointer; box-shadow:0 8px 24px #0009; }
 .wt-asst-btn.wt-asst-float:hover { border-color:var(--accent); }
+.lab-work.expanded .lb { padding-bottom:64px; }   /* con el botón flotante del Asistente, lo último se puede subir por encima */
 /* Asistente: ventana de 380 px arriba a la derecha del área de trabajo. Acoplada corre el contenido (nada queda tapado); flotando va encima con sombra. */
 .wt-asst-win { position:absolute; z-index:20; top:8px; right:14px; width:380px; max-width:calc(100% - 28px); max-height:calc(100% - 16px); display:flex; flex-direction:column; background:var(--wt-p1); border:1px solid #333; border-radius:14px; box-shadow:0 18px 50px #000c; font-size:14px; }
 .wt-asst-win.dock { top:12px; bottom:12px; right:16px; max-height:none; box-shadow:none; border-color:var(--border-dark); }
