@@ -44,11 +44,14 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
     return 'Seguí esta skill para aplicar los agentes en la nube pendientes.\n\n' + skill + '\n\nAplicá ahora la entrada 2 (aplicar pendientes) a estos agentes, uno por uno: ' + items.map(i => i.key).join(', ') + '.';
   };
   // 'idle' (nada para aplicar), 'busy' (ya hay una aplicación o no hay motor Claude), 'done' o 'failed' (el proceso salió con error o se pasó de tiempo).
-  async function applyOnce() {
-    if (running) { again = true; return 'busy'; }
+  // `fromMonitor`: sólo un botón de la página Agentes (POST /agents/apply) aplica los agentes locales; el fin de turno
+  // del chat y el arranque no, porque cada pasada lee los agentes de Supabase (egress).
+  let againLocal = false;
+  async function applyOnce({ fromMonitor = false } = {}) {
+    if (running) { again = true; againLocal = againLocal || fromMonitor; return 'busy'; }
     running = true;
     try {
-      await local().catch(() => {});
+      if (fromMonitor) await local().catch(() => {});
       if (!binary) return 'busy';
       const items = await pending();
       if (!items.length) return 'idle';
@@ -66,16 +69,16 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
       return outcome;
     } finally {
       running = false;
-      if (again) { again = false; applyOnce().catch(() => {}); }
+      if (again) { const withLocal = againLocal; again = false; againLocal = false; applyOnce({ fromMonitor: withLocal }).catch(() => {}); }
     }
   }
   // BF-0023: sin intervalo. Aplica al arrancar el Lab; después sólo cuando alguien pide algo (monitor: POST /agents/apply, chat: fin de turno).
   const start = () => {
-    if (started || (!binary && !localAgents)) return;
+    if (!binary || started) return;
     started = true;
     applyOnce().catch(() => {});
   };
-  const stop = () => { started = false; again = false; };
+  const stop = () => { started = false; again = false; againLocal = false; };
   return { applyOnce, start, stop, isBusy: () => running };
 }
 
