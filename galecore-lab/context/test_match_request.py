@@ -58,3 +58,10 @@ def test_board_word_without_confident_catalog():
     assert "[capacidad para este pedido] tablero" in text
     assert (CONFIG / "skills/tablero/SKILL.md").read_text(encoding="utf-8").strip() in text
     assert "[capacidad para este pedido]" not in run("abrí el tablero html de la macro", unsure)
+
+
+@pytest.mark.parametrize("prompt", ["Gracias por el tablero", "No quiero un tablero, reescribí este párrafo"])
+def test_board_mention_without_intent(prompt):
+    """Una mención al pasar o una negación no cargan la skill (revisión de Codex, 04/12)."""
+    unsure = {"confident": False, "options": [{"capability": "research", "serves": "x", "example": "y"}]}
+    assert "[capacidad para este pedido] tablero" not in run(prompt, unsure)

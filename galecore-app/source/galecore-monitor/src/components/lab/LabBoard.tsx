@@ -357,7 +357,7 @@ function Card({ piece, state, now, sizeLabel, onRetry }: { piece: BoardPiece; st
   const lastX = piece.shape === 'line' && state?.data !== undefined ? (() => { try { const rows = rowsOf(piece, state.data); return String(getPath(rows[rows.length - 1], piece.series!.x) ?? ''); } catch { return ''; } })() : '';
   let status: React.ReactNode = null;
   if (piece.refresh === 'live') status = <span className="lb-live"><i/>en vivo</span>;
-  else if (state?.at && state.status !== 'loading') status = piece.refresh === '1d' ? 'cierre ' + fmtBoardValue(lastX || new Date(state.at).toISOString(), undefined, 'date') : ago(state.at, now);
+  else if (state?.at && state.status !== 'loading') status = piece.refresh === '1d' && lastX ? 'cierre ' + fmtBoardValue(lastX, undefined, 'date') : ago(state.at, now);   // sin fecha del dato, cuándo se trajo: nunca la de hoy como cierre
   return <section className={'lb-piece' + (failed ? ' err' : '') + (sizeLabel ? ' sizing' : '')} aria-label={piece.title}>
     <header><h3>{piece.title}</h3><span className="lb-status" data-testid="lb-status" onMouseEnter={e => setTip(box(e.currentTarget))} onMouseLeave={() => setTip(null)}>{status}</span></header>
     {!state || (state.status === 'loading' && state.data === undefined) ? <p className="lb-wait" role="status">Cargando…</p>
@@ -376,7 +376,9 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
 }) {
   const parsed = useMemo(() => parseBoard(text), [text]);
   const board = 'board' in parsed ? parsed.board : null;
-  const pieces = useMemo(() => (board?.pieces || []).filter(p => p && typeof p.id === 'string' && p.request?.path), [board]);
+  // Un gráfico vega guardado antes de 03/12 con «live» se redibuja por tiempo (lo mismo que hace hoy el harness).
+  const pieces = useMemo(() => (board?.pieces || []).filter(p => p && typeof p.id === 'string' && p.request?.path)
+    .map(p => p.shape === 'vega' && p.refresh === 'live' ? { ...p, refresh: '5m' } : p), [board]);
   const [states, setStates] = useState<Record<string, PieceState>>({});
   const live = useRef(true), current = useRef<Record<string, PieceState>>({}), sigs = useRef<Record<string, string>>({});
   const cache = useRef(new Map<string, { promise?: Promise<unknown>; at: number; data?: unknown }>());

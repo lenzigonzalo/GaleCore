@@ -20,7 +20,12 @@ SKILLS = _ROOT / "galecore-ai" / "config"
 DESIGN = {"capability": "strategy_design", "skill": "skills/strategy-design/SKILL.md", "score": MIN_SCORE}
 # «Tablero» sin el catálogo seguro («tablero de dólares en Argentina») es el tablero vivo; el .html lo nombra (WS-0107).
 BOARD = {"capability": "tablero", "skill": "skills/tablero/SKILL.md", "score": MIN_SCORE}
-BOARD_WORD = re.compile(r"\btableros?\b", re.I)
+# Un pedido sobre el tablero (armar, cambiar, o «tablero de …» de entrada), no una mención al pasar («gracias por el
+# tablero») ni una negación («no quiero un tablero»).
+BOARD_WORD = re.compile(r"^\W*tablero\b|\b(arm|hac|hag|sum|sac|agreg|quit|cambi|pon|cre|mostr|dej|mov|reemplaz|"
+                        r"quiero|necesito)\w*\b(?:\W+\w+){0,6}?\W+tableros?\b", re.I)
+BOARD_NO = re.compile(r"\bno\s+(?:\w+\s+){0,2}?(?:quiero|necesito|hace\s+falta|armes|hagas|pidas|toques)\b.*\btablero",
+                      re.I)
 # Skills que van enteras al turno: sin el método, el modelo explora (AGENTS.md, catálogo, --help) a ~30 mil tokens
 # por paso antes de leerla (WS-0107, casos del 03/12: 2-4 min y 200-900 mil tokens por tablero).
 FULL = {"html_board": "Tablero HTML", "tablero": "Tablero vivo"}
@@ -133,7 +138,7 @@ else:
         sys.exit(0)
     if found.get("confident"):
         top = found["matches"][0]
-    elif BOARD_WORD.search(prompt) and not re.search(r"\bhtml\b", prompt, re.I):
+    elif BOARD_WORD.search(prompt) and not BOARD_NO.search(prompt) and not re.search(r"\bhtml\b", prompt, re.I):
         top = BOARD
     elif found.get("ambiguous"):  # dos o tres parecidas (batería 17/10): la lista corta, sin forzar diseño
         print("[capacidades] Puede ser una de estas; elegí por el sentido del pedido "

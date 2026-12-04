@@ -428,6 +428,9 @@ def test_vega_piece_validates_every_source(proj):
     ({"spec": {"encoding": {}}}, "necesita spec"),
     ({"spec": {"vconcat": [{"mark": "text"}, {"mark": "line"}]}}, "un solo gráfico"),
     ({"sources": [{"name": "main", "capability": "market_data.candles", "rows": "candles"}]}, "sources"),
+    ({"spec": {"mark": "line", "usermeta": {"embedOptions": {"config": "https://x/c.json"}}}}, "no lleva"),
+    ({"sources": [{"name": f"s{i}", "capability": "market_data.candles", "rows": "candles"} for i in range(4)]},
+     "hasta 3"),   # más main: 4 datos por gráfico
 ])
 def test_vega_refuses_outside_data_and_unknown_names(proj, change, words):
     kb, _ = proj  # noqa: F811
@@ -444,3 +447,22 @@ def test_vega_source_with_bad_rows(proj):
     kb, _ = proj  # noqa: F811
     bad = {**VEGA, "sources": [{**VEGA["sources"][0], "rows": "nada"}]}
     _refused("bad_path", board.add_piece, kb, "p", "qqq", bad, Ask(CANDLES), TODAY)
+
+
+def test_apply_keeps_an_edit_saved_while_it_was_asking_galecore(proj):
+    """Codex 04/12: el chat agrega una pieza y, mientras espera a GaleCore, el monitor guarda un layout; no se pierde."""
+    kb, files = proj  # noqa: F811
+    board.apply_ops(kb, "p", "qqq", [_add("a")], Ask(), today=TODAY)
+
+    class Slow(Ask):
+        def __call__(self, capability, params):
+            if not self.calls:   # the monitor saves its layout in the middle
+                board.apply_ops(kb, "p", "qqq", [{"op": "layout", "items": [{"id": "a", "x": 6, "y": 0, "w": 6, "h": 4}]}],
+                                Ask(), today=TODAY)
+            return super().__call__(capability, params)
+
+    ask = Slow()
+    out = board.apply_ops(kb, "p", "qqq", [_add("b")], ask, today=TODAY)
+    assert out["pieces"] == ["a", "b"] and len(ask.calls) == 1   # the second pass uses the answer in hand
+    assert _stored(files)["pieces"][0]["layout"]["x"] == 6
+    assert not list(files.glob("*.tmp")) and not list(files.glob("*.lock"))

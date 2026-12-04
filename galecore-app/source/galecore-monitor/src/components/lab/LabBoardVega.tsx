@@ -6,6 +6,11 @@ import React, { useEffect, useRef, useState } from 'react';
 
 const PALETTE = ['#19d3c5', '#a78bfa', '#f5a524', '#3ecf8e', '#ed6666', '#60a5fa', '#f472b6', '#9a9a9a'];
 const ROOTS_WITH_SIZE = ['mark', 'layer'];
+// Lo dibuja el monitor desde la receta guardada: sin pedir nada afuera (ni data.url, ni href, ni config de vega-embed
+// por usermeta) y con un tope de filas para que un gráfico grande no trabe la pantalla (revisión de Codex, 04/12).
+export const MAX_ROWS = 5000;
+const DENY = () => Promise.reject(new Error('el gráfico no puede pedir datos de afuera'));
+const NO_FETCH = { load: DENY, sanitize: DENY, http: DENY, file: DENY };
 
 const CONFIG = {
   background: 'transparent', font: 'DM Sans, system-ui, sans-serif', padding: 4,
@@ -32,12 +37,14 @@ const TIME_LOCALE = {
 /** El spec listo para dibujar: los datos de cada fuente, tamaño del contenedor y el tema del monitor (lo del spec manda). */
 export function vegaSpec(spec: Record<string, unknown>, datasets: Record<string, unknown[]>): Record<string, unknown> {
   const fits = ROOTS_WITH_SIZE.some(k => k in spec) && !('facet' in spec) && !('repeat' in spec);
-  const config = { ...CONFIG, ...((spec.config as object) || {}) };
+  const { usermeta: _ignored, ...own } = spec;
+  const config = { ...CONFIG, ...((own.config as object) || {}) };
+  const rows = Object.fromEntries(Object.entries(datasets).map(([k, v]) => [k, Array.isArray(v) ? v.slice(0, MAX_ROWS) : []]));
   return {
     $schema: 'https://vega.github.io/schema/vega-lite/v6.json',
     ...(fits ? { width: 'container', height: 'container', autosize: { type: 'fit', contains: 'padding' } } : {}),
     data: { name: 'main' },   // sin data, la fuente principal
-    ...spec, config, datasets,
+    ...own, config, datasets: rows,
   };
 }
 
@@ -49,7 +56,7 @@ export function LabBoardVega({ spec, datasets }: { spec: Record<string, unknown>
     setError(null);
     import('vega-embed').then(({ default: embed }) => {
       if (gone || !el.current) return;
-      return embed(el.current, vegaSpec(spec, datasets) as any, { actions: false, renderer: 'svg', formatLocale: FORMAT_LOCALE, timeFormatLocale: TIME_LOCALE } as any).then(res => {
+      return embed(el.current, vegaSpec(spec, datasets) as any, { actions: false, renderer: 'svg', loader: NO_FETCH, formatLocale: FORMAT_LOCALE, timeFormatLocale: TIME_LOCALE } as any).then(res => {
         if (gone) { res.finalize(); return; }
         view = res.view as any;
         ro = new ResizeObserver(() => { view?.resize().runAsync(); });

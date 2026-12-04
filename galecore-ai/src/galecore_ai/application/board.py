@@ -7,9 +7,13 @@ the monitor can redraw it from the recipe without calculating (API-first). Nothi
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
+import os
 import re
+import time
+import uuid
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -35,11 +39,11 @@ FORMATS = ("price", "compact", "pct", "int", "date")
 PIECE_KEYS = {"id", "title", "shape", "refresh", "capability", "params", "fields", "rows", "sort", "limit", "series",
               "layout", "info", "spec", "sources"}
 SOURCE_KEYS = {"name", "capability", "params", "rows"}
-MAX_SOURCES = 4
+MAX_SOURCES = 3   # más la principal (main): hasta 4 datos por gráfico
 # Vega-Lite: lo que arma un gráfico; sin datos de afuera (cada dato es una fuente de GaleCore con su nombre).
 _VEGA_ROOTS = ("mark", "layer")
 _VEGA_SPLIT = ("concat", "hconcat", "vconcat", "repeat", "facet")
-_VEGA_BANNED = ("url", "href", "image", "signals")
+_VEGA_BANNED = ("url", "href", "image", "signals", "usermeta")   # usermeta: opciones de vega-embed (config/loader de afuera)
 LIBRARY_PATH = "board_library.yaml"
 GRID_COLUMNS = 12
 LAYOUT_W = (3, 12)
@@ -116,7 +120,7 @@ def _write(path: Path, board: dict, *, backup: bool) -> None:
         saved.write_text(old, encoding="utf-8")
         board["version"] = version + 1
     board["updated_at"] = datetime.now(UTC).isoformat(timespec="seconds")
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")   # two writers never share the temp
     tmp.write_text(json.dumps(board, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
 
@@ -602,38 +606,42 @@ def _apply_op(op: dict, board: dict, ask: Ask, kb: KnowledgeBase, project_id: st
     return piece_id
 
 
-def apply_ops(kb: KnowledgeBase, project_id: str, name: str, ops: object, ask: Ask, *, title: str | None = None,
-              about: list[str] | None = None, from_chat: str | None = None, serves: str | None = None,
-              today: date | None = None) -> dict:
-    """Several operations in one go: applied in order on a copy, the failing ones are skipped and reported, and the
-    board is written once (one version, one backup) if something applied or the board was created."""
-    if not isinstance(ops, list) or not ops:
-        raise BoardError("invalid_ops", "ops es una lista JSON no vacía de operaciones")
-    path = _path(kb, project_id, name)
-    board_name = path.name.removesuffix(SUFFIX)
-    created = not path.exists()
-    if created:
-        if not title or not title.strip():
-            raise BoardError("board_not_found", f"no existe el tablero {board_name!r}; pasá --title para crearlo")
-        board = _new_board(title.strip(), about, from_chat, serves)
-    else:
-        board = _load(path, name)
-        if title and title.strip():
-            board["title"] = title.strip()
-        if about is not None:
-            board["about"] = list(about)
-        if from_chat is not None:
-            board["from_chat"] = from_chat
-        if serves is not None:
-            board["serves"] = serves
-    ask, day = _memoized(ask), today or _today()
+@contextlib.contextmanager
+def _locked(path: Path, wait: float = 20.0, stale: float = 60.0):
+    """An exclusive lock next to the board while it is re-read, changed and written (chat and monitor apply at once)."""
+    lock = path.with_name(path.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > stale:   # left by a process that died
+                    lock.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() > end:
+                raise BoardError("board_busy", "el tablero se está guardando desde otro lado; probá de nuevo") from None
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+
+def _run_ops(board: dict, ops: list, ask: Ask, kb: KnowledgeBase, project_id: str, board_name: str,
+             day: date) -> tuple[list[dict], list[dict]]:
     applied: list[dict] = []
     failed: list[dict] = []
     for i, op in enumerate(ops):
         kind = op.get("op") if isinstance(op, dict) else None
         touched = op.get("id") if isinstance(op, dict) and isinstance(op.get("id"), str) else None
-        if touched is None and kind == "add" and isinstance(op.get("piece"), dict) \
-                and isinstance(op["piece"].get("id"), str):
+        if touched is None and kind == "add" and isinstance(op.get("piece"), dict)                 and isinstance(op["piece"].get("id"), str):
             touched = op["piece"]["id"]
         try:
             if kind not in ("add", "add_library", "set", "remove", "move", "layout"):
@@ -647,8 +655,47 @@ def apply_ops(kb: KnowledgeBase, project_id: str, name: str, ops: object, ask: A
             if touched:
                 entry["id"] = touched
             failed.append({**entry, "error": exc.code, "message": exc.message, **exc.detail})
-    if applied or created:
-        _write(path, board, backup=True)
+    return applied, failed
+
+
+def apply_ops(kb: KnowledgeBase, project_id: str, name: str, ops: object, ask: Ask, *, title: str | None = None,
+              about: list[str] | None = None, from_chat: str | None = None, serves: str | None = None,
+              today: date | None = None) -> dict:
+    """Several operations in one go: applied in order on a copy, the failing ones are skipped and reported, and the
+    board is written once (one version, one backup) if something applied or the board was created.
+
+    GaleCore is asked first, outside the lock (it can take seconds); then, locked, the board is read again as it is
+    now and the same operations run on it with the answers already in hand, so an edit saved meanwhile (the layout
+    from the monitor while the chat adds a piece) is kept."""
+    if not isinstance(ops, list) or not ops:
+        raise BoardError("invalid_ops", "ops es una lista JSON no vacía de operaciones")
+    path = _path(kb, project_id, name)
+    board_name = path.name.removesuffix(SUFFIX)
+
+    def current() -> tuple[dict, bool]:
+        created = not path.exists()
+        if created:
+            if not title or not title.strip():
+                raise BoardError("board_not_found", f"no existe el tablero {board_name!r}; pasá --title para crearlo")
+            return _new_board(title.strip(), about, from_chat, serves), True
+        board = _load(path, name)
+        if title and title.strip():
+            board["title"] = title.strip()
+        if about is not None:
+            board["about"] = list(about)
+        if from_chat is not None:
+            board["from_chat"] = from_chat
+        if serves is not None:
+            board["serves"] = serves
+        return board, False
+
+    ask, day = _memoized(ask), today or _today()
+    _run_ops(current()[0], ops, ask, kb, project_id, board_name, day)   # the slow part: every call to GaleCore
+    with _locked(path):
+        board, created = current()
+        applied, failed = _run_ops(board, ops, ask, kb, project_id, board_name, day)
+        if applied or created:
+            _write(path, board, backup=True)
     return {**_result(path, board), "ok": not failed, "created": created, "applied": applied,
             "failed": failed}
 
