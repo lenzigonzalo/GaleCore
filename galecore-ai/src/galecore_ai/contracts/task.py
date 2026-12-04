@@ -117,6 +117,46 @@ class ScanRule(BaseModel):
         return out
 
 
+SCRIPT_SKILL_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+SCRIPT_FILE_RE = re.compile(r"^[A-Za-z0-9_\-]+\.py$")
+SCRIPT_KIND = "skill_script"                  # the `kind` of a script agent: it is not a catalog capability
+
+
+class ScriptSpec(BaseModel):
+    """A script agent's job: one script of a skill folder, run on a schedule with no model (WS-0119)."""
+    model_config = {"extra": "forbid"}
+
+    skill: str                                # skill key (catalog id or one of the trader's space)
+    script: str                               # file name inside the skill's scripts/ folder
+    args: list[str] = Field(default_factory=list, max_length=10)
+    timeout_s: int = Field(default=120, ge=10, le=600)
+
+    @field_validator("skill")
+    @classmethod
+    def _skill(cls, v: str) -> str:
+        if not SCRIPT_SKILL_RE.fullmatch(v):
+            raise ValueError("skill is lowercase words separated by hyphens")
+        return v
+
+    @field_validator("script")
+    @classmethod
+    def _script(cls, v: str) -> str:
+        if not SCRIPT_FILE_RE.fullmatch(v):
+            raise ValueError("script is a file name like calcular.py (letters, digits, _ and -; no slashes)")
+        return v
+
+    @field_validator("args")
+    @classmethod
+    def _args(cls, v: list[str]) -> list[str]:
+        if any(len(a) > 200 for a in v):
+            raise ValueError("each script argument has at most 200 characters")
+        return v
+
+    @property
+    def ref(self) -> str:
+        return f"{self.skill}/{self.script}"
+
+
 class TaskDefinition(BaseModel):
     model_config = {"extra": "forbid"}
 
@@ -146,6 +186,7 @@ class TaskDefinition(BaseModel):
     from_chat: str | None = None            # WS-0107: the chat it was created in
     project: str | None = None              # WS-0107: the project that chat belongs to
     runs_on: Literal["pc", "vps"] = "pc"    # who runs it: the owner's Windows scheduler or the VPS runner (WS-0079); never both
+    script: ScriptSpec | None = None        # WS-0119: a script agent runs this script with no model, on its own scheduler entry
 
     @field_validator("id")
     @classmethod
@@ -188,6 +229,18 @@ class TaskDefinition(BaseModel):
         if not v.strip():
             raise ValueError("must not be blank")
         return v
+
+    @model_validator(mode="after")
+    def _script_shape(self) -> TaskDefinition:
+        if self.script is None:
+            return self
+        if self.kind != SCRIPT_KIND:
+            raise ValueError(f"a script agent has kind {SCRIPT_KIND}")
+        if any(x is not None for x in (self.model, self.tools, self.scan, self.result_slug, self.strategy)):
+            raise ValueError("a script agent runs with no model, tools, scan, result_slug or strategy")
+        if self.schedule.frequency == "on_use":
+            raise ValueError("a script agent needs a schedule with an hour: on_use does not apply")
+        return self
 
     @field_validator("sources")
     @classmethod

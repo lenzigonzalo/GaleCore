@@ -68,6 +68,8 @@ def _agent_history(kb: KnowledgeBase, task, outcomes: list[dict]) -> list[dict]:
         findings = None
         if e.get("research") and e.get("revision") is not None:
             findings = _research_findings(kb, e["research"], e["revision"])
+        elif e.get("script"):
+            findings = _script_findings(e)
         elif rec := followups.get(e.get("followup")):
             lines = []
             for title, items in (("Atención", rec.attention), ("Funcionamiento", rec.operation),
@@ -82,12 +84,23 @@ def _agent_history(kb: KnowledgeBase, task, outcomes: list[dict]) -> list[dict]:
     return rows
 
 
+def _script_findings(outcome: dict) -> str:
+    """WS-0119: what a script agent's run left, from its event (state, values, notices, error)."""
+    lines = [f"Estado: {outcome.get('estado') or outcome.get('result')}"]
+    lines += [f"- {k}: {v}" for k, v in (outcome.get("valores") or {}).items()]
+    if outcome.get("avisos"):
+        lines += ["", "Avisos:", *(f"- {a['titulo']}" for a in outcome["avisos"])]
+    if outcome.get("error"):
+        lines += ["", f"Error: {outcome['error']}"]
+    return "\n".join(lines)
+
+
 def _skill_scripts(kb: KnowledgeBase, task) -> dict:
     """WS-0073: the scripts of the agent's own skill folder and the last run of each (``skill run``, by this agent)."""
     from galecore_ai.application import tasks as t
     from galecore_ai.application.skill_run import last_runs
 
-    if task.kind in t.CODE_RUNNERS:
+    if task.kind in t.CODE_RUNNERS or task.script is not None:
         return {"skill_scripts": None}
     try:
         entry = t.schedulable_entry(task.kind)
@@ -111,7 +124,8 @@ def agent_state(kb: KnowledgeBase, task_id: str, now: datetime | None = None) ->
     task = t.load(kb, task_id)
     log = t.events(kb, task_id)
     gone = None   # a task whose capability left the catalog is shown with the reason, never silently or by breaking the screen
-    if task.kind not in t.CODE_RUNNERS:
+    modelled = task.kind not in t.CODE_RUNNERS and task.script is None     # a script agent runs with no model (WS-0119)
+    if modelled:
         try:
             t.schedulable_entry(task.kind)
         except t.TaskError as exc:
@@ -120,7 +134,10 @@ def agent_state(kb: KnowledgeBase, task_id: str, now: datetime | None = None) ->
     outcomes = [e for e in log if e["event"] in ("run_finished", "run_failed")]
     last = outcomes[-1] if outcomes else None
     findings = None
-    if task.kind in t.CODE_RUNNERS and task.strategy:
+    if task.script is not None:
+        latest = kb.base / "tasks" / task.id / "LATEST.md"
+        findings = latest.read_text(encoding="utf-8") if latest.is_file() else None
+    elif task.kind in t.CODE_RUNNERS and task.strategy:
         latest = kb.base / "followups" / task.strategy / "LATEST.md"
         findings = latest.read_text(encoding="utf-8") if latest.is_file() else None
     else:
@@ -130,19 +147,20 @@ def agent_state(kb: KnowledgeBase, task_id: str, now: datetime | None = None) ->
         findings = findings[:FINDINGS_LIMIT].rstrip() + "\n\n… (recortado: el resultado completo queda en GaleCore-AI)"
     return {
         "capability": task.kind, "status": task.status, "runs_on": task.runs_on, **_skill_scripts(kb, task), "schedule": task.schedule.describe(),
+        **({"script": task.script.ref} if task.script else {}),
         "strategy": task.strategy, "objective": task.objective,
         "model": task.model, "model_default": (t.schedulable_entry(task.kind).schedulable.model
-                                                if task.kind not in t.CODE_RUNNERS and gone is None else None),
+                                                if modelled and gone is None else None),
         **({"capability_error": gone} if gone else {}),
-        "editable": True, "model_editable": task.kind not in t.CODE_RUNNERS,
+        "editable": True, "model_editable": modelled,
         "schedule_spec": task.schedule.model_dump(exclude_none=True), "delivery": task.delivery,
         "tools": ((task.tools if task.tools is not None else t.available_tools(task.kind))
-                  if task.kind not in t.CODE_RUNNERS and gone is None else None),
-        "tools_available": t.available_tools(task.kind) if task.kind not in t.CODE_RUNNERS and gone is None else None,
+                  if modelled and gone is None else None),
+        "tools_available": t.available_tools(task.kind) if modelled and gone is None else None,
         "history": _agent_history(kb, task, outcomes), "history_total": len(outcomes),
         "state": fresh["state"], "state_detail": fresh.get("detail"), "next_expected_at": fresh.get("next_expected_at"),
         "last_run": ({k: last[k] for k in ("at", "result", "invoked_by", "duration_s", "model", "reason", "error",
-                                           "reason_code", "cost_usd") if last.get(k) is not None}
+                                           "reason_code", "cost_usd", "estado") if last.get(k) is not None}
                      | {"failed": last["event"] == "run_failed"}
                      | ({"reason_text": t.reason_text(last)} if t.reason_text(last) else {})) if last else None,
         "runs": sum(1 for e in log if e["event"] == "run_finished"),
@@ -399,6 +417,14 @@ def _watch_piece(kb: KnowledgeBase, item: dict | None, now: datetime | None = No
             if rule["id"] in labels:
                 rule["label"] = labels[rule["id"]]
     content["watches"] = watches
+    # The alerts and their analyses are refreshed from the local record too (WS-0119): a script agent's notice reaches the
+    # monitor on the next publication, not on the supervisor's next pass.
+    from galecore_ai.application import alert_analysis
+    from galecore_ai.application import supervisor as sv
+
+    shown = sv.view(kb, ALERTS_SHOWN, today=(now or datetime.now(UTC)).astimezone(sv.NEW_YORK).date(), today_only=True)
+    content["alerts"] = shown
+    content["analyses"] = alert_analysis.view(kb, [a["id"] for a in shown], now)
     return {"kind": "agent", "key": SUPERVISOR_KEY,
             "title": item["title"] if item else "Avisos y supervisión de estrategias",
             "content": json.dumps(content, ensure_ascii=False), "format": "json",
@@ -567,7 +593,8 @@ def publish_agents(client: SpaceClient, kb: KnowledgeBase, scheduler, now: datet
                 if item is not None:
                     seen[("agent", SUPERVISOR_KEY)] = item["version"]
                 piece = _watch_piece(kb, item, now)
-                if item is not None or json.loads(piece["content"])["watches"]:
+                shown = json.loads(piece["content"])
+                if item is not None or shown["watches"] or shown["alerts"]:
                     pieces.append(piece)
             except (KnowledgeError, ValueError, OSError):
                 responses = [{"result": "refused", "error": "No se pudieron actualizar los avisos; "

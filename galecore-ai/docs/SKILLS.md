@@ -49,8 +49,9 @@ elige solo según el pedido y lo dice en una línea al empezar: «Uso: <nombre> 
 - **¿Texto o código?** Texto si es criterio u orden (qué mirar y en qué orden). Código sólo si hay una cuenta que se
   repite igual sobre datos que GaleCore ya tiene (un ratio contra su media, un conteo). Si el dato no está en GaleCore
   (por ejemplo, operaciones en dark pools), no hay skill: el chat lo anota como faltante y te ofrece lo más cercano.
-- Un agente programado sobre una skill con código hoy corre con un modelo (cuesta tokens por corrida), aunque el
-  cálculo sea fijo.
+- Una skill con código que sólo tiene que calcular a una hora (un ratio contra su media cada día hábil) se programa
+  como **agente de script**: corre el script sin modelo (0 tokens por corrida), guarda el resultado y avisa en el
+  monitor por cada aviso de su JSON, o si falla. Un agente con modelo queda para lo que hay que interpretar (cuesta tokens por corrida).
 
 ## Para nosotros
 

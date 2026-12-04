@@ -14,7 +14,11 @@ const CLI = 'python -m galecore_ai.adapters.cli agent';
 // La skill va junto a este archivo: en la PC es galecore-lab/, en el VPS /srv/galecore/lab (no cuelga de root).
 const SKILL = path.join(__dirname, 'skills', 'agentes-nube', 'SKILL.md');
 
-function createAgents({ root, environment, binary, execute = execFile, spawnProcess = spawn, timeoutMs = 300000, skillFile = SKILL }) {
+// WS-0119: los agentes de script (y los pedidos de pausar, reanudar o editar de los agentes de este sistema) los aplica
+// el CLI sin modelo; el lado es el del sistema donde corre el Lab.
+const LOCAL_SIDE = process.platform === 'win32' ? 'pc' : 'vps';
+
+function createAgents({ root, environment, binary, execute = execFile, spawnProcess = spawn, timeoutMs = 300000, skillFile = SKILL, localAgents = true, side = LOCAL_SIDE }) {
   let running = false;      // una aplicación a la vez
   let again = false;        // BF-0023: llegó un disparo mientras corría otra aplicación; se corre una vez más al terminar
   let started = false;
@@ -24,6 +28,9 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
     }));
   const run = args => new Promise(resolve => execute('python', ['-B', '-m', 'galecore_ai.adapters.cli', 'agent', ...args],
     { cwd: root, env: environment(), windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, () => resolve()));
+  // Aplica y publica los agentes locales (sin modelo). Un error no frena lo de la nube.
+  const local = () => localAgents ? new Promise(resolve => execute('python', ['-B', '-m', 'galecore_ai.adapters.cli', 'space', 'agents', '--side', side],
+    { cwd: root, env: environment(), windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, () => resolve())) : Promise.resolve();
   const NOT_APPLIED = 'El Lab no pudo aplicar el pedido; revisá el login de Claude en el Lab y volvé a pedirlo.';
   // Lo que sigue pendiente con el mismo pedido (`at`) después del intento no se relanza: queda con error.
   async function giveUp(before) {
@@ -38,10 +45,11 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
   };
   // 'idle' (nada para aplicar), 'busy' (ya hay una aplicación o no hay motor Claude), 'done' o 'failed' (el proceso salió con error o se pasó de tiempo).
   async function applyOnce() {
-    if (!binary) return 'busy';
     if (running) { again = true; return 'busy'; }
     running = true;
     try {
+      await local().catch(() => {});
+      if (!binary) return 'busy';
       const items = await pending();
       if (!items.length) return 'idle';
       // Cualquier falla (skill que no se lee, proceso que no arranca) termina en giveUp: el monitor la muestra.
@@ -63,7 +71,7 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
   }
   // BF-0023: sin intervalo. Aplica al arrancar el Lab; después sólo cuando alguien pide algo (monitor: POST /agents/apply, chat: fin de turno).
   const start = () => {
-    if (!binary || started) return;
+    if (started || (!binary && !localAgents)) return;
     started = true;
     applyOnce().catch(() => {});
   };

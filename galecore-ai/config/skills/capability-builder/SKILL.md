@@ -1,7 +1,7 @@
 ---
 name: capability-builder
 skill_id: capability_builder
-version: 1.2.0
+version: 1.3.0
 display_name: Crear skill
 description: >
   Convierte un pedido del trader («quiero una skill que me diga qué merece mi atención hoy», «cada mañana decime cómo
@@ -40,6 +40,8 @@ Antes de proponer qué armar o vigilar, `catalog map` (vigila_solo, capacidades,
      orden o qué mirar; **con código** sólo si hay un cálculo determinista que se repite sobre datos que GaleCore ya
      sirve (un ratio, una media, un conteo); si el dato no está en GaleCore, o el cálculo es pesado, histórico o le
      sirve a todos, es GaleCore (primer punto), no un script;
+   - un cálculo programado que sólo corre un script, sin interpretar (un ratio contra su media cada día hábil) → un
+     **agente de script** (0 tokens por corrida), antes que un agente con modelo;
    - un trabajo de juicio programado («decime cada mañana…») → un agente sobre una skill (cuesta tokens por corrida);
    - una vista siempre en pantalla → front de GaleCore (no se arma acá; queda pendiente).
    Un pedido puede ser dos cosas (el reporte es un agente, el cruce del nivel es una vigilancia): ofrecer ambas.
@@ -55,6 +57,10 @@ Antes de proponer qué armar o vigilar, `catalog map` (vigila_solo, capacidades,
      elegidos: `--frequency days --days mon,thu`), **qué herramientas** de lectura usa (`task tools <id>` las lista;
      sólo se pueden quitar, con `--tool`) y **dónde deja el resultado** (`--delivery historial,biblioteca`: el
      historial siempre; la Biblioteca si lo quiere como informe). El monitor (página Agentes) hace lo mismo con un formulario.
+   - **Agente de script** (la skill con código ya existe y lo programado es sólo calcular): `task create --id <id>
+     --script <clave>/<script> --objective "<qué vigila, en palabras del trader>" --frequency weekdays --time 16:30
+     --timezone America/New_York --prompt "<pedido>"`. Corre sin modelo (0 tokens por corrida); cada aviso del JSON
+     (`avisos`) llega una vez al monitor, y una falla o «sin evaluar» también. El agente con modelo queda para lo que interpreta.
    - **Skill del espacio** (de texto o con código, la que pide el trader para sí: ver «Skill con código» abajo).
    - **Skill del catálogo** (sólo si ninguna genérica sirve y la sesión puede escribir config; una conversación del Lab no
      puede: decir que queda pendiente y `gap add --kind action`, nunca prometerla creada): escribir
