@@ -1,0 +1,9 @@
+# Qué cambió en cada versión de mesa y qué feedback lo originó (GC-AI-0016). La más nueva primero.
+skill_id: mesa
+versions:
+  - version: "0.1.0"
+    date: 2026-12-04
+    changes: >
+      WS-0118: primera versión desde la ficha aprobada por el owner (diseno.md §6.1, D6 del 03/12): 06:30 NY, mail
+      todos los días, una línea de mercado, cartera de todos los brokers con account.portfolio (WS-0108).
+    feedback: []
