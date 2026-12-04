@@ -246,7 +246,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const accountUpdate = useAccountStore(s => s.lastUpdate);
   return <div ref={root} className={'lab-work' + (expanded ? ' expanded' : '')} data-expanded={expanded}>
     <LabTabBar ws={ws} container={root} nameOf={label} colorOf={colorOf} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
-      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} assistant={{ count: asst.count, open: asst.on, onToggle: asst.toggle }} expanded={expanded} onExpand={() => setExpanded(!expanded)} status={expanded ? <StatusBar connectionStatus={market.socketStatus} lastUpdate={accountUpdate}/> : undefined}/>
+      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} assistant={expanded ? undefined : { count: asst.count, open: asst.on, onToggle: asst.toggle }} expanded={expanded} onExpand={() => setExpanded(!expanded)} status={expanded ? <StatusBar connectionStatus={market.socketStatus} lastUpdate={accountUpdate}/> : undefined}/>
     {menu && <LabOpenMenu key={menu.project} anchor={plus} projectId={menu.project} title={'Agregar a ' + label(menu.project)} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
     <div ref={stage} className={'wt-stage' + (split ? ' split' : '') + (asst.docked ? ' withasst' : '')} onContextMenu={paneContext}>
@@ -276,6 +276,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         onDoubleClick={() => setWs(w => setRatio(w, 0.5))}
         onKeyDown={e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setWs(w => w.split ? setRatio(w, limit(w.split.ratio + (e.key === 'ArrowLeft' ? -0.02 : 0.02))) : w); } }}/>}
       {dragUid && <div className="wt-dropzone" role="presentation" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const uid = dragUid; setDragUid(null); if (uid) setWs(w => openSplit(w, uid)); }}><span>Abrir a la derecha</span></div>}
+      {expanded && !asst.on && <button type="button" className="wt-asst-btn wt-asst-float" aria-label={'Asistente' + (asst.count ? `, ${asst.count} ${asst.count === 1 ? 'aviso nuevo' : 'avisos nuevos'}` : '')} title="Avisos y agentes del proyecto" onClick={asst.toggle}>Asistente{asst.count > 0 && <em>{asst.count}</em>}</button>}
       {asst.on && <LabAssistant assistant={asst} projectId={projectId} projectName={label(projectId)} onOpenAgent={openAgent}/>}
     </div>
     {paneMenu && paneTab && <div className="wt-menu" role="menu" aria-label="Pestaña" style={{ left: paneMenu.x, top: paneMenu.y }} onPointerDown={e => e.stopPropagation()}>
