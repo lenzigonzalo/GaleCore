@@ -167,6 +167,8 @@ _ROUTE_TABLE: dict[str, dict[str, str]] = {
     "account.balances": {"method": "GET", "path": "/Data/Tastytrade/Account/Balances", "param_key": "", "source_param": ""},
     "account.positions": {"method": "GET", "path": "/Data/Tastytrade/Account/Positions", "param_key": "", "source_param": ""},
     "account.spreads": {"method": "GET", "path": "/Data/Tastytrade/Account/Spreads", "param_key": "", "source_param": ""},
+    # WS-0108: todos los brokers del usuario; va con su sesión como todo account.* (BF-0026).
+    "account.portfolio": {"method": "GET", "path": "/Data/Portfolio/Consolidated", "param_key": "", "source_param": ""},
     "macro.board": {"method": "GET", "path": "/App/Macro/Board", "param_key": "", "source_param": ""},
     "macro.catalog": {"method": "GET", "path": "/App/Macro/Catalog", "param_key": "", "source_param": ""},
     "market_data.option_greeks": {
