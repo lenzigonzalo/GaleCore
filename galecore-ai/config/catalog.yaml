@@ -413,7 +413,7 @@ entries:
     example_requests:
       - Compré 10 NVDA a 181,20 hoy a las 11
       - Vendí las calls de SPY a 2,35
-      - Anotá mi compra de AMD a 140 de ayer
+      - Anotá que entré en AMD a 140 ayer
     skill: skills/operaciones/SKILL.md
     output_contract: galecore_ai.contracts.research.ResearchContent
     galecore_capabilities: []

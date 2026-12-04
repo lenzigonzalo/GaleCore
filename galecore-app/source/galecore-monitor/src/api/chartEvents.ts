@@ -39,8 +39,10 @@ export async function fetchChartEvents(symbol: string, signal?: AbortSignal, bac
   const today = new Date(y, m - 1, d), from = new Date(today), to = new Date(today);
   from.setDate(from.getDate() - back); to.setDate(to.getDate() + ahead);
   const years = Array.from(new Set([from.getFullYear(), to.getFullYear()])).join(',');
+  // FRED acepta como mucho 180 días por pedido (FredReleaseDatesHandler.MaxDays): se toman los últimos antes de `to`.
+  const fredFrom = new Date(to); fredFrom.setDate(fredFrom.getDate() - 180);
   const [fred, fed, upcoming, history] = await Promise.allSettled([
-    api.get('/Data/Fred/ReleaseDates', { params: { from: iso(from), to: iso(to), releaseIds: '10,50' }, signal }),
+    api.get('/Data/Fred/ReleaseDates', { params: { from: iso(fredFrom > from ? fredFrom : from), to: iso(to), releaseIds: '10,50' }, signal }),
     api.get('/Data/Fed/FomcMeetings', { params: { years }, signal }),
     api.get('/Data/Tastytrade/Market-metrics/VolatilityData', { params: { symbols: sym }, signal }),
     api.get('/Data/Tastytrade/Market-metrics/EarningsHistory', { params: { symbol: sym }, signal }),
