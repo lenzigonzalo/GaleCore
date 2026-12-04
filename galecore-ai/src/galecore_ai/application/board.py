@@ -95,7 +95,12 @@ def _files_dir(kb: KnowledgeBase, project_id: str) -> Path:
 
 
 def _path(kb: KnowledgeBase, project_id: str, name: str) -> Path:
-    return _files_dir(kb, project_id) / f"{_name(name)}{SUFFIX}"
+    files = _files_dir(kb, project_id)
+    path = files / f"{_name(name)}{SUFFIX}"
+    # Lo que se lee o escribe queda en el proyecto aunque files/ o el tablero sea un enlace (revisión de Codex, 04/12).
+    if not path.resolve().is_relative_to(files.parent.resolve()):
+        raise BoardError("bad_name", f"el tablero {name!r} apunta fuera del proyecto")
+    return path
 
 
 def _load(path: Path, name: str) -> dict:

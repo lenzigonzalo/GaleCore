@@ -466,3 +466,15 @@ def test_apply_keeps_an_edit_saved_while_it_was_asking_galecore(proj):
     assert out["pieces"] == ["a", "b"] and len(ask.calls) == 1   # the second pass uses the answer in hand
     assert _stored(files)["pieces"][0]["layout"]["x"] == 6
     assert not list(files.glob("*.tmp")) and not list(files.glob("*.lock"))
+
+
+def test_a_board_that_points_outside_the_project_is_refused(proj, tmp_path):
+    kb, files = proj  # noqa: F811
+    outside = tmp_path / "afuera.board.json"
+    outside.write_text('{"pieces": []}', encoding="utf-8")
+    link = files / "fuga.board.json"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("sin permiso para crear enlaces en esta PC")
+    _refused("bad_name", board.show, kb, "p", "fuga")

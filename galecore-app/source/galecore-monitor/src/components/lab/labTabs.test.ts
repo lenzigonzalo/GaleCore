@@ -356,6 +356,7 @@ test('«Mover a la izquierda/derecha» cambia de lado las dos vistas y enfoca la
   const out = swapSplit(ws, ws.split!.right);
   expect(out.split).toEqual({ ...ws.split, left: ws.split!.right, right: ws.split!.left });
   expect(out.focus).toBe(ws.split!.right);
+  expect(groupOf(out, 'p')!.active).toBe(ws.split!.right);   // al volver al proyecto se abre la movida
   expect(swapSplit(ws, 'nada')).toBe(ws);
 });
 
