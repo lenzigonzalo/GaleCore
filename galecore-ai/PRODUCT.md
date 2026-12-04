@@ -64,6 +64,7 @@ Pedidos que se resuelven con un comando, sin skill:
   la instancia> --text "…" --prompt "…"` (un aviso por evaluación nueva: entró o no entró y por qué gate; no se
   apaga solo, `unwatch`). Ambiguo: una pregunta. Avisa una vez en el monitor, en la rueda. `supervise watches` · `supervise unwatch <id>`. GEX
   neto, cruces entre dos números o noticias no están soportados: ofrecer lo más cercano o anotarlo.
+- **Mis operaciones:** cuando el trader cuenta que compró o vendió (o pega la orden) → `operacion add --symbol X --side buy|sell --qty N --price P --at <AAAA-MM-DD[THH:MM]> [--note "<motivo>"] --text "<sus palabras>" --prompt "<pedido>"`; preguntá sólo lo que falte (p. ej. la hora). Se marca en su gráfico; no es SHADOW ni la cuenta del broker. `operacion list|remove <id>`.
 - **Agentes:** se crean con `capability_builder` (ficha, corrida real, dos «sí»); después `task status|history <id>` y
   `task pause|resume|set-frequency|cancel <id>` con sus palabras. Uno en la nube (en el espacio con `runs_on: cloud`) se
   pausa o reanuda con `agent pause|resume <clave>`, como el botón de Agentes. Corren sólo skills de lectura: nunca aprueban,

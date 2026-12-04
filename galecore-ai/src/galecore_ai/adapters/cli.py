@@ -36,6 +36,7 @@ Usage:
     python -m galecore_ai.adapters.cli galecore list | get CAPABILITY --symbol SYM [--param k=v ...] [--out FILE]
     python -m galecore_ai.adapters.cli space context | list [--kind K] | show K/KEY | put K/KEY --title T [--visibility V] [--format F] < content | delete K/KEY | import
     python -m galecore_ai.adapters.cli news [--days N] [--limit N] [--mentioned NVDA,AAPL]
+    python -m galecore_ai.adapters.cli operacion add --symbol SYM --side buy|sell --qty N --price P --at ISO [--instrument "..."] [--note "..."] [--chat ID] [--project P] --text "..." --prompt "..." | list [--symbol SYM] | remove ID
     python -m galecore_ai.adapters.cli inbox add --text "..." [--context "..."] [--ref REF] | list [--status S] | show ID
     python -m galecore_ai.adapters.cli inbox resolve ID --to roadmap|backlog:BL-NNN|work-item:ID|done|discarded --note "..." --prompt "..."
     python -m galecore_ai.adapters.cli contrast pack [--symbol SPY]
@@ -1115,6 +1116,28 @@ def _cmd_board(args: argparse.Namespace) -> None:
         _json_out({"ok": False, "error": "project_not_found", "message": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
         return
     _json_out(out)
+
+
+def _cmd_operacion(args: argparse.Namespace) -> None:
+    """«Mis operaciones» (WS-0107): lo que el trader cuenta que compró o vendió, en su espacio (data/operaciones)."""
+    from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
+    from galecore_ai.application import operacion
+
+    c = args.operacion_command
+    try:
+        if c == "add":
+            op = operacion.build(symbol=args.symbol, side=args.side, qty=args.qty, price=args.price, at=args.at,
+                                 words=args.text, prompt=args.prompt, instrument=args.instrument, note=args.note,
+                                 chat=args.chat, project=args.project or _current_project())
+            _json_out({"status": "SAVED", "operation": operacion.add(SpaceClient(), op)})
+        elif c == "list":
+            _json_out({"operations": operacion.listing(SpaceClient(), args.symbol)})
+        else:
+            _json_out({"status": "REMOVED", "operation": operacion.remove(SpaceClient(), args.id)})
+    except KnowledgeError as exc:
+        _json_out({"ok": False, "error": "invalid_operation", "message": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
+    except SpaceError as exc:
+        _error_out(str(exc), exit_code=1)
 
 
 async def _cmd_inbox(args: argparse.Namespace) -> None:
@@ -2254,6 +2277,25 @@ def build_parser() -> _JsonArgumentParser:
     p_bd_move.add_argument("--piece-id", required=True)
     p_bd_move.add_argument("--to", type=int, required=True)
 
+    p_op = sub.add_parser("operacion", help="«Mis operaciones»: lo que el trader cuenta que compró o vendió, para "
+                                            "marcarlo en el gráfico (WS-0107); no es SHADOW ni la cuenta del broker")
+    op_sub = p_op.add_subparsers(dest="operacion_command", required=True)
+    p_op_add = op_sub.add_parser("add", help="Registrar una compra o venta con las palabras del trader")
+    p_op_add.add_argument("--symbol", required=True, help="Ticker, e.g. NVDA")
+    p_op_add.add_argument("--side", required=True, choices=["buy", "sell"])
+    p_op_add.add_argument("--qty", type=float, required=True, help="Cantidad, mayor que 0")
+    p_op_add.add_argument("--price", type=float, required=True, help="Precio de ejecución, mayor que 0")
+    p_op_add.add_argument("--at", required=True, help="AAAA-MM-DD o AAAA-MM-DDTHH:MM (sin zona: America/New_York)")
+    p_op_add.add_argument("--instrument", help="Texto libre, p. ej. la opción")
+    p_op_add.add_argument("--note", help="El motivo")
+    p_op_add.add_argument("--chat", help="Id del chat donde lo contó")
+    p_op_add.add_argument("--project", help="Proyecto (default: el proyecto donde corre el proceso)")
+    p_op_add.add_argument("--text", required=True, help="Las palabras del trader, tal cual")
+    p_op_add.add_argument("--prompt", required=True, help="El pedido del trader")
+    p_op_list = op_sub.add_parser("list", help="Las operaciones registradas")
+    p_op_list.add_argument("--symbol")
+    op_sub.add_parser("remove", help="Sacar una operación de la lista").add_argument("id")
+
     p_inbox = sub.add_parser("inbox", help="Idea inbox: note the owner's idea now, review it later (GC-AI-0018)")
     in_sub = p_inbox.add_subparsers(dest="inbox_command", required=True)
     p_in_add = in_sub.add_parser("add", help="Note an idea with the owner's words, verbatim; it is not evaluated")
@@ -2562,6 +2604,8 @@ def main() -> None:
             _cmd_gap(args)
         elif args.command == "board":
             _cmd_board(args)
+        elif args.command == "operacion":
+            _cmd_operacion(args)
         elif args.command == "inbox":
             asyncio.run(_cmd_inbox(args))
         elif args.command == "project":
