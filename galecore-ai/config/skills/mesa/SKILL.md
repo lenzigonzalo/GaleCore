@@ -1,6 +1,6 @@
 ---
 name: mesa
-version: 0.1.0
+version: 0.2.0
 display_name: Mesa (brief de apertura)
 description: >
   Cada día hábil de NYSE a las 06:30 NY, un mail de una pantalla que responde «¿tengo que hacer algo hoy con mi plata
@@ -21,6 +21,8 @@ el trader sabe que algo falló.
 3. SHADOW: `state`; si hay posiciones abiertas y un evento hoy, `supervise exposure`.
 4. Lo que el trader decidió: `supervise watches` (sus reglas), `supervise list --limit 20` (avisos desde la corrida
    anterior) y `project show portfolio` (sus tesis, con sobre qué tickers son).
+   Después, el precio de **cada símbolo que vigila una regla o tesis activa**: `galecore get market_data.quote
+   --symbol <SYM>`, uno por símbolo. Una regla o tesis sin su precio de esta corrida no se puede evaluar.
 5. Agenda de hoy: `calendar.macro_releases` con `From` y `To` = hoy; `calendar.fomc_meetings` y
    `calendar.treasury_auctions` (traen las próximas: quedarse con las de hoy).
 6. Noticias: `news --days 1` (ya vienen ordenadas por lo que tiene y con el porqué).
@@ -38,9 +40,11 @@ Siempre el mismo orden, en español, con tablas sólo donde se lee mejor:
 - **Asunto:** `Mesa DD/MM · <Nada que hacer hoy | Hay algo: qué> · <evento principal y hora NY>`.
 - **¿Hace falta hacer algo hoy?** Sí o no en la primera palabra y por qué en una frase, citando la regla o tesis del
   trader con sus palabras.
-- **Tus posiciones y tesis:** una fila por posición o tesis que tenga algo que decir (🟢 en línea, 🟡 mirar,
-  🔴 se cumplió), con el broker. Lo que está en línea y sin novedades se resume en una fila («12 posiciones más, sin
-  novedades»).
+- **Lo que tenés que mirar:** una tabla sólo con lo 🟡 (cerca, o una regla que ya no corresponde: avisa de algo que
+  ya no tenés) y lo 🔴 (se cumplió), cada fila con su regla o tesis, la distancia y el precio con su hora. Si no hay
+  nada, esta sección no va.
+- **Tu cartera:** una línea con el total y cada broker (IBKR de cierre, con su fecha), y otra con lo que está en
+  línea («SPY, BND, GLD y 5 más, sin reglas cerca»). SHADOW en una línea.
 - **Lo que te toca de hoy:** eventos y noticias que tocan lo que tiene, con hora y fuente.
 - **Mercado ayer:** una línea, sin historia.
 - **Datos:** «todo leído» o qué no se pudo leer y el error. Un broker caído no esconde a los otros.
@@ -54,3 +58,5 @@ Se guarda con `research save|revise --capability mesa` y en `notes` va qué camb
 - Una causa («cayó por…») sólo con la noticia o el dato que la respalda.
 - Lo que no toca la cartera no entra, salvo la línea de mercado.
 - Lo que falta se declara en «Datos»; nunca se completa con una posición o un precio supuesto.
+- Una misma cosa se cuenta igual en todo el mail: si SPY se mueve, se mueve en IBKR, en el CEDEAR y en la regla.
+- Corto: entra en una pantalla de celular. Si hay que elegir, primero lo 🔴, después lo 🟡, y lo demás en una línea.
