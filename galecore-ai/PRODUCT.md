@@ -98,7 +98,7 @@ brokers en dólares, `account.portfolio` (IBKR es dato de cierre; un broker caí
 «cuenta real», aparte de lo simulado y nunca sumado.
 Con las fotos diarias de cierre: `account.portfolio_changes` (operaciones **aproximadas**: cambió la cantidad, al precio de la foto), `account.idle_cash` (efectivo y hace cuántos días no se mueve), `account.portfolio_history` (total por día desde que hay fotos) y `account.exposure underlying=SPY` (acción + CEDEAR + opciones por delta, en vivo).
 - **Sin topes:** se lee y se describe (valor, riesgo abierto, qué falta medir), sin chequear límites. Un tope que el
-  trader escribió en su Memoria sí cuenta, diciendo de dónde viene. `capital --real --symbol --width --credit
+  trader escribió en su mandato (`mandate show`) o en su Memoria sí cuenta, diciendo de dónde viene. `capital --real --symbol --width --credit
   [--contracts]` da la pérdida máxima de un candidato y su peso; lo que se opera en Tastytrade no pasa por GaleCore.
 - **Mandato:** cuando el trader diga qué quiere de su plata («no más de 50 % en SPY», «los pesos son para 6 meses»,
   «IBKR no se toca»), proponé el cambio exacto de `mandato.yaml` (campo y valor, con sus palabras) y guardalo con

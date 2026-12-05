@@ -163,10 +163,14 @@ def observar(read: Reader, now: datetime) -> dict:
                 "cantidad": c.get("difference"), "monto_usd": c.get("amountUsd")}
                for c in (changes or {}).get("changes") or []]
     sin_delta = sorted({s for e in exposiciones for s in e["sin_delta"]})
+    total, en_efectivo = (port or {}).get("totalUsd"), sum(float(c["monto_usd"] or 0) for c in efectivo)
+    efectivo_total = {"usd": _r2(en_efectivo),          # suma de lo reportado; el % sólo con la cartera completa
+                      "pct": _r2(100 * en_efectivo / float(total)) if completa and total else None}
     return {"fecha": now.astimezone(NEW_YORK).date().isoformat(), "generada": now.isoformat(), "completa": completa,
             "cubre": cubre, "falta": falta, "datos": datos, "total_usd": (port or {}).get("totalUsd"),
             "mep": {"rate": fx.get("rate"), "fecha": str(fx.get("asOf") or "")[:10] or None} if fx else None,
-            "exposiciones": exposiciones, "efectivo": efectivo, "quieto": quieto, "cambios": cambios,
+            "exposiciones": exposiciones, "efectivo": efectivo, "efectivo_total": efectivo_total, "quieto": quieto,
+            "cambios": cambios,
             "cambios_periodo": {"desde": changes.get("from"), "hasta": changes.get("to"),
                                 "sin_foto": changes.get("skipped") or []} if changes else None,
             "riesgo_cobertura": {"opciones_sin_delta": len(sin_delta), "efectivo_sin_clasificar": len(efectivo),
