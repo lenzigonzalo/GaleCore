@@ -85,6 +85,8 @@ test('adjuntos y modo Auto: sube a adjuntos/, rechaza rutas ajenas y pasa el per
  const cx=(await route(service,'POST','/chats',{project:'personal',provider:'codex'})).value;
  await route(service,'POST','/chats/'+cx.id+'/messages',{text:'hola'});
  const cargs=calls.at(-1);assert.ok(cargs.includes('web_search="live"'));assert.ok(cargs.includes('browser_use'));
+ // WS-0123: instrucciones base propias, no las de programación de Codex.
+ const baseFile=cargs.find(a=>a.startsWith('model_instructions_file='));assert.ok(baseFile&&fs.existsSync(JSON.parse(baseFile.split('=').slice(1).join('='))));
  // D-0014: el mismo contexto para los dos motores (Codex suma sólo su línea de esperas, WS-0123); nada del contexto en la línea de comando.
  const sameMap=t=>t.replace(/mapa-[0-9a-f]{8}\.md/g,'mapa-<chat>.md');  // la ruta del mapa es de cada conversación
  assert.equal(sameMap(contexts.at(-1)),'developer_instructions = '+JSON.stringify(sameMap(contexts.at(-2))+CODEX_WAITS)+'\n');
