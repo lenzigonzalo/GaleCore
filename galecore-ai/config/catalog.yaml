@@ -426,6 +426,37 @@ entries:
       - "Looking at or refreshing the board calls no model and no Lab: the monitor asks GaleCore with the trader's login"
       - "Not checked - that the board shows what the trader meant; the trader changes it from the chat"
 
+  - id: cartera
+    kind: harness
+    serves: >-
+      Tu cartera real sin mirarla todos los días: cada día hábil de NYSE el código saca la foto (todos los brokers, exposición
+      por subyacente, efectivo quieto, operaciones aproximadas) y, si algo pide atención, una revisión deja una ficha: qué
+      se sabe, qué no se pudo medir y una sola decisión, o por qué no mover nada. Se habilita con `cartera activar`.
+    example_requests:
+      - Activá la revisión de mi cartera
+      - ¿Hay algo para decidir en mi cartera?
+      - Mostrame las fichas de la cartera
+    skill: skills/cartera/SKILL.md
+    output_contract: galecore_ai.contracts.ficha.CarteraReview
+    galecore_capabilities: [account.portfolio, account.exposure, account.idle_cash, account.portfolio_changes]
+    data_needs: []
+    flow:
+      - cartera activar
+      - cartera foto
+      - cartera revisar
+      - cartera desactivar
+      - ficha list
+      - ficha show <id>
+      - ficha decide <id> --choice <n>|no_tocar|no_por_ahora --text "<sus palabras>"
+      - mandate show
+      - mandate set --field <ruta> --value <valor> --text "<sus palabras>"
+    stored_as: none
+    controls:
+      - "La foto es código, sin modelo y sin costo; la revisión corre sólo con una marca nueva (o el diagnóstico inicial) y una vez por ficha"
+      - "Ningún % de toda la cartera sale de una observación incompleta: un broker caído se dice y se usa la última completa con su fecha"
+      - "Read-only: sin órdenes; las alternativas no son instrucciones y una salida que da una orden se rechaza"
+      - "Not checked - efectivo por tipo, sensibilidad a SPY por beta ni el bloque de riesgo (SPY -5/-10 %): quedan en lo que la ficha no mide"
+
   - id: html_board
     kind: investigation
     serves: >-

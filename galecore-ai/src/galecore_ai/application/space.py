@@ -19,7 +19,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from galecore_ai.adapters.galecore_space import SpaceClient
 from galecore_ai.adapters.research_store import ResearchIntegrityError
-from galecore_ai.application import skill_space
+from galecore_ai.application import fichas, skill_space
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
 from galecore_ai.contracts.task import Schedule
 from galecore_ai.harness.assets import asset_root
@@ -145,7 +145,9 @@ def agent_state(kb: KnowledgeBase, task_id: str, now: datetime | None = None) ->
         findings = _research_findings(kb, done["research"]) if done else None
     if findings and len(findings) > FINDINGS_LIMIT:
         findings = findings[:FINDINGS_LIMIT].rstrip() + "\n\n… (recortado: el resultado completo queda en GaleCore-AI)"
+    tarjetas = fichas.para_publicar(kb, task_id, now)   # WS-0118: las fichas del agente (genérico: no conoce «cartera»)
     return {
+        **({"fichas": tarjetas} if tarjetas else {}),
         "capability": task.kind, "status": task.status, "runs_on": task.runs_on, **_skill_scripts(kb, task), "schedule": task.schedule.describe(),
         **({"script": task.script.ref} if task.script else {}),
         "strategy": task.strategy, "objective": task.objective,
@@ -621,6 +623,10 @@ def publish_agents(client: SpaceClient, kb: KnowledgeBase, scheduler, now: datet
     # No `current_items` here: the sync re-reads (filtered by kind) so a request the monitor wrote since `agent_rows`
     # changes the version and defers the piece instead of being overwritten.
     result = sync(client, pieces, seen)
+    confirmed = {*result["created"], *result["updated"], *result["unchanged"]}
+    for p in pieces:                             # WS-0118: una ficha cuenta como publicada sólo cuando el espacio lo confirmó
+        if f"agent/{p['key']}" in confirmed:
+            fichas.marcar_publicadas(kb, json.loads(p["content"]).get("fichas") or [])
     try:                                         # ideas: published as they are, never deleted from the space
         idea_list = idea_pieces(kb)
         stamp = _ideas_stamp(idea_list)

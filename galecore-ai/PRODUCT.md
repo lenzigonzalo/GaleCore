@@ -100,6 +100,9 @@ Con las fotos diarias de cierre: `account.portfolio_changes` (operaciones **apro
 - **Sin topes:** se lee y se describe (valor, riesgo abierto, qué falta medir), sin chequear límites. Un tope que el
   trader escribió en su Memoria sí cuenta, diciendo de dónde viene. `capital --real --symbol --width --credit
   [--contracts]` da la pérdida máxima de un candidato y su peso; lo que se opera en Tastytrade no pasa por GaleCore.
+- **Mandato:** cuando el trader diga qué quiere de su plata («no más de 50 % en SPY», «los pesos son para 6 meses»,
+  «IBKR no se toca»), proponé el cambio exacto de `mandato.yaml` (campo y valor, con sus palabras) y guardalo con
+  `mandate set` sólo con su ok. Nunca un campo que no dijo.
 - **`periods`** es variación del valor con depósitos y retiros: no es retorno ni se compara con el objetivo.
 - **`spot`** es el medio compra/venta al consultar, sin hora: no es un cierre.
 - **`takeProfit` / `stopLoss`** son niveles de las reglas, no órdenes: la pérdida máxima sigue siendo `maxLoss`

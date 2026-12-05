@@ -1,0 +1,9 @@
+# Qué cambió en cada versión de cartera y qué feedback lo originó (GC-AI-0016). La más nueva primero.
+skill_id: cartera
+versions:
+  - version: "0.1.0"
+    date: 2026-12-05
+    changes: >
+      Primera versión (WS-0118, Sprint 1): la foto de la cartera real por código y el modo revisión que convierte una marca
+      en una ficha (qué sabe, qué no mide, una decisión o la razón para no tocar, o qué falta). El informe del mes queda fuera.
+    feedback: []

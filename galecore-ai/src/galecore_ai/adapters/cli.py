@@ -54,6 +54,9 @@ Usage:
     python -m galecore_ai.adapters.cli task tools ID | set-settings ID [--objective "..."] [--model haiku|sonnet|opus|auto] [--tool X ...|--all-tools] [--delivery historial,biblioteca] --prompt "..." [--time HH:MM | --minutes N] --timezone TZ --prompt "..."
     python -m galecore_ai.adapters.cli task pause|resume|cancel ID --prompt "..."
     python -m galecore_ai.adapters.cli task rebind ID --code-path CHECKOUT --prompt "..."
+    python -m galecore_ai.adapters.cli cartera activar [--vps] | foto | revisar [--ficha ID] | desactivar   [--dry-model: sin modelo]
+    python -m galecore_ai.adapters.cli mandate show | check | set --field RUTA --value V --text "..."
+    python -m galecore_ai.adapters.cli ficha list [--agente A] [--estado E] | show ID | decide ID --choice N|no_tocar|no_por_ahora --text "..."
 
 Exit codes:
     0  SUCCESS
@@ -1906,6 +1909,94 @@ async def _cmd_task(args: argparse.Namespace) -> None:
         _json_out({"status": "REJECTED", "error": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
 
 
+def _galecore_reader():
+    """`read(capacidad, parámetros) -> (datos, error)` sobre el mismo cliente de `galecore get`, con la sesión del usuario."""
+    dispatcher = _build_dispatcher()
+
+    def read(capability: str, params: dict) -> tuple[dict | None, str | None]:
+        result = asyncio.run(dispatcher.invoke(capability, params))
+        if result.ok:
+            return result.data, None
+        return None, (str(result.error).strip().splitlines() or ["sin respuesta"])[0][:300]
+    return read
+
+
+def _publish_best_effort(kb: KnowledgeBase) -> dict:
+    """Sube ya las fichas al espacio (Vigilando); si no se puede, queda `publicada: false` y la próxima publicación reintenta."""
+    from galecore_ai.application import tasks as t
+    try:
+        t._publish_now(kb, t.platform_scheduler(), t.platform_side())
+        return {"publicado": True}
+    except Exception as exc:  # noqa: BLE001 - la ficha existe en el kb; no se pierde
+        return {"publicado": False, "publicar_error": f"{type(exc).__name__}: {exc}"[:300]}
+
+
+def _cmd_cartera(args: argparse.Namespace) -> None:
+    """WS-0118: la foto de la cartera real (código), su revisión (Claude) y el opt-in; nada corre sin `activar`."""
+    from galecore_ai.application import cartera, fichas, model_run
+    from galecore_ai.application import tasks as t
+    kb = _build_knowledge_base()
+    c = args.cartera_command
+    client = cartera.DryClient() if getattr(args, "dry_model", False) else None
+    try:
+        if c == "foto":
+            _json_out(cartera.foto(kb, read=_galecore_reader(), client=client))
+        elif c == "revisar":
+            foto = cartera.cargar_foto(kb)
+            if foto is None:
+                raise cartera.CarteraError("no hay foto: corré `cartera foto` primero")
+            ids = [args.ficha] if args.ficha else [f.id for f in cartera.para_revisar(kb, foto["observacion"])]
+            out = [cartera.revisar_ficha(kb, i, foto=foto, client=client or model_run.ClaudeCodeClient(model="sonnet"))
+                   for i in ids]
+            _json_out({"revisadas": [{"id": f.id, "estado": f.estado, "error": f.error, "costo_usd": f.costo_usd} for f in out],
+                       **(_publish_best_effort(kb) if out else {})})
+        elif c == "activar":
+            sch = t.platform_scheduler()
+            _json_out(cartera.activar(kb, sch, read=_galecore_reader(), client=client, vps=args.vps,
+                                      publish=lambda: t._publish_now(kb, sch, t.platform_side())))
+        else:
+            _json_out({"status": "PAUSED", **cartera.desactivar(kb, t.platform_scheduler())})
+    except (cartera.CarteraError, fichas.FichaError, t.TaskError, KnowledgeError, ValueError) as exc:
+        _json_out({"status": "REJECTED", "error": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
+
+
+def _cmd_mandate(args: argparse.Namespace) -> None:
+    from galecore_ai.application import mandate
+    kb = _build_knowledge_base()
+    try:
+        if args.mandate_command == "show":
+            m = mandate.load(kb)
+            _json_out({"exists": False} if m is None else {"exists": True, **m.model_dump(mode="json"),
+                                                             "umbrales": mandate.effective_thresholds(m)})
+        elif args.mandate_command == "set":
+            m = mandate.set_field(kb, args.field, args.value, args.text)
+            _json_out({"status": "SAVED", "version": m.version, "campo": args.field})
+        else:
+            out = mandate.check(kb)
+            _json_out(out, exit_code=_EXIT_SUCCESS if out["ok"] else _EXIT_VALIDATION_ERROR)
+    except mandate.MandateError as exc:
+        _json_out({"status": "REJECTED", "error": str(exc), "campo": exc.campo}, exit_code=_EXIT_VALIDATION_ERROR)
+
+
+def _cmd_ficha(args: argparse.Namespace) -> None:
+    from galecore_ai.application import fichas
+    kb = _build_knowledge_base()
+    c = args.ficha_command
+    try:
+        if c == "list":
+            rows = fichas.listar(kb, args.agente, args.estado)
+            _json_out({"fichas": [{"id": f.id, "agente": f.agente, "estado": f.estado, "clave": f.clave,
+                                   "actualizada": f.actualizada.isoformat(), "publicada": f.publicada, "error": f.error}
+                                  for f in rows]})
+        elif c == "show":
+            _json_out(fichas.cargar(kb, args.id).model_dump(mode="json"))
+        else:
+            ficha = fichas.decidir(kb, args.id, args.choice, args.text)
+            _json_out({"status": "DECIDED", "id": ficha.id, "estado": ficha.estado, **_publish_best_effort(kb)})
+    except (fichas.FichaError, KnowledgeError) as exc:
+        _json_out({"status": "REJECTED", "error": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
+
+
 def build_parser() -> _JsonArgumentParser:
     parser = _JsonArgumentParser(
         prog="galecore-ai-cli",
@@ -2315,6 +2406,39 @@ def build_parser() -> _JsonArgumentParser:
     p_fu_hist.add_argument("--strategy", required=True)
     p_fu_hist.add_argument("--limit", type=int, default=10)
 
+    p_cartera = sub.add_parser("cartera", help="Tu cartera real: la foto diaria (código) y la revisión que deja una ficha "
+                                               "(Claude); se habilita con `activar` (WS-0118)")
+    ca_sub = p_cartera.add_subparsers(dest="cartera_command", required=True)
+    for name, help_ in (("foto", "La foto de hoy por código: cobertura, exposición, efectivo, marcas; abre y revisa fichas"),
+                        ("revisar", "Revisa con el modelo las fichas detectadas (o una con --ficha)"),
+                        ("activar", "Opt-in: crea el agente (L-V 17:30 NY) y corre ya el diagnóstico inicial"),
+                        ("desactivar", "Pausa el agente; las fichas quedan")):
+        p_ca = ca_sub.add_parser(name, help=help_)
+        if name in ("foto", "revisar", "activar"):
+            p_ca.add_argument("--dry-model", action="store_true", help="Prueba: no llama al modelo (la ficha queda detectada)")
+        if name == "revisar":
+            p_ca.add_argument("--ficha", help="Id de una ficha detectada o pendiente_dato")
+        if name == "activar":
+            p_ca.add_argument("--vps", action="store_true", help="El agente corre en el VPS en lugar de la PC")
+    p_mandate = sub.add_parser("mandate", help="Tu mandato (`mandato.yaml`): lo que querés de tu plata, validado (WS-0118)")
+    md_sub = p_mandate.add_subparsers(dest="mandate_command", required=True)
+    md_sub.add_parser("show", help="El mandato y los umbrales que resultan, o {exists: false}")
+    md_sub.add_parser("check", help="¿El archivo es válido? (código 3 si no)")
+    p_md_set = md_sub.add_parser("set", help="Cambia un campo con las palabras del trader; sube la versión")
+    p_md_set.add_argument("--field", required=True, help="Ruta, p. ej. limites.subyacente_max_pct.por_subyacente.SPY")
+    p_md_set.add_argument("--value", required=True, help="Valor (JSON para las listas objetivos y no_tocar)")
+    p_md_set.add_argument("--text", required=True, help="Lo que dijo el trader, con sus palabras")
+    p_ficha = sub.add_parser("ficha", help="Fichas con estado de un agente: qué sabe, qué no mide y la decisión (WS-0118)")
+    fi_sub = p_ficha.add_subparsers(dest="ficha_command", required=True)
+    p_fi_list = fi_sub.add_parser("list", help="Las fichas, la más nueva primero")
+    p_fi_list.add_argument("--agente")
+    p_fi_list.add_argument("--estado")
+    fi_sub.add_parser("show", help="Una ficha completa, con su historial").add_argument("id")
+    p_fi_dec = fi_sub.add_parser("decide", help="El trader elige: una alternativa, «no tocar» o «no por ahora»")
+    p_fi_dec.add_argument("id")
+    p_fi_dec.add_argument("--choice", required=True, help="n (alternativa), no_tocar o no_por_ahora")
+    p_fi_dec.add_argument("--text", required=True, help="Sus palabras")
+
     p_task = sub.add_parser("task", help="Recurring read-only capability run by the Windows Task Scheduler")
     t_sub = p_task.add_subparsers(dest="task_command", required=True)
 
@@ -2615,6 +2739,12 @@ def main() -> None:
             asyncio.run(_cmd_followup(args))
         elif args.command == "task":
             asyncio.run(_cmd_task(args))
+        elif args.command == "cartera":
+            _cmd_cartera(args)
+        elif args.command == "mandate":
+            _cmd_mandate(args)
+        elif args.command == "ficha":
+            _cmd_ficha(args)
     except SystemExit:
         raise
     except (OSError, ValueError, RuntimeError) as exc:
