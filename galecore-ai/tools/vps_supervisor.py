@@ -3,7 +3,8 @@ r"""Entry point of the VPS supervisor — the Linux equivalent of space_sync.py 
     /srv/galecore/ai/venv/bin/python -B /srv/galecore/ai/galecore-ai/tools/vps_supervisor.py
 
 Runs as a systemd oneshot (galecore-supervisor@<user>.timer, every 5 min). Outside the US session (`supervisor.pass_due`)
-it exits at once, without reading GaleCore nor the space (Supabase): BF-0020. Does the same as the
+it exits at once, without reading GaleCore nor the space (Supabase): BF-0020. In session, with no active rule/reminder
+nor SHADOW instance or open position (`anything_to_watch`), it skips the pass and only refreshes the piece (WS-0118). Does the same as the
 Windows ``espacio-agentes`` task without the Windows bits (winreg, %LOCALAPPDATA%, schtasks):
 
 1. Builds a KnowledgeBase from $GALECORE_KNOWLEDGE_DIR (per-user on the VPS).
@@ -27,7 +28,7 @@ from galecore_ai.adapters.record_store import FileRecordStore, default_records_d
 from galecore_ai.adapters.research_store import FileResearchStore
 from galecore_ai.application.knowledge import KnowledgeBase
 from galecore_ai.application.space import publish_agents
-from galecore_ai.application.supervisor import api_reader, pass_due
+from galecore_ai.application.supervisor import anything_to_watch, api_reader, pass_due
 from galecore_ai.application.tasks import VpsScheduler
 
 
@@ -40,7 +41,12 @@ def main() -> int:
         records=FileRecordStore(default_records_dir()),
         research=FileResearchStore(base),
     )
-    publish_agents(SpaceClient(), kb, VpsScheduler(), supervise=api_reader(), side="vps")
+    read = api_reader()
+    if not anything_to_watch(kb, read, datetime.now(UTC)):
+        print("supervisor: sin nada que vigilar, no hay pasada", file=sys.stderr)
+        publish_agents(SpaceClient(), kb, VpsScheduler(), side="vps")   # the piece is still published, without a scan
+        return 0
+    publish_agents(SpaceClient(), kb, VpsScheduler(), supervise=read, side="vps")
     return 0
 
 

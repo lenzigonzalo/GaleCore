@@ -150,6 +150,31 @@ def pass_due(now: datetime) -> bool:
     return day is not None and day[0] - timedelta(minutes=5) <= now <= day[1] + timedelta(minutes=30)
 
 
+def anything_to_watch(kb: KnowledgeBase, read: Reader, now: datetime | None = None) -> bool:
+    """Whether a pass has anything to look at: an active rule or reminder of the owner (`watch`), a running SHADOW
+    instance, or a stopped one that still holds an open position. Doubt means watch: if GaleCore or the kb cannot
+    be read, True (a pass that finds nothing costs less than one skipped)."""
+    now = now or datetime.now(UTC)
+    try:
+        from galecore_ai.application import watch
+        met = watch._met(kb)
+        if any(watch.status(kb, r, now, met) == "active" for r in watch.rules(kb)):
+            return True
+        instances = read("/App/Runtime/Instances")
+        if not isinstance(instances, list):
+            return True
+        shadow = [i for i in instances if isinstance(i, dict) and i.get("mode") == "SHADOW"]
+        if any(i.get("lifecycleState") == "RUNNING" for i in shadow):
+            return True
+        for inst in shadow:                      # stopped: its open positions still exit
+            positions = read(f"/App/Runtime/Instances/{inst.get('instanceId', '')}/Positions")
+            if not isinstance(positions, list) or any(p.get("status") == "OPEN" for p in positions if isinstance(p, dict)):
+                return True
+        return False
+    except Exception:  # noqa: BLE001 - unknown is not «nothing»
+        return True
+
+
 def _spec(kb: KnowledgeBase, version_hash: str) -> tuple[str | None, dict]:
     """(strategy:<name>/<version>, spec) of the knowledge version whose spec GaleCore runs; (None, {}) if none."""
     for key in kb.strategies.versions():

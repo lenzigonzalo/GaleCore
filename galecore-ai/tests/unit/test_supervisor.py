@@ -463,3 +463,32 @@ def test_the_vps_pass_runs_only_around_the_us_session():
     assert not supervisor.pass_due(at(2026, 11, 23, 23, 0)) and not supervisor.pass_due(at(2026, 11, 21, 12, 0))   # night, Saturday
     assert not supervisor.pass_due(at(2026, 11, 26, 12, 0))                 # Thanksgiving
     assert supervisor.pass_due(at(2026, 11, 27, 13, 20)) and not supervisor.pass_due(at(2026, 11, 27, 13, 35))     # early close 13:00
+
+
+def test_a_pass_needs_something_to_watch(kb):   # noqa: F811
+    """WS-0118: no active rule/reminder, no SHADOW running and nothing open -> no pass; doubt -> pass."""
+    calls = []
+
+    def instances(rows, positions=()):
+        def read(path):
+            calls.append(path)
+            return rows if path == "/App/Runtime/Instances" else list(positions)
+        return read
+
+    stopped = [{"mode": "SHADOW", "instanceId": "i1", "lifecycleState": "STOPPED"}]
+    assert not supervisor.anything_to_watch(kb, instances([]), IN_SESSION)
+    assert not supervisor.anything_to_watch(kb, instances([{"mode": "LIVE", "instanceId": "l", "lifecycleState": "RUNNING"}]), IN_SESSION)
+    assert not supervisor.anything_to_watch(kb, instances(stopped, [position(status="CLOSED")]), IN_SESSION)
+    assert supervisor.anything_to_watch(kb, instances(stopped, [position()]), IN_SESSION)          # a stopped one still holds one
+    assert supervisor.anything_to_watch(kb, instances([{**stopped[0], "lifecycleState": "RUNNING"}]), IN_SESSION)
+
+
+def test_a_pass_with_an_active_rule_or_unreadable_gale_core_still_runs(kb):   # noqa: F811
+    from galecore_ai.application import watch
+
+    def boom(path):
+        raise supervisor.SupervisorError("GaleCore no respondió")
+
+    assert supervisor.anything_to_watch(kb, boom, IN_SESSION)                  # doubt: watch
+    watch.remind(kb, words="revisar", prompt="p", on=IN_SESSION.date() + timedelta(days=3), now=IN_SESSION)
+    assert supervisor.anything_to_watch(kb, lambda path: [], IN_SESSION)       # an active reminder alone is enough
