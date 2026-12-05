@@ -592,7 +592,9 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       const sandbox=['-c','web_search="live"','--disable','browser_use','--disable','computer_use','--disable','in_app_browser',...(brokers?brokers.args:['--disable','apps']),
         '-c','sandbox_workspace_write.network_access=true','-c','sandbox_workspace_write.writable_roots='+JSON.stringify([kb])];
       // Instrucciones base propias en vez de las de Codex (28 k de programación y diseño web en cada vuelta, WS-0123).
-      const base=['-c','model_instructions_file='+JSON.stringify(path.join(__dirname,'codex-instructions.md'))];
+      // Si el archivo falta, Codex usa las suyas en vez de fallar el turno.
+      const instructions=path.join(__dirname,'codex-instructions.md');
+      const base=fs.existsSync(instructions)?['-c','model_instructions_file='+JSON.stringify(instructions)]:[];
       const args=['--no-daemon','exec','--json','--skip-git-repo-check','-p',name,...base,...modelFlags(chat),...(mode==='auto'?['--approve-for-me']:[]),...sandbox];
       // --approve-for-me ya usa el sandbox workspace-write y Codex rechaza los dos juntos (0.164): en Auto no va --sandbox.
       // `exec resume` no tiene --sandbox: ahí el sandbox del modo (p. ej. read-only) va como -c, antes de `resume`.
