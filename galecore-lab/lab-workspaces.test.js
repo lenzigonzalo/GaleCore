@@ -1,4 +1,4 @@
-const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('fs');const path=require('path');const os=require('os');const {engineFailure,createWorkspaces,safeFile,consumeEvent,codexLimits}=require('./lab-workspaces');
+const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('fs');const path=require('path');const os=require('os');const {CODEX_WAITS,engineFailure,createWorkspaces,safeFile,consumeEvent,codexLimits}=require('./lab-workspaces');
 function setup(t){const base=fs.mkdtempSync(path.join(os.tmpdir(),'gc-lab-test-'));t.after(()=>{assert.ok(path.resolve(base).startsWith(path.resolve(os.tmpdir())+path.sep+'gc-lab-test-'));fs.rmSync(base,{recursive:true,force:true});});const kb=path.join(base,'knowledge'),local=path.join(base,'local');fs.mkdirSync(kb);fs.mkdirSync(local);const service=createWorkspaces({root:base,kb,local,binaries:{codex:null,claude:null},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[]});return{base,kb,local,service};}
 async function route(service,method,url,body){let answer;await service.route({method},{},new URL(url,'http://localhost'),(res,status,value)=>{answer={status,value};},async()=>body);return answer;}
 
@@ -85,9 +85,9 @@ test('adjuntos y modo Auto: sube a adjuntos/, rechaza rutas ajenas y pasa el per
  const cx=(await route(service,'POST','/chats',{project:'personal',provider:'codex'})).value;
  await route(service,'POST','/chats/'+cx.id+'/messages',{text:'hola'});
  const cargs=calls.at(-1);assert.ok(cargs.includes('web_search="live"'));assert.ok(cargs.includes('browser_use'));
- // D-0014: el mismo contexto para los dos motores; nada del contexto en la línea de comando.
+ // D-0014: el mismo contexto para los dos motores (Codex suma sólo su línea de esperas, WS-0123); nada del contexto en la línea de comando.
  const sameMap=t=>t.replace(/mapa-[0-9a-f]{8}\.md/g,'mapa-<chat>.md');  // la ruta del mapa es de cada conversación
- assert.equal(sameMap(contexts.at(-1)),'developer_instructions = '+JSON.stringify(sameMap(contexts.at(-2)))+'\n');
+ assert.equal(sameMap(contexts.at(-1)),'developer_instructions = '+JSON.stringify(sameMap(contexts.at(-2))+CODEX_WAITS)+'\n');
  assert.ok(!cargs.some(a=>a.includes('núcleo de test')));
  // Codex 0.164 rechaza --approve-for-me junto con --sandbox: en Manual va el sandbox; en Auto, sólo --approve-for-me.
  assert.ok(cargs.includes('--sandbox')&&!cargs.includes('--approve-for-me'));
