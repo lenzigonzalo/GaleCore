@@ -67,7 +67,7 @@ interface Props {
   onDeleteOperation?: (id: string) => Promise<void> | void;
 }
 
-const NO_MARKS: Record<MarkKind, ChartMark[]> = { operation: [], shadow: [], event: [] };
+const NO_MARKS: Record<MarkKind, ChartMark[]> = { operation: [], shadow: [], earnings: [], macro: [] };
 
 const EMPTY_REASON = 'Sin velas para este período: mercado cerrado o sin datos del bróker.';
 

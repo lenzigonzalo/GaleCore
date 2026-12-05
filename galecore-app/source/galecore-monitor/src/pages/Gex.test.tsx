@@ -56,7 +56,7 @@ test('Precio envía al gráfico los avisos activos y distingue precio 700 de pis
 test('un solo gráfico de precio con capas; Métricas conserva símbolo y scope elegido', () => {
   localStorage.setItem('galecore:market:layers', JSON.stringify({ walls: true, bars: true, positions: true, alerts: true }));   // Vencimiento sólo con barras
   render(<Gex {...props}/>);
-  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,operations,shadow,events,alerts');
+  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,operations,shadow,earnings,alerts');
   expect(screen.queryByRole('button',{name:'Gamma'})).not.toBeInTheDocument();
   expect(screen.queryByText('GEX Global')).not.toBeInTheDocument();   // owner 06/11: van en Métricas
   fireEvent.click(screen.getByRole('button',{name:'Toda la cadena'}));
@@ -82,10 +82,10 @@ test('el menú de capas prende y apaga cada capa y recuerda el estado', () => {
   const walls = screen.getByRole('switch',{name:'Muros GEX'}), bars = screen.getByRole('switch',{name:'Barras por strike'}), alerts = screen.getByRole('switch',{name:'Avisos'});
   expect(walls).toBeChecked(); expect(bars).not.toBeChecked(); expect(alerts).toBeChecked();
   fireEvent.click(bars);
-  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,operations,shadow,events,alerts');
+  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,operations,shadow,earnings,alerts');
   fireEvent.click(walls);
-  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · bars,positions,operations,shadow,events,alerts');
-  expect(JSON.parse(localStorage.getItem('galecore:market:layers')!)).toEqual({ walls: false, bars: true, positions: true, operations: true, shadow: true, events: true, alerts: true });
+  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · bars,positions,operations,shadow,earnings,alerts');
+  expect(JSON.parse(localStorage.getItem('galecore:market:layers')!)).toEqual({ walls: false, bars: true, positions: true, operations: true, shadow: true, earnings: true, macro: false, alerts: true });
 });
 test('las capas guardadas se restauran y el menú se cierra con Escape y con clic afuera', () => {
   localStorage.setItem('galecore:market:layers', JSON.stringify({ walls: false, bars: true }));

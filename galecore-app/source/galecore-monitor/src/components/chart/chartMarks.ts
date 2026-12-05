@@ -8,7 +8,7 @@ import { etOffsetMinutes } from '../../utils/formatters';
  * Marcas sobre el precio (WS-0107): lo que el trader hizo («Mis operaciones»), lo que hizo SHADOW y los eventos que
  * mueven el símbolo. Acá sólo hay lo puro: armar las marcas, pegarlas a una vela y encontrar la que se tocó.
  */
-export type MarkKind = 'operation' | 'shadow' | 'event';
+export type MarkKind = 'operation' | 'shadow' | 'earnings' | 'macro';
 
 export interface ChartMark {
   id: string;
@@ -106,7 +106,7 @@ export function eventMarks(events: ChartEvent[]): ChartMark[] {
     const at = eventUnix(e);
     if (at == null) continue;
     const when = [fmtMarkTime(e.date), e.timeOfDay ? TIME_OF_DAY[e.timeOfDay] : undefined].filter(Boolean).join(' · ');
-    out.push({ id: `ev:${e.id}`, kind: 'event', at, position: 'aboveBar', shape: 'circle', color: EVENT_COLOR, text: e.kind === 'earnings' ? 'E' : 'M',
+    out.push({ id: `ev:${e.id}`, kind: e.kind === 'earnings' ? 'earnings' : 'macro', at, position: 'aboveBar', shape: 'circle', color: EVENT_COLOR, text: e.kind === 'earnings' ? 'E' : 'M',
       title: e.name, note: when });
   }
   return out;

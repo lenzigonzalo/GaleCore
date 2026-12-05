@@ -272,8 +272,13 @@ export const CHART_LAYERS: ChartLayer[] = [
     render: (ctx) => <MarkLayer key="shadow" ctx={ctx} kind="shadow" />,
   },
   {
-    id: 'events', name: 'Eventos', defaultOn: true,
-    render: (ctx) => <MarkLayer key="events" ctx={ctx} kind="event" />,
+    id: 'earnings', name: 'Resultados', defaultOn: true,
+    render: (ctx) => <MarkLayer key="earnings" ctx={ctx} kind="earnings" />,
+  },
+  {
+    // Apagada al abrir (owner, 04/12): la M de cada FOMC/CPI en la vista diaria ensucia; se prende desde Capas.
+    id: 'macro', name: 'Macro', defaultOn: false,
+    render: (ctx) => <MarkLayer key="macro" ctx={ctx} kind="macro" />,
   },
   {
     id: 'alerts', name: 'Avisos', defaultOn: true,

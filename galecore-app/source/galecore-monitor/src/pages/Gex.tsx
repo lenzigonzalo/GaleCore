@@ -202,12 +202,16 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
   const watching = !!lab && panelOpen;
   const { operations, remove: removeOperation } = useOperations(active, !!layers.on.operations || watching);
   const shadow = useSymbolShadow(active, !!layers.on.shadow || watching);
-  const chartEvents = useChartEvents(active, !!layers.on.events || watching);
-  const marks = useMemo(() => ({
-    operation: operationMarks(operations),
-    shadow: active ? shadowMarks(shadow.positions, active, shadow.names) : [],
-    event: eventMarks(chartEvents),
-  }), [operations, shadow, chartEvents, active]);
+  const chartEvents = useChartEvents(active, !!layers.on.earnings || !!layers.on.macro || watching);
+  const marks = useMemo(() => {
+    const events = eventMarks(chartEvents);
+    return {
+      operation: operationMarks(operations),
+      shadow: active ? shadowMarks(shadow.positions, active, shadow.names) : [],
+      earnings: events.filter(m => m.kind === 'earnings'),
+      macro: events.filter(m => m.kind === 'macro'),
+    };
+  }, [operations, shadow, chartEvents, active]);
   // Lo que el encuadre deja a la vista además de las velas: avisos y posiciones, si su capa está prendida.
   const extraLevels = useMemo(() => [
     ...(layers.on.alerts ? watches.map(w => w.threshold) : []),

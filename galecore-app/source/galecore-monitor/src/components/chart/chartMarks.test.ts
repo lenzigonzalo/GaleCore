@@ -50,6 +50,7 @@ test('eventos: «E» para los resultados y «M» sólo para el macro de alto imp
   const ev = (id: string, kind: ChartEvent['kind'], name: string, extra: Partial<ChartEvent> = {}): ChartEvent => ({ id, kind, name, date: '2026-12-10', ...extra });
   const marks = eventMarks([ev('1', 'earnings', 'NVDA · balance', { timeOfDay: 'AMC' }), ev('2', 'macro', 'Consumer Price Index'), ev('3', 'macro', 'Producer Price Index'), ev('4', 'macro', 'Decisión de tasa · FOMC')]);
   expect(marks.map(m => m.text)).toEqual(['E', 'M', 'M']);
+  expect(marks.map(m => m.kind)).toEqual(['earnings', 'macro', 'macro']);
   expect(marks[0].at).toBe(nyToUnix(2026, 12, 10, 16, 30));
   expect(marks[0].note).toContain('después del cierre');
 });
