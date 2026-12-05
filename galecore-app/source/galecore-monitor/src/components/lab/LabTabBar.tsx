@@ -21,11 +21,12 @@ export function inside(container: HTMLElement | null, x: number, y: number) {
 }
 
 /** Barra de pestañas tipo Chrome (WS-0107): un grupo por proyecto abierto (etiqueta de color), subgrupos opcionales, fijadas, ＋ por proyecto, Abrir proyecto y Ampliar. */
-export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, on, addOpen, onAdd, onOpenProject, onCreateProject, assistant, expanded, onExpand }: {
+export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, on, addOpen, onAdd, onOpenProject, onCreateProject, assistant, expanded, onExpand, status }: {
   ws: Workspace; container: React.RefObject<HTMLElement | null>; nameOf: (project: string) => string; /** Color CSS del proyecto: el de la lista del Lab. */ colorOf: (project: string) => string; projects: { id: string; name: string }[];
   labelOf: (t: WorkTab) => string; on: BarActions;
   /** Proyecto cuyo menú «Agregar a» está abierto. */ addOpen: string | null; onAdd: (project: string, anchor: HTMLButtonElement) => void;
   /** Abre un proyecto que no estaba en la barra (grupo nuevo con su portada). */ onOpenProject: (id: string) => void; onCreateProject?: () => void; expanded: boolean; onExpand: () => void;
+  /** Ampliado: el reloj y la conexión del header global, que queda tapado. */ status?: React.ReactNode;
   /** Botón «Asistente»: avisos nuevos y si la ventana está abierta. */ assistant?: { count: number; open: boolean; onToggle: () => void };
 }) {
   const current = findTab(ws, ws.focus)?.tab, shown = visibleUids(ws);
@@ -150,6 +151,7 @@ export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, o
     {picker && <LabProjectPicker anchor={pickerButton} pos={picker} projects={projects.filter(p => !ws.groups.some(g => g.id === p.id)).map(p => ({ ...p, color: colorOf(p.id) }))}
       onPick={id => { setPicker(null); onOpenProject(id); }} onCreate={() => { setPicker(null); onCreateProject?.(); }} onClose={() => setPicker(null)}/>}
     {assistant && <button type="button" className={'wt-asst-btn' + (assistant.open ? ' on' : '')} aria-pressed={assistant.open} aria-label={'Asistente' + (assistant.count ? `, ${assistant.count} ${assistant.count === 1 ? 'aviso nuevo' : 'avisos nuevos'}` : '')} title="Avisos y agentes del proyecto" onClick={assistant.onToggle}>Asistente{assistant.count > 0 && <em>{assistant.count}</em>}</button>}
+    {status && <div className="wt-status">{status}</div>}
     <button type="button" className="wt-btn wt-expand" aria-pressed={expanded} aria-label={expanded ? 'Restaurar' : 'Ampliar'} title={expanded ? 'Restaurar (Esc)' : 'Ampliar'} onClick={onExpand}>{expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}</button>
     {tabMenu && menuTab && <div className="wt-menu" role="menu" style={{ left: tabMenu.x, top: tabMenu.y }} onPointerDown={e => e.stopPropagation()}>
       <button type="button" role="menuitem" onClick={() => startNaming({ mode: 'renameTab', uid: tabMenu.uid, x: tabMenu.x, y: tabMenu.y }, labelOf(menuTab.tab))}>Renombrar</button>

@@ -118,6 +118,7 @@ export function LabProjectList(props: Props) {
   const optionsButton = (key: string, label: string) => <button type="button" className="lab-icon lab-more" aria-label={'Opciones de ' + label} aria-expanded={menu === key} aria-controls={menu === key ? 'lab-group-options' : undefined} onClick={e => { lastTrigger.current = e.currentTarget; setMenu(menu === key ? null : key); setEditor(null); }}><MoreHorizontal size={17}/></button>;
   const optionsPanel = (label: string, children: React.ReactNode) => createPortal(<div ref={menuPanel} className="lab-group-options" style={menuPosition} id="lab-group-options" role="group" aria-label={label}>{children}</div>, document.body);
   const itemOptions = (key: string, label: string) => menu === key && optionsPanel('Organizar ' + label, <>
+    {key.startsWith('p:') && (() => { const project = state?.projects.find(p => p.id === key.slice(2)); return project && <button type="button" onClick={() => { lastTrigger.current = null; setMenu(null); onProject(project); }}>Abrir en la barra</button>; })()}
     <button type="button" onClick={() => { const id = key.slice(2); const original = key.startsWith('c:') ? state?.chats.find(c => c.id === id)?.title : state?.projects.find(p => p.id === id)?.label; lastTrigger.current = null; setMenu(null); onRename(id, original || label); }}>Renombrar</button>
     {(() => {
       const project = key.startsWith('p:') ? state?.projects.find(p => p.id === key.slice(2)) : undefined;
@@ -149,7 +150,7 @@ export function LabProjectList(props: Props) {
     const key = 'p:' + p.id, label = name(p.id, p.label);
     const color = organization.colors[key] || groupColor;
     return <div className="lab-project-group" key={key} style={color ? { '--group-color': COLORS[color][1] } as React.CSSProperties : undefined}>
-      <div className={'lab-project-row' + (projectId === p.id ? ' selected' : '')}>{favoriteButton(key, label)}<button className="lab-project-select lab-draggable" {...dragProps(key)} onClick={() => projectId === p.id ? onToggle(p.id) : onProject(p)}><Folder size={18} style={{ color: projectColor(organization, p.id) }}/>{editing === p.id ? renameInput(p.id, p.label) : <span>{label}</span>}{p.shared && <Users size={14} className="lab-shared-badge" aria-label="Compartido"/>}</button>{optionsButton(key, label)}<button className="lab-icon" aria-label={(expanded[p.id] ? 'Contraer ' : 'Expandir ') + p.label} aria-expanded={!!expanded[p.id]} onClick={() => onToggle(p.id)}>{expanded[p.id] ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button></div>
+      <div className={'lab-project-row' + (projectId === p.id ? ' selected' : '')} style={{ '--pc': projectColor(organization, p.id) } as React.CSSProperties}>{favoriteButton(key, label)}<button className="lab-project-select lab-draggable" {...dragProps(key)} onClick={() => onToggle(p.id)}><i className="lab-proj-mark" aria-hidden="true"/>{editing === p.id ? renameInput(p.id, p.label) : <span>{label}</span>}{p.shared && <Users size={14} className="lab-shared-badge" aria-label="Compartido"/>}</button>{optionsButton(key, label)}<button className="lab-icon" aria-label={(expanded[p.id] ? 'Contraer ' : 'Expandir ') + p.label} aria-expanded={!!expanded[p.id]} onClick={() => onToggle(p.id)}>{expanded[p.id] ? <ChevronDown size={15}/> : <ChevronRight size={15}/>}</button></div>
       {itemOptions(key, label)}
       {expanded[p.id] && <div className="lab-project-chats"><button className="lab-project-new" onClick={() => onNewChat(p)}><Plus size={14}/>Nuevo chat</button>{chats.filter(c => c.project === p.id && !organization.members['c:' + c.id]).map(c => renderChat(c))}</div>}
     </div>;
@@ -163,7 +164,7 @@ export function LabProjectList(props: Props) {
   const what = tab === 'chats' ? 'conversaciones' : 'proyectos';
   const searchButton = <button className="lab-icon lab-list-action" aria-label={'Buscar ' + what} title={'Buscar ' + what} aria-pressed={query !== null} onClick={() => setQuery(q => q === null ? '' : null)}><Search size={21}/></button>;
   const searchBox = query !== null && <label className="lab-search"><Search size={15} aria-hidden="true"/><input autoFocus aria-label={'Buscar ' + what} placeholder={'Buscar ' + what} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setQuery(null); }}/>{query && <button type="button" aria-label="Limpiar búsqueda" onClick={() => setQuery('')}><X size={14}/></button>}</label>;
-  return <div className="lab-project-list" ref={root}>
+  return <div className="lab-project-list lab-plist" ref={root}>
     <div className="lab-list-head">
       <div className="lab-list-tabs" role="tablist" aria-label="Lista"><button role="tab" aria-selected={tab === 'projects'} onClick={() => { setTab('projects'); setQuery(null); }}>Proyectos</button><button role="tab" aria-selected={tab === 'chats'} onClick={() => { setTab('chats'); setQuery(null); }}>Conversaciones</button></div>
       {onHide && <button type="button" className="lab-icon lab-list-hide" aria-label="Ocultar proyectos" title="Ocultar proyectos (Ctrl+B)" onClick={onHide}><PanelLeftClose size={16}/></button>}

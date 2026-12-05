@@ -207,6 +207,13 @@ export function fmtBoardValue(value: unknown, unit?: string | null, format?: str
     if (Number.isNaN(d.getTime())) return String(value);
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+    const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : value + 'Z');   // sin zona viene en UTC
+    if (!Number.isNaN(d.getTime())) {
+      const p = (x: number) => String(x).padStart(2, '0');
+      return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+  }
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
   if (!Number.isFinite(n)) return typeof value === 'string' ? value : '—';
   const kind = format || (unit === 'pct' ? 'pct' : unit === 'usd' || unit === 'musd' || unit === 'busd' ? 'compact' : 'price');

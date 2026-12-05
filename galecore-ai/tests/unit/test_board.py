@@ -269,3 +269,212 @@ def test_apply_ops_must_be_a_non_empty_list(proj):
     kb, _ = proj  # noqa: F811
     for bad in ({"op": "add"}, [], "x"):
         _refused("invalid_ops", board.apply_ops, kb, "p", "qqq", bad, Ask(), today=TODAY)
+
+
+# ── Layout, info and library (WS-0107 paso 4) ─────────────────────────────────
+
+def _apply(kb, ops, ask=None):  # noqa: F811
+    ask = ask or Ask()
+    return board.apply_ops(kb, "p", "qqq", ops, ask, today=TODAY), ask
+
+
+def test_layout_op_sets_positions_without_calling_galecore(proj):
+    kb, _ = proj  # noqa: F811
+    board.add_piece(kb, "p", "qqq", PIECE, Ask(), TODAY)
+    ask = Ask()
+    out, _ = _apply(kb, [{"op": "layout", "items": [{"id": "muros", "x": 6, "y": 2, "w": 6, "h": 3}]}], ask)
+    assert out["ok"] and out["applied"] == [{"i": 0, "op": "layout", "id": "muros"}] and ask.calls == []
+    assert board.show(kb, "p", "qqq")["pieces"][0]["layout"] == {"x": 6, "y": 2, "w": 6, "h": 3}
+
+
+@pytest.mark.parametrize("item", [{"x": 8, "y": 0, "w": 6, "h": 3}, {"x": 0, "y": 0, "w": 13, "h": 3},
+                                  {"x": 0, "y": 0, "w": 6, "h": 9}, {"x": 0, "y": -1, "w": 6, "h": 3},
+                                  {"x": 0, "y": 0, "w": 2, "h": 3}, {"x": 0, "y": 0, "w": 6.5, "h": 3},
+                                  {"x": 0, "y": 0, "w": 6}])
+def test_layout_out_of_range_fails_that_op_only(proj, item):
+    kb, _ = proj  # noqa: F811
+    board.add_piece(kb, "p", "qqq", PIECE, Ask(), TODAY)
+    out, _ = _apply(kb, [{"op": "layout", "items": [{"id": "muros", **item}]}])
+    assert out["applied"] == [] and out["failed"][0]["error"] == "invalid_layout"
+    assert "layout" not in board.show(kb, "p", "qqq")["pieces"][0]
+
+
+def test_layout_below_the_minimum_says_the_minimum(proj):
+    kb, _ = proj  # noqa: F811
+    candles = {"id": "precio", "title": "Precio", "shape": "candles", "capability": "market_data.candles",
+               "params": {"symbol": "QQQ", "interval": "1d", "fromTime": "-90d"}}
+    board.add_piece(kb, "p", "qqq", candles, Ask({"data": []}), TODAY)
+    out, _ = _apply(kb, [{"op": "layout", "items": [{"id": "precio", "x": 0, "y": 0, "w": 5, "h": 3}]}])
+    assert "mínimo 6×3 para velas" in out["failed"][0]["message"]
+
+
+def test_min_size_by_shape():
+    numbers = {"shape": "numbers", "fields": [{}] * 4}
+    assert board.min_size(numbers) == (7, 2) and board.min_size({"shape": "numbers", "fields": [{}]}) == (3, 2)
+    assert board.min_size({"shape": "table", "limit": 5}) == (4, 4) and board.min_size({"shape": "table"}) == (4, 4)
+    assert [board.min_size({"shape": s}) for s in ("candles", "line", "number", "list", "gex_profile")] == [
+        (6, 3), (3, 3), (3, 2), (4, 3), (4, 4)]
+
+
+def test_layout_bad_item_fails_the_whole_op_and_unknown_id(proj):
+    kb, _ = proj  # noqa: F811
+    board.add_piece(kb, "p", "qqq", PIECE, Ask(), TODAY)
+    good = {"id": "muros", "x": 0, "y": 0, "w": 6, "h": 3}
+    out, _ = _apply(kb, [{"op": "layout", "items": [good, {"id": "nada", "x": 0, "y": 0, "w": 6, "h": 3}]}])
+    assert out["failed"][0]["error"] == "piece_not_found"
+    assert "layout" not in board.show(kb, "p", "qqq")["pieces"][0]
+
+
+def test_layout_in_add_is_validated_and_stored(proj):
+    kb, _ = proj  # noqa: F811
+    _refused("invalid_layout", board.add_piece, kb, "p", "qqq", {**PIECE, "layout": {"x": 0, "y": 0, "w": 1, "h": 2}},
+             Ask(), TODAY)
+    board.add_piece(kb, "p", "qqq", {**PIECE, "layout": {"x": 0, "y": 1, "w": 4, "h": 2}}, Ask(), TODAY)
+    assert board.show(kb, "p", "qqq")["pieces"][0]["layout"] == {"x": 0, "y": 1, "w": 4, "h": 2}
+
+
+def test_info_is_written_by_the_harness(proj):
+    kb, _ = proj  # noqa: F811
+    board.add_piece(kb, "p", "qqq", {**PIECE, "info": {"what": "inventado", "origin": "otro", "refresh": "x"}}, Ask(), TODAY)
+    info = board.show(kb, "p", "qqq")["pieces"][0]["info"]
+    assert info == {"what": PIECE["title"],
+                    "origin": "GaleCore, sobre la cadena de Tastytrade", "refresh": "cada 5 min"}
+
+
+def test_info_origin_by_route_and_default(proj):
+    kb, _ = proj  # noqa: F811
+    macro = {"title": "Releases", "shape": "table", "capability": "calendar.macro_releases", "rows": "data",
+             "fields": [{"path": "date"}]}
+    news = {"title": "News", "shape": "list", "capability": "news.by_ticker", "rows": "data", "refresh": "1h",
+            "fields": [{"path": "title"}]}
+    board.add_piece(kb, "p", "qqq", macro, Ask({"data": [{"date": "2026-12-04"}]}), TODAY)
+    board.add_piece(kb, "p", "qqq", news, Ask({"data": [{"title": "t"}]}), TODAY)
+    macro_info, news_info = (p["info"] for p in board.show(kb, "p", "qqq")["pieces"])
+    assert macro_info["origin"] == "FRED" and macro_info["what"] == "Releases"
+    assert news_info["origin"] == "GaleCore" and news_info["refresh"] == "cada hora"
+
+
+def test_library_lists_groups_and_templates():
+    lib = board.library()
+    keys = {e["key"] for g in lib["groups"] for e in g["pieces"]}
+    assert lib["ok"] and {"velas", "muros", "top-strikes", "vix"} <= keys
+    assert all(k in keys for t in lib["templates"] for k in t["pieces"])
+
+
+def test_add_library_expands_with_symbol(proj):
+    kb, _ = proj  # noqa: F811
+    ask = Ask()
+    out, _ = _apply(kb, [{"op": "add_library", "key": "muros", "symbol": "spy"},
+                         {"op": "add_library", "key": "muros", "symbol": "QQQ"}], ask)
+    assert out["ok"] and out["pieces"] == ["muros-spy", "muros-qqq"]
+    piece = board.show(kb, "p", "qqq")["pieces"][0]
+    assert piece["params"] == {"symbol": "SPY"} and piece["title"].startswith("SPY") and piece["info"]["origin"]
+
+
+def test_add_library_without_symbol_or_unknown_key(proj):
+    kb, _ = proj  # noqa: F811
+    out, _ = _apply(kb, [{"op": "add_library", "key": "muros"}, {"op": "add_library", "key": "nada", "symbol": "SPY"}])
+    assert [f["error"] for f in out["failed"]] == ["missing_symbol", "unknown_library_key"]
+    assert "velas" in out["failed"][1]["message"] and out["applied"] == []
+
+
+def test_library_piece_says_what_in_spanish_and_set_keeps_layout(proj):
+    kb, _ = proj  # noqa: F811
+    ask = Ask({"gex": {"global": {"callWall": 700, "putWall": 650}}})
+    _apply(kb, [{"op": "add_library", "key": "muros", "symbol": "spy"}], ask)
+    _apply(kb, [{"op": "layout", "items": [{"id": "muros-spy", "x": 6, "y": 0, "w": 6, "h": 2}]}], ask)
+    piece = board.show(kb, "p", "qqq")["pieces"][0]
+    assert "SPY" in piece["info"]["what"] and "gamma" in piece["info"]["what"]
+    bare = {k: v for k, v in piece.items() if k not in ("request", "info", "layout")}
+    _apply(kb, [{"op": "set", "id": "muros-spy", "piece": {**bare, "title": "Muros"}}], ask)
+    assert board.show(kb, "p", "qqq")["pieces"][0]["layout"] == {"x": 6, "y": 0, "w": 6, "h": 2}
+
+
+def test_strategy_project_without_workspace_json(kb):  # noqa: F811
+    """El Lab abre un proyecto de estrategia (strategies/<id>) aunque no tenga workspace.json: el tablero va ahí."""
+    (kb.base / "strategies" / "spy_gex").mkdir(parents=True)
+    board.new(kb, "spy_gex", "spy", title="SPY", about=["SPY"])
+    assert (kb.base / "strategies" / "spy_gex" / "files" / "spy.board.json").is_file()
+    with pytest.raises(KnowledgeError):
+        board.new(kb, "../spy_gex", "spy", title="SPY")
+    with pytest.raises(KnowledgeError):
+        board.new(kb, "no_existe", "spy", title="SPY")
+
+
+CANDLES = {"candles": [{"time": "2026-12-01", "close": 600.0}, {"time": "2026-12-02", "close": 606.0}]}
+VEGA = {"id": "spy-qqq", "title": "SPY contra QQQ", "shape": "vega", "capability": "market_data.candles",
+        "params": {"symbol": "SPY", "interval": "1d", "fromTime": "-90d"}, "rows": "candles",
+        "sources": [{"name": "qqq", "capability": "market_data.candles", "params": {"symbol": "QQQ", "interval": "1d", "fromTime": "-90d"},
+                     "rows": "candles"}],
+        "spec": {"layer": [{"data": {"name": "main"}, "mark": "line", "encoding": {"x": {"field": "time"}}},
+                           {"data": {"name": "qqq"}, "mark": "line", "encoding": {"x": {"field": "time"}}}]}}
+
+
+def test_vega_piece_validates_every_source(proj):
+    kb, files = proj  # noqa: F811
+    ask = Ask(CANDLES)
+    board.add_piece(kb, "p", "qqq", VEGA, ask, TODAY)
+    assert [c[1].get("symbol") for c in ask.calls] == ["SPY", "QQQ"]
+    piece = _stored(files)["pieces"][0]
+    assert piece["request"]["path"] == piece["sources"][0]["request"]["path"]
+    assert piece["sources"][0]["request"]["query"]["symbol"] == "QQQ"
+    assert board.min_size(piece) == (4, 3)
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"spec": {"mark": "line", "data": {"url": "https://x"}}}, "data es"),
+    ({"spec": {"mark": {"type": "image", "url": "https://x"}}}, "no lleva"),
+    ({"spec": {"layer": [{"data": {"name": "otra"}, "mark": "bar"}]}}, "data es"),
+    ({"spec": {"encoding": {}}}, "necesita spec"),
+    ({"spec": {"vconcat": [{"mark": "text"}, {"mark": "line"}]}}, "un solo gráfico"),
+    ({"sources": [{"name": "main", "capability": "market_data.candles", "rows": "candles"}]}, "sources"),
+    ({"spec": {"mark": "line", "usermeta": {"embedOptions": {"config": "https://x/c.json"}}}}, "no lleva"),
+    ({"sources": [{"name": f"s{i}", "capability": "market_data.candles", "rows": "candles"} for i in range(4)]},
+     "hasta 3"),   # más main: 4 datos por gráfico
+])
+def test_vega_refuses_outside_data_and_unknown_names(proj, change, words):
+    kb, _ = proj  # noqa: F811
+    err = _refused("invalid_piece", board.add_piece, kb, "p", "qqq", {**VEGA, **change}, Ask(CANDLES), TODAY)
+    assert words in err.message
+
+
+def test_spec_only_with_vega(proj):
+    kb, _ = proj  # noqa: F811
+    _refused("invalid_piece", board.add_piece, kb, "p", "qqq", {**PIECE, "spec": {"mark": "bar"}}, Ask(), TODAY)
+
+
+def test_vega_source_with_bad_rows(proj):
+    kb, _ = proj  # noqa: F811
+    bad = {**VEGA, "sources": [{**VEGA["sources"][0], "rows": "nada"}]}
+    _refused("bad_path", board.add_piece, kb, "p", "qqq", bad, Ask(CANDLES), TODAY)
+
+
+def test_apply_keeps_an_edit_saved_while_it_was_asking_galecore(proj):
+    """Codex 04/12: el chat agrega una pieza y, mientras espera a GaleCore, el monitor guarda un layout; no se pierde."""
+    kb, files = proj  # noqa: F811
+    board.apply_ops(kb, "p", "qqq", [_add("a")], Ask(), today=TODAY)
+
+    class Slow(Ask):
+        def __call__(self, capability, params):
+            if not self.calls:   # the monitor saves its layout in the middle
+                board.apply_ops(kb, "p", "qqq", [{"op": "layout", "items": [{"id": "a", "x": 6, "y": 0, "w": 6, "h": 4}]}],
+                                Ask(), today=TODAY)
+            return super().__call__(capability, params)
+
+    ask = Slow()
+    out = board.apply_ops(kb, "p", "qqq", [_add("b")], ask, today=TODAY)
+    assert out["pieces"] == ["a", "b"] and len(ask.calls) == 1   # the second pass uses the answer in hand
+    assert _stored(files)["pieces"][0]["layout"]["x"] == 6
+    assert not list(files.glob("*.tmp")) and not list(files.glob("*.lock"))
+
+
+def test_a_board_that_points_outside_the_project_is_refused(proj, tmp_path):
+    kb, files = proj  # noqa: F811
+    outside = tmp_path / "afuera.board.json"
+    outside.write_text('{"pieces": []}', encoding="utf-8")
+    link = files / "fuga.board.json"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("sin permiso para crear enlaces en esta PC")
+    _refused("bad_name", board.show, kb, "p", "fuga")

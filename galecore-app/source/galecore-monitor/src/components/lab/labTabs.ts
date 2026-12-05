@@ -42,7 +42,10 @@ export const findTab = (ws: Workspace, uid: string): { group: ProjectGroup; tab:
   return undefined;
 };
 export const groupOf = (ws: Workspace, project: string): ProjectGroup | undefined => ws.groups.find(g => g.id === project);
-export const activeTab = (ws: Workspace): WorkTab => findTab(ws, ws.focus)?.tab || ws.groups[0].tabs[0];
+/** Sin grupos abiertos (el trader cerró todos): una portada del proyecto por defecto que no está en la barra. */
+const NO_TAB: WorkTab = { type: 'home', id: 'home', uid: '', project: DEFAULT_PROJECT };
+export const isEmpty = (ws: Workspace) => ws.groups.length === 0;
+export const activeTab = (ws: Workspace): WorkTab => findTab(ws, ws.focus)?.tab || ws.groups[0]?.tabs[0] || NO_TAB;
 export const activeProject = (ws: Workspace): string => activeTab(ws).project;
 /** Las pestañas que se ven ahora: una, o las dos de la vista dividida. */
 export const visibleUids = (ws: Workspace): string[] => ws.split ? [ws.split.left, ws.split.right] : [ws.focus];
@@ -123,14 +126,14 @@ export function closeOthers(ws: Workspace, uid: string): Workspace {
   if (!hit) return ws;
   return hit.group.tabs.filter(t => t.uid !== uid && !t.pinned && t.type !== 'home').reduce((w, t) => closeTab(w, t.uid), focusTab(ws, uid));
 }
-/** Cierra el grupo del proyecto y sus pestañas (nada se borra). Si no queda ninguno, vuelve el proyecto por defecto. */
+/** Cierra el grupo del proyecto y sus pestañas (nada se borra). Si no queda ninguno, la barra queda vacía. */
 export function closeGroup(ws: Workspace, project: string): Workspace {
   const index = ws.groups.findIndex(g => g.id === project);
   if (index < 0) return ws;
   const gone = new Set(ws.groups[index].tabs.map(t => t.uid));
   const groups = ws.groups.filter(g => g.id !== project);
   const split = ws.split && !gone.has(ws.split.left) && !gone.has(ws.split.right) ? ws.split : null;
-  if (!groups.length) return { ...emptyWorkspace(), prefs: ws.prefs };
+  if (!groups.length) return { groups: [], focus: '', split: null, prefs: ws.prefs };
   if (!gone.has(ws.focus)) return { ...ws, groups, split };
   const near = groups[Math.min(index, groups.length - 1)];
   return { ...ws, groups, split, focus: near.tabs.some(t => t.uid === near.active) ? near.active : near.tabs[0].uid };
@@ -275,6 +278,13 @@ export function leaveSplit(ws: Workspace, uid: string): Workspace {
   if (!ws.split || (uid !== ws.split.left && uid !== ws.split.right)) return ws;
   return focusTab({ ...ws, split: null }, uid === ws.split.left ? ws.split.right : ws.split.left);
 }
+/** «Mover a la izquierda/derecha»: las dos vistas cambian de lado (sin cambiar el ancho de cada lado) y la movida queda enfocada. */
+export function swapSplit(ws: Workspace, uid: string): Workspace {
+  if (!ws.split || (uid !== ws.split.left && uid !== ws.split.right)) return ws;
+  const swapped = { ...ws, split: { ...ws.split, left: ws.split.right, right: ws.split.left }, focus: uid };
+  const g = findTab(ws, uid)?.group;   // el grupo recuerda la movida: al volver al proyecto se abre esa (revisión de Codex, 04/12)
+  return g ? mapGroup(swapped, g.id, x => ({ ...x, active: uid })) : swapped;
+}
 export const closeSplit = (ws: Workspace): Workspace => ws.split ? { ...ws, split: null } : ws;
 export const setRatio = (ws: Workspace, ratio: number): Workspace => ws.split ? { ...ws, split: { ...ws.split, ratio: Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, ratio)) } } : ws;
 
@@ -315,7 +325,7 @@ export function sanitize(raw: any): Workspace | null {
     else group.active = tabs.some(t => t.uid === g.active) ? g.active : tabs[0].uid;
     groups.push(group);
   }
-  if (!groups.length) return null;
+  if (!groups.length && raw.groups.length) return null;   // todo inválido: disposición nueva; vacía a propósito: se respeta
   const prefs: Record<string, Prefs> = {};
   for (const [id, p] of Object.entries(raw.prefs && typeof raw.prefs === 'object' ? raw.prefs : {}) as [string, any][]) {
     const alias = typeof p?.alias === 'string' ? clean(p.alias) : '';   // un `color` viejo se ignora: el color es el de la lista del Lab
@@ -328,7 +338,7 @@ export function sanitize(raw: any): Workspace | null {
     const bothChart = all.find(t => t.uid === s.left)!.type === 'chart' && all.find(t => t.uid === s.right)!.type === 'chart';
     if (!bothChart) split = { left: s.left, right: s.right, ratio: typeof s.ratio === 'number' ? Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, s.ratio)) : 0.5 };
   }
-  let focus = all.some(t => t.uid === raw.focus) ? raw.focus as string : groups[0].active;
+  let focus = all.some(t => t.uid === raw.focus) ? raw.focus as string : groups[0]?.active || '';
   if (split && focus !== split.left && focus !== split.right) focus = split.left;
   return { groups, focus, split, prefs };
 }

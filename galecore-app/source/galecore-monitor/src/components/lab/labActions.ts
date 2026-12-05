@@ -1,4 +1,4 @@
-import { Workspace, closeGroup, closeOthers, closeSub, closeTab, createSub, focusTab, groupOf, leaveSplit, makeTab, moveGroup, moveSub, openSplit, openTab, renameSub, reorder, setCollapsed, setPrefs, setSubCollapsed, setTabAlias, setTabSub, togglePin, ungroupSub } from './labTabs';
+import { Workspace, closeGroup, closeOthers, closeSub, closeTab, createSub, focusTab, groupOf, leaveSplit, makeTab, moveGroup, moveSub, openSplit, openTab, renameSub, reorder, setCollapsed, setPrefs, setSubCollapsed, setTabAlias, setTabSub, swapSplit, togglePin, ungroupSub } from './labTabs';
 
 type Set = (f: (w: Workspace) => Workspace) => void;
 /** Todo lo que la barra de pestañas puede hacer sobre la disposición. Lo que toca al Lab (renombrar o mover un chat) lo reemplaza quien la usa. */
@@ -12,6 +12,7 @@ export interface BarActions {
   /** Casita del grupo: enfoca la Portada del proyecto (la crea si falta). */ openHome: (project: string) => void;
   moveGroup: (project: string, target: string, after: boolean) => void; moveSub: (project: string, sub: string, target: string, after: boolean) => void;
   /** «Quitar de la vista»: sale de la división sin cerrarse. */ leaveSplit: (uid: string) => void;
+  /** «Mover a la izquierda/derecha»: las dos vistas cambian de lado. */ swapSplit: (uid: string) => void;
 }
 export const workspaceActions = (set: Set): BarActions => ({
   focus: uid => set(w => focusTab(w, uid)), close: uid => set(w => closeTab(w, uid)), closeOthers: uid => set(w => closeOthers(w, uid)), pin: uid => set(w => togglePin(w, uid)),
@@ -22,7 +23,7 @@ export const workspaceActions = (set: Set): BarActions => ({
   toggleSub: (project, sub) => set(w => setSubCollapsed(w, project, sub, !groupOf(w, project)?.subs.find(s => s.id === sub)?.collapsed)),
   renameSub: (project, sub, name) => set(w => renameSub(w, project, sub, name)), ungroupSub: (project, sub) => set(w => ungroupSub(w, project, sub)), closeSub: (project, sub) => set(w => closeSub(w, project, sub)),
   dragging: () => {}, openHome: project => set(w => openTab(w, makeTab('home', '', project))),
-  moveGroup: (project, target, after) => set(w => moveGroup(w, project, target, after)), moveSub: (project, sub, target, after) => set(w => moveSub(w, project, sub, target, after)), leaveSplit: uid => set(w => leaveSplit(w, uid)),
+  moveGroup: (project, target, after) => set(w => moveGroup(w, project, target, after)), moveSub: (project, sub, target, after) => set(w => moveSub(w, project, sub, target, after)), leaveSplit: uid => set(w => leaveSplit(w, uid)), swapSplit: uid => set(w => swapSplit(w, uid)),
 });
 
 /** Campo de texto (input, textarea, contenteditable): ahí Ctrl+Mayús+flechas conserva el «seleccionar palabra» nativo. */
