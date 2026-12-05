@@ -1,5 +1,11 @@
 # Lab de GaleCore por trader (WS-0088). Instancia = usuario Linux: galecore-lab@elenzi, @glenzi.
 # Config por instancia en /etc/galecore-lab/<i>.env (GALECORE_LAB_PORT).
+#
+# WS-0119 (agentes de script, un timer de systemd del usuario por tarea). Lo corre el owner una vez, no se aplica solo:
+#   sudo loginctl enable-linger <usuario>            # por trader: el manager del usuario vive sin sesión abierta
+#   sudo -u <usuario> mkdir -p /home/<usuario>/.config/systemd/user
+#   sudo cp galecore-lab@.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl restart galecore-lab@<usuario>
+# El código fija XDG_RUNTIME_DIR=/run/user/<uid> al llamar a `systemctl --user` (en una unidad de sistema %U es root).
 [Unit]
 Description=GaleCore Lab for %i
 After=network.target galecore-datafeed.service
@@ -26,6 +32,8 @@ CPUQuota=150%
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=/home/%i/.galecore /home/%i/.claude /home/%i/.codex
+# WS-0119: donde el Lab escribe los .service/.timer de los agentes de script (debe existir: ver arriba).
+ReadWritePaths=-/home/%i/.config/systemd/user
 # BF-0020: el semáforo de tareas y la marca del chat, compartidos por todos los Labs y el supervisor (fuera del /tmp privado).
 ReadWritePaths=-/var/lib/galecore/tasks-slots
 PrivateTmp=true
