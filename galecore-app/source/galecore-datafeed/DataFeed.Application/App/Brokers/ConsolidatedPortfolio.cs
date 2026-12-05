@@ -62,6 +62,13 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? MarketValueUsd { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? Pnl { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PnlUsd { get; set; }
+
+        // Sólo en opciones (WS-0120): con el subyacente, el multiplicador y el OCC se pide el delta a GaleCore.
+        /// <summary>Subyacente de la opción (ej. SPY).</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? Underlying { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? Multiplier { get; set; }
+        /// <summary>Símbolo OCC de 21 caracteres (6+6+1+8) de la opción.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? OptionSymbol { get; set; }
     }
 
     public sealed class ConsolidatedCashView
@@ -127,8 +134,12 @@ namespace DataFeed.Application.App.Brokers
             foreach (var p in positions.Positions ?? new List<AccountPositionDto>())
             {
                 var sign = string.Equals(p.QuantityDirection, "Short", StringComparison.OrdinalIgnoreCase) ? -1m : 1m;
+                var isOption = (p.InstrumentType ?? "").Contains("Option", StringComparison.OrdinalIgnoreCase);
                 rows.Add((new ConsolidatedPositionView
                 {
+                    Underlying = isOption ? p.UnderlyingSymbol : null,
+                    Multiplier = isOption ? p.Multiplier : null,
+                    OptionSymbol = isOption && p.Symbol?.Length == 21 ? p.Symbol : null,
                     Broker = broker.Id,
                     Account = p.AccountNumber,
                     Symbol = p.Symbol,
@@ -197,6 +208,9 @@ namespace DataFeed.Application.App.Brokers
                 MarketValue = p.MarketValue,
                 Currency = p.Currency,
                 Pnl = p.Pnl,
+                Underlying = IbkrIsOption(p) ? p.Underlying : null,
+                Multiplier = IbkrIsOption(p) ? p.Multiplier : null,
+                OptionSymbol = IbkrIsOption(p) ? IbkrOccSymbol(p) : null,
             }, p.FxRateToBase)).ToList();
             var cash = portfolio.Balances.Select(b => (new ConsolidatedCashView
             {
@@ -209,6 +223,29 @@ namespace DataFeed.Application.App.Brokers
             // El aviso de cierre es informativo: no vuelve «partial» al broker.
             if (!string.IsNullOrEmpty(portfolio.ReportDate)) slice.Warnings.Add($"Dato del cierre del {portfolio.ReportDate}.");
             return data;
+        }
+
+        private static bool IbkrIsOption(IbkrPositionView p) =>
+            string.Equals(p.Type, "OPT", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(p.PutCall);
+
+        /// <summary>
+        /// OCC de 21 caracteres de una opción de IBKR. Primero se intenta con su símbolo («SPXW 261026P06800000»), que trae la
+        /// raíz exacta; si no, se arma con subyacente, vencimiento, put/call y strike. Null si falta algún dato o la raíz pasa de 6.
+        /// </summary>
+        public static string? IbkrOccSymbol(IbkrPositionView p)
+        {
+            var parts = (p.Symbol ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2 && parts[0].Length <= 6 && parts[1].Length == 15 && (parts[1][6] is 'C' or 'P'))
+                return parts[0].PadRight(6) + parts[1];
+            var root = p.Underlying?.Trim();
+            var right = p.PutCall?.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(root) || root.Length > 6 || right is not ("C" or "P") || p.Strike is not { } strike
+                || !DateTime.TryParseExact(p.Expiry, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var expiry))
+                return null;
+            var thousandths = (long)Math.Round(strike * 1000m);
+            return root.PadRight(6) + expiry.ToString("yyMMdd", System.Globalization.CultureInfo.InvariantCulture) + right
+                + thousandths.ToString("D8", System.Globalization.CultureInfo.InvariantCulture);
         }
 
         /// <summary>Slice de un broker que no se pidió o no respondió: sin datos y con su motivo.</summary>

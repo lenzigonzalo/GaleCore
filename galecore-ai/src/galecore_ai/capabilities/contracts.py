@@ -359,7 +359,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         parameters=[
             CapabilityParameter(name="tickers", type="string", required=False,
                                 description="comma separated, e.g. AAPL,SPY (up to 30); empty = general market news"),
-            CapabilityParameter(name="days", type="integer", required=False, description="window back in days, 1 to 30; default 3"),
+            CapabilityParameter(name="days", type="number", required=False, description="window back in days, 1 to 30; default 3"),
             CapabilityParameter(name="limit", type="integer", required=False,
                                 description="most recent items returned, 1 to 200; default 50 (a big ticker has ~80 a day)"),
         ],
@@ -454,6 +454,50 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         returns="asOf, totalUsd, fx[rate, asOf], brokers[id, name, status, message, isClose, reportDate, totalUsd, "
         "warnings], positions[broker, account, symbol, description, type, quantity, averageCost, lastPrice, "
         "marketValue, currency, marketValueUsd, pnl, pnlUsd], cash[broker, account, currency, amount, amountUsd], notes",
+    ),
+    # WS-0120: fotos diarias de la cartera real (una por broker y día, al cierre de NY) y exposición por subyacente en vivo.
+    CapabilityDefinition(
+        capability_id="account.portfolio_changes",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="REAL trades, APPROXIMATE (read-only): quantity changes per broker and symbol between two daily "
+        "close snapshots of the user's portfolio, priced at the snapshot price, not the execution price (say so). "
+        "Defaults to the last two snapshots; a broker that was down in either is listed in skipped, never read as "
+        "'sold everything'. Needs at least two snapshots (history exists only since snapshots started)",
+        parameters=[
+            CapabilityParameter(name="from", type="string", required=False, description="YYYY-MM-DD snapshot date"),
+            CapabilityParameter(name="to", type="string", required=False, description="YYYY-MM-DD snapshot date"),
+        ],
+        returns="from, to, changes[broker, symbol, quantityBefore, quantityAfter, difference, kind(alta|baja|cambio), "
+        "price, currency, amountUsd], skipped[broker, reason], note",
+    ),
+    CapabilityDefinition(
+        capability_id="account.idle_cash",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="REAL cash parked (read-only): cash of the last daily snapshot per broker/account/currency in USD "
+        "and since when the amount has not changed (days; atLeast=true means 'at least', history too short to see the "
+        "last change). Also the total cash in USD per broker. History exists only since snapshots started",
+        parameters=[],
+        returns="date, historyFrom, totalUsd, brokers[broker, cashUsd], lines[broker, account, currency, amount, "
+        "amountUsd, unchangedSince, days, atLeast], skipped, note",
+    ),
+    CapabilityDefinition(
+        capability_id="account.portfolio_history",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="REAL portfolio total in USD per day and per broker (read-only), from the daily close snapshots; "
+        "only since snapshots started. A day with complete=false is missing a broker (down), so its total is lower",
+        parameters=[CapabilityParameter(name="days", type="number", required=False, description="window, default 90")],
+        returns="from, points[date, totalUsd, complete, brokers[broker, status, totalUsd]], note",
+    ),
+    CapabilityDefinition(
+        capability_id="account.exposure",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="REAL exposure to one underlying across all brokers (read-only), live, in USD and % of the "
+        "consolidated portfolio: shares/ETF/CEDEAR of the same ticker by market value plus options by delta x quantity x "
+        "multiplier x underlying price (delta from GaleCore, never from the broker). An option without delta is listed "
+        "in missing and does not add",
+        parameters=[CapabilityParameter(name="underlying", type="string", description="ticker, e.g. SPY")],
+        returns="underlying, totalUsd, portfolioUsd, pctOfPortfolio, rows[broker, account, symbol, type, quantity, "
+        "method(value|delta), exposureUsd, delta, multiplier, underlyingPrice], missing[broker, symbol, reason], notes",
     ),
     CapabilityDefinition(
         capability_id="macro.board",

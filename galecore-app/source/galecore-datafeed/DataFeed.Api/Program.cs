@@ -214,6 +214,7 @@ namespace DataFeed
             builder.Services.AddSingleton(_ => new DataFeed.Application.App.Market.PremarketCache());
             builder.Services.AddHostedService(sp => sp.GetRequiredService<DxLinkStreamingService>());
             builder.Services.AddHostedService<SkewSnapshotService>();
+            builder.Services.AddHostedService<PortfolioSnapshotService>();
             builder.Services.AddHostedService<GexWarmService>();
             builder.Services.AddHostedService<ArgentinaWarmService>();
 
@@ -325,6 +326,44 @@ namespace DataFeed
                         return quotes.Data.FirstOrDefault(q => q.Casa == "bolsa");
                     });
             });
+
+            // Foto diaria de la cartera y sus consultas (WS-0120): operaciones aproximadas, efectivo ocioso, historia y exposición.
+            // Sin base no hay fotos: el servicio de fondo no hace nada y las consultas con fotos salen vacías.
+            DataFeed.Application.App.Brokers.IPortfolioSnapshotStore? snapshotStore = null;
+            if (dbConfigured)
+            {
+                var snapshotDbOptions = new DbContextOptionsBuilder<GaleCoreDbContext>()
+                    .UseNpgsql(galeCoreDb).UseSnakeCaseNamingConvention().Options;
+                snapshotStore = new DataFeed.Application.App.Brokers.EfPortfolioSnapshotStore(() => new GaleCoreDbContext(snapshotDbOptions));
+            }
+            builder.Services.AddSingleton<DataFeed.Application.App.Brokers.PortfolioSnapshotRunner>(sp =>
+                new DataFeed.Application.App.Brokers.PortfolioSnapshotRunner(
+                    sp.GetRequiredService<DataFeed.Application.App.Brokers.BrokersService>(),
+                    snapshotStore,
+                    sp.GetRequiredService<ILogger<DataFeed.Application.App.Brokers.PortfolioSnapshotRunner>>()));
+            builder.Services.AddSingleton<DataFeed.Application.App.Brokers.PortfolioInsightsService>(sp =>
+                new DataFeed.Application.App.Brokers.PortfolioInsightsService(
+                    sp.GetRequiredService<DataFeed.Application.App.Brokers.BrokersService>(),
+                    snapshotStore,
+                    // Delta de GaleCore (cadena DXLink), nunca el del broker. 0 es un delta válido; sin evento, null.
+                    async (occ, ct) =>
+                    {
+                        using var scope = sp.CreateScope();
+                        var greeks = await scope.ServiceProvider.GetRequiredService<IMediator>()
+                            .Send(new DataFeed.Application.Data.Tastytrade.MarketDataGreeks.MarketDataGreeksRequest { Symbol = occ }, ct);
+                        var delta = greeks?.Data?.FirstOrDefault()?.Delta;
+                        return delta is { } d && double.IsFinite(d) ? (decimal)d : (decimal?)null;
+                    },
+                    // Precio del subyacente: el medio entre bid y ask de GaleCore.
+                    async (symbol, ct) =>
+                    {
+                        using var scope = sp.CreateScope();
+                        var quote = await scope.ServiceProvider.GetRequiredService<IMediator>()
+                            .Send(new DataFeed.Application.Data.Tastytrade.MarketDataQuote.MarketDataQuoteRequest { Symbol = symbol }, ct);
+                        var q = quote?.Data?.FirstOrDefault();
+                        return q is { BidPrice: > 0, AskPrice: > 0 } ? (decimal)q.MidPrice : (decimal?)null;
+                    },
+                    sp.GetRequiredService<ILogger<DataFeed.Application.App.Brokers.PortfolioInsightsService>>()));
 
             // Noticias del usuario por relevancia (WS-0117, fase 2): reusa NewsHandler por MediatR y lee las posiciones de cada
             // broker, sus estrategias SHADOW en RUNNING, su watchlist y sus intereses. Nada periódico; cada pedido lee lo suyo.

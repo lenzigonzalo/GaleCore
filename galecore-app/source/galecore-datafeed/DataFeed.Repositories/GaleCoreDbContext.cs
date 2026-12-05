@@ -38,6 +38,7 @@ namespace DataFeed.Repositories
         public DbSet<SharedProjectChange> SharedProjectChanges => Set<SharedProjectChange>();
         public DbSet<PlatformConnection> PlatformConnections => Set<PlatformConnection>();
         public DbSet<UserBroker> UserBrokers => Set<UserBroker>();
+        public DbSet<PortfolioSnapshot> PortfolioSnapshots => Set<PortfolioSnapshot>();
         public DbSet<AgentKey> AgentKeys => Set<AgentKey>();
         public DbSet<AgentFireToken> AgentFireTokens => Set<AgentFireToken>();
         public DbSet<AgentRun> AgentRuns => Set<AgentRun>();
@@ -129,6 +130,19 @@ namespace DataFeed.Repositories
                 e.Property(x => x.SecretCipher);
                 e.Property(x => x.SecretHint).HasMaxLength(16);
                 e.Property(x => x.LastCheckMessage).HasMaxLength(500);
+            });
+
+            // Foto diaria de la cartera por usuario, día y broker (WS-0120). Sin FK: el usuario es un uuid informativo.
+            b.Entity<PortfolioSnapshot>(e =>
+            {
+                e.ToTable("portfolio_snapshots");
+                e.HasKey(x => new { x.UserId, x.Date, x.BrokerId });
+                e.Property(x => x.Date).HasColumnType("date");
+                e.Property(x => x.BrokerId).HasMaxLength(20);
+                e.Property(x => x.ReportDate).HasMaxLength(10);
+                e.Property(x => x.Status).HasMaxLength(20).IsRequired();
+                e.Property(x => x.Payload).HasColumnType("jsonb").IsRequired();
+                e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             });
 
             // Agentes que corren solos (WS-0079): clave de identidad por usuario, token de disparo y corridas.
