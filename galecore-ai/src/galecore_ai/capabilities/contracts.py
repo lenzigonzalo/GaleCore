@@ -359,7 +359,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         parameters=[
             CapabilityParameter(name="tickers", type="string", required=False,
                                 description="comma separated, e.g. AAPL,SPY (up to 30); empty = general market news"),
-            CapabilityParameter(name="days", type="number", required=False, description="window back in days, 1 to 30; default 3"),
+            CapabilityParameter(name="days", type="integer", required=False, description="window back in days, 1 to 30; default 3"),
             CapabilityParameter(name="limit", type="integer", required=False,
                                 description="most recent items returned, 1 to 200; default 50 (a big ticker has ~80 a day)"),
         ],
@@ -485,7 +485,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         semantic_class=SemanticClass.PURE_QUERY,
         description="REAL portfolio total in USD per day and per broker (read-only), from the daily close snapshots; "
         "only since snapshots started. A day with complete=false is missing a broker (down), so its total is lower",
-        parameters=[CapabilityParameter(name="days", type="number", required=False, description="window, default 90")],
+        parameters=[CapabilityParameter(name="days", type="integer", required=False, description="window, default 90")],
         returns="from, points[date, totalUsd, complete, brokers[broker, status, totalUsd]], note",
     ),
     CapabilityDefinition(

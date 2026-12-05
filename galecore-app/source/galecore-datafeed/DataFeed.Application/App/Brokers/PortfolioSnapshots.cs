@@ -99,6 +99,8 @@ namespace DataFeed.Application.App.Brokers
         private readonly IPortfolioSnapshotStore? _store;
         private readonly ILogger<PortfolioSnapshotRunner> _logger;
         private readonly Func<DateTime> _now;
+        private readonly HashSet<Guid> _nothingToSave = new();
+        private DateOnly? _nothingToSaveDate;
 
         public PortfolioSnapshotRunner(BrokersService brokers, IPortfolioSnapshotStore? store, ILogger<PortfolioSnapshotRunner> logger, Func<DateTime>? now = null)
         {
@@ -131,12 +133,15 @@ namespace DataFeed.Application.App.Brokers
                 return 0;
             }
 
+            if (_nothingToSaveDate != date) { _nothingToSave.Clear(); _nothingToSaveDate = date; }
             var saved = 0;
             foreach (var userId in users)
             {
                 ct.ThrowIfCancellationRequested();
                 try
                 {
+                    // Un usuario sin nada para guardar ese día no se vuelve a consultar en cada tick hasta medianoche.
+                    if (_nothingToSave.Contains(userId)) continue;
                     if (await _store.HasSnapshotAsync(userId, date, ct)) continue;
                     if (await SnapshotUserAsync(userId, date, ct)) saved++;
                 }
@@ -158,7 +163,7 @@ namespace DataFeed.Application.App.Brokers
                 consolidated = await _brokers.GetConsolidatedAsync(userId, ct);
 
             var rows = PortfolioHistory.PlanRows(userId, date, consolidated);
-            if (rows.Count == 0) return false;
+            if (rows.Count == 0) { _nothingToSave.Add(userId); return false; }
             await _store!.SaveAsync(rows, _now(), ct);
             return true;
         }
