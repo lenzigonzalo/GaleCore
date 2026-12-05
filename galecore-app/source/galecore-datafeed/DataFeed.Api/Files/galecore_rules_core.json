@@ -50,6 +50,14 @@
       "switch_endpoint": "/App/GaleCore/Services/skew/Switch"
     },
     {
+      "id": "portfolio_snapshot",
+      "label": "Foto de cartera",
+      "name": "PortfolioSnapshotService",
+      "description": "Cada dia habil despues de las 17:00 NY guarda la cartera de cada usuario con brokers en la base (una fila por broker y dia). De ahi salen las operaciones aproximadas, el efectivo parado y la historia del total; apagarlo deja huecos en esa historia.",
+      "enabled": true,
+      "switch_endpoint": "/App/GaleCore/Services/portfolio_snapshot/Switch"
+    },
+    {
       "id": "runtime",
       "label": "Trading Runtime",
       "name": "ShadowEntryLoopService",

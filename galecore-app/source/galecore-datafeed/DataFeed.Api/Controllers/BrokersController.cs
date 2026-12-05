@@ -18,11 +18,13 @@ namespace DataFeed.Controllers
     {
         private readonly BrokersService _service;
         private readonly ICurrentUser _currentUser;
+        private readonly PortfolioInsightsService _insights;
 
-        public BrokersController(BrokersService service, ICurrentUser currentUser)
+        public BrokersController(BrokersService service, ICurrentUser currentUser, PortfolioInsightsService insights)
         {
             _service = service;
             _currentUser = currentUser;
+            _insights = insights;
         }
 
         public sealed class IolCredentialsRequest
@@ -175,6 +177,58 @@ namespace DataFeed.Controllers
         {
             if (_currentUser.UserId is not { } userId) return Unauthorized();
             return Ok(await _service.GetConsolidatedAsync(userId, ct));
+        }
+
+        // ── fotos diarias y exposición (WS-0120) ──────────────────────────────────────────────────────────────
+
+        /// <summary>Operaciones aproximadas: qué cambió de cantidad entre dos fotos de cierre (por defecto las dos últimas). from/to: yyyy-MM-dd.</summary>
+        [Tags("Data.Account")]
+        [HttpGet("/Data/Portfolio/Changes")]
+        public async Task<IActionResult> Changes([FromQuery] string? from, [FromQuery] string? to, CancellationToken ct)
+        {
+            if (_currentUser.UserId is not { } userId) return Unauthorized();
+            if (!TryDate(from, out var fromDate) || !TryDate(to, out var toDate))
+                return BadRequest(new { error = "Las fechas son yyyy-MM-dd." });
+            return Ok(await _insights.ChangesAsync(userId, fromDate, toDate, ct));
+        }
+
+        /// <summary>Efectivo de la última foto por broker, cuenta y moneda, y desde cuándo no cambia. Incluye el efectivo en USD por broker.</summary>
+        [Tags("Data.Account")]
+        [HttpGet("/Data/Portfolio/IdleCash")]
+        public async Task<IActionResult> IdleCash(CancellationToken ct)
+        {
+            if (_currentUser.UserId is not { } userId) return Unauthorized();
+            return Ok(await _insights.IdleCashAsync(userId, ct));
+        }
+
+        /// <summary>Total de la cartera en USD por día (y por broker) desde que se guardan las fotos.</summary>
+        [Tags("Data.Account")]
+        [HttpGet("/Data/Portfolio/History")]
+        public async Task<IActionResult> History([FromQuery] int? days, CancellationToken ct)
+        {
+            if (_currentUser.UserId is not { } userId) return Unauthorized();
+            return Ok(await _insights.HistoryAsync(userId, days, ct));
+        }
+
+        /// <summary>Exposición en vivo a un subyacente (ej. SPY): acciones/ETF/CEDEAR por valor y opciones por delta, en USD y % de la cartera.</summary>
+        [Tags("Data.Account")]
+        [HttpGet("/Data/Portfolio/Exposure")]
+        public async Task<IActionResult> Exposure([FromQuery] string? underlying, CancellationToken ct)
+        {
+            if (_currentUser.UserId is not { } userId) return Unauthorized();
+            var symbol = underlying?.Trim().ToUpperInvariant();
+            if (string.IsNullOrEmpty(symbol) || symbol.Length > 12 || !symbol.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '/'))
+                return BadRequest(new { error = "underlying es obligatorio (ej. SPY)." });
+            return Ok(await _insights.ExposureAsync(userId, symbol, ct));
+        }
+
+        private static bool TryDate(string? raw, out DateOnly? date)
+        {
+            date = null;
+            if (string.IsNullOrWhiteSpace(raw)) return true;
+            if (!DateOnly.TryParseExact(raw.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var d)) return false;
+            date = d;
+            return true;
         }
 
         private ObjectResult Upstream(UpstreamSourceException ex) =>
