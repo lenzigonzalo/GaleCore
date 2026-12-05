@@ -25,6 +25,7 @@ function chatQuiet(at = Date.now()) {
   let names = []; try { names = fs.readdirSync(dir); } catch { return true; }
   return !names.some(n => { if (!/^chat-.+\.lock$/.test(n)) return false; try { return at - fs.statSync(path.join(dir, n)).mtimeMs < CHAT_QUIET_MIN * 60000; } catch { return false; } });
 }
+const CODEX_WAITS = '\n\nCada comando se espera entero en una sola llamada: `yield_time_ms` de 120000 en `exec_command` y en la celda (`// @exec: {"yield_time_ms": 120000}`). Nada de esperas cortas ni de `wait` o `write_stdin` vacíos para ver si terminó: cada espera es una vuelta más del modelo.\n';
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const ID = /^[a-zA-Z0-9_-]{1,80}$/;
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -580,6 +581,8 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     if(chat.provider==='codex'){
       const brokers=codexConnectors(local);
       if(brokers)context+=brokers.instructions;
+      // Sin esto Codex espera los comandos de a 1 s y cada espera es una vuelta entera del modelo (WS-0123).
+      context+=CODEX_WAITS;
       // Codex no lee instrucciones de un archivo suelto: van como perfil (<CODEX_HOME>/<nombre>.config.toml, -p).
       const name='galecore-lab-'+chat.id, file=path.join(environment().CODEX_HOME||path.join(os.homedir(),'.codex'),name+'.config.toml');
       fs.writeFileSync(file,'developer_instructions = '+JSON.stringify(context)+'\n');
@@ -588,7 +591,11 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       // escribe en el proyecto y en knowledge/.
       const sandbox=['-c','web_search="live"','--disable','browser_use','--disable','computer_use','--disable','in_app_browser',...(brokers?brokers.args:['--disable','apps']),
         '-c','sandbox_workspace_write.network_access=true','-c','sandbox_workspace_write.writable_roots='+JSON.stringify([kb])];
-      const args=['--no-daemon','exec','--json','--skip-git-repo-check','-p',name,...modelFlags(chat),...(mode==='auto'?['--approve-for-me']:[]),...sandbox];
+      // Instrucciones base propias en vez de las de Codex (28 k de programación y diseño web en cada vuelta, WS-0123).
+      // Si el archivo falta, Codex usa las suyas en vez de fallar el turno.
+      const instructions=path.join(__dirname,'codex-instructions.md');
+      const base=fs.existsSync(instructions)?['-c','model_instructions_file='+JSON.stringify(instructions)]:[];
+      const args=['--no-daemon','exec','--json','--skip-git-repo-check','-p',name,...base,...modelFlags(chat),...(mode==='auto'?['--approve-for-me']:[]),...sandbox];
       // --approve-for-me ya usa el sandbox workspace-write y Codex rechaza los dos juntos (0.164): en Auto no va --sandbox.
       // `exec resume` no tiene --sandbox: ahí el sandbox del modo (p. ej. read-only) va como -c, antes de `resume`.
       const box=mode==='auto'?[]:chat.nativeId?['-c','sandbox_mode='+JSON.stringify(mode)]:['--sandbox',mode];
@@ -947,4 +954,4 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
   }
   return {route,listProjects,reserveShell,isBusy:()=>jobs.size>0||listProjects().some(p=>sharing.isRunning(p)),shutdown(){for(const j of jobs.values())j.proc?.kill();}};
 }
-module.exports={engineFailure,permissionMode,mentionLine,platformSkills,createWorkspaces,safeFile,tree,consumeEvent,parseMapa,describeStep,codexLimits,codexTelemetry,claudeLastUsage};
+module.exports={CODEX_WAITS,engineFailure,permissionMode,mentionLine,platformSkills,createWorkspaces,safeFile,tree,consumeEvent,parseMapa,describeStep,codexLimits,codexTelemetry,claudeLastUsage};
