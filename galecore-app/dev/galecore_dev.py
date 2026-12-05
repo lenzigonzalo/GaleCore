@@ -24,6 +24,9 @@ Uso, desde la raíz del repo GaleCore:
     python dev/galecore_dev.py runtime-report --spec <name>   # sólo lectura: instancias, posiciones, eventos
     python dev/galecore_dev.py test               # dotnet test con la base galecore_test del proyecto de desarrollo
 
+Puertos por pieza (WS-0125): con GALECORE_DEV_SLOT=n (lo da `work_item.py start`), api, monitor y lab corren en
+:7001+10n, :3039+10n y :8781+10n, así cada sesión prueba desde su worktree sin pisar el Dev compartido (n=0).
+
 Nada de esto toca producción ni sus secretos. Lo generado (dev/.local/) queda fuera de git; son
 credenciales del proyecto de desarrollo, con datos de prueba, y no se imprimen.
 """
@@ -52,10 +55,12 @@ ROLES_SQL = LOCAL / "roles.sql"
 DATAFEED = ROOT / "source" / "galecore-datafeed"
 API_CSPROJ = DATAFEED / "DataFeed.Api" / "DataFeed.Api.csproj"
 MONITOR = ROOT / "source" / "galecore-monitor"
-API_URL = "http://localhost:7001"
+SLOT = int(os.environ.get("GALECORE_DEV_SLOT") or 0)
+API_URL = f"http://localhost:{7001 + 10 * SLOT}"
+MONITOR_PORT = 3039 + 10 * SLOT
 # El Lab de producción usa :8771 y ~/GaleCore-datos (o GALECORE_KNOWLEDGE_DIR); el de Dev, otro puerto y otra carpeta.
 LAB = ROOT.parent / "galecore-lab"
-LAB_URL = "http://127.0.0.1:8781"
+LAB_URL = f"http://127.0.0.1:{8781 + 10 * SLOT}"
 LAB_DATA = Path.home() / "GaleCore-datos" / "dev"
 TEST_USERNAME = "demo"
 TEST_EMAIL = "demo@galecore-dev.test"
@@ -227,7 +232,7 @@ def cmd_monitor(_: argparse.Namespace) -> int:
     env = load_env()
     run_env = {
         **os.environ,
-        "PORT": "3039",
+        "PORT": str(MONITOR_PORT),
         "BROWSER": "none",
         "REACT_APP_API_BASE_URL": API_URL,
         "REACT_APP_SIGNALR_HUB_URL": API_URL + "/hubs/marketdata",
@@ -244,7 +249,7 @@ def cmd_lab(_: argparse.Namespace) -> int:
         **os.environ,
         "GALECORE_BASE_URL": API_URL,
         "GALECORE_LAB_PORT": LAB_URL.rsplit(":", 1)[1],
-        "GALECORE_LAB_ORIGINS": "http://localhost:3039,http://127.0.0.1:3039",
+        "GALECORE_LAB_ORIGINS": f"http://localhost:{MONITOR_PORT},http://127.0.0.1:{MONITOR_PORT}",
         "GALECORE_LAB_LOCAL": str(LAB_DATA / "lab"),
         "GALECORE_KNOWLEDGE_DIR": str(LAB_DATA / "knowledge"),
     }
