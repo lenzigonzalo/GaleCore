@@ -342,7 +342,7 @@ entries:
       - Mostrame el último brief de apertura
     skill: skills/mesa/SKILL.md
     output_contract: galecore_ai.contracts.research.ResearchContent
-    galecore_capabilities: [account.portfolio, account.spreads, market_data.quote, calendar.macro_releases, calendar.fomc_meetings, calendar.treasury_auctions, macro.board]
+    galecore_capabilities: [account.portfolio, account.portfolio_changes, account.idle_cash, account.portfolio_history, account.exposure, account.spreads, market_data.quote, calendar.macro_releases, calendar.fomc_meetings, calendar.treasury_auctions, macro.board]
     data_needs:
       - need: calendario macro
     flow:

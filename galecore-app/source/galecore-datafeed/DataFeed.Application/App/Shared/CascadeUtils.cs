@@ -507,6 +507,10 @@ namespace DataFeed.Application.App.Shared
         public static DateTime TodayEt(DateTimeOffset? nowUtc = null) =>
             TimeZoneInfo.ConvertTime(nowUtc ?? DateTimeOffset.UtcNow, EtZone).Date;
 
+        /// <summary>La fecha y hora de AHORA en la zona del mercado (WS-0120: foto diaria después del cierre).</summary>
+        public static DateTime NowEt(DateTimeOffset? nowUtc = null) =>
+            TimeZoneInfo.ConvertTime(nowUtc ?? DateTimeOffset.UtcNow, EtZone).DateTime;
+
         /// <summary>Rueda regular de EE. UU.: lunes a viernes, 9:30 a 16:00 ET (los feriados no se descuentan).</summary>
         public static bool IsRegularSessionEt(DateTimeOffset? nowUtc = null)
         {
