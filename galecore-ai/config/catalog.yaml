@@ -216,7 +216,7 @@ entries:
       - ¿El mercado está priceando calma o miedo?
     skill: space:market-story
     output_contract: galecore_ai.contracts.research.ResearchContent
-    galecore_capabilities: [macro.board, market_data.candles, compute.put_skew, compute.implied_volatility, compute.iv_rank, market_data.volatility_metrics, compute.gex_analysis, calendar.macro_releases, calendar.fomc_meetings, news.by_ticker]
+    galecore_capabilities: [macro.board, argentina.board, market_data.candles, compute.put_skew, compute.implied_volatility, compute.iv_rank, market_data.volatility_metrics, compute.gex_analysis, calendar.macro_releases, calendar.fomc_meetings, news.by_ticker]
     data_needs:
       - need: velas de SPY
       - need: velas de TLT
@@ -444,3 +444,23 @@ entries:
       - "Read-only: data only from GaleCore via galecore get, embedded as JSON when the file is written; the date and time of the data and the source of each block are shown"
       - "The HTML is sandboxed (no session, no live data): no fetch to APIs, no keys, libraries only from cdnjs.cloudflare.com or cdn.jsdelivr.net"
       - "Not checked - that the file follows the design criteria or that its numbers match GaleCore; nothing validates the HTML"
+
+  - id: operaciones
+    kind: investigation
+    serves: >-
+      Registrar lo que el trader cuenta que compró o vendió (o pega la orden) para marcarlo sobre el precio en el
+      gráfico del símbolo. Es lo que el trader dijo: no es SHADOW ni la cuenta del broker.
+    example_requests:
+      - Compré 10 NVDA a 181,20 hoy a las 11
+      - Vendí las calls de SPY a 2,35
+      - Anotá que entré en AMD a 140 ayer
+    skill: skills/operaciones/SKILL.md
+    output_contract: galecore_ai.contracts.research.ResearchContent
+    galecore_capabilities: []
+    data_needs: []
+    flow:
+      - operacion add --symbol <SYM> --side buy|sell --qty <n> --price <p> --at <AAAA-MM-DD[THH:MM]> --text "<trader>" --prompt "<pedido>"   # preguntar sólo lo que falte
+    stored_as: none
+    controls:
+      - "Writes only the trader's own space piece data/operaciones, with the trader's words; symbol, side, quantity, price and date are validated"
+      - "Not checked - that the trade really happened or matches the broker account; it is what the trader said"

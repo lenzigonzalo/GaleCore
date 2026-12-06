@@ -250,12 +250,17 @@ test('marca como compartido el proyecto que lo está y sólo ese', () => {
   expect(screen.getAllByLabelText('Compartido')).toHaveLength(1);
 });
 
-test('clic en un proyecto no seleccionado lo abre; en el seleccionado lo despliega o repliega', () => {
+test('clic en otro proyecto lo muestra (portada y lista coinciden); en el que se ve, lo despliega o repliega; también se abre desde el menú', () => {
+  jest.clearAllMocks();
   render(<LabProjectList {...props}/>);
   fireEvent.click(screen.getByRole('button', { name: 'Personal' }));
   expect(props.onProject).toHaveBeenCalledWith(state.projects[1]); expect(props.onToggle).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'SPY' }));
   expect(props.onToggle).toHaveBeenCalledWith('spy');
+  jest.clearAllMocks();
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones de Personal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Abrir en la barra' }));
+  expect(props.onProject).toHaveBeenCalledWith(state.projects[1]);
 });
 
 test('el menú «⋯» del proyecto trae Compartir (no en Personal) y Pausar/Reanudar si es compartido de otro', () => {

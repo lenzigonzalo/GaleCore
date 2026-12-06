@@ -171,19 +171,25 @@ def activate(kb: KnowledgeBase, name: str, *, words: str, prompt: str, now: date
 # ── what the supervisor's pass leaves ────────────────────────────
 
 
+def run_line(rule: WatchRule, now: datetime, outcome: str, value: float | None, reason: str = "") -> dict:
+    """One line of a pass (outcome: not_met | met | failed); the same format in a strategy's runs and in a rule's."""
+    line = {"at": now.isoformat(), "rule": rule.id, "outcome": outcome, "value": value, "threshold": rule.threshold}
+    if rule.role:
+        line["role"] = rule.role
+    if reason:
+        line["reason"] = reason
+    return line
+
+
 def note_run(kb: KnowledgeBase, rule: WatchRule, now: datetime, outcome: str, value: float | None,
              reason: str = "") -> None:
     """One line per pass and rule of a strategy in Seguimiento (outcome: not_met | met | failed)."""
     if not rule.role or not rule.strategies:
         return
-    line = {"at": now.isoformat(), "rule": rule.id, "role": rule.role, "outcome": outcome, "value": value,
-            "threshold": rule.threshold}
-    if reason:
-        line["reason"] = reason
     path = _dir(kb, rule.strategies[0]) / "runs.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(line, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(run_line(rule, now, outcome, value, reason), ensure_ascii=False) + "\n")
 
 
 def runs(kb: KnowledgeBase, name: str) -> list[dict]:
@@ -271,6 +277,18 @@ def _closeness(rule: WatchRule, line: dict) -> float:
     return level - value if rule.condition == WatchCondition.ABOVE else value - level
 
 
+def sessions_without_reading(start: datetime, end: datetime, valid: list[dict]) -> list[str]:
+    """The sessions (market clock) that closed between ``start`` and ``end`` without one valid reading."""
+    read_days = {_at(x["at"]).astimezone(NEW_YORK).date() for x in valid}
+    gaps, day = [], start.astimezone(NEW_YORK).date()
+    while day <= end.astimezone(NEW_YORK).date():
+        sess = session(day)
+        if sess and start < sess[1] <= end and day not in read_days:
+            gaps.append(day.isoformat())
+        day += timedelta(days=1)
+    return gaps
+
+
 def _cancelled_at(kb: KnowledgeBase, rule: WatchRule) -> datetime | None:
     data = _read(watch._cancel_path(kb, rule.id))
     return WatchCancel.model_validate(data).at if data else None
@@ -309,13 +327,7 @@ def explain(kb: KnowledgeBase, name: str, now: datetime | None = None) -> dict:
                         "lecturas_validas": len(mine)})
     inv_rule = next((r for r in rules.values() if r.role == INVALIDATION), None)
     inv_hit = next((x for x in valid if x["role"] == INVALIDATION and x["outcome"] == "met"), None)
-    read_days = {_at(x["at"]).astimezone(NEW_YORK).date() for x in valid}
-    gaps, day = [], start.astimezone(NEW_YORK).date()
-    while day <= end.astimezone(NEW_YORK).date():
-        sess = session(day)
-        if sess and start < sess[1] <= end and day not in read_days:
-            gaps.append(day.isoformat())
-        day += timedelta(days=1)
+    gaps = sessions_without_reading(start, end, valid)
     failures: dict[tuple, dict] = {}
     for x in lines:
         if x["outcome"] == "failed":

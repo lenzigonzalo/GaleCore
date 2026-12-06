@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import { SupervisorAlerts, useAgentAlerts, useStrikeAlerts } from '../layout/SupervisorAlerts';
 import { cachedOverview, loadOverview } from './labOverview';
+import { nowRows, Vigil } from '../../api/vigilando';
+import './LabVigil.css';
 import { HEALTH, HealthIcon, Overview, OverviewAgent, RUNS_ON, STATUS, whenOf } from './LabProyecto';
 
 // Asistente del Chat (WS-0107, paso 2): una ventana con lo que pasa ahora (avisos) y los agentes del proyecto enfocado.
 export type AssistantTab = 'now' | 'agents';
-const PREF = 'galecore:lab:assistant', SEEN = 'galecore:lab:assistant-seen';
+const PREF = 'galecore:lab:assistant', SEEN = 'galecore:lab:assistant-seen', VIGIL_SEEN = 'galecore:lab:assistant-vigil-seen';
+const DAY_MS = 86_400_000;
 /** Ancho mínimo del área de trabajo para que la ventana se acople sola sin tapar nada. */
 export const DOCK_MIN = 920;
 
@@ -18,12 +21,18 @@ const readSeen = (): Set<string> => { try { return new Set(JSON.parse(read(SEEN)
  * Estado del asistente. Aparece sola (acoplada) con una única vista —chat o portada— y lugar al costado; si no, el botón la abre flotando.
  * Cerrarla con × la deja cerrada hasta que se abra con el botón. Un aviso nuevo (strike o de un agente) la abre en «Ahora».
  */
-export function useAssistant({ live, stage, single }: { live: boolean; stage: React.RefObject<HTMLElement | null>; /** Una sola vista y es un chat o la portada. */ single: boolean }) {
+export function useAssistant({ live, stage, single, vigils = [] }: { live: boolean; /** Vigilancias de todos los símbolos (reglas y agentes en la nube): «Ahora» dice cómo les fue desde la última vez que se miró. */ vigils?: Vigil[]; stage: React.RefObject<HTMLElement | null>; /** Una sola vista y es un chat o la portada. */ single: boolean }) {
   const [width, setWidth] = useState(0);
   const [pref, setPref] = useState<string | null>(() => read(PREF));
   const [floating, setFloating] = useState(false);
   const [tab, setTab] = useState<AssistantTab>('now');
   const [seen, setSeen] = useState<Set<string>>(readSeen);
+  // Hora de «visto» de las vigilancias: lo que se muestra se mide contra la del arranque; el contador, contra la última vez que se miró.
+  const [seenAt, setSeenAt] = useState<number>(() => { const n = Number(read(VIGIL_SEEN)); return Number.isFinite(n) && n > 0 ? n : Date.now() - DAY_MS; });
+  const [baseSince] = useState(seenAt);
+  const vigilRows = nowRows(vigils, baseSince);
+  const vigilNew = nowRows(vigils, seenAt).length;
+  const vigilKey = vigilNew + ':' + vigilRows.map(r => r.id).join('|');
   // El área de trabajo cambia de ancho al ampliar, dividir, ocultar la lista (Ctrl+B) o redimensionar la ventana.
   useLayoutEffect(() => {
     const el = stage.current; if (!el) return;
@@ -62,7 +71,11 @@ export function useAssistant({ live, stage, single }: { live: boolean; stage: Re
     const next = new Set(seen); unseen.forEach(id => next.add(id));
     setSeen(next); write(SEEN, JSON.stringify(Array.from(next).slice(-200)));
   }, [on, tab, idsKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { on, docked, tab, setTab, count: unseen.length, strike, strikeNotice, agentAlerts, toggle: () => (on ? close() : open()), close };
+  useEffect(() => {
+    if (!on || tab !== 'now' || !vigilNew) return;
+    const now = Date.now(); setSeenAt(now); write(VIGIL_SEEN, String(now));
+  }, [on, tab, vigilKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { on, docked, tab, setTab, count: unseen.length + vigilNew, vigilRows, strike, strikeNotice, agentAlerts, toggle: () => (on ? close() : open()), close };
 }
 
 function AgentCard({ agent, onOpen }: { agent: OverviewAgent; onOpen: () => void }) {
@@ -92,10 +105,10 @@ function Agents({ projectId, onOpen }: { projectId: string; onOpen: (agent: stri
 }
 
 /** La ventana: «Sobre <proyecto>», pestañas Ahora y Agentes. */
-export function LabAssistant({ assistant, projectId, projectName, onOpenAgent }: {
-  assistant: ReturnType<typeof useAssistant>; projectId: string; projectName: string; onOpenAgent: (agent: string) => void;
+export function LabAssistant({ assistant, projectId, projectName, onOpenAgent, onOpenVigil }: {
+  assistant: ReturnType<typeof useAssistant>; projectId: string; projectName: string; onOpenAgent: (agent: string) => void; onOpenVigil?: (id: string) => void;
 }) {
-  const { tab, setTab, docked, count, strike, strikeNotice, agentAlerts, close } = assistant;
+  const { tab, setTab, docked, count, vigilRows, strike, strikeNotice, agentAlerts, close } = assistant;
   return <aside className={'wt-asst-win' + (docked ? ' dock' : '')} aria-label="Asistente" data-docked={docked}>
     <div className="wt-asst-head"><span>Sobre <b>{projectName}</b></span><button type="button" className="wt-asst-x" aria-label="Cerrar el asistente" title="Cerrar (se vuelve a abrir con «Asistente»)" onClick={close}><X size={15}/></button></div>
     <div className="wt-asst-tabs" role="group" aria-label="Asistente">
@@ -103,6 +116,9 @@ export function LabAssistant({ assistant, projectId, projectName, onOpenAgent }:
       <button type="button" className={tab === 'agents' ? 'on' : ''} aria-pressed={tab === 'agents'} onClick={() => setTab('agents')}>Agentes</button>
     </div>
     <div className="wt-asst-body">
+      {tab === 'now' && vigilRows.length > 0 && <ul className="wt-asst-vig" aria-label="Vigilando">
+        {vigilRows.map(r => <li key={r.id}><button type="button" className={r.failed ? 'bad' : ''} onClick={() => onOpenVigil?.(r.id)}>{r.failed && <AlertTriangle size={13} aria-hidden="true"/>}<span>{r.text}</span></button></li>)}
+      </ul>}
       {tab === 'now' ? <SupervisorAlerts embedded strike={strike} strikeNotice={strikeNotice} agents={agentAlerts}/> : <Agents projectId={projectId} onOpen={onOpenAgent}/>}
     </div>
   </aside>;

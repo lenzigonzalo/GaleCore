@@ -1,0 +1,8 @@
+# Qué cambió en cada versión de operaciones (WS-0107). La más nueva primero.
+skill_id: operaciones
+versions:
+  - version: "1.0.0"
+    date: 2026-12-04
+    changes: >
+      Primera versión: registrar con operacion add lo que el trader cuenta que compró o vendió, para marcarlo en el gráfico.
+    feedback: []

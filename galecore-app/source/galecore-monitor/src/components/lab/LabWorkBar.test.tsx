@@ -1,11 +1,18 @@
 import React, { useRef } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LabOpenMenu } from './LabOpenMenu';
-import { labRequest } from '../../api/lab';
+import { applyBoard, fetchBoardLibrary, labRequest } from '../../api/lab';
 
-jest.mock('../../api/lab', () => ({ labRequest: jest.fn() }));
+jest.mock('../../api/lab', () => ({ labRequest: jest.fn(), fetchBoardLibrary: jest.fn(), applyBoard: jest.fn() }));
 const request = labRequest as jest.Mock;
-beforeEach(() => { jest.resetAllMocks(); Element.prototype.scrollIntoView = jest.fn(); });
+const templates = [{ key: 'gamma', label: 'Gamma de un símbolo', pieces: ['velas'] },   // sin title: sólo para ＋ Pieza
+  { key: 'macro-global', label: 'Macro global', title: 'Macro global', pieces: ['macro-numeros', 'macro-riesgo'] },
+  { key: 'metricas', label: 'Métricas de un símbolo', title: 'Métricas de {symbol}', needs_symbol: true, pieces: ['met-mercado'], layout: [{ id: 'met-mercado-{symbol}', x: 0, y: 0, w: 5, h: 2 }] }];
+beforeEach(() => {
+  jest.resetAllMocks(); Element.prototype.scrollIntoView = jest.fn();
+  (fetchBoardLibrary as jest.Mock).mockResolvedValue({ groups: [], templates });
+  (applyBoard as jest.Mock).mockResolvedValue({ ok: true, applied: [{ i: 0 }], failed: [] });
+});
 
 const state = { chats: [{ id: 'c1', project: 'p', title: 'Idea sobre NVDA', createdAt: '2026-11-01T10:00:00Z' }, { id: 'c2', project: 'otro', title: 'Ajeno' }], projects: [], providers: [] } as any;
 function Menu({ onPick, onClose = () => {}, s = state }: { onPick: (t: string, id: string) => void; onClose?: () => void; s?: any }) {
@@ -82,4 +89,33 @@ test('＋ Abrir: «Tableros» lista los tableros del overview y se abren como pe
   fireEvent.click(screen.getByRole('button', { name: 'Tableros' }));
   fireEvent.click(await screen.findByRole('option', { name: /nvda/ }));
   expect(pick).toHaveBeenCalledWith('board', 'tableros/nvda.html');
+});
+
+test('＋ Abrir › Tableros: una plantilla crea el tablero en el proyecto (con título) y lo abre; la de símbolo lo pide', async () => {
+  serve();
+  const pick = jest.fn();
+  render(<Menu onPick={pick}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Tableros' }));
+  expect(screen.queryByRole('option', { name: /Gamma de un símbolo/ })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('option', { name: /Macro global.*Plantilla/ }));
+  await waitFor(() => expect(pick).toHaveBeenCalledWith('board', 'files/macro-global.board.json'));
+  expect(applyBoard).toHaveBeenCalledWith('p', 'macro-global', [{ op: 'add_library', key: 'macro-numeros' }, { op: 'add_library', key: 'macro-riesgo' }], 'Macro global');
+
+  fireEvent.click(screen.getByRole('option', { name: /Métricas de un símbolo/ }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Símbolo' }), { target: { value: 'qqq' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Crear' }));
+  await waitFor(() => expect(pick).toHaveBeenLastCalledWith('board', 'files/metricas-de-qqq.board.json'));
+  expect(applyBoard).toHaveBeenLastCalledWith('p', 'metricas-de-qqq', [{ op: 'add_library', key: 'met-mercado', symbol: 'QQQ' },
+    { op: 'layout', items: [{ id: 'met-mercado-qqq', x: 0, y: 0, w: 5, h: 2 }] }], 'Métricas de QQQ');
+});
+
+test('＋ Abrir › Tableros: si no entró ninguna pieza, no abre nada y dice por qué', async () => {
+  serve();
+  (applyBoard as jest.Mock).mockResolvedValue({ ok: false, applied: [], failed: [{ i: 0, op: 'add_library', error: 'api_error', message: 'GaleCore no respondió' }] });
+  const pick = jest.fn();
+  render(<Menu onPick={pick}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Tableros' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Macro global/ }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('GaleCore no respondió');
+  expect(pick).not.toHaveBeenCalled();
 });

@@ -27,7 +27,7 @@ const limitSidebarWidth = (width: number, available: number) => Math.max(200, Ma
 // Commit con el que Vercel compiló esta web (vacío en local). Una sola petición de actualización del Lab por carga de página.
 const WEB_COMMIT = process.env.REACT_APP_COMMIT || '';
 let updateAsked = false;
-export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chartRequest, market, userId, onFollowStrategy }: { embedded?: boolean; active?: boolean; projectRequest?: { id: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
+export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chatDraftRequest, chartRequest, market, userId, onFollowStrategy }: { embedded?: boolean; active?: boolean; projectRequest?: { id: string; sequence: number }; chatDraftRequest?: { project?: string; text: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
   const storeUser = useCurrentUserStore(s => s.user?.userId);
   const uid = userId || storeUser || 'anon';
   const [projectHost, setProjectHost] = useState<HTMLElement | null>(null);
@@ -44,6 +44,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   useEffect(() => { setRailHost(active && !embedded && listHidden ? document.getElementById('workspace-rail-slot') : null); }, [active, embedded, listHidden]);
   const handledRequest = useRef<number | undefined>(undefined);
   const handledChart = useRef<number | undefined>(undefined);
+  const handledDraft = useRef<number | undefined>(undefined);
   const [state, setState] = useState<WorkspaceState | null>(null);
   const [sharedOpen, setSharedOpen] = useState(false);
   // La disposición del panel (proyectos abiertos, pestañas, subgrupos, división) es una por persona, en este navegador.
@@ -150,6 +151,15 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
     if (!target) return;
     handledRequest.current = projectRequest.sequence; selectProject(target);
   }, [projectRequest, state]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Hoy › «Preguntar en el chat»: un chat nuevo del proyecto pedido (o el primero) con el borrador ya escrito.
+  useEffect(() => {
+    if (!chatDraftRequest || handledDraft.current === chatDraftRequest.sequence || !state) return;
+    handledDraft.current = chatDraftRequest.sequence;
+    const project = state.projects.find(p => p.id === chatDraftRequest.project)?.id ?? state.projects[0]?.id;
+    const tab = makeTab('chat', '', project);
+    setDrafts(d => ({ ...d, ['new:' + tab.uid]: chatDraftRequest.text }));
+    setWs(w => openTab(w, tab));
+  }, [chatDraftRequest, state]); // eslint-disable-line react-hooks/exhaustive-deps
   // Un símbolo elegido en la watchlist abre o enfoca su gráfico en el grupo activo.
   useEffect(() => {
     if (!chartRequest || handledChart.current === chartRequest.sequence) return;

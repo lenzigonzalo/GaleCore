@@ -232,3 +232,15 @@ def test_the_cli_activates_and_explains(kb, capsys, monkeypatch):  # noqa: F811
     with pytest.raises(SystemExit):
         asyncio.run(cli._cmd_strategy(args))
     assert json.loads(capsys.readouterr().out)["version_activa"] == "0.2.0"
+
+
+def test_a_strategy_rule_leaves_its_line_in_the_strategy_and_in_its_own_runs(kb):  # noqa: F811
+    from galecore_ai.application import watch_runs
+    save(kb)
+    activate(kb)
+    supervisor.scan(kb, reader(mid=58.0), IN_SESSION + timedelta(minutes=5))
+    supervisor.scan(kb, reader(fail=True), IN_SESSION + timedelta(minutes=10))
+    for r in seguimiento.role_rules(kb, NAME):
+        own = watch_runs.lines(kb, r.id)
+        assert [x["outcome"] for x in own] == ["not_met", "failed"] and own[0]["role"] == r.role
+    assert len(seguimiento.runs(kb, NAME)) == 4      # explain keeps reading the strategy's file
