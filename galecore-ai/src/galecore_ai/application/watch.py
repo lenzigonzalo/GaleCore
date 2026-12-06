@@ -387,13 +387,61 @@ def _evaluation_alerts(rule: WatchRule, read, cache: dict, names: dict[str, str]
     return out
 
 
-def evaluate(kb: KnowledgeBase, read, now: datetime) -> tuple[list[Alert], list[str], int]:
+API_METRICS = {WatchMetric.PRICE, WatchMetric.GAMMA_ZERO, WatchMetric.CALL_WALL, WatchMetric.PUT_WALL,
+               WatchMetric.IV_RANK, WatchMetric.DATE}
+SHADOW_METRICS = {WatchMetric.OPEN_POSITIONS, WatchMetric.EVALUATION}   # read when SHADOW moves (WS-0118)
+
+
+def api_rules(kb: KnowledgeBase, now: datetime | None = None, days: int = 14) -> dict:
+    """What GaleCore evaluates by event (WS-0118, D2): the active rules it can see by itself, in UTC, and the coming
+    US sessions (holidays from market_clock, so the API does not keep its own calendar). A date-only reminder is due at
+    that day's open; one with a time, at that time in New York. EVALUATION rules go with the instance as symbol: the
+    API tells the Lab when that instance evaluates."""
+    from galecore_ai.application import market_clock
+    now = now or datetime.now(UTC)
+    met = _met(kb)
+    out = []
+    for r in rules(kb):
+        if status(kb, r, now, met) != "active":
+            continue
+        if r.metric == WatchMetric.EVALUATION:
+            out.append({"id": r.id, "symbol": r.instance_id, "metric": "evaluation", "condition": "above",
+                        "threshold": 0})
+            continue
+        if r.metric not in API_METRICS:
+            continue
+        rule = {"id": r.id, "symbol": r.symbol, "metric": r.metric.value, "condition": r.condition.value,
+                "threshold": r.threshold}
+        if r.metric == WatchMetric.DATE:
+            stamp = f"{int(r.threshold)}"
+            day = date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
+            if r.threshold > TIMED:
+                due = datetime.combine(day, time(int(stamp[8:10]), int(stamp[10:12])), market_clock.NEW_YORK)
+            else:
+                due = datetime.combine(day, market_clock.OPEN, market_clock.NEW_YORK)
+            rule["dueAt"] = due.astimezone(UTC).isoformat()
+        out.append(rule)
+    today = now.astimezone(market_clock.NEW_YORK).date()
+    sessions = []
+    for i in range(days):
+        s = market_clock.session(date.fromordinal(today.toordinal() + i))
+        if s and s[1] > now:                    # one already closed is history
+            sessions.append({"openUtc": s[0].astimezone(UTC).isoformat(), "closeUtc": s[1].astimezone(UTC).isoformat()})
+    return {"rules": out, "sessions": sessions}
+
+
+def evaluate(kb: KnowledgeBase, read, now: datetime, *, given: dict[str, float | None] | None = None,
+             metrics: set[WatchMetric] | None = None) -> tuple[list[Alert], list[str], int]:
     """Check every active rule once. Returns (alerts to write, problems, rules checked). One read per source.
+
+    WS-0118: ``given`` = the rules GaleCore saw met, with the value it saw (nothing is read again: the price may have
+    moved back); ``metrics`` = only those kinds (the SHADOW reminders when SHADOW moves).
 
     A rule of a strategy in Seguimiento (``role``) also leaves one line in its runs (WS-0107): not_met, met or failed.
     A failed read raises a health alert (one per rule and day); a met invalidation stops the strategy's other rules."""
     met = _met(kb)
-    active = [r for r in rules(kb) if status(kb, r, now, met) == "active"]
+    active = [r for r in rules(kb) if status(kb, r, now, met) == "active"
+              and (given is None or r.id in given) and (metrics is None or r.metric in metrics)]
     cache: dict[str, object] = {}
     out, problems = [], []
     from galecore_ai.application import seguimiento, supervisor
@@ -419,6 +467,8 @@ def evaluate(kb: KnowledgeBase, read, now: datetime) -> tuple[list[Alert], list[
         if rule.metric == WatchMetric.DATE:          # a reminder by date reads nothing (WS-0023)
             from galecore_ai.application.supervisor import NEW_YORK
             payload, path = None, "reloj"
+        elif given is not None and given.get(rule.id) is not None:
+            payload, path = None, SOURCES[rule.metric].format(symbol=rule.symbol)
         else:
             path = (POSITIONS.format(instance=rule.instance_id) if rule.metric == WatchMetric.OPEN_POSITIONS
                     else SOURCES[rule.metric].format(symbol=rule.symbol))
@@ -431,7 +481,9 @@ def evaluate(kb: KnowledgeBase, read, now: datetime) -> tuple[list[Alert], list[
             if isinstance(payload, Exception):
                 failed(rule, str(payload)[:160])
                 continue
-        if rule.metric == WatchMetric.DATE:
+        if given is not None and given.get(rule.id) is not None:
+            value = float(given[rule.id])
+        elif rule.metric == WatchMetric.DATE:
             value = float(now.astimezone(NEW_YORK).strftime("%Y%m%d%H%M" if rule.threshold > TIMED else "%Y%m%d"))
         elif rule.metric == WatchMetric.OPEN_POSITIONS:
             value = (float(sum(isinstance(p, dict) and p.get("status") == "OPEN" for p in payload))

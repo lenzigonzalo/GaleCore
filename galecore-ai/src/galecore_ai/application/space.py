@@ -545,7 +545,7 @@ def _write_ideas_stamp(kb: KnowledgeBase, stamp: str) -> None:
 
 
 def publish_agents(client: SpaceClient, kb: KnowledgeBase, scheduler, now: datetime | None = None,
-                   supervise=None, side: str | None = None) -> dict:
+                   supervise=None, side: str | None = None, scan_with=None) -> dict:
     """Apply the monitor's requests, then publish every agent's state (only the ones that changed are written).
 
     A refusal stays in the piece (`request_error`) until the next request. A piece whose agent is cancelled or gone
@@ -572,7 +572,7 @@ def publish_agents(client: SpaceClient, kb: KnowledgeBase, scheduler, now: datet
             responses, errors = apply_responses(kb, mine, client.user)
             unwatch_errors = apply_unwatch(kb, mine, client.user)
             try:
-                scan = sv.scan(kb, supervise, now)
+                scan = (scan_with or sv.scan)(kb, supervise, now)   # WS-0118: o lo que avisó GaleCore
             except sv.SupervisorError as exc:
                 scan = {"at": at, "error": str(exc)}
             pieces.append(supervisor_piece(kb, scan, errors, now, unwatch_errors))

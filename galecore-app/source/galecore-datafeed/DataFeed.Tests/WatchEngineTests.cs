@@ -88,5 +88,16 @@ namespace DataFeed.Tests
             Assert.Empty(e.OnValue("SPX", "price", 6100, Open.AddMinutes(1)));
             Assert.Single(e.OnValue("SPX", "call_wall", 6050, Open.AddMinutes(1)));
         }
+
+
+        [Fact]
+        public void Evaluation_rule_is_kept_by_instance_and_never_read_as_a_number()
+        {
+            var e = With(new WatchRule("e1", "inst-1", "evaluation", "above", 0));
+            Assert.True(e.HasEvaluationRule("inst-1"));
+            Assert.False(e.HasEvaluationRule("inst-2"));
+            Assert.Empty(e.Symbols("price"));
+            Assert.Empty(e.TakeDay("demo"));
+        }
     }
 }

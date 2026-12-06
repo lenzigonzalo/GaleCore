@@ -7,8 +7,9 @@ namespace DataFeed.Application.App.Watch
     /// <summary>
     /// Regla del trader que GaleCore evalúa cuando llega el dato (WS-0118, D2). La fuente de verdad es la carpeta de
     /// conocimiento del trader (galecore-ai); acá vive una copia evaluable que la CLI empuja al crearla o cancelarla.
-    /// Metric: price | gamma_zero | call_wall | put_wall | iv_rank | date. Condition: above | below. Una regla
-    /// <c>date</c> no compara nada: vence en <see cref="DueAt"/> (UTC).
+    /// Metric: price | gamma_zero | call_wall | put_wall | iv_rank | date | evaluation. Condition: above | below. Una
+    /// regla <c>date</c> no compara nada: vence en <see cref="DueAt"/> (UTC); una <c>evaluation</c> (Symbol = instancia
+    /// SHADOW) pide un aviso por cada evaluación de esa instancia.
     /// </summary>
     public sealed record WatchRule(string Id, string Symbol, string Metric, string Condition, double Threshold,
         DateTime? DueAt = null);
@@ -158,7 +159,7 @@ namespace DataFeed.Application.App.Watch
             lock (_lock)
             {
                 if (!_rules.TryGetValue(user, out var list)) return Array.Empty<WatchRuleDay>();
-                var days = list.Where(r => r.Metric != "date").Select(r =>
+                var days = list.Where(r => r.Metric is not ("date" or "evaluation")).Select(r =>
                 {
                     _day.TryGetValue(r.Id, out var d);
                     return new WatchRuleDay(r.Id, d.Readings, d.Nearest, d.At);
@@ -168,9 +169,18 @@ namespace DataFeed.Application.App.Watch
             }
         }
 
+        /// <summary>Si el usuario pidió un aviso por cada evaluación de esa instancia SHADOW (Symbol = instancia).</summary>
+        public bool HasEvaluationRule(string instanceId)
+        {
+            lock (_lock)
+                return _rules.Values.SelectMany(l => l).Any(r => r.Metric == "evaluation"
+                    && string.Equals(r.Symbol, instanceId, StringComparison.OrdinalIgnoreCase));
+        }
+
         private static bool Valid(WatchRule r) =>
             !string.IsNullOrWhiteSpace(r.Id)
             && (r.Metric == "date" ? r.DueAt != null
+                : r.Metric == "evaluation" ? !string.IsNullOrWhiteSpace(r.Symbol)
                 : !string.IsNullOrWhiteSpace(r.Symbol) && (r.Condition is "above" or "below")
                   && (r.Metric == "price" || r.Metric == "iv_rank" || GexMetrics.Contains(r.Metric)));
     }

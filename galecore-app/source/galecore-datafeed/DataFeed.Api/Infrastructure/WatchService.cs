@@ -149,7 +149,8 @@ namespace DataFeed.Api.Infrastructure
 
         private void OnShadowEvent(OperationalEvent evt)
         {
-            if (!ShadowTypes.Contains(evt.EventType)) return;
+            if (!ShadowTypes.Contains(evt.EventType)
+                && !(evt.EventType == "EVALUATION_COMPLETED" && _engine.HasEvaluationRule(evt.InstanceId))) return;
             _ = ShadowAsync(evt.InstanceId, evt.EventType.ToLowerInvariant(), evt.Timestamp);
         }
 

@@ -342,7 +342,7 @@ def _underlying(read: Reader, symbol: str, cache: dict[str, dict], now: datetime
     return cache[symbol]
 
 
-def scan(kb: KnowledgeBase, read: Reader, now: datetime | None = None) -> dict:
+def scan(kb: KnowledgeBase, read: Reader, now: datetime | None = None, watch_metrics: set | None = None) -> dict:
     """Read GaleCore, raise the new alerts, and return {new, checked, problems}. Raises SupervisorError if unread."""
     now = now or datetime.now(UTC)
     try:
@@ -433,7 +433,7 @@ def scan(kb: KnowledgeBase, read: Reader, now: datetime | None = None) -> dict:
     watched = 0
     if _in_session(now):                         # P1-01b: the owner's rules, only in the regular session
         from galecore_ai.application import watch
-        drafts, watch_problems, watched = watch.evaluate(kb, read, now)
+        drafts, watch_problems, watched = watch.evaluate(kb, read, now, metrics=watch_metrics)
         problems.extend(watch_problems)
         for alert in drafts:
             if alert.key not in known:
@@ -444,6 +444,46 @@ def scan(kb: KnowledgeBase, read: Reader, now: datetime | None = None) -> dict:
             "problems": problems,
             "names": {i["instanceId"]: i["specName"] for i in instances if isinstance(i, dict) and i.get("instanceId")
                       and i.get("specName")}}
+
+
+
+def on_events(kb: KnowledgeBase, read: Reader, events: list[dict], now: datetime | None = None) -> dict:
+    """What GaleCore told the Lab (WS-0118, D1 + D2), in the shape of a `scan` result for the supervisor piece.
+
+    ``rule_met``: the alert of each rule with the value GaleCore saw (nothing is re-read). ``day``: the session's
+    readings and nearest value of each rule of a strategy in Seguimiento (one line in its runs). ``shadow``: one full
+    look at SHADOW (exits, near stop, no price, events ahead, caps, stalled) and its reminders; the price rules are
+    GaleCore's, so they are not read here."""
+    from galecore_ai.application import seguimiento, watch
+    now = now or datetime.now(UTC)
+    kinds = {e.get("kind") for e in events if isinstance(e, dict)}
+    if "shadow" in kinds:
+        result = scan(kb, read, now, watch_metrics=watch.SHADOW_METRICS)
+    else:
+        result = {"at": now.isoformat(), "new": [], "checked": 0, "watched": 0, "problems": [], "names": {}}
+    known = {a.key for a in alerts(kb)}
+    met = {e["ruleId"]: e.get("value") for e in events
+           if isinstance(e, dict) and e.get("kind") == "rule_met" and e.get("ruleId")}
+    if met:
+        drafts, problems, checked = watch.evaluate(kb, read, now, given=met)
+        result["problems"] = [*result["problems"], *problems]
+        result["watched"] += checked
+        for alert in drafts:
+            if alert.key not in known:
+                _write(kb, alert)
+                known.add(alert.key)
+                result["new"] = [*result["new"], alert.id]
+    by_id = {r.id: r for r in watch.rules(kb)}
+    for e in events:
+        if not isinstance(e, dict) or e.get("kind") != "day":
+            continue
+        for d in e.get("day") or []:
+            rule = by_id.get(str(d.get("ruleId")))
+            if rule is not None and d.get("readings"):
+                seguimiento.note_run(kb, rule, now, "not_met", d.get("nearest"),
+                                     f"{d['readings']} lecturas en la rueda; la más cerca a las {d.get('nearestAt')}")
+    result["events"] = sorted(k for k in kinds if k)
+    return result
 
 
 def event_exposure(kb: KnowledgeBase, read: Reader, now: datetime | None = None, symbol: str | None = None,
