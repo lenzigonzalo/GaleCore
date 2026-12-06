@@ -371,10 +371,14 @@ namespace DataFeed.Application.App.Runtime
 
         // ── Events ──
 
+        /// <summary>Cada evento operativo nuevo: la vigilancia del trader se entera en el momento (WS-0118, D1).</summary>
+        public event Action<OperationalEvent>? EventAdded;
+
         public void AddEvent(OperationalEvent evt)
         {
             _repository?.AddEvent(evt);
             RememberEvent(evt);
+            EventAdded?.Invoke(evt);
         }
 
         private void RememberEvent(OperationalEvent evt)

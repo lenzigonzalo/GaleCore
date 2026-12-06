@@ -13,6 +13,9 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
     {
         private readonly ITastytradeOAuth _auth;
         private readonly IMarketDataBroadcaster _broadcaster;
+
+        /// <summary>Cada Quote que llega (símbolo, bid, ask): las reglas del trader se evalúan acá, sin sondeo (WS-0118).</summary>
+        public event Action<string, double, double>? QuoteReceived;
         private readonly ILogger<DxLinkStreamingService> _logger;
 
         private WebsocketClient? _socket;
@@ -604,7 +607,10 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
                         case "Quote":
                             var quote = item.ToObject<QuoteEvent>();
                             if (quote != null)
+                            {
+                                QuoteReceived?.Invoke(eventSymbol, quote.BidPrice, quote.AskPrice);
                                 await _broadcaster.BroadcastQuoteAsync(eventSymbol, quote);
+                            }
                             break;
 
                         case "Greeks":
