@@ -46,13 +46,17 @@ namespace DataFeed.Application.App.Watch
         {
             lock (_lock)
             {
-                var list = rules.Where(Valid).GroupBy(r => r.Id).Select(g => g.First()).ToList();
+                // Las horas llegan con offset en el JSON y se deserializan como hora local de la máquina: se pasan a
+                // UTC acá, porque todo se compara contra DateTime.UtcNow.
+                var list = rules.Where(Valid).GroupBy(r => r.Id).Select(g => g.First())
+                    .Select(r => r with { DueAt = r.DueAt == null ? null : Utc(r.DueAt.Value) }).ToList();
                 if (list.Count == 0) _rules.Remove(user); else _rules[user] = list;
                 var ids = _rules.Values.SelectMany(l => l).Select(r => r.Id).ToHashSet();
                 foreach (var gone in _day.Keys.Where(k => !ids.Contains(k)).ToList()) _day.Remove(gone);
                 if (sessions != null)
                 {
-                    var s = sessions.Where(x => x.CloseUtc > x.OpenUtc).OrderBy(x => x.OpenUtc).ToList();
+                    var s = sessions.Select(x => new WatchSession(Utc(x.OpenUtc), Utc(x.CloseUtc)))
+                        .Where(x => x.CloseUtc > x.OpenUtc).OrderBy(x => x.OpenUtc).ToList();
                     if (s.Count > 0) _sessions = s;
                 }
             }
@@ -176,6 +180,13 @@ namespace DataFeed.Application.App.Watch
                 return _rules.Values.SelectMany(l => l).Any(r => r.Metric == "evaluation"
                     && string.Equals(r.Symbol, instanceId, StringComparison.OrdinalIgnoreCase));
         }
+
+        private static DateTime Utc(DateTime t) => t.Kind switch
+        {
+            DateTimeKind.Utc => t,
+            DateTimeKind.Local => t.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(t, DateTimeKind.Utc),
+        };
 
         private static bool Valid(WatchRule r) =>
             !string.IsNullOrWhiteSpace(r.Id)

@@ -99,5 +99,22 @@ namespace DataFeed.Tests
             Assert.Empty(e.Symbols("price"));
             Assert.Empty(e.TakeDay("demo"));
         }
+
+        [Fact]
+        public void Times_from_json_are_compared_in_utc_whatever_the_machine_zone()
+        {
+            var json = "{\"rules\":[{\"id\":\"d1\",\"symbol\":\"\",\"metric\":\"date\",\"condition\":\"above\",\"threshold\":0,"
+                     + "\"dueAt\":\"2026-12-07T15:00:00+00:00\"}],\"sessions\":[{\"openUtc\":\"2026-12-07T14:30:00+00:00\","
+                     + "\"closeUtc\":\"2026-12-07T21:00:00+00:00\"}]}";
+            var body = System.Text.Json.JsonSerializer.Deserialize<Body>(json,
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
+            var e = new WatchEngine();
+            e.Replace("demo", body.Rules, body.Sessions);
+            Assert.True(e.InSession(new DateTime(2026, 12, 7, 14, 31, 0, DateTimeKind.Utc)));
+            Assert.Empty(e.Due(new DateTime(2026, 12, 7, 14, 59, 0, DateTimeKind.Utc)));
+            Assert.Single(e.Due(new DateTime(2026, 12, 7, 15, 0, 0, DateTimeKind.Utc)));
+        }
+
+        private sealed record Body(List<WatchRule> Rules, List<WatchSession> Sessions);
     }
 }
