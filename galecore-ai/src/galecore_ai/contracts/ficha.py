@@ -78,6 +78,8 @@ class Ficha(_Strict):
     mandato_version: int | None = None
     costo_usd: float | None = None
     error: str | None = None
+    intentos: int = 0                       # revisiones fallidas; con 2 no se reintenta sola
+    decidida: dict | None = None            # lo que eligió el trader: {choice, texto, at}
     publicada: bool = False
     cobertura: dict | None = None           # interno: lo que había al evaluarla; con él el código ve si volvió el dato
 

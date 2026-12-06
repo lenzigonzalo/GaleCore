@@ -326,10 +326,14 @@ def test_a_failed_review_leaves_the_ficha_detected_with_the_error_visible_and_re
     assert ficha.estado == "detectada" and "time cap" in ficha.error and ficha.costo_usd == 0.2
     out = foto(kb, World(spy=55.0), model, now=MON)                                                   # la reintenta
     ficha = fichas.cargar(kb, ficha.id)
-    assert ficha.estado == "detectada" and "motivo_no_tocar" in ficha.error and out["valores"]["fichas_sin_revisar"] == 1
-    foto(kb, World(spy=55.0), model, now=TUE)
+    assert ficha.estado == "detectada" and "motivo_no_tocar" in ficha.error and out["valores"]["fichas_sin_revisar"] == 0
+    assert ficha.intentos == 2
+    foto(kb, World(spy=55.0), model, now=TUE)                                                         # con 2 fallos no se reintenta sola
+    assert len(model.calls) == 2 and fichas.cargar(kb, ficha.id).intentos == 2
+    c.revisar_ficha(kb, ficha.id, client=model, now=TUE)                                              # a mano sí
     ficha = fichas.cargar(kb, ficha.id)
     assert ficha.estado == "detectada" and "orden" in ficha.error and ficha.costo_usd == pytest.approx(0.4)
+    assert ficha.intentos == 3
 
 
 def test_dry_model_leaves_the_ficha_detected_with_a_reason(kb):
@@ -426,3 +430,79 @@ def test_agent_state_only_adds_fichas_for_an_agent_that_has_them(kb):
              schedule=c.SCHEDULE, prompt="p", script=c.SCRIPT, now=FRI)
     assert [f["estado"] for f in space.agent_state(kb, "cartera", FRI)["fichas"]] == ["detectada"]
     assert "fichas" not in space.agent_state(kb, "otro", FRI)
+
+
+# ── revisión de la pieza: reapertura, tope de costo y tiempo, lo decidido ──
+
+
+def _decidir(kb, ficha, choice="no_tocar"):
+    return fichas.decidir(kb, ficha.id, choice, "lo veo así", MON)
+
+
+@pytest.mark.parametrize("choice", ["no_tocar", "no_por_ahora"])
+def test_a_decided_ficha_does_not_reopen_with_the_same_mark(kb, choice):
+    model = FakeModel(review())
+    foto(kb, World(spy=55.0), model, now=FRI)
+    (ficha,) = fichas.listar(kb)
+    decidida = _decidir(kb, ficha, choice)
+    assert decidida.estado in ("en_seguimiento", "descartada") and decidida.decidida["choice"] == choice
+    out = foto(kb, World(spy=56.0), model, now=TUE)
+    assert len(fichas.listar(kb)) == 1 and out["valores"]["fichas_nuevas"] == 0 and len(model.calls) == 1
+
+
+def test_a_decided_ficha_reopens_when_the_mark_leaves_and_returns_or_moves_5_points(kb):
+    model = FakeModel(review("no_tocar"))
+    foto(kb, World(spy=55.0), model, now=FRI)
+    (ficha,) = fichas.listar(kb)
+    fichas.guardar(kb, ficha.model_copy(update={"estado": "en_seguimiento"}))
+    foto(kb, World(spy=61.0), model, now=MON)                           # +6 pts contra la ficha cerrada
+    assert len([f for f in fichas.listar(kb) if f.clave == ficha.clave]) == 2
+    foto(kb, World(spy=30.0), model, now=TUE)                           # la marca se fue
+    n = len(fichas.listar(kb))
+    foto(kb, World(spy=62.0), model, now=TUE + timedelta(days=1))       # y volvió: ficha nueva
+    assert len(fichas.listar(kb)) > n
+
+
+def test_reopening_by_movement_discards_the_still_open_one_as_replaced(kb):
+    model = FakeModel(review("no_tocar"))
+    foto(kb, World(spy=55.0), model, now=FRI)
+    foto(kb, World(spy=61.0), model, now=MON)
+    viejas = [f for f in fichas.listar(kb) if f.estado == "descartada"]
+    abiertas = [f for f in fichas.listar(kb) if f.estado != "descartada"]
+    (vieja,), (nueva,) = viejas, abiertas
+    assert vieja.historial[-1].quien == "codigo" and vieja.historial[-1].por_que == f"reemplazada por {nueva.id}"
+    assert len([f for f in fichas.listar(kb) if f.estado not in fichas.CERRADAS]) == 1
+
+
+def test_a_run_makes_at_most_3_model_reviews(kb):
+    w = World()
+    w.changes["changes"] = [{"broker": "tastytrade", "symbol": s, "kind": "alta", "difference": 3, "amountUsd": 900}
+                            for s in ("AAA", "BBB", "CCC", "DDD", "EEE")]
+    model = FakeModel(review("no_tocar"))
+    out = foto(kb, w, model)
+    assert len(model.calls) == 3 and out["valores"]["fichas_revisadas"] == 3 and out["valores"]["fichas_sin_revisar"] == 2
+
+
+def test_a_review_only_starts_if_it_fits_in_the_script_time(kb):
+    ticks = iter([0.0, 300.0, 300.0, 300.0])                 # 300 s + 360 s de la revisión no entran en los 600 s
+    model = FakeModel(review("no_tocar"))
+    out = foto(kb, World(spy=55.0), model, clock=lambda: next(ticks))
+    assert model.calls == [] and out["valores"]["fichas_revisadas"] == 0 and out["valores"]["fichas_sin_revisar"] == 1
+
+
+def test_the_decision_is_published_and_a_numeric_choice_must_be_plain_digits(kb):
+    foto(kb, World(spy=55.0), FakeModel(review()), now=FRI)
+    (ficha,) = fichas.listar(kb)
+    with pytest.raises(fichas.FichaError):
+        fichas.decidir(kb, ficha.id, "１", "x", MON)
+    with pytest.raises(fichas.FichaError):
+        fichas.decidir(kb, ficha.id, "0", "x", MON)
+    _decidir(kb, ficha, "1")
+    (pub,) = fichas.para_publicar(kb, c.AGENTE, MON)
+    assert pub["decidida"]["choice"] == "1" and pub["decidida"]["texto"] == "lo veo así" and "at" in pub["decidida"]
+
+
+def test_recommendation_is_also_caught_in_the_other_review_fields(kb):
+    foto(kb, World(spy=55.0), FakeModel(review(vigilar="Comprá ya")), now=FRI)
+    (ficha,) = fichas.listar(kb)
+    assert ficha.estado == "detectada" and "orden" in ficha.error

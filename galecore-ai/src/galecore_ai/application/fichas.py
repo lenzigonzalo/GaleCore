@@ -27,10 +27,11 @@ TRANSICIONES: dict[str, set[str]] = {
     "no_tocar": set(), "en_seguimiento": set(), "descartada": set(),
 }
 CERRADAS = ("descartada", "en_seguimiento")   # el resto está abierta (una ficha en «no tocar» sigue abierta)
+REEMPLAZABLES = ("detectada", "evaluada", "requiere_decision", "pendiente_dato", "no_tocar")   # el código las descarta al reabrir
 RECIENTES_DIAS = 7
 DECIDIR = ("no_tocar", "no_por_ahora")
 PUBLICAR_CAMPOS = ("id", "estado", "disparo", "sabe", "no_mide", "alternativas", "decision", "motivo_no_tocar",
-                   "falta", "vigilar", "actualizada", "error")
+                   "falta", "vigilar", "decidida", "actualizada", "error")
 
 
 class FichaError(Exception):
@@ -79,6 +80,11 @@ def abierta(kb: KnowledgeBase, clave: str) -> Ficha | None:
     return next((f for f in listar(kb) if f.clave == clave and f.estado not in CERRADAS), None)
 
 
+def ultima(kb: KnowledgeBase, clave: str) -> Ficha | None:
+    """La ficha más nueva con esa clave, abierta o cerrada."""
+    return next((f for f in listar(kb) if f.clave == clave), None)
+
+
 def _id(kb: KnowledgeBase, clave: str, now: datetime) -> str:
     base = f"{now:%Y%m%d}-{hashlib.sha1(f'{clave}|{now:%Y%m%d}'.encode()).hexdigest()[:8]}"
     out, n = base, 1
@@ -101,7 +107,8 @@ def crear(kb: KnowledgeBase, *, agente: str, origen: str, clave: str, disparo: d
 
 def mover(ficha: Ficha, a: str, quien: str, por_que: str, now: datetime | None = None) -> Ficha:
     """La ficha en el estado `a` (no guarda). Una transición que el contrato no permite es un error."""
-    if a not in TRANSICIONES.get(ficha.estado, set()):
+    reemplazo = a == "descartada" and quien == "codigo" and ficha.estado in REEMPLAZABLES
+    if a not in TRANSICIONES.get(ficha.estado, set()) and not reemplazo:
         raise FichaError(f"ficha {ficha.id}: de {ficha.estado} no se pasa a {a}")
     now = now or datetime.now(UTC)
     return ficha.model_copy(update={
@@ -127,10 +134,11 @@ def decidir(kb: KnowledgeBase, ficha_id: str, choice: str, text: str, now: datet
     elif choice == "no_tocar":
         a, que = "en_seguimiento", "no tocar"
     else:
-        if not choice.isdigit() or not 1 <= int(choice) <= len(ficha.alternativas):
+        if not re.fullmatch(r"[1-9]\d*", choice) or not 1 <= int(choice) <= len(ficha.alternativas):
             raise FichaError(f"--choice: 1 a {len(ficha.alternativas)}, no_tocar o no_por_ahora")
         a, que = "en_seguimiento", f"alternativa {choice}: {ficha.alternativas[int(choice) - 1].titulo}"
     out = mover(ficha, a, "trader", f"{que}. Sus palabras: «{text.strip()}»", now)
+    out = out.model_copy(update={"decidida": {"choice": choice, "texto": text.strip(), "at": now.isoformat()}})
     guardar(kb, out)
     return out
 

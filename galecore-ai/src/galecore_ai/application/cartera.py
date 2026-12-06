@@ -33,7 +33,8 @@ SCHEDULE = Schedule(frequency="weekdays", time="17:30", timezone="America/New_Yo
 SCRIPT = ScriptSpec(skill="cartera", script="foto.py", timeout_s=600)
 MAX_DIAS_HABILES = 5          # una última completa más vieja no da porcentajes
 TOP_POSICIONES = 5            # subyacentes de las posiciones más grandes, además de SPY
-REVIEW_TURNS, REVIEW_TIMEOUT_S, REVIEW_BUDGET_S = 10, 360, 420   # el script entero corta a los 600 s
+REVIEW_TURNS, REVIEW_TIMEOUT_S = 10, 360
+MAX_REVISIONES, MAX_INTENTOS = 3, 2   # revisiones de modelo por corrida; fallos tras los que una ficha no se reintenta sola
 REPO = Path(__file__).resolve().parents[3]            # galecore-ai/, el cwd de las corridas del modelo
 Reader = Callable[[str, dict], tuple[dict | None, str | None]]   # (capacidad, parámetros) -> (datos, error)
 
@@ -256,19 +257,24 @@ def marcas_de(obs: dict, th: dict, user: str, ultimo_pct: Callable[[str], float 
 
 
 def abrir_fichas(kb: KnowledgeBase, obs: dict, th: dict, previas: list[str] | None, now: datetime) -> list[Ficha]:
-    """Una ficha `detectada` por marca que no tiene una abierta con su clave. Se reabre (otra ficha) si la marca se fue
-    y volvió, o si el dato se movió 5 puntos o más desde el de la ficha."""
+    """Una ficha `detectada` por marca sin ficha con su clave. Con la misma clave no se crea otra: se reabre sólo si la
+    marca se fue y volvió, o si el dato se movió 5 puntos o más contra el de la última ficha (abierta o cerrada). Al
+    reabrir, la anterior que siga abierta pasa a `descartada` (reemplazada)."""
     nuevas = []
     for m in obs["marcas"]:
-        f = fichas.abierta(kb, m["clave"])
-        if f is not None:
-            dato_f = f.disparo.get("dato") if isinstance(f.disparo, dict) else None
+        ultima = fichas.ultima(kb, m["clave"])
+        if ultima is not None:
+            dato_f = ultima.disparo.get("dato") if isinstance(ultima.disparo, dict) else None
             movio = isinstance(dato_f, int | float) and abs(m["dato"] - dato_f) >= th["cambio_pts"]
             volvio = previas is not None and m["clave"] not in previas
             if not (movio or volvio):
                 continue
-        nuevas.append(fichas.crear(kb, agente=AGENTE, origen="marca", clave=m["clave"], disparo=m,
-                                   mandato_version=th["mandato_version"], now=now))
+        nueva = fichas.crear(kb, agente=AGENTE, origen="marca", clave=m["clave"], disparo=m,
+                             mandato_version=th["mandato_version"], now=now)
+        for vieja in fichas.listar(kb):
+            if vieja.clave == m["clave"] and vieja.id != nueva.id and vieja.estado in fichas.REEMPLAZABLES:
+                fichas.guardar(kb, fichas.mover(vieja, "descartada", "codigo", f"reemplazada por {nueva.id}", now))
+        nuevas.append(nueva)
     return nuevas
 
 
@@ -332,7 +338,8 @@ class DryClient:
 
 
 def _recomienda(review: CarteraReview) -> str | None:
-    texts = [review.decision or "", *(a.titulo for a in review.alternativas), *(a.cambia for a in review.alternativas)]
+    texts = [review.decision or "", review.motivo_no_tocar or "", review.vigilar or "", *review.sabe,
+             *(t for a in review.alternativas for t in (a.titulo, a.cambia, a.hay_que_creer, a.invalida))]
     return next((p.pattern for p in model_run.RECOMMENDATION for s in texts if p.search(s)), None)
 
 
@@ -364,7 +371,7 @@ def revisar_ficha(kb: KnowledgeBase, ficha_id: str, *, foto: dict | None = None,
         except ValidationError as exc:
             error = f"salida inválida: {exc.errors()[0]['msg']}"[:300]
     if review is None:
-        out = fichas.con_cambios(ficha, now, error=str(error)[:400], costo_usd=costo)
+        out = fichas.con_cambios(ficha, now, error=str(error)[:400], costo_usd=costo, intentos=ficha.intentos + 1)
         fichas.guardar(kb, out)
         return out
     if ficha.estado == "pendiente_dato":
@@ -392,17 +399,19 @@ def _aviso_broker(falta: dict, prev_completa: dict | None, hoy: str) -> dict:
 
 
 def para_revisar(kb: KnowledgeBase, obs: dict) -> list[Ficha]:
-    """Las `detectada` (nuevas, o con la revisión fallida) y las `pendiente_dato` a las que les volvió un dato."""
+    """Las `detectada` (nuevas, o con la revisión fallida menos de 2 veces) y las `pendiente_dato` a las que les volvió un dato."""
     todas = fichas.listar(kb, AGENTE)
-    out = [f for f in todas if f.estado == "detectada" or (f.estado == "pendiente_dato" and mejoro(f.cobertura, obs))]
+    out = [f for f in todas if f.intentos < MAX_INTENTOS
+           and (f.estado == "detectada" or (f.estado == "pendiente_dato" and mejoro(f.cobertura, obs)))]
     return sorted(out, key=lambda f: f.creada)
 
 
 def foto(kb: KnowledgeBase, *, read: Reader, client: model_run.ModelClient | None = None, now: datetime | None = None,
-         diagnostico: bool = False) -> dict:
+         diagnostico: bool = False, clock: Callable[[], float] = time.monotonic) -> dict:
     """`cartera foto`: guarda la observación, abre las fichas de las marcas y revisa lo que quedó por revisar.
     La salida sigue la convención de los agentes de script: valores planos, avisos de una línea y `estado`."""
     now = now or datetime.now(UTC)
+    t0 = clock()
     prev = cargar_foto(kb)
     th = mandate_app.effective_thresholds(mandate_app.load(kb))
     user = usuario()
@@ -426,10 +435,10 @@ def foto(kb: KnowledgeBase, *, read: Reader, client: model_run.ModelClient | Non
         nuevas.append(fichas.crear(kb, agente=AGENTE, origen="diagnostico", clave=diag, disparo="diagnóstico inicial",
                                    mandato_version=th["mandato_version"], now=now))
 
-    revisadas, t0 = [], time.monotonic()
-    for f in para_revisar(kb, obs):
-        if time.monotonic() - t0 > REVIEW_BUDGET_S:
-            break                        # el resto sigue detectada y se revisa en la próxima corrida
+    revisadas = []
+    for f in para_revisar(kb, obs)[:MAX_REVISIONES]:
+        if clock() - t0 + REVIEW_TIMEOUT_S > SCRIPT.timeout_s:
+            break                        # no entra otra revisión en el tiempo del script: sigue detectada, a la próxima
         revisadas.append(revisar_ficha(kb, f.id, foto=foto_json, client=client, now=now))
     costo = round(sum(r.costo_usd or 0 for r in revisadas), 4)
     avisos = [_aviso_broker(f, (prev or {}).get("ultima_completa"), obs["fecha"]) for f in obs["falta"]

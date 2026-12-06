@@ -1945,7 +1945,7 @@ def _cmd_cartera(args: argparse.Namespace) -> None:
             foto = cartera.cargar_foto(kb)
             if foto is None:
                 raise cartera.CarteraError("no hay foto: corré `cartera foto` primero")
-            ids = [args.ficha] if args.ficha else [f.id for f in cartera.para_revisar(kb, foto["observacion"])]
+            ids = [args.ficha] if args.ficha else [f.id for f in cartera.para_revisar(kb, foto["observacion"])[:cartera.MAX_REVISIONES]]
             out = [cartera.revisar_ficha(kb, i, foto=foto, client=client or model_run.ClaudeCodeClient(model="sonnet"))
                    for i in ids]
             _json_out({"revisadas": [{"id": f.id, "estado": f.estado, "error": f.error, "costo_usd": f.costo_usd} for f in out],
