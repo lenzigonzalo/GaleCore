@@ -115,6 +115,28 @@ namespace DataFeed.Tests
             Assert.Single(e.Due(new DateTime(2026, 12, 7, 15, 0, 0, DateTimeKind.Utc)));
         }
 
+        [Fact]
+        public void Two_traders_with_the_same_rule_keep_their_own_day()
+        {
+            var e = With(new WatchRule("r1", "SPY", "price", "below", 700));
+            e.Replace("otro", new[] { new WatchRule("r1", "SPY", "price", "below", 700) });
+            e.OnValue("SPY", "price", 710, Open.AddMinutes(1));
+            Assert.Equal(1, e.TakeDay("demo").Single().Readings);
+            Assert.Equal(1, e.TakeDay("otro").Single().Readings);
+            Assert.Equal(new[] { "demo", "otro" }, e.UsersWith("spy", "price").OrderBy(u => u));
+            Assert.Empty(e.UsersWith("SPY", "gamma_zero"));
+        }
+
+        [Fact]
+        public void Knows_the_open_of_the_current_session_and_the_last_close()
+        {
+            var e = With();
+            Assert.Equal(Open, e.SessionOpen(Open.AddHours(1)));
+            Assert.Null(e.SessionOpen(Open.AddHours(-1)));
+            Assert.Equal(Monday.CloseUtc, e.LastKnownClose());
+            Assert.Null(new WatchEngine().LastKnownClose());
+        }
+
         private sealed record Body(List<WatchRule> Rules, List<WatchSession> Sessions);
     }
 }

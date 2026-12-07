@@ -2,6 +2,7 @@
 // pasa algo; acá se corre la CLI una vez (escribe el aviso y publica Vigilando). Reemplaza al supervisor de 5 min:
 // nada corre si GaleCore no avisa. Sólo la API local, con la clave GALECORE_WATCH_KEY (sin clave, las rutas no existen).
 const { execFile, spawn } = require('child_process');
+const { timingSafeEqual } = require('crypto');
 
 const CLI = ['-B', '-m', 'galecore_ai.adapters.cli', 'supervise'];
 
@@ -17,23 +18,27 @@ function createWatch({ root, environment, key = process.env.GALECORE_WATCH_KEY, 
     if (input !== undefined) { proc.stdin?.end(input); }
   });
 
-  // Los eventos se atienden de a una corrida: si llegan más mientras corre, van todos juntos en la siguiente.
-  let queue = [];
+  // De a una corrida por vez. La respuesta sale cuando la CLI terminó: si falló, GaleCore guarda los eventos y
+  // reintenta (nada se pierde en silencio).
+  let chain = Promise.resolve();
+  let waiting = 0;
   let running = false;
-  async function drain() {
-    if (running || !queue.length) return;
-    running = true;
-    const events = queue; queue = [];
-    const r = await run(['event'], JSON.stringify({ events }));
-    if (!r.ok) log('vigilancia: la CLI no pudo atender ' + events.length + ' evento(s): ' + r.out.slice(0, 300));
-    running = false;
-    drain();
+  function handle(events) {
+    waiting += 1;
+    const p = chain.then(async () => {
+      waiting -= 1; running = true;
+      try { return await run(['event'], JSON.stringify({ events })); } finally { running = false; }
+    });
+    chain = p.catch(() => {});
+    return p;
   }
 
   function allowed(req) {
     const ip = req.socket?.remoteAddress || '';
     const local = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
-    return !!key && local && req.headers['x-watch-key'] === key;
+    const given = Buffer.from(String(req.headers['x-watch-key'] || ''));
+    const wanted = Buffer.from(String(key || ''));
+    return !!key && local && given.length === wanted.length && timingSafeEqual(given, wanted);
   }
 
   /** Atiende /watch/* si corresponde; devuelve true si la ruta era suya. */
@@ -52,9 +57,11 @@ function createWatch({ root, environment, key = process.env.GALECORE_WATCH_KEY, 
       const body = await readBody(req);
       const events = Array.isArray(body?.events) ? body.events : [];
       if (!events.length) { json(res, 400, { error: 'Sin eventos.' }); return true; }
-      queue.push(...events);
-      drain();
-      json(res, 202, { status: 'accepted', events: events.length });
+      const r = await handle(events);
+      if (!r.ok) {
+        log('vigilancia: la CLI no pudo atender ' + events.length + ' evento(s); GaleCore reintenta: ' + r.out.slice(0, 300));
+        json(res, 502, { error: 'La CLI no pudo atender los eventos.' });
+      } else json(res, 200, { status: 'handled', events: events.length });
       return true;
     }
     json(res, 404, { error: 'No encontrado.' });
@@ -64,7 +71,7 @@ function createWatch({ root, environment, key = process.env.GALECORE_WATCH_KEY, 
   /** Al arrancar el Lab: GaleCore recibe las reglas activas (si se reinició mientras el Lab estaba apagado). */
   const push = () => run(['push']).then(r => { if (!r.ok) log('vigilancia: no se pudieron pasar las reglas a GaleCore'); return r; });
 
-  return { route, push, isBusy: () => running, pending: () => queue.length };
+  return { route, push, isBusy: () => running, pending: () => waiting };
 }
 
 module.exports = { createWatch };

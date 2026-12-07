@@ -54,16 +54,15 @@ namespace DataFeed.Api.Infrastructure
                                 .Select(t => t?.GetValue<string>()).Where(t => !string.IsNullOrWhiteSpace(t)).ToList()
                                 ?? new List<string?>()
                             : new List<string?>();
-                        // WS-0118: el símbolo de una regla de gamma cero o muros se recalcula mientras la regla viva.
-                        if (_watch != null)
+                        // WS-0118: el símbolo de una regla de gamma cero o muros se recalcula mientras la regla viva,
+                        // sólo en rueda (fuera de rueda la regla no se evalúa: sería trabajo sin uso).
+                        if (_watch != null && _watch.Engine.InSession(DateTime.UtcNow))
                             tickers = tickers.Concat(_watch.Engine.Symbols(Application.App.Watch.WatchEngine.GexMetrics))
                                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        foreach (var symbol in tickers)
                         {
-                            foreach (var symbol in tickers)
-                            {
-                                if (stoppingToken.IsCancellationRequested) break;
-                                await WarmAsync(symbol!, json, stoppingToken);
-                            }
+                            if (stoppingToken.IsCancellationRequested) break;
+                            await WarmAsync(symbol!, json, stoppingToken);
                         }
                     }
                 }

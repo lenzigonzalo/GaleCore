@@ -28,6 +28,9 @@ namespace DataFeed.Api.Infrastructure
         public static readonly TimeSpan NoPriceAfter = TimeSpan.FromMinutes(10);   // supervisor.NO_PRICE_MINUTES
         private static readonly string[] ShadowTypes = { "POSITION_OPENED", "POSITION_CLOSED" };
         private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+        // El Lab contesta cuando la CLI terminó (escribe el aviso y publica): más que una lectura, menos que un cuelgue.
+        private static readonly HttpClient Deliver = new() { Timeout = TimeSpan.FromSeconds(120) };
+        private static readonly TimeZoneInfo NewYork = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
 
         private readonly WatchEngine _engine;
         private readonly DxLinkStreamingService _dx;
@@ -47,6 +50,8 @@ namespace DataFeed.Api.Infrastructure
         private readonly SemaphoreSlim _wake = new(0, int.MaxValue);
         private readonly SemaphoreSlim _deliverLock = new(1, 1);
         private TimeSpan _retry = TimeSpan.Zero;
+        private DateTime _nextTry = DateTime.MinValue;                          // con el Lab caído, se respeta la espera
+        private readonly ConcurrentDictionary<string, DateTime> _lastQuote = new(StringComparer.OrdinalIgnoreCase);
 
         public WatchService(WatchEngine engine, DxLinkStreamingService dx, ShadowRuntimeStore shadow,
             IServiceScopeFactory scopes, UserStore users, IConfiguration config, ILogger<WatchService> logger)
@@ -88,11 +93,15 @@ namespace DataFeed.Api.Infrastructure
                     foreach (var e in _engine.Due(now)) Enqueue(e);
                     if (_engine.SessionStartingAt(last, now) != null) ShadowOpenOfSession(now);
                     if (_engine.SessionClosingAt(last, now) != null) await CloseOfSessionAsync(now, ct);
+                    CheckStale(now);
                     last = now;
                     await DeliverAsync(ct);
 
                     var next = _engine.NextWake(now);
                     var wait = next == null ? Timeout.InfiniteTimeSpan : Clamp(next.Value - now);
+                    // En rueda y con reglas de precio, mira cada tanto que los precios sigan llegando (en el proceso, sin Python).
+                    if (_subscribed.Count > 0 && _engine.InSession(now) && (wait == Timeout.InfiniteTimeSpan || wait > NoPriceAfter))
+                        wait = NoPriceAfter;
                     if (!_pending.IsEmpty && _retry > TimeSpan.Zero && (wait == Timeout.InfiniteTimeSpan || _retry < wait))
                         wait = _retry;
                     await _wake.WaitAsync(wait, ct);
@@ -114,6 +123,7 @@ namespace DataFeed.Api.Infrastructure
         private void OnQuote(string symbol, double bid, double ask)
         {
             if (!_subscribed.Contains(symbol) || bid <= 0 || ask <= 0 || ask < bid) return;
+            _lastQuote[symbol] = DateTime.UtcNow;
             var fired = _engine.OnValue(symbol, "price", (bid + ask) / 2, DateTime.UtcNow);
             if (fired.Count == 0) return;
             foreach (var e in fired) Enqueue(e);
@@ -137,11 +147,28 @@ namespace DataFeed.Api.Infrastructure
                 var want = _engine.Symbols("price").ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var add = want.Where(s => !_subscribed.Contains(s)).ToList();
                 var remove = _subscribed.Where(s => !want.Contains(s)).ToList();
-                if (add.Count > 0) await _dx.SubscribeBatchAsync(add, new[] { "Quote" });
-                if (remove.Count > 0) await _dx.UnsubscribeBatchAsync(remove, new[] { "Quote" });
-                _subscribed = want;
+                if (add.Count > 0)
+                {
+                    await _dx.SubscribeBatchAsync(add, new[] { "Quote" });
+                    var now = DateTime.UtcNow;
+                    foreach (var s in add) _lastQuote[s] = now;                 // desde acá corre el «sin precio»
+                    _subscribed = new HashSet<string>(_subscribed.Concat(add), StringComparer.OrdinalIgnoreCase);
+                }
+                if (remove.Count > 0)
+                {
+                    await _dx.UnsubscribeBatchAsync(remove, new[] { "Quote" });
+                    foreach (var s in remove) _lastQuote.TryRemove(s, out _);
+                    _subscribed = new HashSet<string>(_subscribed.Except(remove, StringComparer.OrdinalIgnoreCase),
+                        StringComparer.OrdinalIgnoreCase);
+                }
             }
-            catch (Exception ex) { _logger.LogWarning(ex, "Vigilancia: no se pudo actualizar la suscripción de precios"); }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Vigilancia: no se pudo actualizar la suscripción de precios");
+                foreach (var s in _engine.Symbols("price").Where(s => !_subscribed.Contains(s)))
+                    if (_seen.TryAdd($"subfail:{s}:{DateTime.UtcNow:yyyyMMddHH}", 0))
+                        Health(s, $"GaleCore no pudo pedir los precios de {s}: sus reglas de precio no se están evaluando");
+            }
             finally { _subLock.Release(); }
         }
 
@@ -183,7 +210,12 @@ namespace DataFeed.Api.Infrastructure
             try
             {
                 var user = await OwnerAsync(instanceId);
-                if (user == null) return;
+                if (user == null)
+                {
+                    _logger.LogWarning("Vigilancia: evento SHADOW {Reason} de {Instance} sin usuario (configurar Watch:ShadowUser)",
+                        reason, instanceId);
+                    return;
+                }
                 Enqueue(new WatchEvent(user, "shadow", at, Reason: reason));
                 _wake.Release();
             }
@@ -221,11 +253,43 @@ namespace DataFeed.Api.Infrastructure
                     { _logger.LogWarning(ex, "Vigilancia: IV rank de {Symbol} no se pudo leer", s); }
                 }
             }
-            foreach (var user in _engine.Users())
+            // También a quien no tiene reglas: el resumen del día hace que su Lab renueve las ruedas que vienen.
+            foreach (var user in _engine.Users().Union(_labs.Keys, StringComparer.OrdinalIgnoreCase))
                 Enqueue(new WatchEvent(user, "day", now, Day: _engine.TakeDay(user)));
             var running = _shadow.RunningInstances().Select(i => i.InstanceId).ToList();
             foreach (var instanceId in running)
                 _ = ShadowAsync(instanceId, "session_close", now);      // estrategia trabada: mismo motivo día tras día
+        }
+
+        // ── salud ─────────────────────────────────────────────────
+
+        /// <summary>
+        /// Con reglas de precio activas en rueda, un símbolo sin cotización hace más de <see cref="NoPriceAfter"/> se avisa
+        /// una vez por hueco; si el calendario de ruedas que se conoce se acaba, también (antes eran fallas mudas).
+        /// </summary>
+        private void CheckStale(DateTime now)
+        {
+            if (_engine.SessionOpen(now) is DateTime open)
+                foreach (var s in _subscribed)
+                    if (_lastQuote.TryGetValue(s, out var last) && (last < open ? open : last) is var since
+                        && now - since > NoPriceAfter && _seen.TryAdd($"stale:{s}:{since:O}", 0))
+                        Health(s, $"Sin precio de {s} desde las {TimeZoneInfo.ConvertTimeFromUtc(since, NewYork):HH:mm} (NY): "
+                                  + "sus reglas de precio no se están evaluando");
+            var lastClose = _engine.LastKnownClose();
+            if (_labs.Count > 0 && (lastClose == null || lastClose.Value - now < TimeSpan.FromDays(2))
+                && _seen.TryAdd($"sessions:{lastClose:O}", 0))
+                foreach (var user in _labs.Keys)
+                    Enqueue(new WatchEvent(user, "health", now, Reason: lastClose == null
+                        ? "GaleCore no tiene el calendario de ruedas: hasta que el Lab se lo pase no evalúa nada"
+                        : $"El calendario de ruedas de GaleCore se acaba el {TimeZoneInfo.ConvertTimeFromUtc(lastClose.Value, NewYork):dd/MM}: "
+                          + "hace falta que el Lab lo renueve"));
+        }
+
+        private void Health(string symbol, string reason)
+        {
+            _logger.LogWarning("Vigilancia: {Reason}", reason);
+            foreach (var user in _engine.UsersWith(symbol, "price"))
+                Enqueue(new WatchEvent(user, "health", DateTime.UtcNow, Reason: reason));
         }
 
         // ── entrega al Lab ────────────────────────────────────────
@@ -246,7 +310,7 @@ namespace DataFeed.Api.Infrastructure
 
         private async Task DeliverAsync(CancellationToken ct)
         {
-            if (_pending.IsEmpty || !await _deliverLock.WaitAsync(0, ct)) return;
+            if (_pending.IsEmpty || DateTime.UtcNow < _nextTry || !await _deliverLock.WaitAsync(0, ct)) return;
             try
             {
                 var failed = false;
@@ -267,7 +331,7 @@ namespace DataFeed.Api.Infrastructure
                         using var req = new HttpRequestMessage(HttpMethod.Post, lab + "/watch/event")
                         { Content = JsonContent.Create(new { events = batch }) };
                         if (!string.IsNullOrEmpty(_labKey)) req.Headers.Add("X-Watch-Key", _labKey);
-                        using var res = await Http.SendAsync(req, ct);
+                        using var res = await Deliver.SendAsync(req, ct);
                         res.EnsureSuccessStatusCode();
                         lock (list) list.RemoveAll(batch.Contains);
                     }
@@ -278,6 +342,7 @@ namespace DataFeed.Api.Infrastructure
                     }
                 }
                 _retry = failed ? TimeSpan.FromSeconds(Math.Min(Math.Max(_retry.TotalSeconds * 2, 30), 900)) : TimeSpan.Zero;
+                _nextTry = DateTime.UtcNow + _retry;
             }
             finally { _deliverLock.Release(); }
         }

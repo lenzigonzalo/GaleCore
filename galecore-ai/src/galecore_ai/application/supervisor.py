@@ -453,7 +453,8 @@ def on_events(kb: KnowledgeBase, read: Reader, events: list[dict], now: datetime
     ``rule_met``: the alert of each rule with the value GaleCore saw (nothing is re-read). ``day``: the session's
     readings and nearest value of each rule of a strategy in Seguimiento (one line in its runs). ``shadow``: one full
     look at SHADOW (exits, near stop, no price, events ahead, caps, stalled) and its reminders; the price rules are
-    GaleCore's, so they are not read here."""
+    GaleCore's, so they are not read here. ``health``: something GaleCore cannot evaluate (no price, calendar running
+    out): it goes to the piece's problems, so Vigilando shows it instead of looking healthy."""
     from galecore_ai.application import seguimiento, watch
     now = now or datetime.now(UTC)
     kinds = {e.get("kind") for e in events if isinstance(e, dict)}
@@ -482,6 +483,9 @@ def on_events(kb: KnowledgeBase, read: Reader, events: list[dict], now: datetime
             if rule is not None and d.get("readings"):
                 seguimiento.note_run(kb, rule, now, "not_met", d.get("nearest"),
                                      f"{d['readings']} lecturas en la rueda; la más cerca a las {d.get('nearestAt')}")
+    health = [str(e["reason"]) for e in events if isinstance(e, dict) and e.get("kind") == "health" and e.get("reason")]
+    if health:
+        result["problems"] = [*result["problems"], *health]
     result["events"] = sorted(k for k in kinds if k)
     return result
 

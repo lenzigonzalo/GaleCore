@@ -46,22 +46,29 @@ test('GET /watch/rules devuelve lo que da la CLI', async () => {
   assert.deepEqual(calls.exec, ['rules']);
 });
 
-test('POST /watch/event responde enseguida y corre la CLI una vez con los eventos', async () => {
+test('POST /watch/event responde cuando la CLI terminó, de a una corrida por vez', async () => {
   const { req, calls, procs } = setup({ exit: null });
   const events = [{ kind: 'rule_met', ruleId: 'r1', value: 169.8 }];
-  const r = await req('POST', '/watch/event', { body: { events } });
-  assert.equal(r.status, 202);
+  const first = req('POST', '/watch/event', { body: { events } });
+  await new Promise(r => setImmediate(r));
   assert.deepEqual(calls.spawn, [['event']]);
   assert.deepEqual(JSON.parse(procs[0].input), { events });
-  // llegan más mientras corre: van juntos en la siguiente corrida
-  await req('POST', '/watch/event', { body: { events: [{ kind: 'shadow' }] } });
-  await req('POST', '/watch/event', { body: { events: [{ kind: 'day' }] } });
+  // otro llega mientras corre: espera su turno
+  const second = req('POST', '/watch/event', { body: { events: [{ kind: 'shadow' }] } });
+  await new Promise(r => setImmediate(r));
   assert.equal(calls.spawn.length, 1);
   procs[0].emit('close', 0);
+  assert.equal((await first).status, 200);
   await new Promise(r => setImmediate(r));
   assert.equal(calls.spawn.length, 2);
-  assert.deepEqual(JSON.parse(procs[1].input).events.map(e => e.kind), ['shadow', 'day']);
   procs[1].emit('close', 0);
+  assert.equal((await second).status, 200);
+});
+
+test('si la CLI falla, responde error para que GaleCore reintente', async () => {
+  const { req } = setup({ exit: 1 });
+  const r = await req('POST', '/watch/event', { body: { events: [{ kind: 'rule_met', ruleId: 'r1' }] } });
+  assert.equal(r.status, 502);
 });
 
 test('POST /watch/event sin eventos es un error del que llama', async () => {

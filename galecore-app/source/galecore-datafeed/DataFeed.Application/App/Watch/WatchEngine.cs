@@ -20,7 +20,8 @@ namespace DataFeed.Application.App.Watch
     /// <summary>
     /// Lo que la API le avisa al Lab del trader. Kind: <c>rule_met</c> (una regla se cumplió, con el valor),
     /// <c>shadow</c> (pasó algo en SHADOW que hay que mirar: abrió, cerró, cerca del stop, sin precio, apertura con
-    /// posiciones), <c>day</c> (cierre de la rueda: lecturas y lo más cerca que estuvo cada regla).
+    /// posiciones), <c>day</c> (cierre de la rueda: lecturas y lo más cerca que estuvo cada regla), <c>health</c> (la
+    /// vigilancia no puede evaluar algo: sin precio, suscripción caída, ruedas por agotarse; el motivo va en Reason).
     /// </summary>
     public sealed record WatchEvent(string User, string Kind, DateTime At, string? RuleId = null, double? Value = null,
         string? Reason = null, IReadOnlyList<WatchRuleDay>? Day = null);
@@ -38,7 +39,7 @@ namespace DataFeed.Application.App.Watch
 
         private readonly object _lock = new();
         private readonly Dictionary<string, List<WatchRule>> _rules = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, (int Readings, double? Nearest, DateTime? At)> _day = new();
+        private readonly Dictionary<(string User, string Id), (int Readings, double? Nearest, DateTime? At)> _day = new();   // por usuario: dos traders pueden tener la misma regla
         private List<WatchSession> _sessions = new();
 
         /// <summary>Reemplaza las reglas de un usuario (idempotente). Las ruedas son las mismas para todos: gana la última lista.</summary>
@@ -51,7 +52,7 @@ namespace DataFeed.Application.App.Watch
                 var list = rules.Where(Valid).GroupBy(r => r.Id).Select(g => g.First())
                     .Select(r => r with { DueAt = r.DueAt == null ? null : Utc(r.DueAt.Value) }).ToList();
                 if (list.Count == 0) _rules.Remove(user); else _rules[user] = list;
-                var ids = _rules.Values.SelectMany(l => l).Select(r => r.Id).ToHashSet();
+                var ids = _rules.SelectMany(kv => kv.Value.Select(r => (kv.Key, r.Id))).ToHashSet();
                 foreach (var gone in _day.Keys.Where(k => !ids.Contains(k)).ToList()) _day.Remove(gone);
                 if (sessions != null)
                 {
@@ -80,6 +81,26 @@ namespace DataFeed.Application.App.Watch
                     .Select(r => r.Symbol).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
+        /// <summary>Usuarios con reglas de esa métrica sobre el símbolo: a quién avisarle si el dato deja de llegar.</summary>
+        public IReadOnlyCollection<string> UsersWith(string symbol, string metric)
+        {
+            lock (_lock)
+                return _rules.Where(kv => kv.Value.Any(r => r.Metric == metric
+                    && string.Equals(r.Symbol, symbol, StringComparison.OrdinalIgnoreCase))).Select(kv => kv.Key).ToList();
+        }
+
+        /// <summary>Cierre de la última rueda que se conoce (las renueva el Lab con cada push); null si no hay.</summary>
+        public DateTime? LastKnownClose()
+        {
+            lock (_lock) return _sessions.Count == 0 ? null : _sessions.Max(s => s.CloseUtc);
+        }
+
+        /// <summary>Apertura de la rueda en curso, o null fuera de rueda.</summary>
+        public DateTime? SessionOpen(DateTime utc)
+        {
+            lock (_lock) return _sessions.FirstOrDefault(s => s.OpenUtc <= utc && utc < s.CloseUtc)?.OpenUtc;
+        }
+
         public bool InSession(DateTime utc)
         {
             lock (_lock) return _sessions.Any(s => s.OpenUtc <= utc && utc < s.CloseUtc);
@@ -102,9 +123,9 @@ namespace DataFeed.Application.App.Watch
                     foreach (var r in list.Where(r => r.Metric == metric
                                  && string.Equals(r.Symbol, symbol, StringComparison.OrdinalIgnoreCase)).ToList())
                     {
-                        _day.TryGetValue(r.Id, out var d);
+                        _day.TryGetValue((user, r.Id), out var d);
                         var nearer = d.Nearest == null || Math.Abs(value - r.Threshold) < Math.Abs(d.Nearest.Value - r.Threshold);
-                        _day[r.Id] = (d.Readings + 1, nearer ? value : d.Nearest, nearer ? atUtc : d.At);
+                        _day[(user, r.Id)] = (d.Readings + 1, nearer ? value : d.Nearest, nearer ? atUtc : d.At);
                         var hit = r.Condition == "below" ? value <= r.Threshold : value >= r.Threshold;
                         if (!hit) continue;
                         list.Remove(r);
@@ -165,10 +186,10 @@ namespace DataFeed.Application.App.Watch
                 if (!_rules.TryGetValue(user, out var list)) return Array.Empty<WatchRuleDay>();
                 var days = list.Where(r => r.Metric is not ("date" or "evaluation")).Select(r =>
                 {
-                    _day.TryGetValue(r.Id, out var d);
+                    _day.TryGetValue((user, r.Id), out var d);
                     return new WatchRuleDay(r.Id, d.Readings, d.Nearest, d.At);
                 }).ToList();
-                foreach (var r in list) _day.Remove(r.Id);
+                foreach (var r in list) _day.Remove((user, r.Id));
                 return days;
             }
         }

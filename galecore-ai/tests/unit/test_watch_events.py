@@ -60,3 +60,16 @@ def test_a_day_event_alone_reads_nothing(kb):  # noqa: F811
                                   [{"kind": "day", "day": [{"ruleId": rule.id, "readings": 3, "nearest": 761.2}]}],
                                   IN_SESSION)
     assert calls == [] and result["new"] == [] and result["events"] == ["day"]
+
+
+def test_what_galecore_cannot_evaluate_shows_as_a_problem(kb):  # noqa: F811
+    add(kb)
+    reason = "Sin precio de SPY desde las 10:12 (NY): sus reglas de precio no se están evaluando"
+    result = supervisor.on_events(kb, reader(), [{"kind": "health", "reason": reason}], IN_SESSION)
+    assert reason in result["problems"] and result["new"] == []
+
+
+def test_a_rule_galecore_did_not_get_is_not_announced_as_watched():
+    from galecore_ai.adapters.cli import _watch_note
+    assert "con cada dato" in _watch_note({"status": "PUBLISHED"})
+    assert "todavía no la recibió" in _watch_note({"status": "PUBLISHED", "galecore": {"status": "PENDING"}})
