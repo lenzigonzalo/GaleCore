@@ -18,10 +18,12 @@ namespace DataFeed.Api.Infrastructure
         private readonly IWebHostEnvironment _env;
         private readonly GexStrategySwitch _switch;
         private readonly ILogger<GexWarmService> _logger;
+        private readonly WatchService? _watch;
 
         public GexWarmService(IServiceScopeFactory scopes, IWebHostEnvironment env,
-            GexStrategySwitch @switch, ILogger<GexWarmService> logger)
+            GexStrategySwitch @switch, ILogger<GexWarmService> logger, WatchService? watch = null)
         {
+            _watch = watch;
             _scopes = scopes;
             _env = env;
             _switch = @switch;
@@ -47,16 +49,20 @@ namespace DataFeed.Api.Infrastructure
 
                         var (enabled, _) = StrategyEnablement.Resolve(
                             root["gex"]?["enabled"]?.GetValue<bool>() ?? false, _switch.ReadOverride());
-                        if (enabled)
-                        {
-                            var tickers = root["universe"]?["tickers"]?.AsArray()
+                        var tickers = enabled
+                            ? root["universe"]?["tickers"]?.AsArray()
                                 .Select(t => t?.GetValue<string>()).Where(t => !string.IsNullOrWhiteSpace(t)).ToList()
-                                ?? new List<string?>();
-                            foreach (var symbol in tickers)
-                            {
-                                if (stoppingToken.IsCancellationRequested) break;
-                                await WarmAsync(symbol!, json, stoppingToken);
-                            }
+                                ?? new List<string?>()
+                            : new List<string?>();
+                        // WS-0118: el símbolo de una regla de gamma cero o muros se recalcula mientras la regla viva,
+                        // sólo en rueda (fuera de rueda la regla no se evalúa: sería trabajo sin uso).
+                        if (_watch != null && _watch.Engine.InSession(DateTime.UtcNow))
+                            tickers = tickers.Concat(_watch.Engine.Symbols(Application.App.Watch.WatchEngine.GexMetrics))
+                                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        foreach (var symbol in tickers)
+                        {
+                            if (stoppingToken.IsCancellationRequested) break;
+                            await WarmAsync(symbol!, json, stoppingToken);
                         }
                     }
                 }
@@ -78,6 +84,7 @@ namespace DataFeed.Api.Infrastructure
                     Symbol = symbol, RulesJson = rulesJson, AllowScan = true, Refresh = true,
                 }, ct);
                 _logger.LogInformation("GEX tibio: {Symbol} en {Ms} ms", symbol, r.ElapsedMs);
+                _watch?.OnGex(symbol, r.Gex.Global.GammaZeroLevel, r.Gex.Global.CallWall, r.Gex.Global.PutWall);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)

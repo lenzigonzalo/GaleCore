@@ -1382,20 +1382,43 @@ async def _cmd_capital(args: argparse.Namespace) -> None:
         _knowledge_error_out(exc)
 
 
+def _push_watch_rules(kb) -> dict:
+    """WS-0118: GaleCore evaluates the active rules by event; it gets the whole list again on every change (idempotent).
+    Without GaleCore the rule is still stored: the Lab pushes the list when it starts."""
+    from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
+    from galecore_ai.application import watch
+
+    try:
+        return {"status": "PUSHED", **SpaceClient()._call("PUT", "/App/Watch/Rules", json=watch.api_rules(kb))}
+    except (SpaceError, KnowledgeError, OSError, ValueError) as exc:
+        return {"status": "PENDING", "message": f"GaleCore no recibió las reglas ({str(exc)[:160]}); "
+                "se las pasa el Lab al arrancar."}
+
+
 def _publish_watches(kb) -> dict:
     """Local writes remain successful when the monitor cannot be refreshed yet."""
     from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
     from galecore_ai.application import space
 
+    pushed = _push_watch_rules(kb)
+    galecore = {} if pushed["status"] == "PUSHED" else {"galecore": pushed}
     try:
         result = space.publish_watches(SpaceClient(), kb)
     except (SpaceError, KnowledgeError, OSError, ValueError):
         return {"status": "PENDING", "message": "Guardado localmente; no se pudo actualizar el monitor. "
-                "La publicación queda pendiente para la próxima sincronización del supervisor."}
+                "La publicación queda pendiente para la próxima sincronización del supervisor.", **galecore}
     if result["deferred"]:
         return {"status": "PENDING", "message": "Guardado localmente; el espacio cambió durante la publicación. "
-                "El monitor se actualizará en la próxima sincronización del supervisor."}
-    return {"status": "PUBLISHED"}
+                "El monitor se actualizará en la próxima sincronización del supervisor.", **galecore}
+    return {"status": "PUBLISHED", **galecore}
+
+
+def _watch_note(publication: dict) -> str:
+    """What the trader is told after a rule change: never «GaleCore evaluates it» when GaleCore did not get it."""
+    if "galecore" in publication:
+        return ("Quedó guardada, pero GaleCore todavía no la recibió: no se evalúa hasta que el Lab se la pase "
+                "(al arrancar o con el próximo cambio de reglas).")
+    return "GaleCore la evalúa con cada dato en la sesión regular y avisa una vez en el monitor."
 
 
 async def _cmd_supervise(args: argparse.Namespace) -> None:
@@ -1429,9 +1452,9 @@ async def _cmd_supervise(args: argparse.Namespace) -> None:
                              threshold=args.below if args.below is not None else args.above, words=args.text,
                              prompt=args.prompt, until=until, host_model=args.host_model,
                              thesis=args.thesis or "", strategies=args.strategy)
+            publication = _publish_watches(kb)
             _json_out({"status": "WATCHING", "rule": rule.id, "watches": watch.describe(rule),
-                       "publication": _publish_watches(kb),
-                       "note": "El supervisor la revisa cada 5 minutos en la sesión regular y avisa una vez en el monitor."})
+                       "publication": publication, "note": _watch_note(publication)})
         elif c == "remind":
             from galecore_ai.application import watch
             try:
@@ -1445,9 +1468,9 @@ async def _cmd_supervise(args: argparse.Namespace) -> None:
             rule = watch.remind(kb, words=args.text, prompt=args.prompt, on=on, at=at,
                                 instance_id=args.when_closed or args.instance or "",
                                 on_evaluation=args.on_evaluation, decision=args.decision, host_model=args.host_model)
+            publication = _publish_watches(kb)
             _json_out({"status": "REMINDING", "rule": rule.id, "watches": watch.describe(rule),
-                       "publication": _publish_watches(kb),
-                       "note": "El supervisor la revisa cada 5 minutos en la sesión regular y avisa una vez en el monitor."})
+                       "publication": publication, "note": _watch_note(publication)})
         elif c == "watches":
             from galecore_ai.application import watch
             _json_out({"rules": watch.view(kb)})
@@ -1455,6 +1478,28 @@ async def _cmd_supervise(args: argparse.Namespace) -> None:
             from galecore_ai.application import watch
             mark = watch.cancel(kb, args.rule, words=args.text or "", prompt=args.prompt)
             _json_out({"status": "CANCELLED", "rule": mark.rule, "publication": _publish_watches(kb)})
+        elif c == "rules":
+            from galecore_ai.application import watch
+            _json_out(watch.api_rules(kb))
+        elif c == "push":
+            _json_out(_push_watch_rules(kb))
+        elif c == "event":
+            import json as _json
+            import sys as _sys
+
+            from galecore_ai.adapters.galecore_space import SpaceClient
+            from galecore_ai.application import space
+            from galecore_ai.application.tasks import platform_scheduler, platform_side
+            body = _json.loads(_sys.stdin.read() or "{}")
+            events = body.get("events") if isinstance(body, dict) else None
+            if not isinstance(events, list) or not events:
+                raise KnowledgeError("supervise event: stdin must be {\"events\": [...]} as GaleCore sends it")
+            result = space.publish_agents(SpaceClient(), kb, platform_scheduler(), supervise=supervisor.api_reader(),
+                                          side=platform_side(),
+                                          scan_with=lambda k, read, now: supervisor.on_events(k, read, events, now))
+            if any(isinstance(e, dict) and e.get("kind") == "day" for e in events):
+                _push_watch_rules(kb)            # the coming sessions move forward one day
+            _json_out({"status": "HANDLED", "events": len(events), **result})
         elif c == "analyze":
             from galecore_ai.application import alert_analysis, model_run
             requested = _dt.fromisoformat(args.requested_at) if args.requested_at else _dt.now(UTC)
@@ -2167,7 +2212,7 @@ def build_parser() -> _JsonArgumentParser:
     p_supervise = sub.add_parser("supervise", help="Supervisor of SHADOW: alerts on existing rules and the owner's "
                                                    "decisions with their context (WS-0007)")
     sv_sub = p_supervise.add_subparsers(dest="supervise_command", required=True)
-    sv_sub.add_parser("scan", help="Read GaleCore's runtime and raise the new alerts (the 5-minute task does it)")
+    sv_sub.add_parser("scan", help="Read GaleCore's runtime and raise the new alerts (by hand; GaleCore sends events)")
     sv_sub.add_parser("list", help="Latest alerts with their decision").add_argument("--limit", type=int, default=20)
     p_sv_exp = sv_sub.add_parser("exposure", help="«¿Las dejo abiertas antes del CPI?»: per open SHADOW position, the "
                                                   "loss if the stop runs, the maximum if it gaps, and the next event "
@@ -2182,8 +2227,8 @@ def build_parser() -> _JsonArgumentParser:
     p_sv_decide.add_argument("--review-by", dest="review_by", help="YYYY-MM-DD: when to look at it again")
     p_sv_decide.add_argument("--prompt", required=True, help="The owner's request")
     p_sv_decide.add_argument("--host-model", dest="host_model")
-    p_sv_watch = sv_sub.add_parser("watch", help="«Avisame si SPY baja a 760»: store a rule the supervisor checks "
-                                                 "every 5 minutes in session and alerts once (P1-01b)")
+    p_sv_watch = sv_sub.add_parser("watch", help="«Avisame si SPY baja a 760»: store a rule GaleCore checks "
+                                                 "with each data point in session and alerts once (P1-01b)")
     p_sv_watch.add_argument("--symbol", required=True, help="Ticker, e.g. SPY")
     p_sv_watch.add_argument("--metric", default="price", choices=["price", "gamma_zero", "call_wall", "put_wall",
                                                                    "iv_rank"])
@@ -2210,6 +2255,10 @@ def build_parser() -> _JsonArgumentParser:
     p_sv_remind.add_argument("--prompt", required=True, help="The owner's request")
     p_sv_remind.add_argument("--host-model", dest="host_model")
     sv_sub.add_parser("watches", help="The owner's rules and their state (active, met, cancelled, expired)")
+    sv_sub.add_parser("rules", help="The active rules GaleCore evaluates by event, and the coming sessions (WS-0118)")
+    sv_sub.add_parser("push", help="Send the active rules to GaleCore (it evaluates them with each data point)")
+    sv_sub.add_parser("event", help="Handle what GaleCore told the Lab ({\"events\": [...]} on stdin): write the "
+                                    "alerts and publish Vigilando once (WS-0118)")
     p_sv_unwatch = sv_sub.add_parser("unwatch", help="Cancel an active rule")
     p_sv_unwatch.add_argument("rule", help="Rule id (supervise watches)")
     p_sv_unwatch.add_argument("--text", help="The owner's words, verbatim")

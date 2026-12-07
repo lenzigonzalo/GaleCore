@@ -209,13 +209,21 @@ function readBody(req) {
 }
 const { createUpdater, gitIn, relaunch } = require('./lab-update');
 const { createAgents } = require('./lab-agents');
+const { createWatch } = require('./lab-watch');
 const updater = createUpdater({
   git: gitIn(ROOT), busy: () => workspaces.isBusy(),
   restart: () => { relaunch(__dirname); shutdown(); },
 });
 const workspaces = createWorkspaces({ root:ROOT, contextDir:path.join(__dirname, 'context'), kb:KB, local:LOCAL, binaries, environment, legacyProjects:projects, legacySessions:()=>[...sessions.values()], autoSync:true, refreshBinaries:createBinaryRefresher({ binaries, resolve: binary }), update:() => updater.info(), onAgentRequest: () => agents.applyOnce().catch(() => {}) });
 const agents = createAgents({ root: ROOT, environment, binary: binaries.claude });   // WS-0079: rutinas en la nube al instante
+const watch = createWatch({ root: ROOT, environment, log: m => console.log('[lab] ' + m) });   // WS-0118: avisos de GaleCore
 const server = http.createServer(async (req, res) => {
+  // WS-0118: la API local (sin navegador, sin Origin) avisa lo que pasó; clave GALECORE_WATCH_KEY y sólo loopback.
+  if (validHost(req) && !req.headers.origin && String(req.url).startsWith('/watch/')) {
+    try { await watch.route(req, res, new URL(req.url, 'http://127.0.0.1'), json, readBody); }
+    catch (e) { json(res, e.status || 500, { error: String(e.message || e) }); }
+    return;
+  }
   if (!validHost(req) || !validOrigin(req)) return json(res, 403, { error: 'Sólo se admite GaleCore: la plataforma o el monitor local de esta PC.' });
   res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
   res.setHeader('Vary', 'Origin');
@@ -328,5 +336,6 @@ function shutdown() {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 agents.start();
+watch.push().catch(() => {});   // WS-0118: si GaleCore se reinició con el Lab apagado, recupera las reglas
 updater.init().catch(() => {});   // WS-0082: commit del Lab y si es actualizable (main limpio); el front decide si pedir /update
 server.listen(PORT, '127.0.0.1', () => console.log('[lab] listo en loopback :' + PORT + ' · sesiones de este usuario local'));

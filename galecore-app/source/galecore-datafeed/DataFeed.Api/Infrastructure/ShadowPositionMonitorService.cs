@@ -20,12 +20,15 @@ namespace DataFeed.Api.Infrastructure
         private readonly ILogger<ShadowPositionMonitorService> _logger;
 
         private const int TickSeconds = 30;
+        private readonly WatchService? _watch;
 
         public ShadowPositionMonitorService(
             IServiceScopeFactory scopeFactory,
             ShadowRuntimeStore store,
-            ILogger<ShadowPositionMonitorService> logger)
+            ILogger<ShadowPositionMonitorService> logger,
+            WatchService? watch = null)
         {
+            _watch = watch;
             _scopeFactory = scopeFactory;
             _store = store;
             _logger = logger;
@@ -66,6 +69,7 @@ namespace DataFeed.Api.Infrastructure
             var outcomes = await ShadowRuntimeTick.RunMonitorTickAsync(_store, data, DateTime.UtcNow, ct);
             foreach (var (id, outcome) in outcomes)
                 _logger.LogDebug("ShadowPositionMonitor: {Id} → {Outcome}", id, outcome);
+            _watch?.CheckPositions(DateTime.UtcNow);   // WS-0118: cerca del stop / sin precio, una vez por cruce
         }
     }
 }

@@ -90,7 +90,7 @@ export function PlatformServices() {
     </tr>)}
     <tr>
       <td>Supervisor de SHADOW</td>
-      <td>Con el mercado de EE.UU. abierto, cada 5 minutos revisa las reglas de lo abierto en SHADOW (stop, cierres, precio, límite) y guarda las decisiones. Corre en el servidor; fuera de horario no corre.</td>
+      <td>Revisa tus reglas y lo abierto en SHADOW (stop, cierres, precio, límite) cuando llega el dato: cada precio, GEX o IV rank nuevo, o a la hora de un recordatorio. Corre en el servidor; sin reglas ni nada abierto, no hace nada.</td>
       <td><SupervisorState /></td>
       {canManage && <td />}
     </tr>

@@ -253,6 +253,12 @@ namespace DataFeed
             builder.Services.AddHostedService<ShadowEntryLoopService>();
             builder.Services.AddHostedService<ShadowPositionMonitorService>();
 
+            // Vigilancia del trader por evento (WS-0118): reglas en memoria, evaluadas por tick/recálculo/hora;
+            // reemplaza al supervisor de 5 min. Sin reglas ni SHADOW no hace nada.
+            builder.Services.AddSingleton<DataFeed.Application.App.Watch.WatchEngine>();
+            builder.Services.AddSingleton<WatchService>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<WatchService>());
+
             // Quién es quién (tabla `users`): hoy resuelve si quien llama es admin, que es el
             // permiso para tocar los kill switch. Se registra siempre, incluso sin base: adentro
             // resuelve el DbContext por scope y, si no está registrado, no hay permisos que
