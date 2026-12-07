@@ -1,0 +1,51 @@
+/* Cartera unificada (WS-0107/0118): piezas compartidas por la Mesa y la Cartera. Sin cajas anidadas: separadores finos. */
+.cu-note { margin:0; font-size:12px; color:var(--text-secondary); }
+
+/* Distribución: barra apilada fina + leyenda que filtra. */
+.cu-dist { display:flex; flex-direction:column; gap:10px; }
+.cu-stack { display:flex; height:10px; border-radius:3px; overflow:hidden; gap:2px; background:var(--bg-secondary); }
+.cu-stack i { display:block; min-width:3px; cursor:pointer; transition:opacity .15s; }
+.cu-stack i.dim { opacity:.25; }
+.cu-legend { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:2px 4px; }
+.cu-legend button { display:inline-flex; align-items:center; gap:6px; background:none; border:1px solid transparent; border-radius:6px; padding:3px 8px; color:var(--text-secondary); font:inherit; font-size:13px; cursor:pointer; }
+.cu-legend button b { color:var(--text-primary); font-weight:500; font-variant-numeric:tabular-nums; }
+.cu-legend button:hover { background:var(--bg-hover); }
+.cu-legend button.on { border-color:var(--accent); background:var(--selection); color:var(--text-primary); }
+.cu-legend button.dim { opacity:.55; }
+.cu-legend button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.cu-dot { width:8px; height:8px; border-radius:2px; flex:none; }
+.cu-dot.blue, .cu-stack i.blue { background:#60a5fa; }
+.cu-dot.violet, .cu-stack i.violet { background:#a78bfa; }
+.cu-dot.amber, .cu-stack i.amber { background:#fbbf24; }
+.cu-dot.teal, .cu-stack i.teal { background:#2dd4bf; }
+.cu-dot.green, .cu-stack i.green { background:var(--green); }
+.cu-dot.gray, .cu-stack i.gray { background:#6b7280; }
+
+/* Cuentas: nombre, monto y estado del dato. */
+.cu-accounts { display:flex; flex-direction:column; gap:6px; }
+.cu-brokers { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px; }
+.cu-brokers button { display:inline-flex; align-items:center; gap:10px; background:none; border:1px solid var(--border); border-radius:6px; padding:5px 10px; color:var(--text-primary); font:inherit; font-size:14px; cursor:pointer; }
+.cu-brokers button:hover:not(:disabled) { background:var(--bg-hover); }
+.cu-brokers button.on { border-color:var(--accent); background:var(--selection); }
+.cu-brokers button:disabled { cursor:default; color:var(--text-secondary); }
+.cu-bval { font-variant-numeric:tabular-nums; }
+.cu-pill { display:inline-flex; align-items:center; font-size:12px; line-height:1; white-space:nowrap; color:var(--text-secondary); }
+.cu-pill::before { content:''; width:6px; height:6px; border-radius:50%; margin-right:5px; background:currentColor; }
+.cu-pill.live { color:var(--green); } .cu-pill.close { color:var(--text-secondary); } .cu-pill.off { color:var(--red-gc); }
+
+/* Tabla de posiciones. */
+.cu-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:14px; }
+.cu-table thead th { position:sticky; top:0; background:var(--bg-primary); z-index:1; text-align:left; font-size:12px; font-weight:500; color:var(--text-secondary); padding:8px; border-bottom:1px solid var(--border); }
+.cu-table td { height:38px; padding:0 8px; border-bottom:1px solid var(--border-dark); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+.cu-sym { font-size:14px; font-weight:600; color:var(--text-primary); margin-right:8px; }
+.cu-table .cu-sub, .cu-desc { font-size:13px; color:var(--text-secondary); }
+.cu-table .n, .cu-table thead th.n { text-align:right; font-variant-numeric:tabular-nums; }
+.cu-table .pos { color:var(--green); } .cu-table .neg { color:var(--red-gc); }
+.cu-table tr.cu-group th, .cu-table tr.cu-group td { height:34px; padding:12px 8px 4px; font-size:13px; font-weight:600; color:var(--text-primary); text-align:left; border-bottom:1px solid var(--border); background:none; position:static; }
+.cu-table tr.cu-group td.n { text-align:right; }
+.cu-row { cursor:pointer; }
+.cu-row:hover td { background:var(--bg-hover); }
+.cu-row:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.cu-row.sel td { background:var(--selection); }
+.cu-row.sel td:first-child { box-shadow:inset 2px 0 0 var(--accent); }
+@media(max-width:800px) { .cu-table th:nth-child(2), .cu-table td:nth-child(2), .cu-table th:nth-child(3), .cu-table td:nth-child(3) { display:none; } }

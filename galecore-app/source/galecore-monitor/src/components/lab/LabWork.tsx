@@ -19,13 +19,20 @@ import { useGexStore } from '../../store/useGexStore';
 import { useAppConfigStore } from '../../store/useAppConfigStore';
 import { parseWatchlist } from '../ticker/watchlistPrefs';
 import type { ConnectionStatus } from '../../socket/useMarketSocket';
-import { MIN_RATIO, TabType, Workspace, WorkTab, activeProject, allTabs, closeTab, findTab, isEmpty, isNewChat, makeTab, moveToProject, nudge, openSplit, openTab, retarget, setRatio, setTabAlias, visibleUids } from './labTabs';
+import { DEFAULT_PROJECT, MESA, focusInicio, MIN_RATIO, TabType, Workspace, WorkTab, activeProject, allTabs, closeTab, findTab, isEmpty, isNewChat, makeTab, moveToProject, nudge, openSplit, openTab, retarget, setRatio, setTabAlias, visibleUids } from './labTabs';
 import { isTextField, workspaceActions } from './labActions';
 import { COLORS, projectColor } from './labColors';
 import { useLabOrganization } from '../../store/useLabOrganization';
 import { cachedOverview, loadOverview } from './labOverview';
 import { StatusBar } from '../layout/StatusBar';
 import { useAccountStore } from '../../store/useAccountStore';
+import { Mesa } from '../mesa/Mesa';
+import { DecisionTab } from '../mesa/DecisionTab';
+import { MesaContext, MesaWork } from '../mesa/MesaLayout';
+import { useMesaStore } from '../../store/useMesaStore';
+import { useFichas } from '../mesa/useFichas';
+import { Resumen } from '../../pages/Resumen';
+import type { Tab } from '../layout/TabNav';
 import './LabWork.css';
 
 export interface MarketProps { subscribeSymbol: (symbol: string) => void; unsubscribeSymbol: (symbol: string) => void; socketStatus: ConnectionStatus }
@@ -56,13 +63,13 @@ const baseName = (path: string) => path.split('/').pop() || path;
 const MIN_SIDE = 360;
 
 /** Área central del Lab (WS-0107): barra de pestañas tipo Chrome y la vista (única o dividida) de lo enfocado. */
-export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded }: {
+export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded, onNavigate = noop }: {
   ws: Workspace; setWs: React.Dispatch<React.SetStateAction<Workspace>>; projectName: (project: string) => string; state: WorkspaceState | null;
   live: boolean; blocked: boolean; error: string; onRetry: () => void; onError: (message: string) => void;
   drafts: Drafts; setDrafts: React.Dispatch<React.SetStateAction<Drafts>>; queues: Queues; setQueues: React.Dispatch<React.SetStateAction<Queues>>; pieces: Mention[]; refresh: () => Promise<void> | void;
   market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
   /** Abrir un proyecto que no estaba en la barra / crear uno nuevo (lo mismo que en la lista de proyectos). */ onOpenProject?: (id: string) => void; onCreateProject?: () => void;
-  expanded: boolean; setExpanded: (value: boolean) => void;
+  expanded: boolean; setExpanded: (value: boolean) => void; onNavigate?: (tab: Tab) => void;
 }) {
   const projectId = activeProject(ws);
   /** Menú «Agregar a <proyecto>»: de qué proyecto es y con qué filtro se abre. */
@@ -76,11 +83,12 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const openProjects = ws.groups.map(g => g.id).join('|');
   useEffect(() => {
     let live = true;
-    (async () => { for (const id of openProjects.split('|')) { if (!live) return; if (id && !cachedOverview(id)) await loadOverview(id).catch(() => undefined); } })();
+    (async () => { for (const id of openProjects.split('|')) { if (!live) return; if (id && id !== MESA && !cachedOverview(id)) await loadOverview(id).catch(() => undefined); } })();
     return () => { live = false; };
   }, [openProjects]);
   /** El color de cada proyecto es uno solo: el de la lista del Lab. */
-  const colorOf = useCallback((id: string) => projectColor(organization, id), [organization]);
+  // La Mesa no es un proyecto: lleva el color de marca.
+  const colorOf = useCallback((id: string) => id === MESA ? '#19d3c5' : projectColor(organization, id), [organization]);
   const plus = useRef<HTMLElement | null>(null);   // el botón ＋ del que cuelga el menú abierto
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -102,7 +110,9 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   // Asistente (paso 2): aparece solo con una única vista (chat o portada) y lugar; sus avisos se consultan acá mientras el Chat está a la vista.
   const focusType = findTab(ws, ws.focus)?.tab.type;
   const vig = useVigilando(null, true);
-  const asst = useAssistant({ live, stage, vigils: vig.items, single: !split && (focusType === 'chat' || focusType === 'home') });
+  // Sobre la Mesa el costado es el detalle de la cartera: el Asistente (de un proyecto) no aplica.
+  const asst = useAssistant({ live, stage, vigils: vig.items, single: !split && projectId !== MESA && (focusType === 'chat' || focusType === 'home') });
+  const fichas = useFichas();
   const [agentRequest, setAgentRequest] = useState<{ project: string; id: string; seq: number } | null>(null);
   /** Clic en un agente del asistente: abre la portada del proyecto en la vista de ese agente. */
   const openAgent = (id: string) => { setAgentRequest(r => ({ project: projectId, id, seq: (r?.seq || 0) + 1 })); setWs(w => openTab(w, makeTab('home', '', activeProject(w)))); };
@@ -112,7 +122,10 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const onBoardTitle = useCallback((path: string, title: string) => setBoardTitles(t => t[path] === title ? t : { ...t, [path]: title }), []);
   const labelOf = useCallback((t: WorkTab): string => {
     if (t.alias) return t.alias;
-    if (t.type === 'home') return 'Portada';
+    if (t.type === 'home') return t.project === MESA ? 'Mesa' : 'Portada';
+    if (t.type === 'decision') { const d = fichas.pending.find(p => p.ficha.id === t.id)?.ficha.decision; return d ? (d.length > 42 ? d.slice(0, 40) + '…' : d) : 'Decisión'; }
+    if (t.type === 'cuentas') return 'Cuentas';
+    if (t.type === 'cartera') return 'Cartera';
     if (t.type === 'chat') return isNewChat(t) ? 'Chat nuevo' : state?.chats.find(c => c.id === t.id)?.title || 'Chat';
     if (t.type === 'chart') return t.id;
     if (t.type === 'file') return stem(baseName(t.id));
@@ -121,7 +134,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     if (t.type === 'agents') return 'Agentes';
     if (t.type === 'watch') return vig.items.find(v => v.id === t.id)?.name || 'Vigilancia';
     return strategyName(t.id);
-  }, [state, boardTitles, vig.items]);
+  }, [state, boardTitles, vig.items, fichas.pending]);
   const symbols = useMemo(() => {
     let watch: string[] = [];
     try { const w = parseWatchlist(JSON.parse(localStorage.getItem('galecore.watchlist') || 'null')); if (w) watch = w.groups.flatMap(g => g.symbols); } catch { /* sin lista guardada */ }
@@ -261,9 +274,32 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
       },
     };
   };
+  // ── Mesa (WS-0118): la Mesa, la Cartera y las decisiones abren pestañas y el chat con los mecanismos del Lab.
+  const chatId = useMesaStore(s => s.chatId), setChatId = useMesaStore(s => s.setChatId);
+  // El chat de la mesa es un hilo de «Personal» (o del primer proyecto): se ve al costado o en su pestaña, el mismo hilo.
+  const mesaProject = state?.projects.find(p => p.id === DEFAULT_PROJECT)?.id ?? state?.projects[0]?.id ?? DEFAULT_PROJECT;
+  /** Volver a Inicio desde una decisión: se cierra su pestaña (no se acumulan) y se enfoca la portada. */
+  const toMesa = (uid?: string) => setWs(w => focusInicio(uid ? closeTab(w, uid) : w));
+  const mesaWork: MesaWork = {
+    renderChat: ({ refs, onRemoveRef, live: on }) => <LabChatPane project={projectOf(mesaProject)} projectId={mesaProject} state={state} chatId={chatId}
+      draftId={chatId ? mesaProject + '/' + chatId : 'new:mesa'} live={live && on} focused={live && on} blocked={blocked || !on} pieces={pieces}
+      drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues} onChatId={setChatId}
+      onOpenFile={path => open('file', path, mesaProject)} refresh={refresh} refs={refs} onRemoveRef={onRemoveRef} welcome="Preguntá sobre lo que estás viendo"/>,
+    openChatTab: () => { if (chatId) setWs(w => openTab(w, makeTab('chat', chatId, mesaProject))); },
+    // Desde Inicio o Cartera el gráfico se abre en Mercado (Inicio no es un espacio de pestañas).
+    openChart: symbol => { void showSymbol(symbol).then(ok => { if (ok) onNavigate('gex'); }); },
+    renderChart: symbol => <ChartView key={symbol} symbol={symbol} market={market}/>,
+    openDecision: id => setWs(w => openTab(w, makeTab('decision', id, MESA))),
+    openChat: (project, id) => setWs(w => openTab(w, makeTab('chat', id, project))),
+    openAgentes: () => onNavigate('agentes'),
+    recientes: (state?.chats ?? []).map(c => ({ id: c.id, project: c.project, projectName: label(c.project), title: c.title, at: c.turnStartedAt || Date.parse(c.createdAt ?? '') || 0 }))
+      .filter(c => c.at > 0).sort((x, y) => y.at - x.at),
+  };
   const viewOf = (t: WorkTab): React.ReactNode => {
     const project = projectOf(t.project);
     switch (t.type) {
+      case 'decision': return <div className="wt-fill"><DecisionTab id={t.id} onBack={() => toMesa(t.uid)}/></div>;
+      case 'cuentas': return <div className="wt-scroll"><Resumen onNavigate={onNavigate}/></div>;
       case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={label(t.project)} color={colorOf(t.project)} running={!!state?.chats.some(c => c.project === t.project && c.state === 'running')}
         onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => openMenuFor(t.project, 'chart')} onOpenMenu={() => openMenuFor(t.project)}
         onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} agent={agentRequest?.project === t.project ? agentRequest : undefined}/></div>
@@ -281,11 +317,14 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const tabs = allTabs(ws);
   const chats = tabs.filter(t => t.type === 'chat');
   const explorers = tabs.filter(t => t.type === 'files');
-  const viewTabs = visible.map(uid => findTab(ws, uid)?.tab).filter((t): t is WorkTab => !!t && t.type !== 'chat' && t.type !== 'files');
+  // La Mesa y la Cartera quedan montadas (como los chats): al volver conservan ámbito, filtros, selección y scroll.
+  const isMesa = (t: WorkTab) => t.type === 'home' && t.project === MESA;
+  const mesas = tabs.filter(isMesa);
+  const viewTabs = visible.map(uid => findTab(ws, uid)?.tab).filter((t): t is WorkTab => !!t && t.type !== 'chat' && t.type !== 'files' && !isMesa(t));
   const accountUpdate = useAccountStore(s => s.lastUpdate);
-  return <div ref={root} className={'lab-work' + (expanded ? ' expanded' : '')} data-expanded={expanded}>
-    <LabTabBar ws={ws} container={root} nameOf={label} colorOf={colorOf} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
-      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} assistant={expanded ? undefined : { count: asst.count, open: asst.on, onToggle: asst.toggle }} expanded={expanded} onExpand={() => setExpanded(!expanded)} status={expanded ? <StatusBar connectionStatus={market.socketStatus} lastUpdate={accountUpdate}/> : undefined}/>
+  return <MesaContext.Provider value={mesaWork}><div ref={root} className={'lab-work' + (expanded ? ' expanded' : '')} data-expanded={expanded}>
+    {projectId !== MESA && <LabTabBar ws={ws} container={root} nameOf={label} colorOf={colorOf} projects={(state?.projects || []).map(p => ({ id: p.id, name: label(p.id) }))} labelOf={labelOf} on={actions}
+      addOpen={menu?.project ?? null} onAdd={onAdd} onOpenProject={id => onOpenProject?.(id)} onCreateProject={onCreateProject} assistant={expanded || projectId === MESA ? undefined : { count: asst.count, open: asst.on, onToggle: asst.toggle }} expanded={expanded} onExpand={() => setExpanded(!expanded)} status={expanded ? <StatusBar connectionStatus={market.socketStatus} lastUpdate={accountUpdate}/> : undefined}/>}
     {menu && <LabOpenMenu key={menu.project} anchor={plus} projectId={menu.project} title={'Agregar a ' + label(menu.project)} state={state} symbols={symbols} initialFilter={menu.filter} onPick={pick} onClose={closeMenu}/>}
     {error && <div className="lab-chat-error wt-banner" role="alert">{error}<button type="button" onClick={onRetry}>Reintentar conexión</button></div>}
     <div ref={stage} className={'wt-stage' + (split ? ' split' : '') + (asst.docked ? ' withasst' : '')} onContextMenu={paneContext}>
@@ -305,6 +344,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
             onChatId={id => setWs(w => id ? retarget(w, p.uid, id) : closeTab(w, p.uid))} onOpenFile={path => open('file', path, p.project, p.uid)} refresh={refresh}/>
         </div>;
       })}
+      {mesas.map(p => <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!visible.includes(p.uid)} {...paneProps(p.uid, p.project)}><div className="wt-fill"><Mesa visible={live && visible.includes(p.uid)}/></div></div>)}
       {explorers.map(p => <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!visible.includes(p.uid)} {...paneProps(p.uid, p.project)}>
         <LabFiles key={p.project} projectId={p.project} folder={projectOf(p.project)?.relative} openPath={p.project === projectId ? fileToOpen : undefined} shared={!!projectOf(p.project)?.shared && projectOf(p.project)?.following !== false} unsynced={projectOf(p.project)?.syncState === 'pending'} onSynced={refresh}/>
       </div>)}
@@ -325,5 +365,5 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
       </> : paneTab.type !== 'home' && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.close(paneMenu.uid); }}>Cerrar pestaña</button>}
       {!split && <button type="button" role="menuitem" onClick={() => { setPaneMenu(null); actions.openRight(paneMenu.uid); }}>Abrir a la derecha</button>}
     </div>}
-  </div>;
+  </div></MesaContext.Provider>;
 }

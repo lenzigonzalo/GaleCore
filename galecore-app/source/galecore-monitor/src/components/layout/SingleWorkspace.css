@@ -97,3 +97,4 @@
 .workspace-nav-resize:hover{background:var(--border)}
 .workspace-nav-toggle{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin-left:6px;border:0;border-radius:8px;background:none;color:var(--text-secondary);cursor:pointer}
 .workspace-nav-toggle:hover{background:var(--bg-tertiary);color:var(--text-primary)}
+.armed-watch .armed-confirm{font-size:12px;color:#f87171;border:1px solid rgba(248,113,113,.4);border-radius:6px;padding:2px 8px}

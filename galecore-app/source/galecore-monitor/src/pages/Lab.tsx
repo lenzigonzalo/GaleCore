@@ -11,7 +11,7 @@ import { LabWork, MarketProps } from '../components/lab/LabWork';
 import { Drafts, Queues } from '../components/lab/LabChatPane';
 import { Mention, mentionsFromPlatform, mentionsFromSpace, withoutDisabled, withoutPlatformCopies } from '../components/lab/labMentions';
 import { chatOpener, forgetChat, observeChat } from '../components/lab/labChatWatch';
-import { Workspace, activeProject, activeTab, closeGroup, dropMatching, dropProjects, focusProject, isNewChat, loadPanel, makeTab, openTab, savePanel } from '../components/lab/labTabs';
+import { MESA, focusInicio, Workspace, activeProject, activeTab, closeGroup, dropMatching, dropProjects, focusProject, focusWork, isNewChat, loadPanel, makeTab, openTab, savePanel } from '../components/lab/labTabs';
 import { fetchSpace } from '../api/space';
 import { disabledSkillKeys } from '../api/skillsOff';
 import { useCurrentUserStore } from '../store/useCurrentUserStore';
@@ -23,11 +23,14 @@ import './Lab.css';
 import { useTextSize } from '../components/settings/TextSizeSettings';
 import { cssPx } from '../utils/appZoom';
 import { setVisibleInterval } from '../utils/visibleInterval';
+export type LabPlace = 'inicio' | 'cartera' | 'lab';
 const limitSidebarWidth = (width: number, available: number) => Math.max(200, Math.min(width, 480, Math.max(200, available - 420)));
 // Commit con el que Vercel compiló esta web (vacío en local). Una sola petición de actualización del Lab por carga de página.
 const WEB_COMMIT = process.env.REACT_APP_COMMIT || '';
 let updateAsked = false;
-export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chatDraftRequest, chartRequest, market, userId, onFollowStrategy }: { embedded?: boolean; active?: boolean; projectRequest?: { id: string; sequence: number }; chatDraftRequest?: { project?: string; text: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
+export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chatDraftRequest, chartRequest, market, userId, onFollowStrategy, go, onPlace }: {
+  /** Mesa, Cartera o Chat (WS-0118): el mismo espacio enfocado en la Mesa, en la Cartera o en el último proyecto. `onPlace` avisa qué se ve. */
+  go?: { to: LabPlace; seq: number }; onPlace?: (place: LabPlace) => void; embedded?: boolean; active?: boolean; projectRequest?: { id: string; sequence: number }; chatDraftRequest?: { project?: string; text: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
   const storeUser = useCurrentUserStore(s => s.user?.userId);
   const uid = userId || storeUser || 'anon';
   const [projectHost, setProjectHost] = useState<HTMLElement | null>(null);
@@ -50,6 +53,12 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   // La disposición del panel (proyectos abiertos, pestañas, subgrupos, división) es una por persona, en este navegador.
   const [ws, setWs] = useState<Workspace>(() => loadPanel(uid));
   const projectId = activeProject(ws);
+  useEffect(() => {
+    if (!go) return;
+    setWs(w => go.to !== 'lab' ? focusInicio(w) : focusWork(w));
+  }, [go?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusType = activeTab(ws).type;
+  useEffect(() => { if (active) onPlace?.(projectId !== MESA ? 'lab' : 'inicio'); }, [projectId, focusType, active]); // eslint-disable-line react-hooks/exhaustive-deps
   const [maximized, setMaximized] = useState(false);
   const [fileToOpen, setFileToOpen] = useState<string | undefined>();
   const [drafts, setDrafts] = useState<Drafts>({});
@@ -196,7 +205,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   chatOpener.current = id => { const c = state?.chats.find(x => x.id === id), p = c && state?.projects.find(x => x.id === c.project); if (c && p) selectChat(p, c); };
   // La lista (cada 4 s) avisa por los chats que no se ven; los que se ven los avisa su propio panel (cada 1 s).
   useEffect(() => { state?.chats.forEach(c => { if (c.id === chatId && (active || embedded)) forgetChat('l:', c.id); else observeChat('l:', c.id, c.title, c.state, c.permission?.id); }); }, [state, chatId, active, embedded]);
-  const projectName = useCallback((id: string) => { const p = state?.projects.find(x => x.id === id); return p ? name(p.id, p.label) : id; }, [state, aliases]); // eslint-disable-line react-hooks/exhaustive-deps
+  const projectName = useCallback((id: string) => { if (id === MESA) return 'Mesa'; const p = state?.projects.find(x => x.id === id); return p ? name(p.id, p.label) : id; }, [state, aliases]); // eslint-disable-line react-hooks/exhaustive-deps
   const blocked = !!sharingOpen || sharedOpen;
   // El nombre del proyecto ya está en la barra de pestañas y el uso del chat está en su caja de texto: el encabezado queda vacío.
   const chatHeader = <header className={"lab-chat-header" + (headerHost ? " in-global-header" : "")}><div className="lab-project-title"/><div className="lab-header-actions"/></header>;
@@ -232,7 +241,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
       <LabWork ws={ws} setWs={setWs} projectName={projectName} state={state} onError={setError} live={active || embedded} blocked={blocked}
         error={error} onRetry={refresh} drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues} pieces={pieces} refresh={refresh} market={market}
         fileToOpen={fileToOpen} setFileToOpen={setFileToOpen} onFollowStrategy={onFollowStrategy} onMonitor={onMonitor}
-        onOpenProject={id => { const p = state?.projects.find(x => x.id === id); if (p) selectProject(p); }} onCreateProject={() => setSharedOpen(true)} expanded={maximized} setExpanded={setMaximized}/>
+        onOpenProject={id => { const p = state?.projects.find(x => x.id === id); if (p) selectProject(p); }} onCreateProject={() => setSharedOpen(true)} expanded={maximized} setExpanded={setMaximized} onNavigate={onNavigate}/>
     </section>
     {sharingOpen && <LabShare project={sharingOpen} onClose={() => setSharingOpen(null)} onChanged={refresh}/>}
     {sharedOpen && <LabSharedProjects localProjects={state?.projects} onClose={() => setSharedOpen(false)} onChanged={refresh} onView={viewConflict} onShare={id => { const p = state?.projects.find(x => x.id === id); if (p) { setSharedOpen(false); setSharingOpen(p); } }} onRemove={id => remove('project', id)} onOpen={async id => { const data = await labRequest<WorkspaceState>('/workspaces'); setState(data); const p = data.projects.find(p => p.id === id); if (p) { selectProject(p); setSharedOpen(false); } }}/>}

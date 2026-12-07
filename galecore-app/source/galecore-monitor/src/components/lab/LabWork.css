@@ -19,10 +19,11 @@
 /* Un bloque por proyecto abierto (como un grupo de Chrome): píldora [casita][nombre] y sus pestañas, cada una con el color del grupo en transparente */
 .wt-block { display:flex; align-items:flex-end; flex:none; margin-right:10px; }
 .wt-seg { position:relative; display:flex; align-items:flex-end; gap:2px; flex:none; }
-.wt-pill { position:relative; align-self:flex-end; display:flex; align-items:center; height:30px; margin:0 4px 4px 0; max-width:190px; border-radius:8px; background:var(--pc, var(--accent)); color:#07110f; font-size:13px; font-weight:500; white-space:nowrap; overflow:hidden; }
+/* WS-0118: grupos y pestañas sobre carbón; el color del proyecto queda como franja fina, no como relleno. */
+.wt-pill { position:relative; align-self:flex-end; display:flex; align-items:center; height:30px; margin:0 4px 4px 0; max-width:190px; border-radius:6px; background:var(--bg-tertiary); box-shadow:inset 3px 0 0 var(--pc, var(--accent)); color:var(--text-primary); font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; }
 .wt-bar .wt-pill button { color:inherit; }
-.wt-pill .wt-home-btn { display:inline-flex; align-items:center; justify-content:center; align-self:stretch; padding:0 7px 0 10px; border-right:1px solid rgba(0,0,0,.3); }  /* la línea separa la casita (portada) del nombre (colapsar) */
-.wt-pill .wt-home-btn:hover, .wt-pill .wt-home-btn.on { background:rgba(0,0,0,.28); }
+.wt-pill .wt-home-btn { display:inline-flex; align-items:center; justify-content:center; align-self:stretch; padding:0 7px 0 11px; border-right:1px solid var(--border); color:var(--text-secondary); }  /* la línea separa la casita (portada) del nombre (colapsar) */
+.wt-pill .wt-home-btn:hover, .wt-pill .wt-home-btn.on { background:var(--bg-hover); color:var(--text-primary); }
 .wt-pill .wt-pill-name { align-self:stretch; min-width:0; padding:0 11px 0 7px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wt-pill-name span { display:block; overflow:hidden; text-overflow:ellipsis; }
 .wt-pill-name:hover { filter:brightness(1.1); }
@@ -46,11 +47,11 @@
 .wt-tab.pinned { width:36px; height:32px; justify-content:center; }
 .wt-tab.pinned .wt-tab-main { width:100%; height:100%; padding:0; justify-content:center; }
 .wt-dot { position:absolute; left:50%; bottom:3px; width:6px; height:6px; margin-left:-3px; border-radius:50%; background:var(--pc, var(--accent)); pointer-events:none; }
-.wt-tab { background:color-mix(in srgb, var(--pc, var(--accent)) 12%, transparent); font-weight:400; }
-.wt-tab:hover { color:var(--text-primary); background:color-mix(in srgb, var(--pc, var(--accent)) 20%, transparent); }
+.wt-tab { background:transparent; font-weight:400; box-shadow:inset 0 -1px 0 color-mix(in srgb, var(--pc, var(--accent)) 45%, transparent); }
+.wt-tab:hover { color:var(--text-primary); background:var(--bg-hover); }
 /* La enfocada y la otra de la vista dividida: el mismo color, menos transparente; sin negrita ni otro fondo */
-.wt-tab.on, .wt-tab.vis { color:var(--text-primary); background:color-mix(in srgb, var(--pc, var(--accent)) 30%, transparent); }
-.wt-tab.on { background:color-mix(in srgb, var(--pc, var(--accent)) 36%, transparent); }
+.wt-tab.on, .wt-tab.vis { color:var(--text-primary); background:var(--bg-tertiary); }
+.wt-tab.on { background:var(--bg-elevated); font-weight:600; box-shadow:inset 0 -2px 0 var(--pc, var(--accent)); }
 .wt-tab.dragging { opacity:.45; }
 .wt-tab.drop-before::before, .wt-tab.drop-after::after { content:''; position:absolute; top:6px; bottom:0; width:3px; border-radius:2px; background:var(--text-primary); }
 .wt-tab.drop-before::before { left:-2px; }
@@ -145,6 +146,8 @@
 .wt-stage { position:relative; flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; }
 .wt-banner { margin:10px 16px 0; flex:none; }
 .wt-scroll { flex:1; min-height:0; overflow:auto; }
+.wt-fill { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; }
+.wt-fill > * { flex:1; min-height:0; }
 .wt-pane { position:absolute; inset:0; display:flex; flex-direction:column; min-height:0; min-width:0; }
 .wt-pane.off { visibility:hidden; pointer-events:none; }
 .wt-pane > .lab-chat-pane, .wt-pane > .lab-files { flex:1; min-height:0; }

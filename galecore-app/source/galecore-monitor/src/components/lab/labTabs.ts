@@ -2,7 +2,7 @@
 // El agrupador es el proyecto (un grupo por proyecto abierto); dentro puede haber subgrupos con nombre. Una pestaña
 // pertenece a un proyecto, puede estar suelta o en un subgrupo, y puede estar fijada.
 
-export type TabType = 'home' | 'chat' | 'chart' | 'file' | 'board' | 'files' | 'agents' | 'strat' | 'watch';
+export type TabType = 'home' | 'chat' | 'chart' | 'file' | 'board' | 'files' | 'agents' | 'strat' | 'watch' | 'decision' | 'cuentas' | 'cartera';
 /** `uid` es estable (la clave de React): un chat nuevo cambia de `id` al crearse pero no se remonta. */
 export interface WorkTab { type: TabType; id: string; uid: string; project: string; sub?: string; pinned?: boolean; /** Nombre local de la pestaña (no renombra el recurso). */ alias?: string }
 export interface SubGroup { id: string; name: string; collapsed?: boolean }
@@ -15,9 +15,14 @@ export interface Workspace { groups: ProjectGroup[]; /** uid de la pestaña enfo
 export const NEW_CHAT = 'nuevo';
 export const DEFAULT_PROJECT = 'personal';
 export const MIN_RATIO = 0.15;
-const TYPES: TabType[] = ['home', 'chat', 'chart', 'file', 'board', 'files', 'agents', 'strat', 'watch'];
+const TYPES: TabType[] = ['home', 'chat', 'chart', 'file', 'board', 'files', 'agents', 'strat', 'watch', 'decision', 'cuentas', 'cartera'];
 /** Recursos únicos por proyecto: no llevan referencia propia. */
-const SINGLE: Partial<Record<TabType, string>> = { home: 'home', files: 'files', agents: 'agents' };
+const SINGLE: Partial<Record<TabType, string>> = { home: 'home', files: 'files', agents: 'agents', cuentas: 'cuentas', cartera: 'cartera' };
+/**
+ * La Mesa (WS-0118): un grupo fijo que no es un proyecto del Lab. Su portada es la Mesa (cartera de todas las cuentas) y
+ * sus pestañas, las decisiones y el detalle por cuenta. Cruza proyectos: no se archiva ni se cierra con ellos.
+ */
+export const MESA = 'mesa';
 
 let counter = 0;
 const stamp = () => Date.now().toString(36) + (counter++).toString(36);
@@ -64,7 +69,8 @@ const mapGroup = (ws: Workspace, id: string, f: (g: ProjectGroup) => ProjectGrou
 const bothCharts = (ws: Workspace, a: string, b: string) => findTab(ws, a)?.tab.type === 'chart' && findTab(ws, b)?.tab.type === 'chart';
 
 // ── Proyectos abiertos ────────────────────────────────────────────────────────────────────────────────────────
-export const ensureProject = (ws: Workspace, project: string): Workspace => groupOf(ws, project) ? ws : { ...ws, groups: [...ws.groups, makeGroup(project)] };
+export const ensureProject = (ws: Workspace, project: string): Workspace => groupOf(ws, project) ? ws
+  : { ...ws, groups: project === MESA ? [makeGroup(project), ...ws.groups] : [...ws.groups, makeGroup(project)] };
 
 /** Pone el foco en la pestaña. Con la vista dividida, una pestaña de afuera reemplaza a la del lado enfocado. */
 export function focusTab(ws: Workspace, uid: string): Workspace {
@@ -108,6 +114,24 @@ export function openTab(ws: Workspace, tab: WorkTab, opts?: { from?: string }): 
   return { ...base, split: { ...sp, [side]: uid }, focus: from };
 }
 
+/** Abre la pestaña al lado de `from` (vista dividida: `from` a la izquierda, lo abierto a la derecha y enfocado). */
+export function openBeside(ws: Workspace, tab: WorkTab, from: string): Workspace {
+  const next = openTab(ws, tab), uid = next.focus;
+  if (!findTab(next, from) || uid === from || bothCharts(next, uid, from)) return next;
+  return { ...next, split: { left: from, right: uid, ratio: ws.split?.ratio ?? 0.55 }, focus: uid };
+}
+/** Inicio (WS-0118): la portada del grupo fijo, no la última pestaña que se vio adentro (Cartera o una decisión). */
+export function focusInicio(ws: Workspace): Workspace {
+  const next = ensureProject(ws, MESA), home = groupOf(next, MESA)!.tabs.find(t => t.type === 'home');
+  return home ? focusTab(next, home.uid) : focusProject(next, MESA);
+}
+/** La pestaña de trabajo que no es la Mesa más reciente: lo que muestra «Chat» al volver desde la Mesa. */
+export function focusWork(ws: Workspace, fallback = DEFAULT_PROJECT): Workspace {
+  if (activeProject(ws) !== MESA) return ws;
+  const other = ws.groups.find(g => g.id !== MESA);
+  return focusProject(ws, other?.id || fallback);
+}
+
 /** Saca la pestaña: si era la enfocada pasa a la vecina (derecha, o izquierda si era la última); sin pestañas queda la Portada (que no se cierra). */
 export function closeTab(ws: Workspace, uid: string): Workspace {
   const hit = findTab(ws, uid);
@@ -132,10 +156,11 @@ export function closeGroup(ws: Workspace, project: string): Workspace {
   if (index < 0) return ws;
   const gone = new Set(ws.groups[index].tabs.map(t => t.uid));
   const groups = ws.groups.filter(g => g.id !== project);
+  const work = groups.filter(g => g.id !== MESA);   // al cerrar un proyecto se pasa a otro proyecto, no a Inicio
   const split = ws.split && !gone.has(ws.split.left) && !gone.has(ws.split.right) ? ws.split : null;
   if (!groups.length) return { groups: [], focus: '', split: null, prefs: ws.prefs };
   if (!gone.has(ws.focus)) return { ...ws, groups, split };
-  const near = groups[Math.min(index, groups.length - 1)];
+  const pool = work.length ? work : groups, near = pool[Math.min(Math.max(0, pool.indexOf(groups[Math.min(index, groups.length - 1)])), pool.length - 1)];
   return { ...ws, groups, split, focus: near.tabs.some(t => t.uid === near.active) ? near.active : near.tabs[0].uid };
 }
 /** Colapsa o expande el proyecto; si la pestaña enfocada quedaba escondida, se enfoca la de un grupo vecino. */
@@ -144,7 +169,8 @@ export function setCollapsed(ws: Workspace, project: string, collapsed: boolean)
   if (!g || !!g.collapsed === collapsed) return ws;
   let next = mapGroup(ws, project, x => ({ ...x, collapsed }));
   if (!collapsed || !g.tabs.some(t => t.uid === ws.focus)) return next;
-  const others = ws.groups.filter(x => x.id !== project && !x.collapsed);
+  // Inicio (grupo MESA) no está en la barra: colapsar un proyecto nunca lleva ahí.
+  const others = ws.groups.filter(x => x.id !== project && x.id !== MESA && !x.collapsed);
   if (!others.length) return next;                               // único grupo abierto: se colapsa y la vista queda como está
   const index = ws.groups.findIndex(x => x.id === project);
   const near = others.find(x => ws.groups.indexOf(x) > index) || others[others.length - 1];
@@ -160,7 +186,7 @@ export function setPrefs(ws: Workspace, project: string, patch: Prefs): Workspac
 }
 /** Cierra los grupos de proyectos que ya no existen (archivados, otro Lab); si no queda ninguno, abre `fallback`. */
 export function dropProjects(ws: Workspace, exists: (project: string) => boolean, fallback = DEFAULT_PROJECT): Workspace {
-  const gone = ws.groups.filter(g => !exists(g.id)).map(g => g.id);
+  const gone = ws.groups.filter(g => g.id !== MESA && !exists(g.id)).map(g => g.id);
   if (!gone.length) return ws;
   if (gone.length === ws.groups.length) return { ...emptyWorkspace(fallback), prefs: ws.prefs };
   return gone.reduce((w, id) => closeGroup(w, id), ws);

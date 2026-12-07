@@ -1,0 +1,29 @@
+/* Vista con panel derecho (WS-0118): divisor arrastrable, panel con pestañas, colapsable. */
+.ml { display:grid; grid-template-columns:minmax(0, var(--ml-ratio)) 7px minmax(300px, 1fr); height:100%; min-height:0; }
+.ml.closed { grid-template-columns:minmax(0, 1fr) 40px; }
+.ml-main { min-width:0; min-height:0; overflow:auto; padding:20px 24px 32px; }
+.ml-divider { cursor:col-resize; position:relative; outline:none; }
+.ml-divider::after { content:''; position:absolute; top:0; bottom:0; left:3px; width:1px; background:var(--border); }
+.ml-divider:hover::after, .ml-divider:focus-visible::after { background:var(--accent); width:2px; left:2px; }
+.ml-side { min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--bg-primary); }
+.ml-tabs { display:flex; align-items:center; gap:2px; height:40px; padding:0 8px 0 12px; border-bottom:1px solid var(--border); flex:none; }
+.ml-tabs [role=tab] { height:40px; background:none; border:0; border-bottom:2px solid transparent; padding:0 10px; color:var(--text-secondary); font:inherit; font-size:14px; cursor:pointer; }
+.ml-tabs [role=tab]:hover { color:var(--text-primary); }
+.ml-tabs [role=tab].on { color:var(--text-primary); border-bottom-color:var(--accent); font-weight:600; }
+.ml-tabs [role=tab]:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.ml-spacer { flex:1; }
+.ml-icon { display:inline-grid; place-items:center; width:30px; height:30px; background:none; border:1px solid transparent; border-radius:6px; color:var(--text-secondary); cursor:pointer; }
+.ml-icon:hover:not(:disabled) { color:var(--text-primary); background:var(--bg-hover); }
+.ml-icon:disabled { opacity:.4; cursor:default; }
+.ml-icon:focus-visible { outline:2px solid var(--accent); }
+.ml-pane { flex:1; min-height:0; overflow:auto; padding:16px 18px 24px; }
+.ml-pane.chat { padding:0; overflow:hidden; display:flex; flex-direction:column; }
+.ml-pane.chat > * { flex:1; min-height:0; }
+.ml-pane[hidden] { display:none; }
+.ml-rail { display:flex; flex-direction:column; align-items:center; gap:6px; padding-top:6px; border-left:1px solid var(--border); }
+@media (max-width: 900px) {
+  .ml, .ml.closed { grid-template-columns:1fr; grid-template-rows:auto auto; height:auto; }
+  .ml-divider, .ml-rail { display:none; }
+  .ml-side { border-top:1px solid var(--border); min-height:60vh; }
+}
+.ml-pane.chat .lab-chat-welcome h1 { font-size:17px; font-weight:500; color:var(--text-secondary); }

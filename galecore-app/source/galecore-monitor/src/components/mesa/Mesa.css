@@ -1,0 +1,78 @@
+/* Mesa y Cartera (WS-0118): escritorio denso y legible. Tamaños visuales con --app-zoom 0,9 (14 px declarados ≈ 12,6 px). */
+.mz { display:flex; flex-direction:column; gap:20px; max-width:1180px; }
+.mz-head { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
+.mz-head h1 { font-size:22px; font-weight:600; margin:0; }
+.mz-scope { display:inline-flex; border:1px solid var(--border); border-radius:6px; padding:2px; gap:2px; }
+.mz-scope button { background:none; border:0; border-radius:4px; padding:4px 12px; color:var(--text-secondary); font:inherit; font-size:14px; cursor:pointer; }
+.mz-scope button:hover { color:var(--text-primary); }
+.mz-scope button.on { background:var(--bg-elevated); color:var(--text-primary); font-weight:600; }
+.mz-scope button:focus-visible { outline:2px solid var(--accent); }
+.mz-cover { font-size:14px; color:var(--text-secondary); }
+.mz-cover.warn { color:var(--yellow-gc); }
+.mz-date { margin-left:auto; font-size:13px; color:var(--text-muted); }
+.mz-situ { display:flex; align-items:flex-end; gap:40px; flex-wrap:wrap; padding-bottom:18px; border-bottom:1px solid var(--border); }
+.mz-situ > div { display:flex; flex-direction:column; gap:2px; }
+.mz-situ span { font-size:13px; color:var(--text-secondary); }
+.mz-situ b { font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; }
+.mz-situ small { font-size:13px; color:var(--text-secondary); }
+.mz-big strong { font-size:32px; line-height:36px; font-weight:600; font-variant-numeric:tabular-nums; }
+.mz-sec { display:flex; flex-direction:column; gap:12px; }
+.mz-sec-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.mz-sec h2, .mz-act h2 { font-size:17px; font-weight:600; margin:0; }
+.mz-link { display:inline-flex; align-items:center; gap:2px; background:none; border:0; padding:0; color:var(--accent); font:inherit; font-size:14px; cursor:pointer; }
+.mz-link:hover { text-decoration:underline; }
+.mz-inline { background:none; border:0; padding:0; color:var(--accent); font:inherit; cursor:pointer; }
+.mz-quiet { margin:0; font-size:14px; color:var(--text-secondary); }
+.mz-more { margin-top:-4px; }
+.mz-controls { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.mz-controls label { font-size:13px; color:var(--text-secondary); display:inline-flex; align-items:center; gap:8px; }
+.mz-controls select { background:var(--bg-tertiary); color:var(--text-primary); border:1px solid var(--border); border-radius:6px; padding:4px 8px; font:inherit; font-size:14px; }
+
+/* Panel Mesa: actividad del equipo. */
+.mz-act { display:flex; flex-direction:column; gap:22px; }
+.mz-act h2 { margin-bottom:8px; }
+.mz-issue { width:100%; display:flex; flex-direction:column; gap:4px; text-align:left; background:var(--bg-secondary); border:1px solid var(--border); border-radius:8px; padding:12px 14px; color:var(--text-primary); font:inherit; cursor:pointer; }
+.mz-issue + .mz-issue { margin-top:8px; }
+.mz-issue:hover { border-color:var(--border-light); background:var(--bg-tertiary); }
+.mz-issue:focus-visible { outline:2px solid var(--accent); }
+.mz-issue-kind { font-size:12px; font-weight:600; color:var(--accent); text-transform:uppercase; letter-spacing:.04em; }
+.mz-issue-q { font-size:17px; font-weight:600; line-height:23px; }
+.mz-issue-prop { font-size:14px; color:var(--text-primary); }
+.mz-issue-meta { font-size:13px; color:var(--text-muted); }
+.mz-line { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border-dark); font-size:14px; }
+.mz-line em { font-style:normal; color:var(--text-secondary); margin-left:6px; }
+.mz-line.sub { padding-left:12px; font-size:13px; }
+.mz-line.warn, .mz-team .warn { color:var(--yellow-gc); }
+.mz-line .n { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.mz-resume { width:100%; display:flex; flex-direction:column; gap:2px; text-align:left; background:none; border:0; border-bottom:1px solid var(--border-dark); padding:8px 0; color:var(--text-primary); font:inherit; font-size:14px; cursor:pointer; }
+.mz-resume:hover span { color:var(--accent); }
+.mz-resume em { font-style:normal; font-size:13px; color:var(--text-muted); }
+.mz-team { margin:0 0 6px; font-size:14px; color:var(--text-secondary); }
+.mz-team .warn { font-weight:600; }
+
+/* Detalle de la fila elegida. */
+.mz-detail { display:flex; flex-direction:column; gap:4px; }
+.mz-detail header h2 { font-size:22px; font-weight:600; margin:0; }
+.mz-detail h3 { font-size:13px; font-weight:600; color:var(--text-secondary); margin:16px 0 2px; }
+.mz-kpi { display:flex; align-items:baseline; gap:10px; margin-top:6px; }
+.mz-kpi strong { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
+.mz-kpi span { font-size:14px; color:var(--text-secondary); }
+.mz-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:18px; }
+.mz-btn { display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 12px; background:var(--bg-tertiary); border:1px solid var(--border); border-radius:6px; color:var(--text-primary); font:inherit; font-size:14px; cursor:pointer; }
+.mz-btn:hover { background:var(--bg-hover); }
+.mz-btn:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.mz-btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:600; }
+.mz-btn.primary:hover { filter:brightness(1.08); }
+.mz-btn:disabled { opacity:.45; cursor:not-allowed; }
+.mz-back { display:inline-flex; align-items:center; margin:0 0 8px; background:none; border:0; padding:4px 0; color:var(--text-secondary); font:inherit; font-size:14px; cursor:pointer; }
+.mz-back:hover { color:var(--text-primary); }
+.mz-line-btn { width:100%; background:none; border:0; border-bottom:1px solid var(--border-dark); color:var(--text-primary); font:inherit; text-align:left; cursor:pointer; }
+.mz-line-btn:hover { background:var(--bg-hover); }
+.mz-cartera-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.mz-situ .pos { color:var(--green); } .mz-situ .neg { color:var(--red-gc); }
+.mz-evo { flex:1 1 260px; min-width:220px; align-self:stretch; display:flex; align-items:flex-end; }
+.mz-evo .rs-chart { width:100%; height:96px; }
+.mz-account .rs { padding:0; }
+/* Gráfico del símbolo en el Detalle: el de Mercado (precio, operaciones, avisos, resultados) en chico. */
+.mz-chart { height:300px; margin:10px 0 4px; border:1px solid var(--border-dark); border-radius:6px; overflow:hidden; display:flex; flex-direction:column; }
+.mz-chart > * { flex:1; min-height:0; }

@@ -1,6 +1,8 @@
 import { useGexStore } from './useGexStore';
 import { useAccountStore } from './useAccountStore';
 import { useCurrentUserStore } from './useCurrentUserStore';
+import { useMesaStore } from './useMesaStore';
+import { resetFichas } from '../components/mesa/useFichas';
 
 /**
  * Borra todo lo que pertenece a la persona logueada.
@@ -20,6 +22,9 @@ export function resetUserScopedStores() {
   useCurrentUserStore.getState().reset();
   useAccountStore.getState().reset();
   useGexStore.getState().resetSession();
+  // Mesa (WS-0118): cartera leída, fila elegida, chat de la mesa y fichas de los agentes.
+  useMesaStore.getState().reset();
+  resetFichas();
   // Copia local de la watchlist de la cuenta (la fuente es la preferencia `watchlist`).
   try { localStorage.removeItem('galecore.watchlist'); } catch { /* sin almacenamiento */ }
 }

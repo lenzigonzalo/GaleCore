@@ -17,7 +17,7 @@ import { etDateParts, etOffsetMinutes } from '../../utils/formatters';
 import { formatAxisTick, formatCrosshairTime } from '../../utils/chartTime';
 import type { Time } from 'lightweight-charts';
 import { appZoom } from '../../utils/appZoom';
-import { gammaZoneRange } from './gammaZone';
+import { gammaZoneRange, splitLevels } from './gammaZone';
 import { GEX_BARS_W } from '../gex/graphLayout';
 import type { AlertLevel, AxisLabels, ChartLayer, LayerCtx, PositionLevel } from './chartLayers';
 import type { ChartMark, MarkKind } from './chartMarks';
@@ -243,6 +243,9 @@ export function GexChart({
   bucketRef.current = candleBucketSeconds;
 
   const nivelesRef = useRef<number[]>([]);
+  // Niveles que quedaron afuera de la escala (UX A5) y si el operador pidió verlos todos.
+  const fueraRef = useRef(0);
+  const todosNivelesRef = useRef(false);
 
   /** La sincronización del panel con el eje de precio, publicada por el efecto de montaje. */
   const sincronizarRef = useRef<(() => void) | null>(null);
@@ -306,9 +309,12 @@ export function GexChart({
           }, margins: { above: 0, below: 0 } };
         }
         if (!base?.priceRange || !niveles.length) return base;
+        const { near, far } = todosNivelesRef.current ? { near: niveles, far: [] } : splitLevels(base.priceRange, niveles);
+        if (far.length !== fueraRef.current) { fueraRef.current = far.length; setTimeout(bump, 0); }
+        if (!near.length) return base;
         return { ...base, priceRange: {
-          minValue: Math.min(base.priceRange.minValue, ...niveles),
-          maxValue: Math.max(base.priceRange.maxValue, ...niveles),
+          minValue: Math.min(base.priceRange.minValue, ...near),
+          maxValue: Math.max(base.priceRange.maxValue, ...near),
         } };
       },
     });
@@ -318,7 +324,7 @@ export function GexChart({
       autoScale: true,
     });
     sincronizarRef.current?.();
-  }, []);
+  }, [bump]);
 
   /** Prender o apagar la zona gamma cambia el encuadre. */
   useEffect(() => {
@@ -367,6 +373,7 @@ export function GexChart({
     if (!chart || !series) return;
     // «Reencuadrar» vuelve a la autoescala normal y al rango de tiempo por defecto, y apaga la mira.
     if (alineadoRef.current) { alineadoRef.current = false; avisarRef.current?.(); }
+    todosNivelesRef.current = false;
     fitView();
     aplicarEncuadre(series, gexRef.current, ivRef.current);
     bump();
@@ -698,6 +705,10 @@ export function GexChart({
         </div>}
         <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
         <button type="button" onClick={resetChart} className="chart-reset">Reencuadrar</button>
+        {fueraRef.current > 0 && !alineadoRef.current && <button type="button" className="chart-reset chart-far"
+          onClick={() => { const s = seriesRef.current; if (!s) return; todosNivelesRef.current = true; fueraRef.current = 0;
+            aplicarEncuadre(s, gexRef.current, ivRef.current); bump(); }}>
+          {fueraRef.current === 1 ? '1 nivel fuera de escala' : `${fueraRef.current} niveles fuera de escala`} · ver todos</button>}
         {layers.filter(l => layerOn[l.id] && l.placement !== 'side').map(l => <React.Fragment key={l.id}>{l.render(ctx)}</React.Fragment>)}
       </div>
       {/* Capas laterales (barras por strike): columna a la derecha del eje, con su propia escala vertical. */}

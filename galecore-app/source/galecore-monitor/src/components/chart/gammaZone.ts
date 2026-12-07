@@ -22,3 +22,17 @@ export function gammaZoneRange(strikes: GexStrike[], levels: number[]): { lo: nu
   if (!(hi > lo)) { lo -= step; hi += step; }
   return { lo, hi };
 }
+
+const LEVEL_REACH = 0.5;   // un nivel entra en la escala si está a menos de medio rango de las velas visibles
+
+/**
+ * Niveles cercanos y lejanos a las velas visibles (UX A5, owner 07/12): un muro o aviso lejano no aplasta las velas.
+ * El margen es medio rango de las velas, con un piso de 1 % del precio para rangos muy chicos.
+ */
+export function splitLevels(range: { minValue: number; maxValue: number }, levels: number[]): { near: number[]; far: number[] } {
+  const mid = (range.minValue + range.maxValue) / 2;
+  const reach = Math.max((range.maxValue - range.minValue) * LEVEL_REACH, Math.abs(mid) * 0.01);
+  const near: number[] = [], far: number[] = [];
+  for (const v of levels) (v >= range.minValue - reach && v <= range.maxValue + reach ? near : far).push(v);
+  return { near, far };
+}

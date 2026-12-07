@@ -6,13 +6,12 @@ import { LiveWatchlist } from './components/ticker/LiveWatchlist';
 import { StatusBar } from './components/layout/StatusBar';
 import type { Tab } from './components/layout/TabNav';
 import { DESTINATIONS } from './components/layout/navigation';
-import { Hoy } from './pages/Hoy';
 import { Macro } from './pages/Macro';
 import { Argentina } from './pages/Argentina';
 import { WorkspaceNav } from './components/layout/WorkspaceNav';
 import { WorkspaceHeader } from './components/layout/WorkspaceHeader';
 import './components/layout/SingleWorkspace.css';
-import { Lab } from './pages/Lab';
+import { Lab, LabPlace } from './pages/Lab';
 import { useGexStore } from './store/useGexStore';
 import { SettingsModal, needsSetup } from './components/settings/SettingsModal';
 import { fetchSpace } from './api/space';
@@ -48,10 +47,11 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [setup, setSetup] = useState(false);
   const [strategiesVisited, setStrategiesVisited] = useState(tab === 'estrategias');
-  const [labVisited, setLabVisited] = useState(tab === 'lab');
+  const [labVisited, setLabVisited] = useState(tab === 'lab' || tab === 'inicio' || tab === 'cartera');
+  // Inicio = la Mesa dentro del espacio de trabajo (WS-0118): el mismo Lab, enfocado en la Mesa o en el último proyecto.
+  const [labGo, setLabGo] = useState<{ to: LabPlace; seq: number } | undefined>(tab === 'inicio' || tab === 'cartera' ? { to: tab, seq: 1 } : undefined);
   const [selectedSpec, setSelectedSpec] = useState<string | null>(null);
   const [projectRequest, setProjectRequest] = useState<{ id: string; sequence: number }>();
-  const [chatDraftRequest, setChatDraftRequest] = useState<{ project?: string; text: string; sequence: number }>();
   const [chartRequest, setChartRequest] = useState<{ symbol: string; sequence: number }>();
   const [marketIndicator, setMarketIndicator] = useState<MarketIndicator>('price');
   const setTab = (next: Tab) => {
@@ -61,15 +61,13 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
     // Cartera e Inicio son una sola pantalla desde el 15/10 (owner): los enlaces viejos llevan a Inicio.
     if (next === 'operativa' || next === 'monitor') next = 'inicio';
     if (next === 'estrategias') setStrategiesVisited(true);
-    if (next === 'lab') setLabVisited(true);
+    if (next === 'lab' || next === 'inicio' || next === 'cartera') { const to = next; setLabVisited(true); setLabGo(g => ({ to, seq: (g?.seq ?? 0) + 1 })); }
     if (next !== 'gex') setMarketIndicator('price');
     setCurrentTab(next);
   };
-  /** «Preguntar en el chat» de una ficha de Hoy: abre el Lab en un chat nuevo con el borrador escrito. */
-  const askInChat = (project: string | null, text: string) => { setChatDraftRequest(previous => ({ project: project ?? undefined, text, sequence: (previous?.sequence || 0) + 1 })); setTab('lab'); };
   const openProject = (id: string) => { setProjectRequest(previous => ({ id, sequence: (previous?.sequence || 0) + 1 })); setTab('lab'); };
   const followStrategy = (spec: string) => { setSelectedSpec(spec); setTab('estrategias'); };
-  const isLabWorkspace = tab === 'lab';
+  const isLabWorkspace = tab === 'lab' || tab === 'inicio' || tab === 'cartera';
   const [watchlistOpen,setWatchlistOpen] = useState(false);
   // Barra lateral: oculta o visible y su ancho, recordados en este navegador (preferencia de vista, 14/10).
   const readPref = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -156,7 +154,6 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
 
         <main className={"dashboard-main flex-1 " + (isLabWorkspace ? "lab-dashboard-main" : "overflow-auto")} style={{ position: 'relative' }}>
           <>
-          {tab === 'inicio' && <Hoy onNavigate={setTab} onAskChat={askInChat} />}
 
           {/* Se montan recién al entrar: leen la cuenta de bróker y la lista de usuarios — nada de
               eso tiene sentido traerlo en cada arranque del tablero. */}
@@ -171,7 +168,8 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
           {/* Agentes (GC-0009) se monta al entrar y se refresca cada minuto mientras está abierta. */}
           {tab === 'agentes' && <Agentes />}
           </>
-          {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} userId={userId} projectRequest={projectRequest} chatDraftRequest={chatDraftRequest} chartRequest={chartRequest} market={{ subscribeSymbol, unsubscribeSymbol, socketStatus }} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab}/></div>}
+          {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} sidebarHidden={tab !== 'lab'} userId={userId} projectRequest={projectRequest} chartRequest={chartRequest} market={{ subscribeSymbol, unsubscribeSymbol, socketStatus }} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab}
+            go={labGo} onPlace={place => setCurrentTab(current => current === 'inicio' || current === 'lab' || current === 'cartera' ? place : current)}/></div>}
         </main>
       </div>
       <LiveWatchlist open={watchlistOpen} enabled compact={isLabWorkspace} width={watchlistWidth} onWidthChange={setWatchlistWidth} onClose={() => setWatchlistOpen(false)} onToggle={() => setWatchlistOpen(v => !v)} onSelect={() => {

@@ -7,7 +7,7 @@ jest.mock('lightweight-charts', () => ({ createChart: jest.fn(), CandlestickSeri
 jest.mock('../../api/marketdata', () => ({ fetchEquityCandles: jest.fn() }));
 jest.mock('./GexBarsPanel', () => ({ GexBarsPanel: () => null }));
 
-test('Precio encuadra velas y avisos; actualizar avisos conserva zoom manual y Reset lo restaura', async () => {
+test('Precio encuadra velas y avisos cercanos; los lejanos se avisan y se ven a pedido; Reset restaura (BF-0003, UX A5)', async () => {
   const applyOptions = jest.fn();
   const scaleOptions = jest.fn();
   const series = { applyOptions, setData: jest.fn(), update: jest.fn(), createPriceLine: jest.fn(), removePriceLine: jest.fn(), coordinateToPrice: () => 750, priceToCoordinate: () => 100 };
@@ -23,6 +23,10 @@ test('Precio encuadra velas y avisos; actualizar avisos conserva zoom manual y R
   await act(async () => {});
   const provider = () => applyOptions.mock.calls.filter(c => c[0].autoscaleInfoProvider).slice(-1)[0][0].autoscaleInfoProvider;
   const base = () => ({ priceRange: { minValue: 727, maxValue: 760 }, margins: { above: 2, below: 2 } });
+  // velas 727–760: entra el aviso de 715; 700 y 690 quedan fuera de escala y se avisa
+  expect(provider()(base)).toEqual({ priceRange: { minValue: 715, maxValue: 760 }, margins: { above: 2, below: 2 } });
+  await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  fireEvent.click(screen.getByRole('button', { name: '2 niveles fuera de escala · ver todos' }));
   expect(provider()(base)).toEqual({ priceRange: { minValue: 690, maxValue: 760 }, margins: { above: 2, below: 2 } });
   expect(provider()(() => null)).toBeNull();   // sin velas, la librería decide
   expect(provider()(() => ({ priceRange: null }))).toEqual({ priceRange: null });

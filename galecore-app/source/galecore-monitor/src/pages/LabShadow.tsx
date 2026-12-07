@@ -4,6 +4,8 @@ import { labRequest, WorkspaceProject } from '../api/lab';
 import { fetchShadowMetrics, fetchShadowStatus } from '../api/shadow';
 import { ShadowInstance, SpecVersionMetrics } from '../types/shadow';
 import { LabStrategySheet, StrategyView } from './LabStrategySheet';
+import { FichaGuiada } from '../components/lab/FichaGuiada';
+import { strategyName as prettyName } from '../components/shadow/panelPresentation';
 const hash=(h:string|undefined)=>h?.replace(/^sha256:/,'') || '';
 const pnlClass=(n:number|null)=>n===null?'':n<0?'loss':n>0?'gain':'';
 const usd=(n:number|null)=>n===null?'—':(n<0?'−':'')+'$'+Math.abs(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -23,13 +25,13 @@ export function LabShadow({project,strategy:name,onChat,onMonitor,mode='shadow'}
       if(!active)return;if(s.integrity_failed?.length)throw new Error('El harness detectó un problema de integridad en este proyecto.');setStrategy(s);
     }).catch(e=>{if(active)setError(readError(e,'La estrategia'));}).finally(()=>{if(active)setLoading(false);});
     if(mode==='shadow') Promise.all([fetchShadowMetrics(),fetchShadowStatus()]).then(([m,status])=>{
-      if(!active)return;if(!status.persistence.available)throw new Error('El runtime no tiene persistencia disponible.');setMetrics(m.filter(v=>v.specName===name));setInstances(status.instances.filter(i=>i.specName===name));
+      if(!active)return;if(!status.persistence.available)throw new Error('Simulación no disponible: el servidor de SHADOW no está guardando datos. Reintentá en unos minutos.');setMetrics(m.filter(v=>v.specName===name));setInstances(status.instances.filter(i=>i.specName===name));
     }).catch(e=>{if(active)setRuntimeError(readError(e,'La ejecución SHADOW'));}).finally(()=>{if(active)setRuntimeLoading(false);});
     return()=>{active=false;};
   },[projectId,name,retry,mode]);
   if(!project||!name)return <div className="lab-shadow-empty"><FlaskConical size={30}/><h2>Shadow para tus estrategias</h2><p>Elegí un proyecto de estrategia para ver su preparación y sus ejecuciones.</p><button className="main-link" onClick={()=>onChat()}>Volver al chat</button></div>;
   const approved=!!strategy?.current?.approved;
-  if(mode==='design') return <div className="lab-shadow-view lab-design-view"><header><div><span className="lab-eyebrow">DISEÑO GUARDADO</span><h1>{strategy?.current?.display_name || 'Definición de la estrategia'}</h1></div><button className="lab-icon" aria-label="Actualizar diseño" onClick={()=>setRetry(v=>v+1)}><RefreshCw size={18}/></button></header>{loading?<p role="status">Leyendo archivos del diseño…</p>:error?<div className="lab-chat-error" role="alert">{error}<button onClick={()=>setRetry(v=>v+1)}>Reintentar lectura</button></div>:<LabStrategySheet strategy={strategy}/>}</div>;
+  if(mode==='design') return <div className="lab-shadow-view lab-design-view"><header><div><h1>{strategy?.current?.display_name || prettyName(name)}</h1></div><button className="lab-icon" aria-label="Actualizar diseño" onClick={()=>setRetry(v=>v+1)}><RefreshCw size={18}/></button></header>{loading?<p role="status">Leyendo la estrategia…</p>:error?<div className="lab-chat-error" role="alert">{error}<button onClick={()=>setRetry(v=>v+1)}>Reintentar lectura</button></div>:strategy?.current?<FichaGuiada strategy={strategy} name={name} projectId={project.id} onChat={onChat} detail={<LabStrategySheet strategy={strategy}/>}/>:<LabStrategySheet strategy={strategy}/>}</div>;
   return <div className="lab-shadow-view"><header><div><span className="lab-eyebrow">SHADOW · SIMULACIÓN</span><h1>Preparación y ejecución</h1>{strategy?.current?.purpose&&<p>{strategy.current.purpose}</p>}</div><button className="lab-icon" aria-label="Actualizar Shadow" onClick={()=>setRetry(v=>v+1)}><RefreshCw size={18}/></button></header>
     {loading?<p role="status">Leyendo estrategia…</p>:error?<div className="lab-chat-error" role="alert">{error}<button onClick={()=>setRetry(v=>v+1)}>Reintentar lectura</button></div>:<>
       <ol className="lab-strategy-path">{[{label:'Workspace',done:true},{label:'Propuesta',done:!!strategy?.current},{label:'Aprobación',done:approved},{label:runtimeLoading||runtimeError?'SHADOW sin comprobar':'En Shadow',done:!!hash(strategy?.current?.spec_hash)&&instances.some(i=>i.lifecycleState==='RUNNING'&&hash(i.versionHash)===hash(strategy?.current?.spec_hash))}].map((s,i)=><li key={i} className={s.done?'done':''}><span>{s.done?<Check size={15}/>:i+1}</span>{s.label}</li>)}</ol>

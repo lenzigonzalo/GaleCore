@@ -5,10 +5,11 @@ export interface NavChild { id: Tab; label: string }
 export interface NavEntry { id: Tab; label: string; Icon: LucideIcon; children?: NavChild[] }
 // Macro se despliega en dos hijos (WS-0095): Global (la página Macro de siempre) y Argentina. El click en «Macro» abre el último usado.
 export const MACRO_CHILDREN: NavChild[] = [{ id: 'macro', label: 'Global' }, { id: 'macro-ar', label: 'Argentina' }];
+// WS-0118: una sola lista, sin «Mirar / Operar / Trabajar» (obligaban a interpretar dónde cae cada tarea).
+// Inicio es el escritorio diario: situación, asuntos, cambios, lo que sigue el equipo y la cartera (que se expande ahí).
 export const NAVIGATION: Array<{ group: string; entries: NavEntry[] }> = [
-  { group: 'Mirar', entries: [{ id: 'inicio', label: 'Inicio', Icon: LayoutDashboard }, { id: 'gex', label: 'Mercado', Icon: ChartNoAxesCombined }, { id: 'macro', label: 'Macro', Icon: Globe, children: MACRO_CHILDREN }] },
-  { group: 'Operar', entries: [{ id: 'estrategias', label: 'Estrategias', Icon: Layers }] },
-  { group: 'Trabajar', entries: [{ id: 'agentes', label: 'Agentes', Icon: Bot }, { id: 'lab', label: 'Chat', Icon: MessageSquare }] },
+  { group: '', entries: [{ id: 'inicio', label: 'Inicio', Icon: LayoutDashboard }, { id: 'gex', label: 'Mercado', Icon: ChartNoAxesCombined },
+    { id: 'macro', label: 'Macro', Icon: Globe, children: MACRO_CHILDREN }, { id: 'estrategias', label: 'Estrategias', Icon: Layers }, { id: 'agentes', label: 'Agentes', Icon: Bot }, { id: 'lab', label: 'Chat', Icon: MessageSquare }] },
 ];
 /** Cada pantalla alcanzable (los hijos de un grupo cuentan como destinos propios, con el nombre del grupo). */
 export const DESTINATIONS: Array<{ id: Tab; label: string; Icon: LucideIcon }> = NAVIGATION.flatMap(group => group.entries)

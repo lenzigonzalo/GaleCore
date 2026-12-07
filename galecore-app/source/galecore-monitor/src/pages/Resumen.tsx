@@ -77,7 +77,8 @@ export function Calendario({ page = false }: { page?: boolean }) {
   </section>;
 }
 
-export function Resumen(_: { onNavigate: (tab: Tab) => void }) {
+/** La vista de la cuenta de Tastytrade (valor y su evolución, capital, griegas, spreads). Inicio la muestra al elegir esa cuenta. */
+export function Resumen(_: { onNavigate?: (tab: Tab) => void }) {
   const [overview, setOverview] = useState<AccountOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [strike, setStrike] = useState<StrikeAlertSettings | null>(null);

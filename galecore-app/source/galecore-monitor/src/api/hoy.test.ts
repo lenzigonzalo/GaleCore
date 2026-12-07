@@ -1,4 +1,4 @@
-import { borradorDeFicha, carteraDe, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from './hoy';
+import { borradorDeFicha, carteraDe, eleccionPropuesta, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from './hoy';
 import type { SpaceItem } from './space';
 import type { Vigil } from './vigilando';
 
@@ -33,10 +33,21 @@ test('título de la elección y borrador del chat', () => {
   expect(borradorDeFicha(p)).toBe('Sobre la ficha de Cartera: ¿Cubrimos?\nSabe: x · y\nNo mide: z\nAlternativas: 1) Cubrir 2) Esperar');
 });
 
+test('propuesta de la mesa: qué elección adopta y va al borrador del chat', () => {
+  const alts = [{ titulo: 'Cubrir' }, { titulo: 'Esperar' }];
+  const prop = (opcion: number) => ({ opcion, por_que: 'pasa el tope', resigna: 'la suba', elegiria_otra_si: 'subís el tope' });
+  expect(eleccionPropuesta({ id: 'a', estado: 'requiere_decision', alternativas: alts, propuesta: prop(2) })).toBe('2');
+  expect(eleccionPropuesta({ id: 'a', estado: 'requiere_decision', alternativas: alts, propuesta: prop(0) })).toBe('no_tocar');
+  expect(eleccionPropuesta({ id: 'a', estado: 'requiere_decision', alternativas: alts, propuesta: prop(3) })).toBeNull();
+  expect(eleccionPropuesta({ id: 'a', estado: 'requiere_decision', alternativas: alts })).toBeNull();
+  const p = fichasPendientes([piece('c', { name: 'Cartera', fichas: [ficha('a', { alternativas: alts, propuesta: prop(1) })] })])[0];
+  expect(borradorDeFicha(p).split('\n').pop()).toBe('Propuesta de la mesa: Cubrir — pasa el tope');
+});
+
 test('carteraDe: suma los montos de la API y marca los brokers sin datos', () => {
   const c = carteraDe({ totalUsd: 1000, cash: [{ amountUsd: 100 }, { amountUsd: 150 }, { amountUsd: null }], brokers: [{ id: 'a', name: 'Tasty', status: 'ok' }, { id: 'b', name: 'IOL', status: 'error' }] });
-  expect(c).toEqual({ totalUsd: 1000, cashUsd: 250, cashPct: 25, sinDatos: ['IOL'] });
-  expect(carteraDe({})).toEqual({ totalUsd: null, cashUsd: null, cashPct: null, sinDatos: [] });
+  expect(c).toMatchObject({ totalUsd: 1000, cashUsd: 250, cashPct: 25, sinDatos: ['IOL'] });
+  expect(carteraDe({})).toMatchObject({ totalUsd: null, cashUsd: null, cashPct: null, sinDatos: [], positions: [] });
 });
 
 test('resumenVigilando: cuenta y último pase', () => {

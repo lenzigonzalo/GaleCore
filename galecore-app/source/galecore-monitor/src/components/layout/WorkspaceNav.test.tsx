@@ -10,7 +10,7 @@ test('los destinos permanecen al entrar al chat, sin duplicados; en el chat la b
   const { rerender } = render(<WorkspaceNav active="gex" onChange={change}/>);
   for (const name of ['Inicio','Mercado','Macro','Estrategias','Chat','Agentes']) expect(screen.getAllByRole('button',{ name })).toHaveLength(1);
   for (const name of ['Mesa de operación','Posiciones','Seguimiento RPF','Seguimiento SHADOW']) expect(screen.queryByRole('button',{ name })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button',{ name:'Cartera' })).not.toBeInTheDocument(); // Cartera se unió a Inicio (15/10)
+  expect(screen.queryByRole('button',{ name:'Cartera' })).not.toBeInTheDocument(); // la cartera vive en Inicio y se expande ahí (15/10; owner 07/12)
   rerender(<WorkspaceNav active="lab" onChange={change}/>);
   expect(screen.getByRole('button',{ name:'Chat' })).toHaveAttribute('aria-current','page');
   expect(document.querySelector('.workspace-navigation')).toHaveClass('compact');

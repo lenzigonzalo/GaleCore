@@ -22,8 +22,9 @@
      (tabular-nums) para alinear columnas; la monoespaciada queda sólo para código. */
   --font-mono: var(--font-sans);
   --font-code: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'SF Mono', monospace;
-  --accent: #a3d86c;
-  --accent-ink: #11170b;
+  --accent: #19d3c5;          /* WS-0118: turquesa de marca, único acento de interacción (antes lima #a3d86c) */
+  --accent-ink: #04110f;
+  --selection: #0f2b29;       /* fondo de lo seleccionado (fila, filtro activo) */
   /* ── Backgrounds: neutral charcoal ── */
   --bg-primary:    #090909;
   --bg-secondary:  #191919;

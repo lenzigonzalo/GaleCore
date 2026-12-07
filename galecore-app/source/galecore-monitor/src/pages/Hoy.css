@@ -5,13 +5,20 @@
 .hoy .hoy-block strong { font-size:28px; font-weight:600; font-variant-numeric:tabular-nums; }
 .hoy .hoy-link { display:block; width:100%; background:none; border:0; padding:0; color:inherit; font:inherit; text-align:left; cursor:pointer; }
 .hoy .hoy-link h2 { margin-bottom:8px; }
-.hoy-ficha { margin-bottom:16px; }
-.hoy-ficha header { font-size:15px; margin-bottom:8px; }
-.hoy-ficha p { margin:0 0 6px; font-size:15px; }
-.hoy-ficha .hoy-decision { font-size:22px; font-weight:600; margin:0 0 12px; }
-.hoy-alt { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--border-dark); font-size:15px; }
-.hoy-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .hoy-note { font-size:15px; margin:0 0 12px; }
 .hoy-back { display:inline-flex; align-items:center; gap:4px; margin-bottom:12px; }
-.hoy-ficha .hoy-line { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
-.hoy-ficha .hoy-line.open { white-space:normal; }
+.hoy-quiet { font-size:14px; font-weight:400; color:var(--text-secondary); }
+.mesa-franja { display:flex; gap:40px; flex-wrap:wrap; margin:0 0 20px; padding:12px 0; border-bottom:1px solid var(--border); }
+.mesa-franja div { display:flex; flex-direction:column; gap:2px; }
+.mesa-franja span { font-size:13px; color:var(--text-secondary); }
+.mesa-franja strong { font-size:26px; font-weight:600; font-variant-numeric:tabular-nums; }
+.mesa-franja small { font-size:13px; color:var(--text-secondary); }
+.mesa-cols { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:32px; margin-bottom:20px; }
+@media (max-width: 900px) { .mesa-cols { grid-template-columns:1fr; } }
+.mesa-row { width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:12px; text-align:left; background:none; border:0; border-bottom:1px solid var(--border); color:var(--text-primary); padding:10px 4px; cursor:pointer; font:inherit; font-size:16px; }
+.mesa-row:hover, .mesa-row:focus-visible { background:var(--bg-hover); }
+.mesa-row-meta { font-size:13px; color:var(--text-secondary); }
+.mesa-line { display:flex; justify-content:space-between; gap:12px; padding:8px 4px; border-bottom:1px solid var(--border); font-size:14px; }
+.mesa-line.fail { color:#f87171; }
+.mesa-more { margin-top:8px; font-size:14px; color:var(--accent); }
+.hoy section > h2 { font-size:16px; font-weight:600; margin:0 0 8px; }

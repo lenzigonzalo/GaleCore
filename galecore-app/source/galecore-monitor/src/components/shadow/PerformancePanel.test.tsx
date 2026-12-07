@@ -76,7 +76,7 @@ test.each([404, 503, 'timeout'])('shows useful error and retries (%s)', async st
   panelApi.mockRejectedValueOnce(status === 'timeout' ? new Error('timeout exceeded') : { response: { status } });
   render(<PerformancePanel spec={plain.spec} />);
   const error = await screen.findByRole('alert');
-  expect(error).toHaveTextContent(status === 404 ? 'todavía no tiene posiciones SHADOW' : status === 503 ? 'persistencia disponible' : 'tardó demasiado');
+  expect(error).toHaveTextContent(status === 404 ? 'todavía no tiene posiciones SHADOW' : status === 503 ? 'Simulación no disponible' : 'tardó demasiado');
   fireEvent.click(screen.getByText('Reintentar')); await screen.findByText('Ganancia total');
 });
 test('only sends supplied capital and version, and removes period controls', async () => {

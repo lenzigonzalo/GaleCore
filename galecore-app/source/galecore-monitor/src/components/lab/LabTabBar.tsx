@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Bot, Eye, FileText, Folder, Home, LayoutDashboard, Lightbulb, LineChart, FolderPlus, Maximize2, Minimize2, MessageSquare, Plus, X } from 'lucide-react';
-import { ProjectGroup, SubGroup, TabType, Workspace, WorkTab, findTab, ordered, visibleUids } from './labTabs';
+import { Bot, Eye, Scale, Table2, Wallet, FileText, Folder, Home, LayoutDashboard, Lightbulb, LineChart, FolderPlus, Maximize2, Minimize2, MessageSquare, Plus, X } from 'lucide-react';
+import { MESA, ProjectGroup, SubGroup, TabType, Workspace, WorkTab, findTab, ordered, visibleUids } from './labTabs';
 import { COLORS, Color } from './labColors';
 import type { BarActions } from './labActions';
 import { LabProjectPicker } from './LabOpenMenu';
 
-export const TAB_ICON: Record<TabType, React.ComponentType<{ size?: number }>> = { home: Home, chat: MessageSquare, chart: LineChart, file: FileText, board: LayoutDashboard, files: Folder, agents: Bot, strat: Lightbulb, watch: Eye };
+export const TAB_ICON: Record<TabType, React.ComponentType<{ size?: number }>> = { home: Home, chat: MessageSquare, chart: LineChart, file: FileText, board: LayoutDashboard, files: Folder, agents: Bot, strat: Lightbulb, watch: Eye, decision: Scale, cuentas: Wallet, cartera: Table2 };
 
 type Menu = { kind: 'tab'; uid: string; x: number; y: number } | { kind: 'group'; project: string; x: number; y: number } | { kind: 'sub'; project: string; sub: string; x: number; y: number };
 type Naming = { mode: 'newSub'; project: string; uid?: string; x: number; y: number } | { mode: 'renameTab'; uid: string; x: number; y: number } | { mode: 'renameGroup'; project: string; x: number; y: number } | { mode: 'renameSub'; project: string; sub: string; x: number; y: number };
@@ -132,7 +132,8 @@ export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, o
     </div>;
   };
   // Las fijadas de todos los proyectos van juntas al principio, aunque su proyecto esté colapsado.
-  const pins = ws.groups.flatMap(g => ordered(g).filter(t => t.pinned).map(t => ({ t, g })));
+  // Inicio y Cartera (grupo fijo MESA) son páginas del menú, no un proyecto: no van en la barra (WS-0118, owner 07/12).
+  const pins = ws.groups.filter(g => g.id !== MESA).flatMap(g => ordered(g).filter(t => t.pinned).map(t => ({ t, g })));
 
   const tabMenu = menu?.kind === 'tab' ? menu : null, groupMenu = menu?.kind === 'group' ? menu : null, subMenu = menu?.kind === 'sub' ? menu : null;
   const menuTab = tabMenu ? findTab(ws, tabMenu.uid) : undefined;
@@ -141,7 +142,7 @@ export function LabTabBar({ ws, container, nameOf, colorOf, projects, labelOf, o
   return <div className="wt-bar" role="presentation">
     <div className="wt-tabs" role="tablist" aria-label="Pestañas" ref={scroller} onDragEnd={endDrag}>
       {pins.length > 0 && <div className="wt-pins" role="group" aria-label="Pestañas fijadas">{pins.map(({ t, g }) => tabEl(t, g, colorOf(g.id)))}</div>}
-      {ws.groups.map(block)}
+      {ws.groups.filter(g => g.id !== MESA).map(block)}
     </div>
     <button type="button" ref={pickerButton} className={'wt-btn wt-plus' + (picker ? ' on' : '')} aria-label="Abrir proyecto" aria-haspopup="dialog" aria-expanded={!!picker} title="Abrir un proyecto" onClick={() => {
       if (picker) { setPicker(null); return; }

@@ -173,7 +173,7 @@ test('el error del runtime no desmonta el panel', async () => {
 });
 test('summary errors do not invent zero values and can be retried', async () => {
   mocked.fetchPerformanceSummary.mockRejectedValueOnce({ response: { status: 503 } }); render(<Shadow />);
-  await screen.findByText('SHADOW no tiene persistencia disponible'); expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
+  await screen.findByText(/Simulación no disponible/); expect(screen.queryByText('$0.00')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('Reintentar')); await screen.findByRole('button', { name: strategyName(instance.specName) });
 });
 test('elige la instancia que corre o la última', () => {

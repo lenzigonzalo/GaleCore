@@ -194,3 +194,4 @@
 .chart-panel .vig-bad { color: #ff747b; }
 .chart-panel li button span { overflow: hidden; text-overflow: ellipsis; }
 .chart-panel li button:hover { color: var(--text-primary); }
+.chart-far { left: auto; right: 8px; color: var(--warning, #fbbf24); }
