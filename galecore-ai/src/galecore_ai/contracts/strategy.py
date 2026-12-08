@@ -545,6 +545,8 @@ class StrategyDocument(BaseModel):
     spec_json: str                        # the exact bytes GaleCore hashes, as text
     spec_hash: str                        # GaleCore's content_hash of spec_json
     check: CheckReport
+    from_chat: str | None = None          # WS-0107: the chat it was designed in
+    project: str | None = None            # WS-0107: the project that chat belongs to
     content_hash: str                     # sha256 over every field above (canonical JSON)
 
     @field_validator("kind")
@@ -571,6 +573,9 @@ class StrategyDocument(BaseModel):
     def hashable_content(self) -> dict:
         data = self.model_dump(mode="json")
         data.pop("content_hash", None)
+        for added in ("from_chat", "project"):   # WS-0107: absent in versions stored before the thread
+            if not data.get(added):
+                data.pop(added, None)
         for added in PROPOSAL_FIELDS_ADDED:  # absent in versions stored before them: their hash must not change
             if not data["content"].get(added):
                 data["content"].pop(added, None)
@@ -629,3 +634,13 @@ class ApprovalDocument(BaseModel):
 def compute_document_hash(content: dict) -> str:
     canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def dump_without_empty(model: BaseModel, fields: tuple[str, ...]) -> dict:
+    """``model_dump`` for the file, leaving out the fields added later (WS-0107) while they are empty:
+    a checkout that predates them (extra="forbid") still reads what a newer one wrote."""
+    data = model.model_dump(mode="json")
+    for f in fields:
+        if not data.get(f):
+            data.pop(f, None)
+    return data

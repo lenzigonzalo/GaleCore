@@ -186,3 +186,74 @@ def test_rules_stored_before_the_thesis_fields_keep_their_hash(kb):  # noqa: F81
     del data["thesis"], data["strategies"]          # what a rule written before WS-0016 has
     path.write_text(json.dumps(data), encoding="utf-8")
     assert watch.view(kb, NOW)[0]["status"] == "active"
+
+
+# ── WS-0107 tramo 3: every metric rule leaves its passes ─────────────────────
+
+
+def test_a_loose_rule_leaves_a_line_per_pass_and_a_failed_read_too(kb):  # noqa: F811
+    from galecore_ai.application import watch_runs
+    rule = add(kb)
+    supervisor.scan(kb, reader(mid=777.8), IN_SESSION)
+    supervisor.scan(kb, reader(fail_quote=True), IN_SESSION + timedelta(minutes=5))
+    supervisor.scan(kb, reader(mid=759.0), IN_SESSION + timedelta(minutes=10))
+    lines = watch_runs.lines(kb, rule.id)
+    assert [(x["outcome"], x["value"]) for x in lines] == [("not_met", 777.8), ("failed", None), ("met", 759.0)]
+    assert set(lines[0]) == {"at", "rule", "outcome", "value", "threshold"} and "HTTP 502" in lines[1]["reason"]
+    assert (kb.base / "supervision" / "runs" / f"{rule.id}.jsonl").is_file()
+
+
+def test_reminders_leave_no_passes(kb):  # noqa: F811
+    from datetime import date
+    rule = watch.remind(kb, words="revisalo", prompt="revisalo", on=date(2026, 12, 30), now=NOW)
+    supervisor.scan(kb, reader(), IN_SESSION)
+    assert not (kb.base / "supervision" / "runs" / f"{rule.id}.jsonl").exists()
+
+
+def test_the_rule_runs_are_cut_to_the_last_2000_over_3000(kb):  # noqa: F811
+    from galecore_ai.application import watch_runs
+    rule = add(kb)
+    path = kb.base / "supervision" / "runs" / f"{rule.id}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("".join(json.dumps({"at": (IN_SESSION + timedelta(seconds=i)).isoformat(), "rule": rule.id,
+                                        "outcome": "not_met", "value": 770.0 + i, "threshold": 760.0}) + "\n"
+                            for i in range(watch_runs.LIMIT)), encoding="utf-8")
+    watch_runs.note(kb, rule, IN_SESSION + timedelta(days=1), "not_met", 999.0)       # line 3001: over the limit
+    lines = watch_runs.lines(kb, rule.id)
+    assert len(lines) == watch_runs.KEEP
+    assert lines[-1]["value"] == 999.0 and lines[0]["value"] == 770.0 + watch_runs.LIMIT - watch_runs.KEEP + 1
+
+
+def test_the_summary_says_closest_met_failures_days_and_gaps(kb):  # noqa: F811
+    from galecore_ai.application import watch_runs
+    rule = add(kb)                                    # created Wed 23/09; below 760
+    next_day = IN_SESSION + timedelta(days=1)
+    supervisor.scan(kb, reader(mid=770.0), IN_SESSION)
+    supervisor.scan(kb, reader(fail_quote=True), IN_SESSION + timedelta(minutes=5))
+    supervisor.scan(kb, reader(mid=767.0), IN_SESSION + timedelta(minutes=10))
+    supervisor.scan(kb, reader(mid=758.0), next_day + timedelta(days=1))          # Friday 25: met; Thursday: no read
+    item = watch_runs.explain(kb, rule.id, next_day + timedelta(days=2))
+    assert item["status"] == "met" and item["met_at"]["value"] == 758.0
+    assert item["nearest"]["value"] == 758.0 and item["nearest"]["distance_pct"] == -0.26
+    assert item["failures"] == {"count": 1, "last_at": (IN_SESSION + timedelta(minutes=5)).isoformat(),
+                                "last_reason": item["failures"]["last_reason"]} and "HTTP 502" in item["failures"]["last_reason"]
+    assert item["last"]["outcome"] == "met" and item["valid_reads"] == 3
+    assert [d["day"] for d in item["days"]] == ["2026-09-25", "2026-09-23"]
+    wed = item["days"][1]
+    assert wed["passes"] == 3 and wed["failed"] == 1 and wed["met"] is False and wed["nearest"]["value"] == 767.0
+    assert item["gaps"] == ["2026-09-24"]
+
+
+def test_explain_of_a_rule_never_read_or_a_reminder_or_an_unknown_one(kb):  # noqa: F811
+    from datetime import date
+
+    from galecore_ai.application import watch_runs
+    rule = add(kb)
+    out = watch_runs.explain(kb, rule.id, IN_SESSION)
+    assert out["last"] is None and out["nearest"] is None and out["met_at"] is None and out["failures"] is None
+    assert out["days"] == [] and out["valid_reads"] == 0
+    remind = watch.remind(kb, words="x", prompt="x", on=date(2026, 12, 30), now=NOW)
+    with pytest.raises(KnowledgeError, match="reminder"):
+        watch_runs.explain(kb, remind.id)
+    with pytest.raises(KnowledgeError, match="no rule"):
+        watch_runs.explain(kb, "nada")

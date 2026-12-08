@@ -5,17 +5,18 @@ description: Crear un agente que corre solo en la nube (una rutina de claude.ai)
 
 # Agentes en la nube
 
-Un agente en la nube es una rutina de claude.ai que corre a su hora sin la PC, lee GaleCore y deja su resultado en la pestaña Agentes. Se registra como una pieza del espacio (`runs_on: "cloud"`); vos sólo armás la rutina con `RemoteTrigger`, el resto lo arma el producto. Sólo con motor Claude: con Codex decilo y no crees nada.
+Un agente en la nube es una rutina de claude.ai que corre a su hora sin la PC, lee GaleCore y deja su resultado en la pestaña Agentes. Se registra como una pieza del espacio (`runs_on: "cloud"`); la rutina la arma el Lab con `RemoteTrigger` (Entrada 2), el resto lo arma el producto. La Entrada 1 es sólo el comando `agent new`: la hace **cualquier motor** (Claude, Codex u otro); no le digas al trader que cambie de motor. Si el Lab no tiene Claude conectado, el agente queda pendiente: decilo en una línea («queda pendiente hasta conectar Claude en Configuración › Proveedores de IA») y seguí.
 
 Todos los comandos son `python -m galecore_ai.adapters.cli agent …`.
 
 ## Entrada 1: el trader lo pide en el chat
 
 1. Pedí sólo lo que falte de tres cosas: nombre, qué hace, cuándo (una vez por día: todos los días, de lunes a viernes o días elegidos, con hora y zona; o cada 1 h en rueda).
-2. Si necesita archivos de la PC o correr cada menos de 1 hora, no es de la nube: es una tarea de la PC y sigue el camino de siempre (`capability_builder`).
-3. `agent new --name "<nombre>" --what "<qué hace>" --when '{"frequency":"daily","time":"08:00","timezone":"America/New_York"}'` (`frequency`: `daily`, `weekdays` o `days` con `"days":["mon","wed"]`; cada 1 h en rueda es `{"frequency":"market_hours","minutes":60,"timezone":"America/New_York"}`).
+2. Si necesita archivos de la PC o correr cada menos de 1 hora, no es de la nube: es una tarea de la PC y sigue el camino de siempre (`capability_builder`). Si lo que pide es un nivel de precio o de GEX, no es un agente: es un aviso (regla en código, gratis); ofrecé eso primero.
+3. Antes de crearlo, mostrá el contrato, un renglón cada uno, y pedí el ok; con el ok, creálo: qué mira · cómo («agente con modelo: cada corrida tiene costo») · cada cuánto · dónde avisa («en el monitor: Agentes, Vigilando y el gráfico de <símbolo>») · hasta cuándo («hasta que lo pauses») · para qué (la estrategia o el estudio).
+4. `agent new --name "<nombre>" --what "<qué hace>" --when '{"frequency":"daily","time":"08:00","timezone":"America/New_York"}'` (`frequency`: `daily`, `weekdays` o `days` con `"days":["mon","wed"]`; cada 1 h en rueda es `{"frequency":"market_hours","minutes":60,"timezone":"America/New_York"}`). Si el agente mira un símbolo, sumá `--about NVDA` (uno por símbolo) y, si es para una estrategia o un estudio, `--purpose-kind strategy|study --purpose-name "<nombre>"`: así aparece en su gráfico y en «Vigilando».
    Si quiere que el agente use una skill (con código o sólo markdown), ofrecé las de su espacio (`space list --kind skill` o el contexto) y sumá `--skill <clave>` por cada una, de 1 a 5 (el flag se repite). El agente baja la carpeta completa y sigue su `SKILL.md`; los cálculos los corre con `skill run`. Las corridas y los avisos quedan guardados solos. Si la skill no existe, primero se crea con la skill capability-builder («Skill con código»).
-4. Decí en una línea: «en menos de un minuto aparece en Agentes». No la apliques vos: el Lab lo hace solo. Si `agent env` dice que falta configurar el entorno, decilo en una línea y seguí.
+5. Decí en una línea: «en menos de un minuto aparece en Agentes». No la apliques vos: el Lab lo hace solo. Si `agent env` dice que falta configurar el entorno, decilo en una línea y seguí.
 
 ## Entrada 2: aplicar pendientes (sólo el Lab, sin chat)
 

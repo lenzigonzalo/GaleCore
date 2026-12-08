@@ -16,10 +16,11 @@ import { fetchEquityCandles } from '../../api/marketdata';
 import { etDateParts, etOffsetMinutes } from '../../utils/formatters';
 import { formatAxisTick, formatCrosshairTime } from '../../utils/chartTime';
 import type { Time } from 'lightweight-charts';
-import { appZoom } from '../../utils/appZoom';
 import { gammaZoneRange } from './gammaZone';
 import { GEX_BARS_W } from '../gex/graphLayout';
+import { cssToken } from '../../utils/cssToken';
 import type { AlertLevel, AxisLabels, ChartLayer, LayerCtx, PositionLevel } from './chartLayers';
+import type { ChartMark, MarkKind } from './chartMarks';
 
 const BARS_W_KEY = 'galecore:market:bars-width';
 const BARS_W_MIN = 160;
@@ -59,7 +60,16 @@ interface Props {
   /** Las capas disponibles y cuáles están prendidas (panel lateral de la pantalla). */
   layers?: ChartLayer[];
   layerOn?: Record<string, boolean>;
+  /** Marcas sobre el precio (WS-0107): operaciones, SHADOW y eventos, ya armadas; las dibujan sus capas. */
+  marks?: Record<MarkKind, ChartMark[]>;
+  /** «Ver en el chat» del detalle de una operación; sólo lo pasa el Lab. */
+  onOpenChat?: (chat: string, project?: string) => void;
+  onDeleteOperation?: (id: string) => Promise<void> | void;
+  /** «Abrir ficha» de una marca de vigilancia; sólo lo pasa el Lab. */
+  onOpenVigil?: (id: string) => void;
 }
+
+const NO_MARKS: Record<MarkKind, ChartMark[]> = { operation: [], shadow: [], earnings: [], macro: [], watch: [] };
 
 const EMPTY_REASON = 'Sin velas para este período: mercado cerrado o sin datos del bróker.';
 
@@ -201,11 +211,17 @@ export function GexChart({
   extraLevels,
   layers = [],
   layerOn = {},
+  marks = NO_MARKS,
+  onOpenChat,
+  onDeleteOperation,
+  onOpenVigil,
 }: Props) {
   const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
+  // Sube con cada carga de velas: las marcas se vuelven a pegar a su vela.
+  const [candlesVersion, setCandlesVersion] = useState(0);
   const outerRef      = useRef<HTMLDivElement>(null);   // flex container
   const containerRef  = useRef<HTMLDivElement>(null);   // chart div
   const chartRef      = useRef<IChartApi | null>(null);
@@ -235,6 +251,8 @@ export function GexChart({
   const [renderTick, setRenderTick] = useState(0);
   const [chartH, setChartH] = useState(400);
   const [chartW, setChartW] = useState(800);
+  // Ancho total (gráfico + barras): el panel de barras se calcula de acá y no del gráfico, que depende de él (vibraba, WS-0107).
+  const [outerW, setOuterW] = useState(0);
 
   const bump = useCallback(() => setRenderTick(n => n + 1), []);
 
@@ -359,12 +377,13 @@ export function GexChart({
     const el = containerRef.current;
     if (!el) return;
 
+    const tok = (name: string) => cssToken(el, name);
     const chart = createChart(el, {
       layout: {
-        background: { type: ColorType.Solid, color: '#090909' },
-        textColor: readable ? '#e5e5df' : '#b6b6b0',
+        background: { type: ColorType.Solid, color: tok('--canvas') },
+        textColor: readable ? tok('--text-1') : tok('--text-2'),
         fontFamily: getComputedStyle(el).getPropertyValue('--font-sans').trim(),
-        fontSize: (readable ? 15 : 13) * appZoom(),
+        fontSize: (readable ? 15 : 13),
         attributionLogo: false,
       },
       localization: { priceFormatter: priceFmt, timeFormatter: (t: Time) => formatCrosshairTime(t, bucketRef.current) },
@@ -374,11 +393,11 @@ export function GexChart({
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: '#484848', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#292929' },
-        horzLine: { color: '#484848', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#292929' },
+        vertLine: { color: tok('--control-border'), width: 1, style: LineStyle.Dashed, labelBackgroundColor: tok('--elevated') },
+        horzLine: { color: tok('--control-border'), width: 1, style: LineStyle.Dashed, labelBackgroundColor: tok('--elevated') },
       },
       rightPriceScale: {
-        borderColor: '#333333', textColor: '#b6b6b0',
+        borderColor: tok('--separator'), textColor: tok('--text-2'),
         scaleMargins: { top: SCALE_MARGIN, bottom: SCALE_MARGIN },
       },
       // rightOffset mantiene el aire a la derecha cuando el usuario scrollea; fitView lo aplica al
@@ -408,7 +427,9 @@ export function GexChart({
 
     chart.timeScale().subscribeVisibleLogicalRangeChange(bump);
 
-    const ro = new ResizeObserver(() => {
+    // Un cuadro después: aplicar el tamaño dentro del propio aviso daba «ResizeObserver loop completed» al ampliar el panel (WS-0107).
+    let roFrame = 0;
+    const ro = new ResizeObserver(() => { cancelAnimationFrame(roFrame); roFrame = requestAnimationFrame(() => {
       if (el) {
         // fixLeftEdge ancla la izquierda: al angostarse el gráfico (panel de barras, watchlist) se perdían las
         // velas nuevas. Se conserva el espaciado entre velas y el borde derecho, como TradingView.
@@ -421,9 +442,11 @@ export function GexChart({
         setChartH(el.clientHeight);
         setChartW(el.clientWidth);
       }
+      if (outerRef.current) setOuterW(outerRef.current.clientWidth);
       bump();
-    });
+    }); });
     ro.observe(el);
+    if (outerRef.current) ro.observe(outerRef.current);
 
     // ── Sincronización con el eje de PRECIO ───────────────────────────────────
     // `subscribeVisibleLogicalRangeChange` es del eje de TIEMPO: arrastrar o hacer rueda sobre la
@@ -499,9 +522,10 @@ export function GexChart({
 
     setChartH(el.clientHeight || 400);
     setChartW(el.clientWidth);
+    setOuterW(outerRef.current?.clientWidth ?? 0);
 
     return () => {
-      ro.disconnect();
+      cancelAnimationFrame(roFrame); ro.disconnect();
       cancelAnimationFrame(rafId);
       el.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
@@ -560,6 +584,7 @@ export function GexChart({
         candlesRef.current = candles;
         fitView();
       }
+      setCandlesVersion(v => v + 1);
       setHistoryState('ready');
     }).catch((err) => {
       if (cancelled) return;
@@ -623,7 +648,7 @@ export function GexChart({
     reflowRaf.current = requestAnimationFrame(() => {
       // El obstáculo es la etiqueta del último valor de la serie, que es el cierre de la última vela.
       const lastClose = candlesRef.current[candlesRef.current.length - 1]?.close;
-      labelsRef.current?.reflow(seriesRef.current, lastClose ?? currentPriceRef.current, 15 * appZoom() + 10, hideTitlesRef.current,
+      labelsRef.current?.reflow(seriesRef.current, lastClose ?? currentPriceRef.current, 15 + 10, hideTitlesRef.current,
         () => chartRef.current?.applyOptions({ localization: { priceFormatter: priceFmt } }));
     });
   }, [priceFmt]);
@@ -645,9 +670,10 @@ export function GexChart({
   const paneHeight = Math.max(0, chartH - timeH);
   const paneWidth = Math.max(0, chartW - axisWidth);
   // Tope del 60 % del gráfico (ventana angosta o watchlist abierta): se recalcula con el ancho total actual.
+  const total = outerW || chartW / 0.65;
   const sideWidth = barsW == null
-    ? Math.round(Math.max(BARS_W_MIN, (chartW * 0.35) / 0.65))
-    : Math.round(Math.max(BARS_W_MIN, Math.min(barsW, (chartW + barsW) * BARS_W_MAX_FRAC)));
+    ? Math.round(Math.max(BARS_W_MIN, total * 0.35))
+    : Math.round(Math.max(BARS_W_MIN, Math.min(barsW, total * BARS_W_MAX_FRAC)));
   sideWidthRef.current = sideWidth;
   const sideLayers = layers.filter(l => layerOn[l.id] && l.placement === 'side');
   const ctx: LayerCtx = {
@@ -655,14 +681,13 @@ export function GexChart({
     alive: () => chartRef.current !== null,
     alertLevels: alertLevels ?? [], positionLevels: positionLevels ?? [], axisLabels: labelsRef.current.api, priceToY,
     paneWidth, paneHeight, axisWidth, sideWidth,
+    marks, chart: () => chartRef.current, candleTimes: () => candlesRef.current.map(c => c.time), bucketSeconds: candleBucketSeconds,
+    candlesVersion, onOpenChat, onDeleteOperation, onOpenVigil,
   };
 
   return (
-    <div ref={outerRef} style={{ display: 'flex', width: '100%', height: "100%", minHeight: 'calc(320px * var(--app-zoom))', zoom: 'calc(1 / var(--app-zoom))' }}>
-      {/* El zoom global de la plataforma se anula acá: lightweight-charts calcula el mouse en píxeles de pantalla y
-          dibuja el canvas con devicePixelRatio, así que bajo zoom el crosshair se corría 10 % y la imagen salía
-          reescalada. Los textos propios (botón, avisos, fuente del gráfico) se reescalan aparte con --app-zoom.
-          El wrapper es `relative`: las capas con overlay (perfil de barras por strike) se posicionan sobre el canvas
+    <div ref={outerRef} style={{ display: 'flex', width: '100%', height: "100%", minHeight: 320 }}>
+      {/* El wrapper es `relative`: las capas con overlay (perfil de barras por strike) se posicionan sobre el canvas
           con el mismo mapeo de precio que las velas (priceToCoordinate). */}
       <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
         {historyState !== 'ready' && <div role="status" className="chart-history-status">

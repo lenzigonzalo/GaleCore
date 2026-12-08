@@ -182,6 +182,9 @@ class TaskDefinition(BaseModel):
     model: Literal["haiku", "sonnet", "opus"] | None = None  # owner's override; None follows the catalog policy
     tools: list[str] | None = None          # owner's subset of the skill's read tools (WS-0055); None = all of them
     delivery: list[str] = Field(default_factory=lambda: ["historial"])   # history always; the library when chosen
+    about: list[str] = Field(default_factory=list)   # WS-0107: the tickers or theme it is about
+    from_chat: str | None = None            # WS-0107: the chat it was created in
+    project: str | None = None              # WS-0107: the project that chat belongs to
     runs_on: Literal["pc", "vps"] = "pc"    # who runs it: the owner's Windows scheduler or the VPS runner (WS-0079); never both
     script: ScriptSpec | None = None        # WS-0119: a script agent runs this script with no model, on its own scheduler entry
 

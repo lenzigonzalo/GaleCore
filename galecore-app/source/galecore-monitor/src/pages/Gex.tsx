@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCw, Crosshair } from 'lucide-react';
+import { RefreshCw, Crosshair, PanelRight } from 'lucide-react';
 import { MarketWatchlist } from '../components/ticker/MarketWatchlist';
 import { TickerGrid } from '../components/ticker/TickerGrid';
 import { SymbolSearchCard } from '../components/ticker/SymbolSearchCard';
@@ -14,6 +14,13 @@ import { GexChart } from '../components/chart/GexChart';
 import { CHART_LAYERS, LayersMenu, positionLevels, useChartLayers } from '../components/chart/chartLayers';
 import { fetchAccountOverview, PositionLine } from '../api/account';
 import { useWatches, watchLabel } from '../api/watches';
+import { useVigilando } from '../api/vigilando';
+import { useOperations } from '../api/operations';
+import { useSymbolShadow } from '../api/chartShadow';
+import { upcomingEvents, useChartEvents } from '../api/chartEvents';
+import { ChartPanel } from '../components/chart/ChartPanel';
+import { eventMarks, operationMarks, shadowMarks, watchMarks } from '../components/chart/chartMarks';
+import { Attachment, matchAttachments } from '../components/chart/panelMatch';
 import { StrategyOffPanel } from '../components/common/StrategyOffPanel';
 import { ReferencesModal } from '../components/common/ReferencesModal';
 import { getStrategyReference } from '../components/strategy/strategyReferences';
@@ -26,7 +33,7 @@ import { ConnectionStatus } from '../socket/useMarketSocket';
 import {
   GexChartData, GexExpiryApi, GexScopeApi, GexStrikeApi, GLOBAL_SCOPE,
 } from '../types/gex';
-import { fmtPct, fmtPrice, fmtTime, isStale } from '../utils/formatters';
+import { etDateParts, fmtPct, fmtPrice, fmtTime, isStale } from '../utils/formatters';
 import { setVisibleInterval } from '../utils/visibleInterval';
 
 // Fallback si el JSON no declara refresh_seconds. Los barridos se serializan en el backend, así que
@@ -127,9 +134,26 @@ interface GexProps {
   compact?: boolean;
   indicator?: MarketIndicator;
   onIndicatorChange?: (indicator: MarketIndicator) => void;
+  /** Sin Métricas (pestaña de gráfico del Lab): sólo Precio, sin selector y sin portal al header global. */
+  hideMetrics?: boolean;
+  /** Sólo el gráfico de una pestaña del Lab (WS-0107): el panel «En este gráfico» y lo que sabe del proyecto activo. */
+  lab?: LabChartContext;
 }
 
-export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, externalWatchlist = false, compact = false, indicator: controlledIndicator, onIndicatorChange }: GexProps) {
+/** Lo que el Lab le da al gráfico de un símbolo: los chats y archivos del proyecto y cómo abrirlos. */
+export interface LabChartContext {
+  chats: { id: string; title: string }[];
+  files: { path: string; name: string; title?: string }[];
+  onOpenChat: (id: string, project?: string) => void;
+  onOpenFile: (path: string) => void;
+  /** Abre la ficha de una vigilancia (regla o `agent:<key>`). */
+  onOpenVigil: (id: string) => void;
+}
+
+/** Hoy (hora de Nueva York) como AAAA-MM-DD. */
+const todayIso = () => { const [y, m, d] = etDateParts(); return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
+
+export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, externalWatchlist = false, compact = false, indicator: controlledIndicator, onIndicatorChange, hideMetrics = false, lab }: GexProps) {
   const {
     tickers, display, rulesLoading, rulesError, loadRules,
     cache, loading, error, errorCode, selectedExpiry, fetchGex, selectExpiry,
@@ -160,11 +184,11 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
   useEffect(() => { fetchAccountOverview().then(o => setPositions(o.positions ?? [])).catch(() => setPositions([])); }, []);
   // Una preferencia vieja 'iv' (la pestaña Volatilidad ya no existe) cae a Métricas.
   const rawIndicator = controlledIndicator ?? localIndicator;
-  const indicator: MarketIndicator = (rawIndicator as string) === 'iv' ? 'metrics' : rawIndicator;
+  const indicator: MarketIndicator = hideMetrics ? 'price' : (rawIndicator as string) === 'iv' ? 'metrics' : rawIndicator;
   const setIndicator = onIndicatorChange ?? setLocalIndicator;
   // Como el Lab con Chat/Archivos/Shell: las pestañas van en la barra superior global (si no existe, quedan en su lugar).
   const [headerHost, setHeaderHost] = useState<HTMLElement | null>(null);
-  useEffect(() => { setHeaderHost(document.getElementById('workspace-header-slot')); }, []);
+  useEffect(() => { setHeaderHost(hideMetrics ? null : document.getElementById('workspace-header-slot')); }, [hideMetrics]);
 
   // El universo del JSON más lo que el operador pineó con el buscador. Los ad-hoc van al final y no
   // se mezclan con los declarados: son de esta sesión y de esta persona.
@@ -176,6 +200,23 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
   const active = selectedSymbol ?? tickers[0] ?? null;
   const { watches, remove: removeWatch } = useWatches(active);
   const posLevels = useMemo(() => (active ? positionLevels(positions, active) : []), [positions, active]);
+  // WS-0107: marcas sobre el precio y panel «En este gráfico». Lo que nadie mira (capa apagada y panel plegado) no se pide.
+  const [panelOpen, setPanelOpen] = useState(false);
+  const watching = !!lab && panelOpen;
+  const { operations, remove: removeOperation } = useOperations(active, !!layers.on.operations || watching);
+  const shadow = useSymbolShadow(active, !!layers.on.shadow || watching);
+  const vigilando = useVigilando(layers.on.alerts || watching ? active : null);
+  const chartEvents = useChartEvents(active, !!layers.on.earnings || !!layers.on.macro || watching);
+  const marks = useMemo(() => {
+    const events = eventMarks(chartEvents);
+    return {
+      operation: operationMarks(operations),
+      shadow: active ? shadowMarks(shadow.positions, active, shadow.names) : [],
+      earnings: events.filter(m => m.kind === 'earnings'),
+      macro: events.filter(m => m.kind === 'macro'),
+      watch: watchMarks(vigilando.items),
+    };
+  }, [operations, shadow, chartEvents, active, vigilando.items]);
   // Lo que el encuadre deja a la vista además de las velas: avisos y posiciones, si su capa está prendida.
   const extraLevels = useMemo(() => [
     ...(layers.on.alerts ? watches.map(w => w.threshold) : []),
@@ -385,6 +426,10 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
           <Crosshair size={14} />
         </button>
       )}
+      {lab && indicator === 'price' && (
+        <button type="button" className="btn market-icon-btn" aria-pressed={panelOpen} aria-label="En este gráfico" title="En este gráfico"
+          onClick={() => setPanelOpen(v => !v)}><PanelRight size={14} /></button>
+      )}
       {indicator === 'price' && (
         <LayersMenu defs={CHART_LAYERS} on={layers.on} onToggle={layers.toggle}
           panel={{ alerts: watches.map(w => ({ id: w.id, label: watchLabel(w), onRemove: () => removeWatch(w.id) })) }} />
@@ -420,7 +465,7 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
           </span>
         </div>
         {/* Owner 17/10: el ON/OFF del barrido pasó a Configuración → Plataforma. */}
-        {renderedTabs}
+        {!hideMetrics && renderedTabs}
         {switchEnabled !== false && actions}
         {ticker?.error.price && <p className="market-price-error" role="status">{ticker.error.price}</p>}
       </header>
@@ -461,7 +506,15 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
                 rightPadBars={display?.candles?.right_pad_bars ?? 10}
                 positionLevels={layers.on.positions ? posLevels : []} extraLevels={extraLevels}
                 alineado={alineado} onDesalinear={() => setAlineado(false)}
-                layers={CHART_LAYERS} layerOn={layers.on} /></div>
+                layers={CHART_LAYERS} layerOn={layers.on} marks={marks}
+                onOpenChat={lab ? (chat, project) => lab.onOpenChat(chat, project) : undefined} onDeleteOperation={removeOperation}
+                onOpenVigil={lab ? lab.onOpenVigil : undefined} /></div>
+              {lab && panelOpen && <ChartPanel symbol={active} lastPrice={closedLast ?? (hasPrice ? ticker!.price : null)}
+                vigils={vigilando.items} onOpenVigil={lab.onOpenVigil} positions={positions} operations={operations}
+                shadowOpen={shadow.positions.filter(p => p.status === 'OPEN')} shadowNames={shadow.names}
+                upcoming={upcomingEvents(chartEvents, todayIso())}
+                attachments={matchAttachments(active, lab.chats, lab.files)}
+                onOpenAttachment={(a: Attachment) => (a.kind === 'chat' ? lab.onOpenChat(a.id) : lab.onOpenFile(a.id))} />}
             </div>
           </section>}
 

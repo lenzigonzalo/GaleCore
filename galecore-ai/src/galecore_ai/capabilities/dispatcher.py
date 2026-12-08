@@ -177,6 +177,7 @@ _ROUTE_TABLE: dict[str, dict[str, str]] = {
     "account.exposure": {"method": "GET", "path": "/Data/Portfolio/Exposure", "param_key": "", "source_param": ""},
     "macro.board": {"method": "GET", "path": "/App/Macro/Board", "param_key": "", "source_param": ""},
     "macro.catalog": {"method": "GET", "path": "/App/Macro/Catalog", "param_key": "", "source_param": ""},
+    "argentina.board": {"method": "GET", "path": "/App/Macro/Argentina", "param_key": "", "source_param": ""},
     "market_data.option_greeks": {
         "method": "GET",
         "path": "/Data/Tastytrade/MarketData/Greeks",
@@ -184,6 +185,31 @@ _ROUTE_TABLE: dict[str, dict[str, str]] = {
         "source_param": "symbol",
     },
 }
+
+
+def build_query_params(route: dict, parameters: dict) -> dict:
+    """Map capability parameters to query parameters for the REST call."""
+    params: dict = {}
+    source = route.get("source_param", "symbol")
+    target = route.get("param_key", "symbol")
+
+    if source and source in parameters:
+        params[target] = parameters[source]
+
+    # Pass through additional params (e.g. MaxDTE/TargetDte for gamma_exposure)
+    for k, v in parameters.items():
+        if k != source and v is not None:
+            params[k] = v
+
+    # Without a range GaleCore answers 500; a calendar asked "from now" gets the next N days (H5/H7: the call came bare).
+    days = route.get("default_window_days")
+    if days and not {k.lower() for k in params} & {"from", "to"}:
+        today = datetime.now(ZoneInfo("America/New_York")).date()
+        params["From"], params["To"] = today.isoformat(), (today + timedelta(days=days)).isoformat()
+        # Only the market-moving releases (NFP, CPI, PPI, GDP, income/spending, retail): the full list takes ~40 s.
+        params.setdefault("ReleaseIds", "50,10,46,53,54,9")
+
+    return params
 
 
 class CapabilityDispatcher:
@@ -302,27 +328,7 @@ class CapabilityDispatcher:
 
     def _build_query_params(self, route: dict, parameters: dict) -> dict:
         """Map capability parameters to query parameters for the REST call."""
-        params: dict = {}
-        source = route.get("source_param", "symbol")
-        target = route.get("param_key", "symbol")
-
-        if source and source in parameters:
-            params[target] = parameters[source]
-
-        # Pass through additional params (e.g. MaxDTE/TargetDte for gamma_exposure)
-        for k, v in parameters.items():
-            if k != source and v is not None:
-                params[k] = v
-
-        # Without a range GaleCore answers 500; a calendar asked "from now" gets the next N days (H5/H7: the call came bare).
-        days = route.get("default_window_days")
-        if days and not {k.lower() for k in params} & {"from", "to"}:
-            today = datetime.now(ZoneInfo("America/New_York")).date()
-            params["From"], params["To"] = today.isoformat(), (today + timedelta(days=days)).isoformat()
-            # Only the market-moving releases (NFP, CPI, PPI, GDP, income/spending, retail): the full list takes ~40 s.
-            params.setdefault("ReleaseIds", "50,10,46,53,54,9")
-
-        return params
+        return build_query_params(route, parameters)
 
     def _build_headers(self) -> dict:
         headers: dict = {"Accept": "application/json"}

@@ -184,3 +184,92 @@ export function groupPositions(positions: PositionResponse[]): GroupedPosition[]
     return { underlyingSymbol: sym, legs, legCount: legs.length, unrealizedPnl, realizedToday, typeLabel };
   });
 }
+
+// ── Tableros como receta (WS-0107, D-0018): formato de los valores de una pieza ──
+const MINUS = '−';
+
+/** Número en es-AR a mano (miles con punto, coma decimal), igual en cualquier entorno; sin signo. */
+function esNum(abs: number, decimals: number): string {
+  const [int, dec] = abs.toFixed(decimals).split('.');
+  const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return dec ? `${grouped},${dec}` : grouped;
+}
+const signOf = (n: number, plus: boolean) => n < 0 ? MINUS : plus && n > 0 ? '+' : '';
+
+/**
+ * Valor de una pieza de tablero según la receta: `format` (price, int, pct, date, compact, change; level cuando la unidad la trae
+ * la fila) y `unit` (usd, musd, busd, pct, pts, %, pb). Sin `format`, la unidad decide: pct → porcentaje, plata → compacto,
+ * % y pb → nivel con su sufijo, el resto → número de 2 decimales.
+ */
+export function fmtBoardValue(value: unknown, unit?: string | null, format?: string | null): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (format === 'date') {
+    const d = typeof value === 'number' ? new Date(value > 1e10 ? value : value * 1000) : new Date(String(value).length <= 10 ? String(value) + 'T00:00:00' : String(value));
+    if (Number.isNaN(d.getTime())) return String(value);
+    return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+    const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : value + 'Z');   // sin zona viene en UTC
+    if (!Number.isNaN(d.getTime())) {
+      const p = (x: number) => String(x).padStart(2, '0');
+      return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+  }
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(n)) return typeof value === 'string' ? value : '—';
+  const money = unit === 'usd' || unit === 'musd' || unit === 'busd';
+  const abs = Math.abs(n);
+  // §9: «change» = cambio con signo en la unidad del campo (% en precios, pb en tasas, puntos en volatilidad), como Macro.
+  if (format === 'change' && !money && unit !== 'pct') {
+    const body = unit === 'pb' ? esNum(Math.round(abs), 0) : esNum(abs, 2);
+    return `${n > 0 ? '+' : n < 0 ? MINUS : ''}${body}${unit === '%' ? ' %' : unit === 'pb' ? ' pb' : ''}`;
+  }
+  // «level» (unidad que trae la fila) y las unidades «%» y «pb»: el nivel con los decimales que pide su magnitud.
+  if (format === 'level' || (!format && (unit === '%' || unit === 'pb'))) {
+    if (unit === 'rel') return '';   // un cociente se lee por su cambio, no por su nivel
+    const text = unit === 'pb' ? esNum(Math.round(abs), 0) : abs >= 1000 ? esNum(abs, 1).replace(/,0$/, '') : abs >= 10 || unit === '%' ? esNum(abs, 2) : abs >= 1 ? esNum(abs, 4) : esNum(abs, 6);
+    return `${n < 0 ? MINUS : ''}${text}${unit === '%' ? ' %' : unit === 'pb' ? ' pb' : ''}`;
+  }
+  const kind = format === 'change' ? (unit === 'pct' ? 'pct' : 'compact') : format || (unit === 'pct' ? 'pct' : money ? 'compact' : 'price');
+  if (kind === 'int') return signOf(n, false) + esNum(Math.round(abs), 0);
+  if (kind === 'pct') return `${signOf(n, true)}${esNum(abs, 2)} %`;
+  if (kind === 'compact') {
+    if (unit === 'usd' || unit === 'musd' || unit === 'busd') {
+      const millions = unit === 'musd' ? abs : unit === 'busd' ? abs * 1000 : abs / 1e6;
+      const body = millions >= 1000 ? `${esNum(millions / 1000, 1)} mil M` : `${esNum(millions, 0)} M`;
+      return `${signOf(n, true)}${body}`;
+    }
+    const body = abs >= 1e6 ? `${esNum(abs / 1e6, 1)} M` : abs >= 1000 ? `${esNum(abs / 1000, 1)} mil` : esNum(abs, abs < 100 && !Number.isInteger(abs) ? 1 : 0);
+    return signOf(n, false) + body;
+  }
+  return signOf(n, false) + esNum(abs, 2);   // price, pts
+}
+
+/** Una pieza pinta verde/rojo sólo los valores de plata y de porcentaje. */
+export function boardTone(value: unknown, unit?: string | null, format?: string | null): 'up' | 'down' | undefined {
+  const signed = unit === 'usd' || unit === 'musd' || unit === 'busd' || unit === 'pct' || format === 'pct' || format === 'change';
+  const n = typeof value === 'number' ? value : NaN;
+  return signed && Number.isFinite(n) && n !== 0 ? (n > 0 ? 'up' : 'down') : undefined;
+}
+
+// ── Formatos de la guía §7.2 (es-AR, WS-0126). Las vistas migran a éstos por tandas. ──────────────────────────────
+// Usan `esNum` y `signOf` de arriba: es-AR igual en cualquier entorno y el menos tipográfico (U+2212).
+const esAR = (n: number, decimals: number) => esNum(Math.abs(n), decimals);
+
+/** Monto con moneda explícita: `128.460,25 USD`, `−668,00 USD`; `signed` agrega «+» a los positivos. Faltante: «—». */
+export function fmtAmount(n: number | null | undefined, currency = 'USD', opts: { decimals?: number; signed?: boolean } = {}): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${signOf(n, !!opts.signed)}${esAR(n, opts.decimals ?? 2)} ${currency}`;
+}
+
+/** Variación porcentual con signo: `+0,68 %`, `−2,41 %`, `0,00 %`. */
+export function fmtChangePct(n: number | null | undefined, decimals = 2): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${signOf(n, true)}${esAR(n, decimals)} %`;
+}
+
+/** Puntos porcentuales con signo: `−0,8 pp`. */
+export function fmtPp(n: number | null | undefined, decimals = 1): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${signOf(n, true)}${esAR(n, decimals)} pp`;
+}

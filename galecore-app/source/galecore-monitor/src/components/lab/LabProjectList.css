@@ -20,7 +20,7 @@
 .lab-group-loose-chats { border:0; padding:0; margin:0; }
 .lab-group-loose-chats .lab-chat-row svg { color:var(--group-color); }
 .lab-group-editor { margin:4px 3px 12px; padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--bg-tertiary); color:var(--text-secondary); font:var(--font-label) var(--font-sans); }
-.lab-group-options { position:fixed; z-index:160; display:flex; flex-direction:column; gap:5px; width:min(220px,calc(calc(100 * var(--vw)) - 16px)); max-height:calc(calc(100 * var(--vh)) - 16px); overflow-y:auto; padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--bg-tertiary); box-shadow:var(--shadow-sm); color:var(--text-secondary); font:var(--font-label)/1.4 var(--font-sans); }
+.lab-group-options { position:fixed; z-index:160; display:flex; flex-direction:column; gap:5px; width:min(220px,calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow-y:auto; padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--bg-tertiary); box-shadow:var(--shadow-sm); color:var(--text-secondary); font:var(--font-label)/1.4 var(--font-sans); }
 .lab-group-options > button { display:block; width:100%; padding:5px 6px; border:0; border-radius:5px; background:transparent; color:var(--text-primary); font:inherit; text-align:left; cursor:pointer; }
 .lab-group-options > button:hover { background:var(--bg-hover); }
 .lab-group-options label,.lab-group-editor label { display:block; font-size:var(--font-label); }
@@ -50,6 +50,10 @@
   .lab-project-list .lab-more[aria-expanded=true] { opacity:1; pointer-events:auto; }
 }
 /* Proyectos | Conversaciones (owner 17/10) */
+.lab-list-head { display:flex; align-items:stretch; gap:6px; margin:0 4px 12px; }
+.lab-list-head .lab-list-tabs { flex:1; margin:0; }
+.lab-list-hide { display:grid; place-items:center; flex:none; width:34px; padding:0; border:1px solid var(--border-dark); border-radius:8px; background:transparent; color:var(--text-muted); cursor:pointer; }
+.lab-list-hide:hover { background:var(--bg-hover); color:var(--text-primary); }
 .lab-list-tabs { display:flex; gap:2px; margin:0 4px 12px; padding:2px; border:1px solid var(--border-dark); border-radius:8px; }
 .lab-list-tabs button { flex:1; padding:6px 8px; border:0; border-radius:6px; background:transparent; color:var(--text-muted); font:var(--font-label) var(--font-sans); cursor:pointer; }
 .lab-list-tabs button[aria-selected=true] { background:var(--bg-hover); color:var(--text-primary); }
@@ -78,3 +82,41 @@
 .lab-project-list .lab-favorite:focus-visible { outline:2px solid var(--focus-ring); outline-offset:1px; }
 .lab-project-list .lab-list-tabs button,.lab-project-list .lab-group-toggle { font-size:14px; }
 .lab-group-options > .lab-option-sync small { display:block; margin-top:1px; font-size:11px; color:var(--text-muted); }
+
+/* WS-0107 (owner 03/12): la lista pega con la barra de pestañas — letra pareja de 14 px sin negritas, un cuadrado del
+   color del proyecto (como su píldora), el elegido con el tinte de su color, acciones y estrella sólo al pasar. */
+.lab-plist.lab-project-list { --pl-hover:#1c1c1c; font-size:14px; }
+.lab-plist .lab-list-head { margin:0 2px 8px; }
+.lab-plist .lab-list-tabs { padding:3px; border-color:#262626; background:#111; border-radius:9px; }
+.lab-plist .lab-list-tabs button { padding:5px 8px; font-size:13px; color:#8a8a8a; border-radius:6px; }
+.lab-plist .lab-list-tabs button[aria-selected=true] { background:#222; color:#ececec; }
+.lab-plist .lab-project-heading > div { justify-content:flex-end; gap:2px; margin:0 2px 4px; }
+.lab-plist .lab-list-action { width:30px; height:30px; border-radius:7px; color:#7d7d7d; }
+.lab-plist .lab-list-action svg { width:17px; height:17px; }
+.lab-plist .lab-list-action:hover { background:var(--pl-hover); color:#ececec; }
+.lab-plist .lab-project-row { margin:0 2px 2px; border-radius:8px; transition:background .12s; }
+.lab-plist .lab-project-row:hover { background:var(--pl-hover); }
+.lab-plist .lab-project-row.selected { background:color-mix(in srgb, var(--pc, #19d3c5) 18%, transparent); }
+.lab-plist .lab-project-row.selected .lab-project-select { color:#f2f2f2; }
+.lab-plist.lab-project-list .lab-project-select { gap:10px; padding:7px 6px; font:400 14px/1.4 var(--font-sans); color:#d6d6d6; }
+.lab-plist .lab-project-select > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.lab-proj-mark { flex:none; width:10px; height:10px; border-radius:3px; background:var(--pc, #19d3c5); }
+.lab-plist .lab-favorite { flex:0 0 22px; width:22px; padding:3px; opacity:0; transition:opacity .12s; }
+.lab-plist .lab-favorite svg { width:13px; height:13px; }
+.lab-plist .lab-project-row:hover .lab-favorite, .lab-plist .lab-chat-row:hover .lab-favorite, .lab-plist .lab-favorite:focus-visible { opacity:1; }
+.lab-plist .lab-favorite[aria-pressed=true] { opacity:1; color:#c9a04a; }
+.lab-plist .lab-project-chats { margin:0 2px 6px 24px; padding-left:8px; border-left:1px solid #262626; }
+.lab-plist.lab-project-list .lab-chat-row > .lab-chat-select { gap:8px; padding:6px 6px; font:400 13.5px/1.35 var(--font-sans); color:#c8c8c8; }
+.lab-plist .lab-chat-row { border-radius:7px; }
+.lab-plist .lab-chat-row:hover { background:var(--pl-hover); }
+.lab-plist .lab-chat-select[aria-current=page] { color:#f2f2f2; }
+.lab-plist .lab-chat-row:has(.lab-chat-select[aria-current=page]) { background:#1f1f1f; }
+.lab-plist.lab-project-list .lab-chat-provider { font-size:11.5px; color:#6f6f6f; }
+.lab-plist .lab-project-new { padding:6px 6px; font-size:13px; color:#7d7d7d; border-radius:7px; }
+.lab-plist .lab-project-new:hover { background:var(--pl-hover); color:#19d3c5; }
+.lab-plist .lab-group-toggle { padding:6px 8px; font-size:12px; font-weight:400; letter-spacing:.04em; color:#8a8a8a; text-transform:uppercase; }
+.lab-plist .lab-sidebar-group-content { margin-left:12px; border-left-color:#262626; }
+.lab-plist .lab-ungrouped-heading { padding:6px 8px; font-size:12px; letter-spacing:.04em; color:#8a8a8a; text-transform:uppercase; }
+.lab-plist .lab-search { margin:0 2px 8px; padding:6px 10px; background:#151515; border:1px solid #262626; }
+.lab-plist .lab-search:focus-within { border-color:#19d3c5; }
+.lab-plist .lab-list-action svg + svg { width:10px; height:10px; margin-left:-6px; }

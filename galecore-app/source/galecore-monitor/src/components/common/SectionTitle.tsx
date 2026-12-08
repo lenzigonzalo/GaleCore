@@ -23,7 +23,7 @@ interface Props {
  *
  * `children` va alineado a la derecha, que es donde las estrategias ponen References y su switch.
  */
-export function SectionTitle({ title, badge, accent = '#a3d86c', children, style }: Props) {
+export function SectionTitle({ title, badge, accent = 'var(--interaction)', children, style }: Props) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, ...style }}>
       <span style={{ fontSize: 24, fontWeight: 600, color: 'var(--text-primary)' }}>{title}</span>

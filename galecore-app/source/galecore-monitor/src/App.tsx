@@ -6,7 +6,7 @@ import { LiveWatchlist } from './components/ticker/LiveWatchlist';
 import { StatusBar } from './components/layout/StatusBar';
 import type { Tab } from './components/layout/TabNav';
 import { DESTINATIONS } from './components/layout/navigation';
-import { Resumen } from './pages/Resumen';
+import { Hoy } from './pages/Hoy';
 import { Macro } from './pages/Macro';
 import { Argentina } from './pages/Argentina';
 import { WorkspaceNav } from './components/layout/WorkspaceNav';
@@ -51,6 +51,8 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
   const [labVisited, setLabVisited] = useState(tab === 'lab');
   const [selectedSpec, setSelectedSpec] = useState<string | null>(null);
   const [projectRequest, setProjectRequest] = useState<{ id: string; sequence: number }>();
+  const [chatDraftRequest, setChatDraftRequest] = useState<{ project?: string; text: string; sequence: number }>();
+  const [chartRequest, setChartRequest] = useState<{ symbol: string; sequence: number }>();
   const [marketIndicator, setMarketIndicator] = useState<MarketIndicator>('price');
   const setTab = (next: Tab) => {
     if (next === 'config') { setSetup(false); setSettingsOpen(true); return; }
@@ -63,6 +65,8 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
     if (next !== 'gex') setMarketIndicator('price');
     setCurrentTab(next);
   };
+  /** «Preguntar en el chat» de una ficha de Hoy: abre el Lab en un chat nuevo con el borrador escrito. */
+  const askInChat = (project: string | null, text: string) => { setChatDraftRequest(previous => ({ project: project ?? undefined, text, sequence: (previous?.sequence || 0) + 1 })); setTab('lab'); };
   const openProject = (id: string) => { setProjectRequest(previous => ({ id, sequence: (previous?.sequence || 0) + 1 })); setTab('lab'); };
   const followStrategy = (spec: string) => { setSelectedSpec(spec); setTab('estrategias'); };
   const isLabWorkspace = tab === 'lab';
@@ -130,7 +134,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
   useApplyTextSizes();
 
   return (
-    <div className={'workspace-shell flex flex-col has-watchlist-dock' + (watchlistOpen ? ' watchlist-expanded' : '') + (isLabWorkspace ? ' watchlist-autohide' : '')} style={{ height: 'calc(100 * var(--vh))', backgroundColor: 'var(--bg-primary)', '--watchlist-width': `${watchlistWidth}px` } as React.CSSProperties}>
+    <div className={'workspace-shell flex flex-col has-watchlist-dock' + (watchlistOpen ? ' watchlist-expanded' : '')} style={{ height: '100vh', backgroundColor: 'var(--bg-primary)', '--watchlist-width': `${watchlistWidth}px` } as React.CSSProperties}>
         <WorkspaceHeader status={<StatusBar connectionStatus={socketStatus} lastUpdate={lastUpdate}/>} active={tab} onChange={setTab} onLogout={onLogout}
           onSymbol={async symbol => {
             let store = useGexStore.getState();
@@ -142,9 +146,9 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
             store.setSelectedSymbol(selected);
             if (tab !== 'gex') setMarketIndicator('price');
             setTab('gex');
-          }} navHidden={navHidden} onNavToggle={() => setNavHidden(v => !v)} />
+          }} navHidden={navHidden} onNavToggle={isLabWorkspace ? undefined : () => setNavHidden(v => !v)} />
       <div className="workspace-body flex flex-1">
-      {!navHidden && <WorkspaceNav active={tab} onChange={setTab} onLogout={onLogout} width={navWidth} onResize={setNavWidth} />}
+      {(!navHidden || isLabWorkspace) && <WorkspaceNav active={tab} onChange={setTab} onLogout={onLogout} width={navWidth} onResize={setNavWidth} />}
       <div className="flex flex-col flex-1 min-w-0" style={{ position: 'relative' }}>
 
 
@@ -152,7 +156,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
 
         <main className={"dashboard-main flex-1 " + (isLabWorkspace ? "lab-dashboard-main" : "overflow-auto")} style={{ position: 'relative' }}>
           <>
-          {tab === 'inicio' && <Resumen onNavigate={setTab} />}
+          {tab === 'inicio' && <Hoy onNavigate={setTab} onAskChat={askInChat} />}
 
           {/* Se montan recién al entrar: leen la cuenta de bróker y la lista de usuarios — nada de
               eso tiene sentido traerlo en cada arranque del tablero. */}
@@ -167,10 +171,15 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
           {/* Agentes (GC-0009) se monta al entrar y se refresca cada minuto mientras está abierta. */}
           {tab === 'agentes' && <Agentes />}
           </>
-          {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} projectRequest={projectRequest} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab}/></div>}
+          {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} userId={userId} projectRequest={projectRequest} chatDraftRequest={chatDraftRequest} chartRequest={chartRequest} market={{ subscribeSymbol, unsubscribeSymbol, socketStatus }} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab}/></div>}
         </main>
       </div>
-      <LiveWatchlist open={watchlistOpen} enabled autoHide={isLabWorkspace} width={watchlistWidth} onWidthChange={setWatchlistWidth} onClose={() => setWatchlistOpen(false)} onToggle={() => setWatchlistOpen(v => !v)} onSelect={() => { if (tab !== 'gex') setMarketIndicator('price'); setTab('gex'); }} socketStatus={socketStatus} subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol}/>
+      <LiveWatchlist open={watchlistOpen} enabled compact={isLabWorkspace} width={watchlistWidth} onWidthChange={setWatchlistWidth} onClose={() => setWatchlistOpen(false)} onToggle={() => setWatchlistOpen(v => !v)} onSelect={() => {
+        // Con el Lab a la vista, el símbolo abre (o enfoca) su gráfico en el grupo activo del Lab en vez de saltar a Mercado.
+        const symbol = useGexStore.getState().selectedSymbol;
+        if (isLabWorkspace && symbol) { setChartRequest(previous => ({ symbol, sequence: (previous?.sequence || 0) + 1 })); return; }
+        if (tab !== 'gex') setMarketIndicator('price'); setTab('gex');
+      }} socketStatus={socketStatus} subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol}/>
       </div>
       {settingsOpen && <SettingsModal wizard={setup} onClose={() => setSettingsOpen(false)} />}
     </div>

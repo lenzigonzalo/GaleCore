@@ -654,7 +654,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       ask.context={facts,asked};saveChat(chat);  // lo mide el arnés de pruebas, sea cual sea el motor
       const context=[resume,product,here,facts,asked].filter(Boolean).join('\n\n');
       const engine=engineArgs(chat,p,context,mode);job.file=engine.file;
-      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:{...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})},windowsHide:true,stdio:['pipe','pipe','pipe']});
+      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:{...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',GALECORE_CHAT_ID:chat.id||'',GALECORE_PROJECT_ID:p.id||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})},windowsHide:true,stdio:['pipe','pipe','pipe']});
       const decoder=new StringDecoder('utf8');let pending='';
       const claude=chat.provider!=='codex';
       job.write=o=>{if(!proc.stdin.destroyed&&!proc.stdin.writableEnded)proc.stdin.write(JSON.stringify(o)+'\n');};
@@ -808,7 +808,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     }
     if(req.method==='POST'&&parts[0]==='workspaces'&&parts[1]&&(parts[2]==='rename'||parts[2]==='archive')&&parts.length===3){
       const p=project(parts[1]);
-      if(sharing.isRunning(p)||busy(p))throw fail('El proyecto está trabajando; volvé a intentar al terminar.',409);
+      if(sharing.isRunning(p))throw fail('El proyecto se está sincronizando; volvé a intentar en un momento.',409);   // un turno del chat no bloquea mover piezas
       if(parts[2]==='rename'){const label=String((await readBody(req)).label||'').trim();if(!label||label.length>100)throw fail('Indicá un nombre de hasta 100 caracteres.');setOverride(p.id,{label});json(res,200,{...publicProject(p),label});return true;}
       // Eliminar un proyecto lo borra de verdad con lo que cuelga de él (WS-0063); queda un commit en knowledge/ para deshacerlo.
       if(p.id==='personal')throw fail('El espacio personal no se elimina.');
@@ -818,7 +818,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     }
     if(req.method==='POST'&&parts[0]==='workspaces'&&parts[2]==='files'&&parts[3]&&parts.length===4){
       const p=project(parts[1]), b=await readBody(req), op=parts[3];
-      if(sharing.isRunning(p)||busy(p))throw fail('El proyecto está trabajando; volvé a intentar al terminar.',409);
+      if(sharing.isRunning(p))throw fail('El proyecto se está sincronizando; volvé a intentar en un momento.',409);   // un turno del chat no bloquea mover piezas
       if(op==='write'){
         const target=projectPath(p.dir,b.path,{editable:true});const text=String(b.text??'');
         if(!TEXT.test(target))throw fail('Sólo se editan archivos de texto (md, txt, csv, yaml, py).');
@@ -892,6 +892,35 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       for(const f of projectResearch(kb,p.id)){try{items.push({path:RESEARCH_DIR+'/'+f,name:f,updatedAt:fs.statSync(path.join(kb,'research',f)).mtime.toISOString()});}catch{ /* se borró mientras se leía */ }}
       json(res,200,{informes:items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))});return true;
     }
+    // Portada del proyecto (WS-0107, D-0018): agentes con sus corridas, avisos, estrategias, tableros y archivos los lee el harness (`project overview`); el Lab suma las conversaciones. Sin caché: cada apertura lee el estado de ese momento.
+    if(req.method==='GET'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='overview'&&parts.length===3){
+      const p=project(parts[1]);
+      const data=await new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli','project','overview',p.id],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},(e,out)=>{
+        let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));}
+        // Proyectos de estrategia o heredados no tienen workspace.json en el harness: portada vacía (sólo conversaciones), no error.
+        if(!parsed?.project&&/^no project /.test(String(parsed?.error||'')))return resolve({project:p.id,label:p.label,agents:[],alerts:[],strategies:[],files:[],boards:[]});
+        if(e&&!parsed?.project)return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));
+        resolve(parsed);
+      }));
+      const chats=listChats().filter(c=>c.project===p.id).map(c=>{const m=loadChat(c.id).messages;return {id:c.id,title:c.title,updated:m.at(-1)?.at||c.createdAt||null};}).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
+      json(res,200,{...data,chats});return true;
+    }
+    // Tablero editable (WS-0107 paso 4): biblioteca de piezas y edición por ops las resuelve el harness (`board library|apply`); nunca llama al modelo.
+    const boardCli=(args,bad)=>new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli',...args],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:4*1024*1024},(e,out)=>{
+      let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la respuesta del harness para el tablero.',502));}
+      resolve({status:parsed&&parsed.ok===false&&!Array.isArray(parsed.applied)?bad:200,body:parsed});   // apply con fallas parciales: 200 tal cual (applied/failed)
+    }));
+    if(req.method==='GET'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='boards'&&parts[3]==='library'&&parts.length===4){
+      project(parts[1]);const r=await boardCli(['board','library'],502);json(res,r.status,r.body);return true;
+    }
+    if(req.method==='POST'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='boards'&&parts[3]&&parts[4]==='apply'&&parts.length===5){
+      const p=project(parts[1]),b=await readBody(req)||{};
+      if(!/^[a-zA-Z0-9-]+$/.test(parts[3]))throw fail('Nombre de tablero inválido: sólo letras, números y guiones.');
+      if(!Array.isArray(b.ops)||!b.ops.length)throw fail('Indicá al menos un cambio (ops).');
+      if(sharing.isRunning(p))throw fail('El proyecto se está sincronizando; volvé a intentar en un momento.',409);   // un turno del chat no bloquea mover piezas
+      const title=typeof b.title==='string'&&b.title.trim()?['--title',b.title.trim().slice(0,120)]:[];   // plantilla de ＋ Abrir: crea el tablero si no existe
+      const r=await boardCli(['board','apply',parts[3],'--project',p.id,'--ops',JSON.stringify(b.ops),...title],400);json(res,r.status,r.body);return true;
+    }
     if(req.method==='GET'&&parts[0]==='workspaces'&&parts[2]==='files'){
       const p=project(parts[1]), rel=url.searchParams.get('path');
       if(rel&&rel.startsWith(RESEARCH_DIR+'/')){json(res,200,{path:rel,text:readResearch(kb,p.id,rel)});return true;}
@@ -925,6 +954,8 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
         const mentions=mentionLine(b.mentions,root);if(mentions)prompt=mentions+'\n\n'+(prompt||text);
         json(res,202,send(c,words,{mode:b.mode,attachments:files,prompt:prompt||text}));return true;}
       if(req.method==='POST'&&parts[2]==='rename'){const title=String((await readBody(req)).title||'').trim();if(!title||title.length>100)throw fail('Indicá un nombre de hasta 100 caracteres.');c.title=title;c.titleLocked=true;saveChat(c);json(res,200,{id:c.id,title});return true;}
+      // Mover la conversación a otro proyecto (WS-0107): el proyecto destino tiene que existir y la conversación no puede estar respondiendo.
+      if(req.method==='POST'&&parts[2]==='move'){const to=String((await readBody(req)).project||'').trim();project(to);if(jobs.has(c.id))throw fail('La conversación está respondiendo. Detenela antes de moverla.',409);c.project=to;saveChat(c);json(res,200,{id:c.id,project:to});return true;}
       // Eliminar saca la conversación del historial; el archivo pasa a chats-borradas/ (local, no se muestra).
       if(req.method==='POST'&&parts[2]==='delete'){if(jobs.has(c.id))throw fail('La conversación está respondiendo. Detenela antes de eliminarla.',409);fs.mkdirSync(removedDir,{recursive:true});fs.renameSync(path.join(chatDir,c.id+'.json'),path.join(removedDir,c.id+'.json'));json(res,200,{deleted:c.id});return true;}
       // Respuesta del trader a un pedido de permiso: permitir, permitir siempre (la sugerencia del motor, como «no volver a

@@ -1,0 +1,42 @@
+# Qué cambió en cada versión de tablero y qué feedback lo originó (GC-AI-0016). La más nueva primero.
+skill_id: tablero
+versions:
+  - version: "1.4.1"
+    date: 2026-12-04
+    changes: >
+      Segunda revisión de Codex: apply valida datos, no el dibujo (los field de vega los cuida el modelo); gex_profile con
+      2 fields; precios con format de 2 decimales fijos (el monitor pone hasta 2).
+    feedback: []
+  - version: "1.4.0"
+    date: 2026-12-04
+    changes: >
+      Revisión de Codex (04/12): hasta 3 fuentes más la principal, sin usermeta; el monitor pone fechas dd/mm y hasta
+      2 decimales (intradiario: axis.format «%H:%M»); con format, 2 decimales fijos sin «~» (BADLAR
+      salía con 4 y los bonos con precisión variable).
+    feedback: []
+  - version: "1.3.0"
+    date: 2026-12-03
+    changes: >
+      Forma vega (WS-0107, owner 03/12): gráfico libre de Vega-Lite con cálculos en transform y hasta 4 fuentes de
+      GaleCore, para no pedir backend por cada vista (variaciones, comparaciones, torta, ranking, números grandes).
+    feedback: []
+  - version: "1.2.0"
+    date: 2026-12-02
+    changes: >
+      Tablero editable (WS-0107 paso 4, owner 02/12): el trader también mueve, agranda y suma piezas a mano, así que la
+      skill conoce `layout` (grilla de 12 columnas, mínimos por forma) y prefiere `add_library` cuando la pieza está en
+      la biblioteca (`board library`): menos tokens que armarla con `add`.
+    feedback: []
+  - version: "1.1.0"
+    date: 2026-12-02
+    changes: >
+      Rápido y barato (owner 02/12: «si es caro no tiene sentido»): un pedido = un `board apply` con todas las
+      operaciones; sin explorar antes (galecore list, sources query, gap add); rutas verificadas de los datos más
+      pedidos (velas, GEX, índices diarios) para no tener que buscarlas.
+    feedback: []
+  - version: "1.0.0"
+    date: 2026-12-02
+    changes: >
+      Primera versión (WS-0107, D-0018 §3, pedido del owner 02/12): el tablero es una receta que el modelo escribe con
+      comandos board y el monitor dibuja y refresca sin modelo; reemplaza a html_board para tableros nuevos.
+    feedback: []

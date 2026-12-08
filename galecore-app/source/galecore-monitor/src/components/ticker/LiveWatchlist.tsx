@@ -13,18 +13,17 @@ import { useAppConfigStore } from '../../store/useAppConfigStore';
 import type { ConnectionStatus } from '../../socket/useMarketSocket';
 import './LiveWatchlist.css';
 import { AccountMenu } from '../layout/AccountMenu';
-import { cssPx } from '../../utils/appZoom';
 
 const CACHE = 'galecore.watchlist';
 const readCache = (): Watchlist | null => { try { return parseWatchlist(JSON.parse(localStorage.getItem(CACHE) || 'null')); } catch { return null; } };
 
 /** Watchlist de la cuenta (preferencia `watchlist`): grupos, agregados y quitados sobreviven a recargar. Quitar un
  *  ticker de la plataforma no toca su universo: sólo lo saca de esta lista. */
-export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, socketStatus, subscribeSymbol, unsubscribeSymbol, onOpenSettings, onLogout, accountActive, width = 420, onWidthChange, autoHide = false }: {
+export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, socketStatus, subscribeSymbol, unsubscribeSymbol, onOpenSettings, onLogout, accountActive, width = 420, onWidthChange, compact = false }: {
   open:boolean; enabled:boolean; onClose:()=>void; onToggle?:()=>void; onSelect:()=>void; socketStatus:ConnectionStatus;
   subscribeSymbol:(symbol:string)=>void; unsubscribeSymbol:(symbol:string)=>void;
   onOpenSettings?:()=>void; onLogout?:()=>void; accountActive?:boolean;
-  width?:number; onWidthChange?:(width:number)=>void; autoHide?:boolean;
+  width?:number; onWidthChange?:(width:number)=>void; compact?:boolean;   // compact (Chat): la columna sólo trae la watchlist; avisos y calendario viven en el asistente del Chat (paso 2)
 }) {
   const { tickers, rules, rulesLoading, rulesError, loadRules, adHocSearch, adHocSymbols, pinAdHoc, unpinAdHoc, selectedSymbol, setSelectedSymbol } = useGexStore();
   const { tickers: platformTickers, loading: platformLoading, error: platformError } = useAppConfigStore();
@@ -35,25 +34,20 @@ export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, sock
   const [message,setMessage] = useState('');
   const [refreshKey,setRefreshKey] = useState(0);
   const [panelMode, setPanelMode] = useState<'watchlist' | 'calendar' | 'alerts'>('watchlist');
-  const [revealed, setRevealed] = useState(false);
-  const revealEdge = useRef<HTMLButtonElement>(null);
-  useEffect(() => { setRevealed(false); }, [autoHide]);
+  useEffect(() => { if (compact) setPanelMode('watchlist'); }, [compact]);
   const calendarMode = panelMode === 'calendar';
   const alertsMode = panelMode === 'alerts';
   const togglePanel = (next: typeof panelMode) => {
     setPanelMode(next);
-    if (open && panelMode === next) {
-      if (autoHide) revealEdge.current?.focus();
-      setRevealed(false);
-    }
     if (!open || panelMode === next) (onToggle ?? onClose)();
   };
   const openRef = useRef(open);
   openRef.current = open;
   // El aviso del strike pide decidir ya: suena y abre la campana, esté donde esté el usuario.
   const openAlerts = () => { setPanelMode('alerts'); if (!openRef.current) (onToggle ?? onClose)(); };
-  const { alerts: strike, notice: strikeNotice } = useStrikeAlerts(enabled, openAlerts);
-  const agentAlerts = useAgentAlerts(enabled, openAlerts);
+  // En el Chat los avisos los consulta el asistente: acá no se consultan dos veces.
+  const { alerts: strike, notice: strikeNotice } = useStrikeAlerts(enabled && !compact, openAlerts);
+  const agentAlerts = useAgentAlerts(enabled && !compact, openAlerts);
   const panel = useRef<HTMLElement>(null);
   const drag = useRef<{x:number; width:number} | null>(null);
   const resize = (next:number) => onWidthChange?.(Math.max(360, Math.min(720, next)));
@@ -99,14 +93,14 @@ export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, sock
   useEffect(() => {
     if (!open || !enabled) return;
     const previous = document.activeElement as HTMLElement | null;
-    if (!autoHide || previous?.matches(':focus-visible')) panel.current?.querySelector<HTMLButtonElement>('[data-close]')?.focus();
+    panel.current?.querySelector<HTMLButtonElement>('[data-close]')?.focus();
     const keys = (e:KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); onCloseRef.current(); }
 
     };
     document.addEventListener('keydown',keys);
-    return () => { document.removeEventListener('keydown',keys); if (!autoHide) previous?.focus(); };
-  },[open,enabled,autoHide]);
+    return () => { document.removeEventListener('keydown',keys); previous?.focus(); };
+  },[open,enabled]);
   const pick = (symbol:string, group:string) => {
     const normalized=symbol.trim().toUpperCase();
     if (!normalized) return;
@@ -121,35 +115,22 @@ export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, sock
     const pinned=pinAdHoc(symbol);
     if (pinned) {setSelectedSymbol(pinned);setMessage('');onSelect();}
   };
-  return <div className={autoHide && enabled ? 'lw-reveal' + (revealed || open ? ' is-open' : '') : undefined}
-    onPointerEnter={event => { if (autoHide && event.pointerType !== 'touch') setRevealed(true); }}
-    onPointerLeave={event => {
-      if (!autoHide || drag.current || event.currentTarget.querySelector('.lw-tools :focus-visible, .lw-drawer :focus-visible')) return;
-      setRevealed(false);
-    }}
-    onFocusCapture={event => { if (autoHide && event.target.matches(':focus-visible')) setRevealed(true); }}
-    onBlurCapture={event => {
-      if (autoHide && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) setRevealed(false);
-    }}
-    onKeyDown={event => {
-      if (autoHide && event.key === 'Escape') { revealEdge.current?.focus(); setRevealed(false); }
-    }}>
-    {autoHide && enabled && <button ref={revealEdge} type="button" className="lw-reveal-edge" aria-label="Mostrar paneles de mercado" aria-controls="lw-tools" aria-expanded={revealed || open} onClick={() => setRevealed(value => !value)} />}
+  return <div>
     {enabled && <nav id="lw-tools" className="lw-tools" aria-label="Paneles de mercado"><button aria-label="Abrir watchlist" aria-expanded={open && panelMode === 'watchlist'} aria-controls="lw-panel" className={open && panelMode === 'watchlist' ? "active" : ""} onClick={() => togglePanel('watchlist')}><Bookmark size={23}/></button>
-      <button aria-label="Abrir calendario" aria-expanded={open && calendarMode} aria-controls="lw-panel" className={open && calendarMode ? 'active' : ''} onClick={() => togglePanel('calendar')}><CalendarDays size={23}/></button>
+      {!compact && <><button aria-label="Abrir calendario" aria-expanded={open && calendarMode} aria-controls="lw-panel" className={open && calendarMode ? 'active' : ''} onClick={() => togglePanel('calendar')}><CalendarDays size={23}/></button>
       <button aria-label="Abrir avisos" aria-expanded={open && alertsMode} aria-controls="lw-panel" className={open && alertsMode ? 'active' : ''} onClick={() => togglePanel('alerts')}><Bell size={23}/>{(strike.length > 0 || strikeNotice) && <i className="lw-badge" aria-label={`${strike.length} cerca del strike`} />}</button>
-      {onOpenSettings&&<div className="lw-account"><AccountMenu docked onOpenSettings={onOpenSettings} onLogout={onLogout} active={accountActive}/></div>}</nav>}
+      {onOpenSettings&&<div className="lw-account"><AccountMenu docked onOpenSettings={onOpenSettings} onLogout={onLogout} active={accountActive}/></div>}</>}</nav>}
     <aside id="lw-panel" ref={panel} className="lw-drawer" style={{width}} aria-labelledby="lw-title" hidden={!open || !enabled}>
       <div className="lw-resize" role="separator" tabIndex={0} aria-label={alertsMode ? 'Ancho de avisos' : calendarMode ? 'Ancho de calendario' : 'Ancho de watchlist'} aria-orientation="vertical" aria-valuemin={360} aria-valuemax={720} aria-valuenow={width}
         title="Arrastrá para ajustar el ancho · doble clic para restablecer"
-        onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus(); drag.current={x:cssPx(e.clientX),width}; e.currentTarget.setPointerCapture(e.pointerId); }}
-        onPointerMove={e => { if (drag.current) resize(drag.current.width + drag.current.x - cssPx(e.clientX)); }}
+        onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus(); drag.current={x:e.clientX,width}; e.currentTarget.setPointerCapture(e.pointerId); }}
+        onPointerMove={e => { if (drag.current) resize(drag.current.width + drag.current.x - e.clientX); }}
         onPointerUp={e => { drag.current=null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
         onPointerCancel={() => { drag.current=null; }} onLostPointerCapture={() => { drag.current=null; }}
         onDoubleClick={() => resize(420)}
         onKeyDown={e => { if (['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) { e.preventDefault(); resize(e.key==='Home' ? 360 : e.key==='End' ? 720 : width + (e.key==='ArrowLeft' ? 20 : -20)); } }}/>
       <header><h2 id="lw-title">{alertsMode ? 'Avisos' : calendarMode ? 'Calendario' : 'Watchlist'}</h2><div>{panelMode === 'watchlist' && <><button className="lw-close" aria-label="Actualizar cotizaciones" title="Actualizar cotizaciones" onClick={() => setRefreshKey(v => v + 1)}><RefreshCw size={18}/></button><button className="lw-close" aria-label="Agregar símbolo a la watchlist" aria-expanded={searchOpen} onClick={() => setSearchOpen(v => !v)}><Plus size={21}/></button></>}{panelMode === 'watchlist' ? <ColumnsMenu hidden={columns.hidden} onToggle={columns.toggle}/>
-        : <button className="lw-close" data-close aria-label={alertsMode ? 'Cerrar avisos' : 'Cerrar calendario'} onClick={() => { if (autoHide) { revealEdge.current?.focus(); setRevealed(false); } onClose(); }}><X size={21}/></button>}</div></header>
+        : <button className="lw-close" data-close aria-label={alertsMode ? 'Cerrar avisos' : 'Cerrar calendario'} onClick={onClose}><X size={21}/></button>}</div></header>
       <div className="lw-content">
         {enabled && open && calendarMode && <CalendarDock symbols={symbols} />}
         {enabled && alertsMode && <SupervisorAlerts embedded strike={strike} strikeNotice={strikeNotice} agents={agentAlerts} />}

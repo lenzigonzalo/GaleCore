@@ -430,6 +430,7 @@ def test_versions_stored_without_the_new_fields_keep_their_hash(kb, research_ref
     del (data["content"]["parameters"], data["content"]["management"], data["content"]["change"],
          data["content"]["simulated_amount_usd"], data["content"]["limits"], data["content"]["thesis"],
          data["content"]["symbol"], data["content"]["horizon"], data["content"]["stage"])
+    data.pop("from_chat", None), data.pop("project", None)   # WS-0107: nor the thread fields
     for r in data["content"]["rules"]:   # WS-0107: rules stored before have no watch
         del r["watch"]
     old = {k: v for k, v in data.items() if k != "content_hash"}

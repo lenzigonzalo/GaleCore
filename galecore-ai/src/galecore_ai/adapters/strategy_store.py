@@ -19,6 +19,7 @@ from galecore_ai.contracts.strategy import (
     CritiqueDocument,
     StrategyDocument,
     compute_document_hash,
+    dump_without_empty,
 )
 
 
@@ -117,7 +118,7 @@ class FileStrategyStore:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with path.open("x", encoding="utf-8", newline="\n") as fh:
-                fh.write(json.dumps(doc.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n")
+                fh.write(json.dumps(dump_without_empty(doc, ("from_chat", "project")), indent=2, ensure_ascii=False) + "\n")
         except FileExistsError as exc:
             raise StrategyStoreError(f"{path.name} already exists; a change is a new version") from exc
         return path

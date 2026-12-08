@@ -20,9 +20,9 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from galecore_ai.application import project
+from galecore_ai.application import hilo, project
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError
-from galecore_ai.contracts.strategy import compute_document_hash
+from galecore_ai.contracts.strategy import compute_document_hash, dump_without_empty
 from galecore_ai.contracts.supervision import (
     METRIC_LABELS,
     OPTIONS,
@@ -129,7 +129,7 @@ def add(kb: KnowledgeBase, *, symbol: str, metric: str, condition: str, threshol
         rule = WatchRule(id=f"{now.date().isoformat()}-{symbol.lower()}-{metric}-{condition}-{_fmt(threshold)}",
                          created_at=now, symbol=symbol, metric=WatchMetric(metric), condition=WatchCondition(condition),
                          threshold=threshold, words=words, prompt=prompt, until=until, host_model=host_model,
-                         thesis=thesis.strip(), strategies=strategies)
+                         thesis=thesis.strip(), strategies=strategies, **hilo.stamp())
     except (ValueError, ValidationError) as exc:
         raise KnowledgeError(f"Refusing to store the rule: {str(exc)[:200]}") from exc
     rule = _store(kb, rule, now)
@@ -149,7 +149,7 @@ def add_seguimiento(kb: KnowledgeBase, name: str, rule, role: str, *, words: str
     watch_rule = WatchRule(id=f"{now.date().isoformat()}-{w.symbol.lower()}-{w.metric.value}-{w.condition.value}-"
                               f"{_fmt(w.threshold)}", created_at=now, symbol=w.symbol, metric=w.metric,
                            condition=w.condition, threshold=w.threshold, words=words, prompt=prompt,
-                           strategies=[name], role=role)
+                           strategies=[name], role=role, **hilo.stamp())
     return _store(kb, watch_rule, now)
 
 
@@ -167,7 +167,7 @@ def _store(kb: KnowledgeBase, rule: WatchRule, now: datetime) -> WatchRule:
         path = d / f"{rule.id}.json"
     rule = rule.model_copy(update={"content_hash": compute_document_hash(rule.hashable_content())})
     with path.open("x", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(rule.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(dump_without_empty(rule, ("from_chat", "project")), indent=2, ensure_ascii=False) + "\n")
     return rule
 
 
@@ -390,21 +390,26 @@ def _evaluation_alerts(rule: WatchRule, read, cache: dict, names: dict[str, str]
 def evaluate(kb: KnowledgeBase, read, now: datetime) -> tuple[list[Alert], list[str], int]:
     """Check every active rule once. Returns (alerts to write, problems, rules checked). One read per source.
 
-    A rule of a strategy in Seguimiento (``role``) also leaves one line in its runs (WS-0107): not_met, met or failed.
+    Every metric rule leaves one line per pass in ``supervision/runs/<rule>.jsonl`` (``watch_runs``) and a rule of a
+    strategy in Seguimiento (``role``) also one in the strategy's runs (WS-0107): not_met, met or failed.
     A failed read raises a health alert (one per rule and day); a met invalidation stops the strategy's other rules."""
     met = _met(kb)
     active = [r for r in rules(kb) if status(kb, r, now, met) == "active"]
     cache: dict[str, object] = {}
     out, problems = [], []
-    from galecore_ai.application import seguimiento, supervisor
+    from galecore_ai.application import seguimiento, supervisor, watch_runs
     known = {a.key for a in supervisor.alerts(kb)}
     names: dict[str, str] = {}
     stopped: set[str] = set()
 
+    def note(rule: WatchRule, outcome: str, value: float | None, reason: str = "") -> None:
+        seguimiento.note_run(kb, rule, now, outcome, value, reason)     # a strategy's runs (rules with a role)
+        watch_runs.note(kb, rule, now, outcome, value, reason)          # the rule's own runs (not reminders)
+
     def failed(rule: WatchRule, reason: str) -> None:
         problems.append(f"regla {rule.id}: {reason}")
+        note(rule, "failed", None, reason)
         if rule.role:
-            seguimiento.note_run(kb, rule, now, "failed", None, reason)
             alert = seguimiento.failure_alert(kb, rule, reason, now)
             if alert.key not in known:
                 known.add(alert.key)
@@ -442,7 +447,7 @@ def evaluate(kb: KnowledgeBase, read, now: datetime) -> tuple[list[Alert], list[
             failed(rule, f"GaleCore no dio {METRIC_LABELS[rule.metric]} de {rule.symbol or rule.instance_id[:8]}")
             continue
         hit = value <= rule.threshold if rule.condition == WatchCondition.BELOW else value >= rule.threshold
-        seguimiento.note_run(kb, rule, now, "met" if hit else "not_met", value)
+        note(rule, "met" if hit else "not_met", value)
         if not hit:
             continue
         if rule.metric in REMINDERS:

@@ -33,7 +33,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from galecore_ai.application import market_clock, model_run
+from galecore_ai.application import hilo, market_clock, model_run
 from galecore_ai.application.catalog_check import CODE_RUNNERS, cli_commands
 from galecore_ai.application.followup import history as followup_history
 from galecore_ai.application.followup import run_followup
@@ -324,7 +324,9 @@ def _save(kb: KnowledgeBase, task: TaskDefinition) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     # Absent optional fields stay out of the file: a checkout that predates them still reads the task.
-    drop = {f for f in ("result_slug", "scan", "model", "tools", "script") if getattr(task, f) is None}
+    drop = {f for f in ("result_slug", "scan", "model", "tools", "from_chat", "project", "script") if getattr(task, f) is None}
+    if not task.about:
+        drop.add("about")
     if task.runs_on == "pc":
         drop.add("runs_on")
     if task.delivery == ["historial"]:
@@ -617,11 +619,21 @@ def effective_tools(task: TaskDefinition, allowed: list[str]) -> list[str]:
     return [r for r in allowed if r == "Read" or r in task.tools]
 
 
+def _about_strategy(kb: KnowledgeBase, strategy: str | None) -> list[str]:
+    """WS-0107: the ticker of the strategy the task follows (its latest version), if it has one; never guessed."""
+    keys = [k for k in kb.strategies.versions() if k.split("/")[0] == strategy] if strategy else []
+    try:
+        symbol = kb.strategies.load(keys[-1]).content.symbol if keys else ""
+    except Exception:  # noqa: BLE001  (an unreadable version just means no ticker)
+        symbol = ""
+    return [symbol] if symbol else []
+
+
 def create(*, kb: KnowledgeBase, scheduler, task_id: str, strategy: str | None, objective: str, expected_result: str,
            sources: list[str], schedule: Schedule, prompt: str, code_path: Path | None = None,
            now: datetime | None = None, capability: str = "strategy_followup",
            result_slug: str | None = None, model: str | None = None, tools: list[str] | None = None,
-           delivery: list[str] | None = None, runs_on: str | None = None,
+           delivery: list[str] | None = None, runs_on: str | None = None, about: list[str] | None = None,
            script: ScriptSpec | None = None) -> TaskDefinition:
     now = now or datetime.now(UTC)
     runs_on = runs_on or (platform_side() if script is not None else "pc")
@@ -635,7 +647,7 @@ def create(*, kb: KnowledgeBase, scheduler, task_id: str, strategy: str | None, 
                             "modelo, herramientas ni result_slug")
         return _create_script(kb=kb, scheduler=scheduler, task_id=task_id, objective=objective,
                               expected_result=expected_result, sources=sources, schedule=schedule, prompt=prompt,
-                              code_path=code_path or _REPO, now=now, runs_on=runs_on, delivery=delivery,
+                              code_path=code_path or _REPO, now=now, runs_on=runs_on, delivery=delivery, about=about,
                               script=script)
     entry = schedulable_entry(capability)
     if strategy is None and entry.schedulable.runs == "code":
@@ -655,6 +667,8 @@ def create(*, kb: KnowledgeBase, scheduler, task_id: str, strategy: str | None, 
         raise TaskError("esta tarea corre por código, sin modelo ni herramientas para elegir")
     if tools is not None and (bad := [x for x in tools if x not in available_tools(capability)]):
         raise TaskError(f"herramientas fuera de la skill {capability}: {bad}")
+    extra.update(hilo.stamp())
+    extra["about"] = [a.strip().upper() for a in about or [] if a.strip()] or _about_strategy(kb, strategy)
     extra.update({k: v for k, v in (("model", model), ("tools", tools), ("delivery", delivery)) if v is not None and (v or k == "tools")})
     task = TaskDefinition(kind=capability, id=task_id, objective=objective, strategy=strategy,
                           sources=sources, expected_result=expected_result, schedule=schedule, created_at=now,
@@ -671,7 +685,7 @@ def create(*, kb: KnowledgeBase, scheduler, task_id: str, strategy: str | None, 
 
 def _create_script(*, kb: KnowledgeBase, scheduler, task_id: str, objective: str, expected_result: str,
                    sources: list[str], schedule: Schedule, prompt: str, code_path: Path, now: datetime, runs_on: str,
-                   delivery: list[str] | None, script: ScriptSpec) -> TaskDefinition:
+                   delivery: list[str] | None, about: list[str] | None, script: ScriptSpec) -> TaskDefinition:
     """A script agent (WS-0119): not in the catalog, no model; it has its own scheduler entry on either side.
 
     If the entry cannot be made the task is saved anyway, the failure is logged as `scheduler_error` (like
@@ -684,7 +698,8 @@ def _create_script(*, kb: KnowledgeBase, scheduler, task_id: str, objective: str
         scheduler_name=f"{SCHEDULER_FOLDER}\\{task_id}", local_time=local_time_for(schedule, now) if runs_on == "pc" else None,
         code_path=str(code_path), runs_on=runs_on, script=script,
         allowed=[f"script {script.ref} sin modelo: sólo lectura, hasta {script.timeout_s} s"],
-        **({"delivery": delivery} if delivery else {}))
+        about=[a.strip().upper() for a in about or [] if a.strip()],
+        **({"delivery": delivery} if delivery else {}), **hilo.stamp())
     failed: TaskError | None = None
     try:
         scheduler.create(task.scheduler_name, _command(task, code_path), schedule, task.local_time)

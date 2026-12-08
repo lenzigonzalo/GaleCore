@@ -18,6 +18,24 @@ _HERE = Path(__file__).resolve()
 _ROOT = _HERE.parents[2]  # galecore-lab/context/match_request.py → raíz del producto
 SKILLS = _ROOT / "galecore-ai" / "config"
 DESIGN = {"capability": "strategy_design", "skill": "skills/strategy-design/SKILL.md", "score": MIN_SCORE}
+# «Tablero» sin el catálogo seguro («tablero de dólares en Argentina») es el tablero vivo; el .html lo nombra (WS-0107).
+BOARD = {"capability": "tablero", "skill": "skills/tablero/SKILL.md", "score": MIN_SCORE}
+# Un pedido sobre el tablero (armar, cambiar, o «tablero de …» de entrada), no una mención al pasar («gracias por el
+# tablero») ni una negación («no quiero un tablero», «tablero no»). Se mira frase por frase: «No quiero un informe.
+# Armá un tablero» sí es un pedido de tablero.
+BOARD_WORD = re.compile(r"^\W*tablero\b|\b(arm|hac|hag|sum|sac|agreg|quit|cambi|pon|cre|mostr|dej|mov|reemplaz|"
+                        r"actualiz|modific|quiero|necesito)\w*\b(?:\W+\w+){0,6}?\W+tableros?\b", re.I)
+BOARD_NO = re.compile(r"\bno\s+(?:\w+\s+){0,2}?(?:quiero|necesito|hace\s+falta|arm\w*|hag\w*|pid\w*|toqu\w*|cambi\w*|"
+                      r"modifiqu\w*|actualic\w*|sum\w*|saqu\w*)\b.*\btablero|\btableros?\s+no\b", re.I)
+
+
+def board_intent(text):
+    return any(BOARD_WORD.search(c) and not BOARD_NO.search(c) for c in re.split(r"[.;!?\n]+", text))
+
+
+# Skills que van enteras al turno: sin el método, el modelo explora (AGENTS.md, catálogo, --help) a ~30 mil tokens
+# por paso antes de leerla (WS-0107, casos del 03/12: 2-4 min y 200-900 mil tokens por tablero).
+FULL = {"html_board": "Tablero HTML", "tablero": "Tablero vivo"}
 
 sys.stdout.reconfigure(encoding="utf-8")
 try:
@@ -127,6 +145,8 @@ else:
         sys.exit(0)
     if found.get("confident"):
         top = found["matches"][0]
+    elif board_intent(prompt) and not re.search(r"\bhtml\b", prompt, re.I):
+        top = BOARD
     elif found.get("ambiguous"):  # dos o tres parecidas (batería 17/10): la lista corta, sin forzar diseño
         print("[capacidades] Puede ser una de estas; elegí por el sentido del pedido "
               "(`catalog --match` trae su flujo; no busques archivos de skills):")
@@ -154,7 +174,7 @@ if top["score"] >= MIN_SCORE:
     answer = None
     try:  # el «cómo responder» corto de la skill (decisión del owner 13/10: la sesión casi nunca lee la skill)
         text = skill_text(top["skill"])
-        if top["capability"] == "html_board":
+        if top["capability"] in FULL:
             # Ambos motores reciben el método y el diseño canónicos, no sólo la línea de entrega.
             answer = text
         elif top["skill"].endswith(".md") or top["skill"].startswith("space:"):  # su «Cómo responder» (WS-0054)
@@ -165,9 +185,9 @@ if top["score"] >= MIN_SCORE:
     except (OSError, KeyError, IndexError, TypeError, AttributeError, ValueError, subprocess.SubprocessError):
         answer = None
     if answer:
-        label = ("[método completo de Tablero HTML] Aplicá esta skill; sus criterios de generación y diseño "
-                 "tienen prioridad sobre skills genéricas del host." if top["capability"] == "html_board"
-                 else "[cómo responder]")
+        label = (f"[método completo de {FULL[top['capability']]}] Aplicá esta skill (ya la tenés entera: no la "
+                 "busques ni explores antes); sus criterios de generación y diseño tienen prioridad sobre skills "
+                 "genéricas del host." if top["capability"] in FULL else "[cómo responder]")
         print(label + "\n" + answer.strip())
     if top["capability"] == "strategy_design":
         print(f"[método de diseño] Si necesitás la skill completa: {SKILLS / top['skill']} "

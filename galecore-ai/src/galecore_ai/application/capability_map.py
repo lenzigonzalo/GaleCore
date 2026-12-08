@@ -42,6 +42,7 @@ NOT_WATCHED = ("no se vigila solo: cierres, medias, fuerza relativa, fundamentos
 
 # How each thing is built and whether it stays alive. The entry must exist in the catalog.
 _BUILD = {
+    "tablero": ("tablero vivo: piezas con datos de GaleCore", "vivo; mirarlo no gasta modelo"),
     "html_board": ("tablero .html, datos embebidos", "foto a la fecha"),
     "capability_builder": ("agente o skill nueva", "vivo; el agente gasta modelo"),
     "scheduled_report": ("informe o vigilancia de símbolos, programado o a pedido", "vivo; gasta modelo"),

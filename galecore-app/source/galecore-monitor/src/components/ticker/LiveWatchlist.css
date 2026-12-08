@@ -6,9 +6,9 @@
 .lw-account { position:absolute; bottom:12px; right:5px; }
 .lw-account > div > button { padding:0; }
 .lw-account [role="menu"] button { display:flex; width:100%; height:auto; justify-content:flex-start; }
-.lw-drawer { position:fixed; inset:0 48px 0 auto; z-index:60; width:420px; height:calc(100 * var(--dvh)); display:flex; flex-direction:column; background:var(--bg-primary); color:var(--text-primary); border-left:1px solid var(--border); font-size:15px; }
+.lw-drawer { position:fixed; inset:0 48px 0 auto; z-index:60; width:420px; height:100dvh; display:flex; flex-direction:column; background:var(--bg-primary); color:var(--text-primary); border-left:1px solid var(--border); font-size:15px; }
 .lw-drawer[hidden] { display:none; }
-.lw-drawer { max-width:calc(calc(100 * var(--vw)) - 48px); }
+.lw-drawer { max-width:calc(100vw - 48px); }
 .lw-resize { position:absolute; inset:0 auto 0 -5px; width:10px; z-index:3; cursor:col-resize; touch-action:none; }
 .lw-resize:hover,.lw-resize:focus-visible { background:var(--border-light); outline:none; }
 .lw-drawer > header { display:flex; align-items:center; justify-content:space-between; padding:14px 16px; border-bottom:1px solid var(--border); flex-shrink:0; height:48px; }
@@ -41,7 +41,7 @@
 .lw-hidden > span { flex-basis:100%; color:var(--text-secondary); font-size:12px; }
 .lw-hidden button { display:flex; gap:5px; align-items:center; background:var(--bg-tertiary); border:1px solid var(--border); border-radius:5px; padding:5px 8px; color:var(--text-primary); cursor:pointer; }
 .lw-drawer button:focus-visible,.lw-tools button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-@media(max-width:1200px) { .workspace-shell.has-watchlist-dock.watchlist-expanded,.workspace-shell.has-watchlist-dock.watchlist-autohide.watchlist-expanded { padding-right:48px; } .lw-drawer { box-shadow:-15px 0 40px #0008; } }
+@media(max-width:1200px) { .workspace-shell.has-watchlist-dock.watchlist-expanded { padding-right:48px; } .lw-drawer { box-shadow:-15px 0 40px #0008; } }
 @media(max-width:480px) { .lw-resize { display:none; } .lw-drawer .ticker-watchlist table { font-size:var(--watchlist-font-size,12px); } .lw-drawer .ticker-watchlist th,.lw-drawer .ticker-watchlist td { padding:8px 4px; } .watchlist-ticker-icon { display:none; } }
 .lw-tools > button { position:relative; }
 .lw-badge { position:absolute; top:5px; right:4px; width:9px; height:9px; border-radius:50%; background:#f87171; box-shadow:0 0 0 2px var(--bg-secondary); }
@@ -74,16 +74,4 @@
 .lw-new-group { display:flex; align-items:center; gap:7px; margin:14px 4px 0; background:none; border:0; color:var(--text-secondary); font:inherit; font-size:14px; cursor:pointer; padding:4px 0; }
 .lw-new-group:hover { color:var(--text-primary); }
 .lw-add-row input:focus,.lw-add-row input:focus-visible { outline:none!important; box-shadow:none!important; border:0!important; }
-.workspace-shell.has-watchlist-dock.watchlist-autohide { padding-right:0; }
-/* Con un panel abierto el espacio de trabajo (chat) se compacta en vez de quedar tapado. */
-.workspace-shell.has-watchlist-dock.watchlist-autohide.watchlist-expanded { padding-right:calc(var(--watchlist-width, 420px) + 48px); }
-.lw-reveal { position:fixed; inset:0 0 0 auto; width:10px; z-index:100; }
-.lw-reveal-edge { position:absolute; inset:0 0 0 auto; width:10px; border:0; background:transparent; cursor:pointer; }
-.lw-reveal-edge::after { content:''; position:absolute; right:2px; top:45%; width:3px; height:36px; border-radius:3px; background:var(--border-light); }
-.lw-reveal-edge:focus-visible { outline:2px solid var(--focus-ring); outline-offset:-2px; }
-.lw-reveal>.lw-tools { visibility:hidden; transform:translateX(100%); transition:transform 140ms ease,visibility 140ms; box-shadow:-8px 0 24px #0004; }
-.lw-reveal.is-open>.lw-tools { visibility:visible; transform:translateX(0); }
-.lw-reveal.is-open { width:48px; }
-.lw-reveal.is-open>.lw-reveal-edge { right:48px; }
-@media(prefers-reduced-motion:reduce) { .lw-reveal>.lw-tools { transition:none; } }
 .ticker-watchlist tbody td.numeric { cursor: pointer; }

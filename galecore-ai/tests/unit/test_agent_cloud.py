@@ -464,3 +464,43 @@ def test_weekdays_and_market_hours_routines_check_the_market_clock_after_install
     for spec in (DAILY, {"frequency": "days", "days": ["mon"], "time": "09:00", "timezone": "America/New_York"}):
         text = ac.instruction(piece(spec))
         assert "adapters.cli clock" not in text and "3. Hacé esta tarea" in text
+
+
+def test_new_keeps_about_purpose_project_and_chat_in_the_piece_and_the_request(galecore, lab, monkeypatch):  # noqa: F811
+    fake, client = galecore
+    monkeypatch.setenv("GALECORE_CHAT_ID", "chat-7")
+    monkeypatch.setenv("GALECORE_PROJECT_ID", "personal")
+    ac.new(client, "Noticias NVDA", "noticias que cambien la tesis", DAILY, datetime(2026, 11, 9, tzinfo=UTC),
+           about=["nvda", " AMD", "NVDA"], purpose={"kind": "strategy", "name": "NVDA rebote"})
+    p = piece_of(fake, "noticias-nvda")
+    assert p["about"] == ["NVDA", "AMD"] and p["purpose"] == {"kind": "strategy", "name": "NVDA rebote"}
+    assert p["project"] == "personal" and p["from_chat"] == "chat-7"
+    assert p["request"]["create"]["about"] == ["NVDA", "AMD"] and p["request"]["create"]["project"] == "personal"
+    eff = ac.effective(p)
+    assert eff["about"] == ["NVDA", "AMD"] and eff["purpose"]["name"] == "NVDA rebote" and eff["from_chat"] == "chat-7"
+    ac.new(client, "Sin sobre", "x", DAILY, project="otro", from_chat="c1")
+    q = piece_of(fake, "sin-sobre")
+    assert q["about"] == [] and q["purpose"] is None and q["project"] == "otro" and q["from_chat"] == "c1"
+
+
+def test_new_refuses_a_bad_symbol_or_purpose(galecore):  # noqa: F811
+    _, client = galecore
+    with pytest.raises(ac.AgentCloudError, match="ticker"):
+        ac.new(client, "Uno", "x", DAILY, about=["spy; rm"])
+    with pytest.raises(ac.AgentCloudError, match="estrategia o un estudio"):
+        ac.new(client, "Dos", "x", DAILY, purpose={"kind": "otra", "name": "x"})
+
+
+def test_cli_agent_new_takes_about_and_purpose(galecore, monkeypatch, capsys):  # noqa: F811
+    from galecore_ai.adapters import galecore_space
+    fake, client = galecore
+    monkeypatch.setattr(galecore_space, "SpaceClient", lambda: client)
+    monkeypatch.setattr(sys, "argv", ["cli", "agent", "new", "--name", "Vigía", "--what", "x", "--when", json.dumps(DAILY),
+                                      "--about", "NVDA", "--about", "AMD", "--purpose-kind", "study",
+                                      "--purpose-name", "Chips", "--project", "p1", "--from-chat", "c9"])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 0 and json.loads(capsys.readouterr().out)["agent"] == "vigia"
+    p = piece_of(fake, "vigia")
+    assert p["about"] == ["NVDA", "AMD"] and p["purpose"] == {"kind": "study", "name": "Chips"}
+    assert p["project"] == "p1" and p["from_chat"] == "c9"

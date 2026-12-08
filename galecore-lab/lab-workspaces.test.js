@@ -171,6 +171,13 @@ test('Archivos como explorador: crea, edita, renombra y borra dentro del proyect
  await route(service,'POST','/workspaces/personal/files/delete',{path:'notas'});
  assert.equal(fs.existsSync(path.join(dir,'notas')),false);
 });
+test('mover una conversación a otro proyecto: valida el destino y cambia su proyecto',async t=>{
+ const {service}=setup(t);const p=(await route(service,'POST','/workspaces',{label:'Idea',type:'analysis'})).value;
+ const c=(await route(service,'POST','/chats',{project:'personal',provider:'claude'})).value;
+ await assert.rejects(route(service,'POST','/chats/'+c.id+'/move',{project:'no-existe'}),/Proyecto desconocido/);
+ const r=await route(service,'POST','/chats/'+c.id+'/move',{project:p.id});assert.equal(r.value.project,p.id);
+ const state=(await route(service,'GET','/workspaces')).value;assert.equal(state.chats.find(x=>x.id===c.id).project,p.id);
+});
 test('proyectos y conversaciones: renombrar, eliminar y ocultar las de prueba',async t=>{
  const {kb,service}=setup(t);const p=(await route(service,'POST','/workspaces',{label:'Idea',type:'analysis'})).value;
  await route(service,'POST','/workspaces/'+p.id+'/rename',{label:'Idea nueva'});
@@ -687,4 +694,29 @@ test('GET /skills/platform lee las skills del catálogo en vivo y la mención de
  const prompt=sent.join('\n');
  assert.ok(prompt.includes(JSON.stringify('aplicá la skill «Demo skill» (leela en '+path.join(cfg,'skills','demo','SKILL.md')+' y seguila)').slice(1,-1)));   // el stdin va como JSON
  assert.ok(!prompt.includes('Nada')&&!prompt.includes('space show skill/demo'));
+});
+function boardService(execute){const base=fs.mkdtempSync(path.join(os.tmpdir(),'gc-lab-test-'));const kb=path.join(base,'knowledge'),local=path.join(base,'local');fs.mkdirSync(kb);fs.mkdirSync(local);return {base,service:createWorkspaces({root:base,kb,local,binaries:{codex:null,claude:null},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],execute})};}
+test('WS-0107: boards/library y boards/apply llaman al harness sin modelo y devuelven su JSON tal cual',async t=>{
+ const seen=[];const {base,service}=boardService((bin,args,opts,cb)=>{seen.push(args.slice(3));cb(null,JSON.stringify(args[4]==='library'?{ok:true,groups:[],templates:[]}:{ok:true,board:'x',version:2,applied:1}));});
+ t.after(()=>{assert.ok(path.resolve(base).startsWith(path.resolve(os.tmpdir())+path.sep+'gc-lab-test-'));fs.rmSync(base,{recursive:true,force:true});});
+ const lib=await route(service,'GET','/workspaces/personal/boards/library');
+ assert.equal(lib.status,200);assert.deepEqual(lib.value,{ok:true,groups:[],templates:[]});assert.deepEqual(seen[0],['board','library']);
+ const ops=[{op:'move',id:'a',to:1}];
+ const r=await route(service,'POST','/workspaces/personal/boards/mi-tablero/apply',{ops});
+ assert.equal(r.status,200);assert.equal(r.value.version,2);assert.deepEqual(seen[1],['board','apply','mi-tablero','--project','personal','--ops',JSON.stringify(ops)]);
+ await route(service,'POST','/workspaces/personal/boards/macro-global/apply',{ops,title:' Macro global '});   // plantilla: crea con título
+ assert.deepEqual(seen[2],['board','apply','macro-global','--project','personal','--ops',JSON.stringify(ops),'--title','Macro global']);
+});
+test('WS-0107: boards/apply valida ops y nombre (400), error del harness (400) y salida ilegible (502)',async t=>{
+ let out='{"ok":false,"error":"board_not_found"}';const {base,service}=boardService((bin,args,opts,cb)=>cb(null,out));
+ t.after(()=>{assert.ok(path.resolve(base).startsWith(path.resolve(os.tmpdir())+path.sep+'gc-lab-test-'));fs.rmSync(base,{recursive:true,force:true});});
+ const status=async(url,body)=>{try{return (await route(service,'POST',url,body)).status;}catch(e){return e.status;}};
+ assert.equal(await status('/workspaces/personal/boards/x/apply',{ops:[]}),400);
+ assert.equal(await status('/workspaces/personal/boards/x/apply',{}),400);
+ assert.equal(await status('/workspaces/personal/boards/a%20b/apply',{ops:[{op:'x'}]}),400);
+ assert.equal(await status('/workspaces/personal/boards/x/apply',{ops:[{op:'x'}]}),400);   // JSON con ok:false del harness
+ out='{"ok":false,"applied":[{"i":0}],"failed":[{"i":1}]}';
+ assert.equal(await status('/workspaces/personal/boards/x/apply',{ops:[{op:'x'}]}),200);   // fallas parciales: tal cual
+ out='Traceback...';
+ assert.equal(await status('/workspaces/personal/boards/x/apply',{ops:[{op:'x'}]}),502);
 });

@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from galecore_ai.adapters.knowledge_base import parse_ref, project_log_path
 from galecore_ai.adapters.research_store import ResearchIntegrityError, ResearchStoreError
 from galecore_ai.adapters.strategy_store import StrategyIntegrityError, StrategyStoreError
-from galecore_ai.application import controls, followup
+from galecore_ai.application import controls, followup, hilo
 from galecore_ai.application.knowledge import (
     KnowledgeBase,
     KnowledgeError,
@@ -91,7 +91,7 @@ def _strategy_names(kb: KnowledgeBase) -> list[str]:
 
 def add(*, kb: KnowledgeBase, name: str, kind: str, words: str, prompt: str, refs: list[str] | None = None,
         closes: str = "", host_model: str | None = None, now: datetime | None = None,
-        context: DecisionContext | None = None) -> tuple[ProjectEntry, Path]:
+        context: DecisionContext | None = None, about: list[str] | None = None) -> tuple[ProjectEntry, Path]:
     """Append one entry in the owner's words. Refs must resolve; a strategy project needs the strategy to exist."""
     now = now or datetime.now(UTC)
     if name != PORTFOLIO and name not in _strategy_names(kb):
@@ -123,7 +123,8 @@ def add(*, kb: KnowledgeBase, name: str, kind: str, words: str, prompt: str, ref
     prev = log.entries[-1].hash if log.entries else ""
     try:
         draft = ProjectEntry(at=now, kind=entry_kind, words=words, refs=list(refs or []), closes=closes,
-                             context=context, prompt=prompt, host_model=host_model, prev=prev)
+                             about=[a.strip().upper() for a in about or [] if a.strip()],
+                             from_chat=hilo.stamp()["from_chat"], context=context, prompt=prompt, host_model=host_model, prev=prev)
     except ValidationError as exc:
         raise KnowledgeError("Refusing to record", [e["msg"] for e in exc.errors()]) from exc
     entry = draft.model_copy(update={"hash": compute_project_hash(draft.hashable())})
@@ -131,7 +132,12 @@ def add(*, kb: KnowledgeBase, name: str, kind: str, words: str, prompt: str, ref
     path = _path(kb, name)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(log.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    data = log.model_dump(mode="json")
+    for e in data["entries"]:     # fields added by the thread stay out while empty: an older checkout reads the log
+        for f in ("about", "from_chat"):
+            if not e.get(f):
+                e.pop(f, None)
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     os.replace(tmp, path)
     return entry, path
 

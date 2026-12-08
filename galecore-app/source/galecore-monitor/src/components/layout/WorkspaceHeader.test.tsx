@@ -25,3 +25,12 @@ test('Mercado ofrece una sola caja de busqueda en el centro y deja libre el slot
   expect(container.querySelector('#workspace-header-slot')).toBeEmptyDOMElement();
   expect(screen.getByRole('button',{name:'Buscar en GaleCore'})).toHaveClass('workspace-icon-button');
 });
+
+test('«Ocultar barra lateral» sólo aparece donde se le pasa el control (fuera del Chat)', () => {
+  const props = {onChange:jest.fn(),onLogout:jest.fn(),onSymbol:jest.fn(async()=>{})};
+  const toggle = jest.fn();
+  const {rerender} = render(<WorkspaceHeader {...props} active="macro" onNavToggle={toggle}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Ocultar barra lateral'})); expect(toggle).toHaveBeenCalled();
+  rerender(<WorkspaceHeader {...props} active="lab"/>);
+  expect(screen.queryByRole('button',{name:/barra lateral/})).not.toBeInTheDocument();
+});

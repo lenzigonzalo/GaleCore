@@ -51,10 +51,27 @@ class SpaceError(Exception):
         self.body = body or {}
 
 
+def _main_checkout(root: Path) -> Path | None:
+    """The main checkout of a git worktree (its ``.git`` is a file ``gitdir: <main>/.git/worktrees/<name>``), else None."""
+    try:
+        line = (root / ".git").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return None
+    gitdir = Path(line[len("gitdir:"):].strip())
+    return gitdir.parents[2] if gitdir.parent.name == "worktrees" else None
+
+
 def _dev_env() -> Path | None:
-    """GaleCore Dev's local config, found from this file upwards (``<root>/app/dev/.local/env.json``, root = parent of galecore-ai/)."""
-    candidate = PRODUCT_ROOT / "galecore-app" / "dev" / ".local" / "env.json"
-    return candidate if candidate.is_file() else None
+    """GaleCore Dev's local config (``<root>/galecore-app/dev/.local/env.json``, root = parent of galecore-ai/). It is
+    local and untracked, so a worktree reads the main checkout's: without it the Lab of a worktree had no user and the
+    trader's name, interests and memory never reached the chat (08/12)."""
+    for root in (PRODUCT_ROOT, _main_checkout(PRODUCT_ROOT)):
+        candidate = root / "galecore-app" / "dev" / ".local" / "env.json" if root else None
+        if candidate and candidate.is_file():
+            return candidate
+    return None
 
 
 def credentials() -> tuple[str, str, str]:

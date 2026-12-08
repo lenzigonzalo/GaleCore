@@ -28,7 +28,7 @@ from galecore_ai.adapters.strategy_store import (
     StrategyStoreError,
     split_key,
 )
-from galecore_ai.application import feasibility
+from galecore_ai.application import feasibility, hilo
 from galecore_ai.application.knowledge import KnowledgeBase, KnowledgeError, resolve_ref
 from galecore_ai.application.project import load_log
 from galecore_ai.contracts.project import EntryKind
@@ -324,7 +324,7 @@ def save_proposal(*, kb: KnowledgeBase, prompt: str, host: RecordHost, content: 
     try:
         draft = StrategyDocument(name=content.name, version=content.version, recorded_at=now, host=host,
                                  prompt=prompt, content=content, spec_file=spec_file, spec_json=spec_json,
-                                 spec_hash=galecore_spec_hash(spec_json), check=report, content_hash="pending")
+                                 spec_hash=galecore_spec_hash(spec_json), check=report, content_hash="pending", **hilo.stamp())
     except ValueError as exc:
         raise KnowledgeError("proposal refused", [str(exc)]) from exc
     doc = draft.model_copy(update={"content_hash": compute_document_hash(draft.hashable_content())})

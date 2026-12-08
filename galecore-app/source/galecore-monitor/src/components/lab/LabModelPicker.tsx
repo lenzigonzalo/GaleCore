@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, X } from 'lucide-react';
 import type { ChatOptions, LabProvider } from '../../api/lab';
 import './LabModelPicker.css';
-import { cssRect, cssViewport } from '../../utils/appZoom';
 
 type Provider = 'codex' | 'claude';
 interface Choice { provider: Provider; model: string; effort: string }
@@ -25,9 +24,9 @@ export function LabModelPicker({ provider, model, effort, providers, options, lo
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
-      const rect = trigger.current && cssRect(trigger.current);
+      const rect = trigger.current && trigger.current.getBoundingClientRect();
       if (!rect) return;
-      const vp = cssViewport();
+      const vp = { width: window.innerWidth, height: window.innerHeight };
       const width = Math.min(390, vp.width - 32);
       const above = rect.top - 16, below = vp.height - rect.bottom - 16;
       const upward = above >= below;
