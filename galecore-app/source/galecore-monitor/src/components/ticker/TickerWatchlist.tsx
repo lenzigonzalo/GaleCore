@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, ChevronDown, ChevronRight, Pencil, Trash2, MoreHorizontal } from 'lucide-react';
 import { TickerState } from '../../types/market';
-import { calcChange, fmtPct, fmtPrice, fmtTime, isStale } from '../../utils/formatters';
+import { calcChange, fmtChangePct, fmtQuote, fmtTime, isStale } from '../../utils/formatters';
 import { PremarketQuote } from '../../api/marketdata';
 import { PremarketCell } from './PremarketCell';
 import { WATCHLIST_COLUMNS, WatchlistColumn } from './watchlistColumns';
@@ -72,12 +72,12 @@ const WatchlistRow = React.memo(function WatchlistRow({ ticker, ctx, stale, sele
         {hasPrice && ticker.error.price && <span className="watchlist-price-error" role="status" title={ticker.error.price}>Lectura anterior</span>}
       </th>
       {showLast && <td className="numeric tabular-nums" title={ticker.error.price || undefined}>
-        {hasPrice ? fmtPrice(ticker.price) : ticker.error.price ? 'Sin datos' : ticker.loading.price ? 'Cargando…' : '—'}
+        {hasPrice ? fmtQuote(ticker.price) : ticker.error.price ? 'Sin datos' : ticker.loading.price ? 'Cargando…' : '—'}
       </td>}
-      {showChg && <td className="numeric tabular-nums" style={{ color }} title={hasClose ? 'Contra cierre previo' : 'Sin cierre previo: no se calcula la variación'}>
-        {change ? (change.abs > 0 ? '+' : '') + fmtPrice(change.abs) : '—'}
+      {showChg && <td className="numeric tabular-nums watchlist-col-chg" style={{ color }} title={hasClose ? 'Contra cierre previo' : 'Sin cierre previo: no se calcula la variación'}>
+        {change ? fmtQuote(change.abs, 2, true) : '—'}
       </td>}
-      {showChgPct && <td className="numeric tabular-nums" style={{ color }}>{change ? fmtPct(change.pct) : '—'}</td>}
+      {showChgPct && <td className="numeric tabular-nums" style={{ color }}>{change ? fmtChangePct(change.pct) : '—'}</td>}
       {showPremarket && <PremarketCell quote={premarket} loading={premarketLoading} error={premarketError} />}
       <td className="numeric tabular-nums watchlist-received"
         style={{ color: stale ? 'var(--yellow-gc)' : undefined }}
@@ -194,7 +194,7 @@ export function TickerWatchlist({ tickers, showPremarket = true, hiddenColumns =
         <thead><tr>
           <th scope="col">Symbol</th>
           {show('last') && <th scope="col" className="numeric">Last</th>}
-          {show('chg') && <th scope="col" className="numeric">Chg</th>}
+          {show('chg') && <th scope="col" className="numeric watchlist-col-chg">Chg</th>}
           {show('chgPct') && <th scope="col" className="numeric">Chg%</th>}
           {showPremarket && <th scope="col" className="numeric" title="Variación premarket contra el cierre regular anterior">Premarket</th>}
           <th scope="col" className="numeric watchlist-received">Recepción (ET)</th>

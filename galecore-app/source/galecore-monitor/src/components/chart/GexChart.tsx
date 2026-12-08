@@ -13,7 +13,7 @@ import {
 } from 'lightweight-charts';
 import { GexChartData } from '../../types/gex';
 import { fetchEquityCandles } from '../../api/marketdata';
-import { etDateParts, etOffsetMinutes } from '../../utils/formatters';
+import { etDateParts, etOffsetMinutes, fmtQuote } from '../../utils/formatters';
 import { formatAxisTick, formatCrosshairTime } from '../../utils/chartTime';
 import type { Time } from 'lightweight-charts';
 import { gammaZoneRange } from './gammaZone';
@@ -332,7 +332,7 @@ export function GexChart({
   // de la última vela: quedan esos slots vacíos a la derecha y las velas corridas a la izquierda.
   // fitContent() no sirve para eso — ajusta el rango exacto a los datos e ignora el offset.
   const labelsRef = useRef<ReturnType<typeof createAxisLabels> | null>(null);
-  const priceFmt = useCallback((p: number) => (labelsRef.current?.blank(p) ? '' : p.toFixed(2)), []);
+  const priceFmt = useCallback((p: number) => (labelsRef.current?.blank(p) ? '' : fmtQuote(p)), []);
   const fitView = useCallback(() => {
     const chart = chartRef.current;
     if (!chart) return;

@@ -3,7 +3,7 @@ import { createSeriesMarkers, IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersP
 import { Layers } from 'lucide-react';
 import { GexChartData } from '../../types/gex';
 import { CALL_COLOR, PUT_COLOR, sideColorAlpha } from '../../utils/optionSideColors';
-import { fmtExpiry, fmtPrice } from '../../utils/formatters';
+import { fmtExpiry, fmtQuote } from '../../utils/formatters';
 import { expectedMove } from './GexChart';
 import { GexBarsPanel } from './GexBarsPanel';
 import type { PositionLine } from '../../api/account';
@@ -37,7 +37,7 @@ export function positionLevels(positions: PositionLine[], symbol: string): Posit
   for (const p of positions.filter(x => x.symbol === symbol)) {
     const exp = p.expiration ? ` · ${fmtExpiry(p.expiration)}` : '';
     const legs = (tag: string, short: number | null, long: number | null) => {
-      if (short) out.push({ price: short, title: `${tag} ${fmtPrice(short, 0)}/${long ? fmtPrice(long, 0) : '—'}${exp}`, main: true });
+      if (short) out.push({ price: short, title: `${tag} ${fmtQuote(short, 0)}/${long ? fmtQuote(long, 0) : '—'}${exp}`, main: true });
       if (long) out.push({ price: long, title: '', main: false });
     };
     if (p.structure === 'EQUITY') {
@@ -122,16 +122,16 @@ function WallLines({ ctx }: { ctx: LayerCtx }) {
     };
     // El MURO es el nivel con nombre y valor: línea de puntos suave con su etiqueta en el eje.
     const SOFT = 0.5;
-    add(gexData.callWall,       sideColorAlpha(CALL_COLOR, SOFT), `Call Wall ${fmtPrice(gexData.callWall, 0)}`, 80);
-    add(gexData.putWall,        sideColorAlpha(PUT_COLOR, SOFT),  `Put Wall ${fmtPrice(gexData.putWall, 0)}`,   80);
-    add(gexData.zeroGammaLevel, 'rgba(148,163,184,0.45)',         `ZGL ${fmtPrice(gexData.zeroGammaLevel, 0)}`, 50);
+    add(gexData.callWall,       sideColorAlpha(CALL_COLOR, SOFT), `Call Wall ${fmtQuote(gexData.callWall, 0)}`, 80);
+    add(gexData.putWall,        sideColorAlpha(PUT_COLOR, SOFT),  `Put Wall ${fmtQuote(gexData.putWall, 0)}`,   80);
+    add(gexData.zeroGammaLevel, 'rgba(148,163,184,0.45)',         `ZGL ${fmtQuote(gexData.zeroGammaLevel, 0)}`, 50);
     const spot = gexData.spot;
     const em = expectedMove(gexData, iv30);
     if (em > 0) {
-      add(spot + em,     'rgba(96,165,250,0.4)', `+1σ ${fmtPrice(spot + em, 0)}`,     40);
-      add(spot - em,     'rgba(96,165,250,0.4)', `-1σ ${fmtPrice(spot - em, 0)}`,     40);
-      add(spot + 2 * em, 'rgba(59,130,246,0.2)',  `+2σ ${fmtPrice(spot + 2 * em, 0)}`, 0, LineStyle.Dotted, false);
-      add(spot - 2 * em, 'rgba(59,130,246,0.2)',  `-2σ ${fmtPrice(spot - 2 * em, 0)}`, 0, LineStyle.Dotted, false);
+      add(spot + em,     'rgba(96,165,250,0.4)', `+1σ ${fmtQuote(spot + em, 0)}`,     40);
+      add(spot - em,     'rgba(96,165,250,0.4)', `-1σ ${fmtQuote(spot - em, 0)}`,     40);
+      add(spot + 2 * em, 'rgba(59,130,246,0.2)',  `+2σ ${fmtQuote(spot + 2 * em, 0)}`, 0, LineStyle.Dotted, false);
+      add(spot - 2 * em, 'rgba(59,130,246,0.2)',  `-2σ ${fmtQuote(spot - 2 * em, 0)}`, 0, LineStyle.Dotted, false);
     }
     return () => lines.forEach(l => { axisLabels.remove(l); if (ctx.alive()) try { series.removePriceLine(l); } catch { /* serie destruida */ } });
   }, [series, ctx.seriesVersion, gexData, iv30, axisLabels]); // eslint-disable-line react-hooks/exhaustive-deps
