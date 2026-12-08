@@ -330,46 +330,6 @@ entries:
       - Not checked - that the owner's conditions were applied correctly or that a candidate is a good trade
     schedulable: {runs: model, work: reading, max_turns: 25, timeout_minutes: 12}
 
-  - id: mesa
-    kind: investigation
-    serves: >-
-      El brief de apertura: cada día hábil antes de la rueda, un mail de una pantalla que dice si hoy te toca
-      actuar sobre tu plata y por qué (tu cartera de todos los brokers, SHADOW, tus reglas y tesis, la agenda y las
-      noticias de lo que tenés, una línea de mercado). Describe y recuerda tus reglas; no aconseja.
-    example_requests:
-      - Corré la Mesa de hoy
-      - ¿Hay algo para mirar hoy en mi cartera?
-      - Mostrame el último brief de apertura
-    skill: skills/mesa/SKILL.md
-    output_contract: galecore_ai.contracts.research.ResearchContent
-    galecore_capabilities: [account.portfolio, account.portfolio_changes, account.idle_cash, account.portfolio_history, account.exposure, account.spreads, market_data.quote, calendar.macro_releases, calendar.fomc_meetings, calendar.treasury_auctions, macro.board]
-    data_needs:
-      - need: calendario macro
-    flow:
-      - kb search --kind research --text mesa
-      - kb show research:<id>
-      - galecore get account.portfolio
-      - galecore get account.spreads
-      - state
-      - supervise exposure
-      - supervise watches
-      - supervise list --limit 20
-      - project show portfolio
-      - galecore get market_data.quote --symbol <símbolo de cada regla o tesis>
-      - galecore get calendar.macro_releases --param From=<hoy> --param To=<hoy>
-      - galecore get calendar.fomc_meetings
-      - galecore get calendar.treasury_auctions
-      - news --days 1
-      - galecore get macro.board --out <dir>/macro.json
-      - research save --capability mesa --slug mesa --prompt "<pedido>" < {content, host_provider, host_model}
-      - research revise --capability mesa --id <id> --reason continuation --note "<qué cambia>" --prompt "<pedido>" < {content, host_provider, host_model}
-    stored_as: research
-    controls:
-      - The research controls; every reported number comes from a response of this run, with the data's own date
-      - Each revision records this skill's version and hash
-      - "Read-only: describes and recalls the trader's own rules, never advises; no orders"
-      - "Not checked - upcoming earnings of holdings (GaleCore has only past ones) and live IBKR prices (Flex is close of day)"
-
   - id: alert_analysis
     kind: harness
     serves: >-
