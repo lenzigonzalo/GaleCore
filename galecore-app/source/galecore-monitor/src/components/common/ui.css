@@ -73,9 +73,9 @@
 .ui-figures { display:flex; flex-wrap:wrap; gap:var(--space-4) var(--space-6); }
 .ui-figure { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .ui-figure dt { color:var(--text-2); font:500 var(--font-label)/20px var(--font-sans); }
-.ui-figure dd { margin:0; color:var(--text-1); font:600 var(--font-indicator)/28px var(--font-sans); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ui-figure dd { margin:0; color:var(--text-1); font:600 var(--font-indicator)/28px var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .ui-figure.main dd { font-size:var(--font-figure); line-height:40px; }
-.ui-figure small { color:var(--text-2); font:400 var(--font-label)/20px var(--font-sans); font-variant-numeric:tabular-nums; }
+.ui-figure small { color:var(--text-2); font:400 var(--font-label)/20px var(--font-mono); font-variant-numeric:tabular-nums; }
 .ui-figure small.pos { color:var(--positive); } .ui-figure small.neg { color:var(--negative); }
 
 /* ── Tabla con fila seleccionable ── */
@@ -85,7 +85,7 @@
 .ui-table td { height:44px; padding:0 var(--space-3); border-bottom:1px solid var(--separator); color:var(--text-1); }
 .ui-table.compact td { height:34px; font-size:var(--font-label); }
 .ui-table.compact th { height:34px; }
-.ui-table .num { text-align:right; white-space:nowrap; }
+.ui-table .num { font-family:var(--font-mono); text-align:right; white-space:nowrap; }
 .ui-table tbody tr[tabindex] { cursor:pointer; }
 .ui-table tbody tr[tabindex]:hover { background:var(--hover); }
 .ui-table tbody tr[aria-selected="true"] { background:var(--selection); box-shadow:inset 2px 0 0 var(--interaction); }

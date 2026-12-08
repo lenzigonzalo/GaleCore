@@ -18,7 +18,7 @@
 .dd-type { display:grid; grid-template-columns:260px 1fr; align-items:baseline; gap:var(--space-4); padding:var(--space-2) 0; border-bottom:1px solid var(--separator); }
 .dd-type small { color:var(--text-2); font-size:var(--font-label); }
 .dd-type > span { font-weight:600; font-variant-numeric:tabular-nums; }
-.dd-nums { display:inline-flex; flex-direction:column; align-items:flex-end; font-size:var(--font-figure); }
+.dd-nums { display:inline-flex; flex-direction:column; align-items:flex-end; font-family:var(--font-mono); font-size:var(--font-figure); }
 .dd-nums span { outline:1px dashed var(--separator); }
 .dd-spaces { display:flex; flex-wrap:wrap; gap:var(--space-4); color:var(--text-2); font-size:var(--font-label); }
 .dd-spaces span { display:flex; align-items:center; gap:var(--space-2); }
