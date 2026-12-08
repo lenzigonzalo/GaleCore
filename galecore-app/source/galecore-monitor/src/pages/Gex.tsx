@@ -2,14 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw, Crosshair, PanelRight } from 'lucide-react';
 import { MarketWatchlist } from '../components/ticker/MarketWatchlist';
-import { TickerGrid } from '../components/ticker/TickerGrid';
+import { TickerGrid, applyMarketData } from '../components/ticker/TickerGrid';
 import { SymbolSearchCard } from '../components/ticker/SymbolSearchCard';
 import './MarketIndicators.css';
 import { DetailsPanel } from '../components/gex/DetailsPanel';
 import { ExpiryPicker } from '../components/gex/ExpiryPicker';
 import { VolSmile } from '../components/gex/VolSmile';
 import { ExpiryEngine } from '../components/gex/ExpiryEngine';
-import { fetchMarketSummary, MarketSummary } from '../api/marketdata';
+import { fetchMarketDataBatch, fetchMarketSummary, MarketSummary } from '../api/marketdata';
 import { GexChart } from '../components/chart/GexChart';
 import { CHART_LAYERS, LayersMenu, positionLevels, useChartLayers } from '../components/chart/chartLayers';
 import { fetchAccountOverview, PositionLine } from '../api/account';
@@ -33,7 +33,7 @@ import { ConnectionStatus } from '../socket/useMarketSocket';
 import {
   GexChartData, GexExpiryApi, GexScopeApi, GexStrikeApi, GLOBAL_SCOPE,
 } from '../types/gex';
-import { etDateParts, fmtPct, fmtPrice, fmtTime, isStale } from '../utils/formatters';
+import { calcChange, etDateParts, fmtChangePct, fmtQuote, fmtTime, isStale } from '../utils/formatters';
 import { setVisibleInterval } from '../utils/visibleInterval';
 
 // Fallback si el JSON no declara refresh_seconds. Los barridos se serializan en el backend, así que
@@ -364,15 +364,27 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
     const stop = setVisibleInterval(load, 30_000);
     return () => { alive = false; stop(); };
   }, [active]);
+  // El cierre anterior de la cotización, una vez por símbolo si todavía no está (el watchlist ya lo trae de los suyos).
+  useEffect(() => {
+    if (!active || useMarketStore.getState().tickers[active]?.prevClose) return;
+    let alive = true;
+    fetchMarketDataBatch([active]).then(r => { if (alive) r.forEach(applyMarketData); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [active]);
   // Fuera de la sesión regular el número grande es el cierre de la API (el mismo dato que el %), no el último trade del socket.
   const closedLast = summary && summary.sessionOpen === false && summary.last != null ? summary.last : null;
-  const change = summary?.change != null && summary.changePct != null ? { abs: summary.change, pct: summary.changePct } : null;
+  // Owner 08/12: la variación sigue al precio en vivo contra el cierre anterior de la cotización (el mismo que usa el
+  // watchlist); el del resumen sale de la vela diaria y puede diferir. Sin cotización, la del resumen.
+  const shownLast = closedLast ?? (hasPrice ? ticker!.price : null);
+  const prevClose = ticker?.prevClose && ticker.prevClose > 0 ? ticker.prevClose : summary?.prevClose ?? null;
+  const change = shownLast != null && prevClose ? calcChange(shownLast, prevClose)
+    : summary?.change != null && summary.changePct != null ? { abs: summary.change, pct: summary.changePct } : null;
   const volume = summary?.volume != null ? (summary.volume >= 1e6 ? `${(summary.volume / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 1 })} M` : summary.volume.toLocaleString('es-AR')) : '—';
   // Owner 06/11: las métricas de precio y gamma van en su pestaña (Métricas); Volatilidad conserva su franja.
   const quoteTitle = [
-    summary?.high != null && `Máx. ${fmtPrice(summary.high)}`,
-    summary?.low != null && `Mín. ${fmtPrice(summary.low)}`,
-    summary?.prevClose != null && `Cierre anterior ${fmtPrice(summary.prevClose)}`,
+    summary?.high != null && `Máx. ${fmtQuote(summary.high)}`,
+    summary?.low != null && `Mín. ${fmtQuote(summary.low)}`,
+    prevClose != null && `Cierre anterior ${fmtQuote(prevClose)}`,
     ticker?.lastUpdate ? `Actualizado ${fmtTime(ticker.lastUpdate)} ET` : 'Sin cotización',
   ].filter(Boolean).join(' · ');
   const refreshTitle = frozen
@@ -449,18 +461,18 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
       <header className="market-symbol-header">
         <div className="market-symbol-price">
           <span className="market-active-symbol">{active || 'Mercado'}</span>
-          <strong>{closedLast != null ? fmtPrice(closedLast) : hasPrice ? fmtPrice(ticker!.price) : '—'}</strong>
+          <strong>{fmtQuote(shownLast)}</strong>
           <span className={change && change.abs !== 0 ? (change.abs > 0 ? 'market-up' : 'market-down') : 'market-neutral'}
-            title={change ? `${change.abs > 0 ? '+' : ''}${fmtPrice(change.abs)} en el día` : undefined}>{change ? fmtPct(change.pct) : ''}</span>
+            title={change ? `${fmtQuote(change.abs, 2, true)} en el día` : undefined}>{change ? fmtChangePct(change.pct) : ''}</span>
           {summary?.extendedLast != null && (
             <span className={'market-extended ' + (summary.extendedChange ? (summary.extendedChange > 0 ? 'market-up' : 'market-down') : 'market-neutral')}
               title={`${summary.extendedSession === 'premarket' ? 'Pre-market' : 'After-hours'}${summary.extendedAt ? ` · ${fmtTime(new Date(summary.extendedAt))} ET` : ''}`}>
-              Fuera de hora {fmtPrice(summary.extendedLast)}{summary.extendedChangePct != null ? ` ${fmtPct(summary.extendedChangePct)}` : ''}
+              Fuera de hora {fmtQuote(summary.extendedLast)}{summary.extendedChangePct != null ? ` ${fmtChangePct(summary.extendedChangePct)}` : ''}
             </span>
           )}
           <span className="market-quote-detail" title={quoteTitle}>
-            <span>Bid <b>{ticker?.bid && ticker.bid > 0 ? fmtPrice(ticker.bid) : '—'}</b></span>
-            <span>Ask <b>{ticker?.ask && ticker.ask > 0 ? fmtPrice(ticker.ask) : '—'}</b></span>
+            <span>Bid <b>{ticker?.bid && ticker.bid > 0 ? fmtQuote(ticker.bid) : '—'}</b></span>
+            <span>Ask <b>{ticker?.ask && ticker.ask > 0 ? fmtQuote(ticker.ask) : '—'}</b></span>
             <span>Vol <b>{volume}</b></span>
           </span>
         </div>

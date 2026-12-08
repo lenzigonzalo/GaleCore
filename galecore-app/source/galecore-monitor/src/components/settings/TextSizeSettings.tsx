@@ -8,7 +8,7 @@ import { useCurrentUserStore } from '../../store/useCurrentUserStore';
  */
 export type TextSizeKind = 'watchlist' | 'chat';
 const KINDS: Record<TextSizeKind, { key: string; title: string; label: string; hint: string; min: number; max: number; fallback: string }> = {
-  watchlist: { key: 'tamano-watchlist', title: 'Tamaño del texto de la watchlist', label: 'Watchlist', hint: 'Lista de símbolos del panel lateral', min: 9, max: 24, fallback: '13' },
+  watchlist: { key: 'tamano-watchlist', title: 'Tamaño del texto de la watchlist', label: 'Watchlist', hint: 'Lista de símbolos del panel lateral', min: 9, max: 24, fallback: '16' },
   chat: { key: 'tamano-chat', title: 'Tamaño del texto del chat', label: 'Chat', hint: 'Mensajes y cuadro de escritura', min: 12, max: 32, fallback: '18' },
 };
 const eventName = (kind: TextSizeKind) => 'galecore:text-size-' + kind;

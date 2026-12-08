@@ -15,7 +15,7 @@ const props={open:true,enabled:true,onClose:jest.fn(),onSelect:jest.fn(),socketS
 
 test('arrastrar ordena tickers y grupos, acepta grupos vacíos y persiste al recargar', async () => {
   const {unmount} = render(<LiveWatchlist {...props}/>);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
   const transfer = {setData:jest.fn(), effectAllowed:'', dropEffect:''};
   const row = (name:string) => screen.getByRole('button',{name}).closest('tr')!;
   const dragTo = (from:string, to:string, after = false) => {
@@ -76,7 +76,7 @@ beforeEach(()=>{
 test('muestra cotizaciones de plataforma mientras las reglas GEX siguen cargando',async()=>{
   useGexStore.setState({rules:null,tickers:[],rulesLoading:true,rulesError:null,loadRules:jest.fn(async()=>{})});
   render(<LiveWatchlist {...props}/>);
-  expect(await screen.findByText('101.00')).toBeInTheDocument();
+  expect(await screen.findByText('101,00')).toBeInTheDocument();
   expect(screen.getByRole('button',{name:'SPY'})).toBeInTheDocument();
   expect(screen.queryByText('Cargando tickers…')).not.toBeInTheDocument();
 });
@@ -86,7 +86,7 @@ test('reintenta cotizaciones al actualizar y al reabrir el panel',async()=>{
   const {rerender}=render(<LiveWatchlist {...props}/>);
   await waitFor(()=>expect(screen.getAllByText('Sin datos')).toHaveLength(2));
   fireEvent.click(screen.getByRole('button',{name:'Actualizar cotizaciones'}));
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
   fireEvent.click(screen.getByRole('button',{name:'Actualizar cotizaciones'}));
   await waitFor(()=>expect(batch).toHaveBeenCalledTimes(3));
   rerender(<LiveWatchlist {...props} open={false}/>);
@@ -96,22 +96,22 @@ test('reintenta cotizaciones al actualizar y al reabrir el panel',async()=>{
 
 test('una actualización fallida o incompleta identifica el precio anterior y oculta el cambio',async()=>{
   render(<LiveWatchlist {...props}/>);
-  await waitFor(()=>expect(screen.getAllByText('+1.00%')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('+1,00 %')).toHaveLength(2));
   batch.mockRejectedValueOnce(new Error('Fallo temporal'));
   fireEvent.click(screen.getByRole('button',{name:'Actualizar cotizaciones'}));
   await waitFor(()=>expect(screen.getAllByText('Lectura anterior')).toHaveLength(2));
-  expect(screen.getAllByText('101.00')).toHaveLength(2);
-  expect(screen.queryByText('+1.00%')).not.toBeInTheDocument();
+  expect(screen.getAllByText('101,00')).toHaveLength(2);
+  expect(screen.queryByText('+1,00 %')).not.toBeInTheDocument();
   batch.mockResolvedValueOnce([{symbol:'SPY',last:103,prevClose:100,open:99,bid:102,ask:104,volume:1000}]);
   fireEvent.click(screen.getByRole('button',{name:'Actualizar cotizaciones'}));
-  await waitFor(()=>expect(screen.getByText('+3.00%')).toBeInTheDocument());
+  await waitFor(()=>expect(screen.getByText('+3,00 %')).toBeInTheDocument());
   expect(screen.getAllByText('Lectura anterior')).toHaveLength(1);
-  expect(within(screen.getByRole('button',{name:'AAPL'}).closest('tr')!).getByText('101.00')).toBeInTheDocument();
+  expect(within(screen.getByRole('button',{name:'AAPL'}).closest('tr')!).getByText('101,00')).toBeInTheDocument();
 });
 test('lee cotizaciones por la API existente y retirar/restaurar no altera el universo de reglas',async()=>{
   render(<LiveWatchlist {...props}/>);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
-  expect(screen.getAllByText('+1.00%')).toHaveLength(2);
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
+  expect(screen.getAllByText('+1,00 %')).toHaveLength(2);
   expect(batch).toHaveBeenCalledWith(['SPY','AAPL']);
   expect(props.subscribeSymbol).toHaveBeenCalledWith('AAPL');
   expect(props.subscribeSymbol).not.toHaveBeenCalledWith('SPY');
@@ -119,7 +119,7 @@ test('lee cotizaciones por la API existente y retirar/restaurar no altera el uni
   expect(useGexStore.getState().tickers).toEqual(['SPY','AAPL']);
   expect(props.unsubscribeSymbol).toHaveBeenCalledWith('AAPL');
   fireEvent.click(screen.getByRole('button',{name:'AAPL'}));
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
   fireEvent.click(screen.getByRole('button',{name:'SPY'}));
   expect(useGexStore.getState().selectedSymbol).toBe('SPY');
   expect(props.onSelect).toHaveBeenCalledTimes(1);
@@ -128,7 +128,7 @@ test('el panel conserva la lista al cerrar, Escape cierra y errores de lectura n
   batch.mockRejectedValue(new Error('Fuente no disponible'));
   const {rerender}=render(<LiveWatchlist {...props}/>);
   await waitFor(()=>expect(screen.getAllByText('Sin datos')).toHaveLength(2));
-  expect(screen.queryByText('101.00')).not.toBeInTheDocument();
+  expect(screen.queryByText('101,00')).not.toBeInTheDocument();
   fireEvent.keyDown(document,{key:'Escape'});
   expect(props.onClose).toHaveBeenCalledTimes(1);
   rerender(<LiveWatchlist {...props} open={false}/>);
@@ -164,7 +164,7 @@ test('una lectura posterior válida recupera el ticker tras un error REST',async
   fireEvent.click(screen.getByRole('button',{name:'Quitar AAPL del seguimiento'}));
   fireEvent.click(screen.getByRole('button',{name:'AAPL'}));
   await waitFor(()=>expect(screen.getByRole('button',{name:'Quitar AAPL del seguimiento'})).toBeInTheDocument());
-  await waitFor(()=>expect(within(screen.getByRole('button',{name:'AAPL'}).closest('tr')!).getByText('101.00')).toBeInTheDocument());
+  await waitFor(()=>expect(within(screen.getByRole('button',{name:'AAPL'}).closest('tr')!).getByText('101,00')).toBeInTheDocument());
   expect(useMarketStore.getState().tickers.AAPL.error.price).toBeUndefined();
   act(() => { useMarketStore.getState().setError('SPY','price','Fallo temporal');
   useMarketStore.getState().updatePrice('SPY',{price:102,size:1,timestamp:new Date().toISOString()}); });
@@ -174,7 +174,7 @@ test('una lectura posterior válida recupera el ticker tras un error REST',async
 test('los separadores se contraen sin sacar tickers del seguimiento',async()=>{
   const toggle=jest.fn();
   render(<LiveWatchlist {...props} onToggle={toggle}/>);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
   fireEvent.click(screen.getByRole('button',{name:'ETF'}));
   expect(screen.queryByRole('button',{name:'SPY'})).not.toBeInTheDocument();
   expect(useGexStore.getState().tickers).toEqual(['SPY','AAPL']);
@@ -186,7 +186,7 @@ test('los separadores se contraen sin sacar tickers del seguimiento',async()=>{
 
 test('las actualizaciones del padre no roban el foco de la caja de texto',async()=>{
   const {rerender}=render(<><textarea aria-label="Mensaje"/><LiveWatchlist {...props} onClose={()=>{}}/></>);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
   const input=screen.getByRole('textbox',{name:'Mensaje'});
   input.focus();
   fireEvent.change(input,{target:{value:'Quiero revisar SPY'}});
@@ -203,13 +203,13 @@ test('sin trades conserva el último precio y sigue refrescando por REST',async(
   try {
     render(<LiveWatchlist {...props}/>);
     await act(async()=>{});
-    expect(screen.getAllByText('101.00')).toHaveLength(2);
+    expect(screen.getAllByText('101,00')).toHaveLength(2);
     expect(useMarketStore.getState().tickers.SPY.isStreaming).toBe(false);
     batch.mockResolvedValueOnce([{symbol:'SPY',last:102,prevClose:100,open:99,bid:101,ask:103,volume:1000},
       {symbol:'AAPL',last:0,prevClose:100,open:99,bid:0,ask:0,volume:1000}]);
     await act(async()=>{jest.advanceTimersByTime(40000);});
-    expect(screen.getByText('102.00')).toBeInTheDocument();
-    expect(screen.getByText('101.00')).toBeInTheDocument();
+    expect(screen.getByText('102,00')).toBeInTheDocument();
+    expect(screen.getByText('101,00')).toBeInTheDocument();
     expect(batch).toHaveBeenCalledTimes(2);
   } finally {jest.useRealTimers();}
 });
@@ -217,7 +217,7 @@ test('sin trades conserva el último precio y sigue refrescando por REST',async(
 test('estar suscripto al socket sin recibir trades también carga el último precio REST',async()=>{
   useMarketStore.getState().setStreaming('SPY',true);
   render(<LiveWatchlist {...props}/>);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
   expect(useMarketStore.getState().tickers.SPY.price).toBe(101);
 });
 
@@ -227,14 +227,14 @@ test('una respuesta REST tardía no pisa un trade válido reciente',async()=>{
   render(<LiveWatchlist {...props}/>);
   act(()=>useMarketStore.getState().updatePrice('SPY',{price:105,size:1,timestamp:new Date().toISOString()}));
   await act(async()=>resolve([{symbol:'SPY',last:101,prevClose:100,open:99,bid:100,ask:102,volume:1000}]));
-  expect(screen.getByText('105.00')).toBeInTheDocument();
+  expect(screen.getByText('105,00')).toBeInTheDocument();
   expect(useMarketStore.getState().tickers.SPY.isStreaming).toBe(true);
 });
 
 test('lo agregado, quitado y los grupos se guardan en la cuenta y vuelven al recargar',async()=>{
   (searchSymbols as jest.Mock).mockImplementation(async(query:string)=>[{symbol:query,description:'Instrumento de prueba'}]);
   const {unmount}=render(<LiveWatchlist {...props}/>);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
   fireEvent.click(screen.getByRole('button',{name:'Agregar símbolo a la watchlist'}));
   fireEvent.change(screen.getByRole('textbox',{name:'Buscar ticker'}),{target:{value:'MSFT'}});
   await within(await screen.findByRole('listbox',{name:'Resultados'})).findByRole('option');
@@ -258,9 +258,9 @@ test('lo agregado, quitado y los grupos se guardan en la cuenta y vuelven al rec
 
 test('mover un ticker de grupo y renombrar un grupo',async()=>{
   render(<LiveWatchlist {...props}/>);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
-  fireEvent.click(screen.getByRole('button',{name:'Mover AAPL a otro grupo'}));
-  fireEvent.click(within(screen.getByText('Mover a').closest('tr')!).getByRole('button',{name:'ETF'}));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
+  fireEvent.contextMenu(screen.getByRole('button',{name:'AAPL'}));
+  fireEvent.click(within(screen.getByRole('menu',{name:'Acciones de AAPL'})).getByRole('menuitem',{name:'Mover a ETF'}));
   fireEvent.click(screen.getByRole('button',{name:'Renombrar grupo ETF'}));
   const name=screen.getByRole('textbox',{name:'Nombre del grupo ETF'});
   fireEvent.change(name,{target:{value:'Principales'}});
@@ -279,7 +279,7 @@ test('volver a pulsar el simbolo seleccionado vuelve a abrir Mercado', async () 
   fireEvent.click(symbol);
   expect(useGexStore.getState().selectedSymbol).toBe('SPY');
   expect(props.onSelect).toHaveBeenCalledTimes(2);
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
 });
 
 test('un simbolo rechazado por las reglas existentes no cambia seleccion ni navega', async () => {
@@ -290,5 +290,5 @@ test('un simbolo rechazado por las reglas existentes no cambia seleccion ni nave
   expect(useGexStore.getState().selectedSymbol).toBe('SPY');
   expect(props.onSelect).not.toHaveBeenCalled();
   expect(screen.getByRole('status')).toHaveTextContent('no');
-  await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
+  await waitFor(()=>expect(screen.getAllByText('101,00')).toHaveLength(2));
 });

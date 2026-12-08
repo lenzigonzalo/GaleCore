@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
-import { fmtCurrency } from '../utils/formatters';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { fmtAmount } from '../utils/formatters';
+import { NetLiqChart } from '../components/account/NetLiqChart';
 import { fetchSpace, SpaceItem } from '../api/space';
 import { decideFicha } from '../api/lab';
-import { useVigilando } from '../api/vigilando';
+import { useVigilando, Vigil } from '../api/vigilando';
+import { Button } from '../components/common/Button';
+import { Status } from '../components/common/Status';
 import { agoText } from '../components/shadow/ficha';
-import { Cartera, FichaPendiente, borradorDeFicha, fetchCartera, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
+import { Cartera, FichaPendiente, PuntoCartera, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
 import { Resumen } from './Resumen';
 import './Resumen.css';
@@ -13,7 +16,14 @@ import './Hoy.css';
 
 /** Pantalla «Hoy» (WS-0107): reemplaza al Inicio. Spec: WS-0107-pruebas/spec-hoy.md. */
 
-const fecha = () => { const t = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }); return t.charAt(0).toUpperCase() + t.slice(1); };
+/** La serie diaria de la cartera unificada con el mismo gráfico que la cartera por dentro (verde si sube, rojo si baja). */
+function Evolucion({ puntos }: { puntos: PuntoCartera[] }) {
+  // Sólo las fotos completas: un día con un broker caído suma menos y dibujaría una caída que no existió.
+  const ok = puntos.filter(p => p.complete);
+  if (ok.length < 2) return <p className="hoy-evo-empty">El gráfico aparece con dos días de fotos completas de todos los brokers.</p>;
+  const points = ok.map(p => ({ time: p.date, value: p.totalUsd }));
+  return <NetLiqChart points={points} up={ok[ok.length - 1].totalUsd >= ok[0].totalUsd} label="Valor de la cartera por día"/>;
+}
 
 function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title: string) => void; onAskChat: (project: string | null, text: string) => void }) {
   const f = p.ficha;
@@ -45,13 +55,67 @@ function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title
   </article>;
 }
 
+/** Lo que se cuenta en «Vigilando», abierto: lo activo arriba; lo pausado, cumplido o vencido aparte. */
+/** De qué es cada vigilancia (owner 08/12: «no se entiende a qué está vinculada»): su estrategia y su proyecto. */
+function grupoDe(v: Vigil): { key: string; title: string; project: string | null } {
+  const strategy = v.rule?.strategy_name || v.rule?.strategy || v.agent?.purpose?.name || null;
+  const project = v.rule?.project || v.agent?.project || null;
+  return strategy ? { key: 's:' + strategy, title: strategy, project } : { key: 'sueltos', title: 'Avisos sueltos', project: null };
+}
+const proyectoLegible = (id: string) => id.replace(/[-_]+/g, ' ').replace(/^./, c => c.toUpperCase());
+/** Qué hace dentro de su estrategia: la entrada, la invalidación o el agente. */
+const papelDe = (v: Vigil) => v.kind === 'agent' ? 'Agente' : v.rule?.role === 'entry' ? 'Entrada' : v.rule?.role === 'invalidation' ? 'Invalidación' : 'Aviso';
+
+function VigilandoLista({ items, onBack, onAgentes }: { items: Vigil[]; onBack: () => void; onAgentes: () => void }) {
+  const row = (v: Vigil, n = 1) => {
+    const e = estadoVigilancia(v);
+    const meta = [v.kind === 'agent' ? v.cadence : `cada ${v.cadence}`, v.lastAt && `última pasada ${agoText(v.lastAt)}`].filter(Boolean).join(' · ');
+    return <li key={v.id} className="hoy-vig-row">
+      <span className="hoy-vig-role">{papelDe(v)}</span>
+      <span className="hoy-vig-what">{v.kind === 'agent' ? v.name : v.what}{n > 1 && <span className="hoy-vig-n"> ×{n}</span>}</span>
+      <span className="hoy-vig-meta">{meta}</span>
+      <Status tone={e.tone}>{e.text}</Status>
+    </li>;
+  };
+  // Agrupa por estrategia; dentro, las terminadas iguales en una fila con «×N».
+  const seccion = (list: Vigil[], label: string) => {
+    const groups: { key: string; title: string; project: string | null; symbols: Set<string>; rows: { v: Vigil; n: number }[] }[] = [];
+    for (const v of list) {
+      const g = grupoDe(v);
+      let group = groups.find(x => x.key === g.key);
+      if (!group) { group = { ...g, symbols: new Set(), rows: [] }; groups.push(group); }
+      v.symbols.forEach(sym => group!.symbols.add(sym));
+      const same = group.rows.find(r => r.v.status !== 'active' && r.v.what === v.what && r.v.status === v.status && r.v.kind === v.kind);
+      if (same) same.n++; else group.rows.push({ v, n: 1 });
+    }
+    groups.sort((a, b) => (a.key === 'sueltos' ? 1 : 0) - (b.key === 'sueltos' ? 1 : 0));
+    return <section className="rs-card hoy-vig-card" aria-label={label}>
+      <h2>{label} <span className="hoy-vig-count">{list.length}</span></h2>
+      {groups.map(g => <div key={g.key} className="hoy-vig-group">
+        <h3>{g.title}<span>{[g.symbols.size ? Array.from(g.symbols).join(', ') : '', g.project ? `proyecto ${proyectoLegible(g.project)}` : ''].filter(Boolean).join(' · ')}</span></h3>
+        <ul className="hoy-vig-list">{g.rows.map(r => row(r.v, r.n))}</ul>
+      </div>)}
+    </section>;
+  };
+  const activas = items.filter(v => v.status === 'active'), otras = items.filter(v => v.status !== 'active');
+  return <div className="rs hoy">
+    <button className="btn hoy-back" onClick={onBack}><ChevronLeft size={16}/> Hoy</button>
+    <h1 className="hoy-title">Vigilando</h1>
+    {activas.length ? seccion(activas, 'Activas') : <p>Nada activo ahora.</p>}
+    {otras.length > 0 && seccion(otras, 'En pausa o terminadas')}
+    <Button className="hoy-vig-go" onClick={onAgentes}>Gestionar agentes</Button>
+  </div>;
+}
+
 export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void }) {
   const [detail, setDetail] = useState(false);
+  const [vigilando, setVigilando] = useState(false);
   const [pieces, setPieces] = useState<SpaceItem[] | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [cartera, setCartera] = useState<Cartera | null>(null);
   const [carteraError, setCarteraError] = useState(false);
   const vig = useVigilando(null, true);
+  const [evolucion, setEvolucion] = useState<PuntoCartera[] | null>(null);
 
   const loadFichas = useCallback(() => {
     fetchSpace('agent').then(r => setPieces(r.items)).catch(() => setPieces([]));
@@ -60,6 +124,7 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
   useEffect(() => {
     let active = true;
     fetchCartera().then(c => { if (active) setCartera(c); }).catch(() => { if (active) setCarteraError(true); });
+    fetchEvolucion().then(p => { if (active) setEvolucion(p); }).catch(() => { if (active) setEvolucion([]); });
     return () => { active = false; };
   }, []);
 
@@ -68,40 +133,53 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
     <Resumen onNavigate={onNavigate}/>
   </div>;
 
+  if (vigilando) return <VigilandoLista items={vig.items} onBack={() => setVigilando(false)} onAgentes={() => onNavigate('agentes')}/>;
+
   const pending = pieces ? fichasPendientes(pieces) : [];
   const watching = resumenVigilando(vig.items);
+  // Una decisión pendiente sube arriba, a todo el ancho (guía §2.1: lo urgente primero aunque su región sea secundaria).
+  // Sin decisiones va como una tarjeta más (título adentro), alineada con la cartera; con decisiones, arriba con sus fichas.
+  const decisiones = pending.length
+    ? <section className="hoy-decide" aria-label="Te pide decisión">
+        <h2>Te pide decisión ({pending.length})</h2>
+        {notes.map((n, i) => <p className="hoy-note" key={i} role="status">Anotado: {n}</p>)}
+        {pending.map(p => <FichaCard key={p.agent + '/' + p.ficha.id} p={p} onAskChat={onAskChat}
+          onDone={title => { setNotes(n => [...n, title]); loadFichas(); }}/>)}
+      </section>
+    : <section className="rs-card hoy-block hoy-decide" aria-label="Te pide decisión">
+        <h2>Te pide decisión</h2>
+        {notes.map((n, i) => <p className="hoy-note" key={i} role="status">Anotado: {n}</p>)}
+        <p>{!pieces ? 'Leyendo…' : hayAgentes(pieces) ? 'Nada para decidir' : 'Activá Cartera u otro agente, o creá uno desde el chat'}</p>
+      </section>;
   return <div className="rs hoy">
-    <h1 className="hoy-title">Hoy · {fecha()}</h1>
-
-    <section aria-label="Te pide decisión">
-      <h2>Te pide decisión{pending.length ? ` (${pending.length})` : ''}</h2>
-      {notes.map((n, i) => <p className="hoy-note" key={i} role="status">Anotado: {n}</p>)}
-      {pieces && pending.map(p => <FichaCard key={p.agent + '/' + p.ficha.id} p={p} onAskChat={onAskChat}
-        onDone={title => { setNotes(n => [...n, title]); loadFichas(); }}/>)}
-      {pieces && !pending.length && <div className="rs-card hoy-block"><p className="rs-empty">{hayAgentes(pieces) ? 'Nada para decidir' : 'Activá Cartera u otro agente, o creá uno desde el chat'}</p></div>}
-    </section>
-
-    <section className="rs-card hoy-block" aria-label="Tu cartera">
-      <button className="hoy-link" onClick={() => setDetail(true)}>
-        <h2>Tu cartera</h2>
-        {cartera && cartera.totalUsd != null
-          ? <p><strong>{fmtCurrency(cartera.totalUsd)}</strong>{cartera.cashPct != null && <span> · efectivo {Math.round(cartera.cashPct)} %</span>}</p>
-          : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
-      </button>
-      {cartera?.sinDatos.map(n => <p key={n}>Sin datos de {n}</p>)}
-    </section>
-
-    <section className="rs-card hoy-block" aria-label="Hoy en el mercado">
-      <h2>Hoy en el mercado</h2>
-      <p>Activá la Mesa para ver el resumen del día</p>
-    </section>
-
-    <section className="rs-card hoy-block" aria-label="Vigilando">
-      <button className="hoy-link" onClick={() => onNavigate('agentes')}>
-        <h2>Vigilando</h2>
-        <p><strong>{watching.reglas}</strong> {watching.reglas === 1 ? 'regla' : 'reglas'} · <strong>{watching.agentes}</strong> {watching.agentes === 1 ? 'agente' : 'agentes'}
-          {watching.ultimo && <span> (último: {agoText(watching.ultimo.at)}, {watching.ultimo.ok ? 'ok' : 'falló'})</span>}</p>
-      </button>
-    </section>
+    <h1 className="hoy-title">Hoy</h1>
+    {pending.length > 0 && decisiones}
+    <div className="hoy-grid">
+      <div className="hoy-main">
+        <section className="rs-card hoy-block hoy-cartera" aria-label="Tu cartera">
+          <header className="hoy-cartera-head"><h2>Tu cartera</h2><button className="hoy-more" onClick={() => setDetail(true)}>Ver detalle <ChevronRight size={15}/></button></header>
+          {cartera && cartera.totalUsd != null
+            ? <div className="hoy-total"><strong>{fmtAmount(cartera.totalUsd)}</strong>
+                {cartera.cashUsd != null && <span>Efectivo {fmtAmount(cartera.cashUsd)}{cartera.cashPct != null ? ` (${Math.round(cartera.cashPct)} %)` : ''}</span>}</div>
+            : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
+          {cartera?.sinDatos.length ? <p className="hoy-missing"><Status tone="warning">Sin datos de {cartera.sinDatos.join(', ')}</Status></p> : null}
+          {evolucion && <Evolucion puntos={evolucion}/>}
+        </section>
+      </div>
+      <div className="hoy-side">
+        {!pending.length && decisiones}
+        <section className="rs-card hoy-block" aria-label="Vigilando">
+          <button className="hoy-link" onClick={() => setVigilando(true)}>
+            <h2>Vigilando</h2>
+            <p>{watching.reglas + watching.agentes > 0
+              ? [watching.reglas ? `${watching.reglas} ${watching.reglas === 1 ? 'regla activa' : 'reglas activas'}` : '',
+                 watching.agentes ? `${watching.agentes} ${watching.agentes === 1 ? 'agente activo' : 'agentes activos'}` : ''].filter(Boolean).join(' · ')
+              : 'Nada activo ahora'}</p>
+            {watching.ultimo && <p className="hoy-sub"><Status tone={watching.ultimo.ok ? 'ok' : 'error'}>Última pasada {agoText(watching.ultimo.at)}{watching.ultimo.ok ? '' : ', falló'}</Status></p>}
+            {watching.inactivas > 0 && <p className="hoy-sub">{watching.inactivas} en pausa o terminadas</p>}
+          </button>
+        </section>
+      </div>
+    </div>
   </div>;
 }
