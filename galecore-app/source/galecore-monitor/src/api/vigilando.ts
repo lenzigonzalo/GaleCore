@@ -3,7 +3,6 @@ import { fetchSpace, saveSpaceItem, SpaceItem } from './space';
 import { AgentRun, fetchRuns } from './agents';
 import { applyLabAgents } from './lab';
 import { Watch, watchText } from './watches';
-import { setVisibleInterval } from '../utils/visibleInterval';
 
 /**
  * «Vigilando» (WS-0107 tramo 3): lo que el trader tiene mirando por él. Dos cosas distintas con el mismo formato:
@@ -45,7 +44,6 @@ export interface Vigil {
 }
 
 export const RULE_CADENCE = '5 min';
-const REFRESH_MS = 300_000;
 export const agentVigilId = (key: string) => `agent:${key}`;
 
 const parse = (s: string): Record<string, any> => { try { return JSON.parse(s) ?? {}; } catch { return {}; } };
@@ -116,7 +114,7 @@ export function sortVigils(list: Vigil[]): Vigil[] {
 }
 
 /**
- * Las vigilancias de un símbolo (o todas), refrescadas cada 5 min como la pieza del supervisor. Pide las corridas de
+ * Las vigilancias de un símbolo (o todas), leídas al abrir o con `reload` (sin consultas periódicas, ENGINEERING §6.2). Pide las corridas de
  * los agentes que nombran el símbolo; si algo falla, queda lo que se pudo leer.
  */
 export function useVigilando(symbol: string | null | undefined, all = false): { items: Vigil[]; reload: () => void } {
@@ -138,8 +136,7 @@ export function useVigilando(symbol: string | null | undefined, all = false): { 
       } catch { if (alive) setItems([]); }
     };
     load();
-    const stop = setVisibleInterval(load, REFRESH_MS);
-    return () => { alive = false; stop(); };
+    return () => { alive = false; };
   }, [symbol, all, tick]);
   return { items, reload };
 }

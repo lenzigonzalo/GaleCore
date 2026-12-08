@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { clearSpaceCache, fetchSpace, saveSpaceItem, SpaceItem } from './space';
-import { setVisibleInterval } from '../utils/visibleInterval';
 
 /**
  * «Mis operaciones» (WS-0107): lo que el trader cuenta en el chat que compró o vendió. Viven en la pieza
@@ -15,7 +14,6 @@ export interface Operation {
 }
 
 export const OPERATIONS_KEY = 'operaciones';
-const REFRESH_MS = 120_000;
 
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -68,7 +66,7 @@ export async function removeOperation(id: string): Promise<void> {
   throw new Error('La pieza de operaciones cambió mientras se borraba; probá de nuevo.');
 }
 
-/** Operaciones del símbolo, refrescadas cada 2 min; `remove` la oculta al instante y la borra de la pieza. */
+/** Operaciones del símbolo, leídas al abrir (sin consultas periódicas, ENGINEERING §6.2); `remove` la oculta al instante y la borra de la pieza. */
 export function useOperations(symbol: string | null | undefined, enabled = true): { operations: Operation[]; remove: (id: string) => Promise<void> } {
   const [all, setAll] = useState<Operation[]>([]);
   const [removed, setRemoved] = useState<Set<string>>(new Set());
@@ -82,8 +80,7 @@ export function useOperations(symbol: string | null | undefined, enabled = true)
       } catch { if (alive) setAll([]); }
     };
     load();
-    const stop = setVisibleInterval(load, REFRESH_MS);
-    return () => { alive = false; stop(); };
+    return () => { alive = false; };
   }, [symbol, enabled]);
   const remove = useCallback(async (id: string) => {
     setRemoved(prev => new Set(prev).add(id));
