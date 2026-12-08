@@ -77,10 +77,19 @@ export async function fetchCartera(): Promise<Cartera> {
 
 // ── Vigilando ──
 
-export interface ResumenVigilando { reglas: number; agentes: number; ultimo: { at: string; ok: boolean } | null }
+export interface ResumenVigilando { reglas: number; agentes: number; inactivas: number; ultimo: { at: string; ok: boolean } | null }
 
+/** Sólo cuenta lo que mira ahora (`active`); lo pausado, cumplido o vencido va aparte (owner 08/12: el número tiene que
+ *  coincidir con la lista que se abre). */
 export function resumenVigilando(items: Vigil[]): ResumenVigilando {
-  const last = items.filter(v => v.lastAt && !Number.isNaN(Date.parse(v.lastAt))).sort((a, b) => Date.parse(b.lastAt!) - Date.parse(a.lastAt!))[0];
-  return { reglas: items.filter(v => v.kind === 'rule').length, agentes: items.filter(v => v.kind === 'agent').length,
-    ultimo: last ? { at: last.lastAt!, ok: last.health !== 'failed' } : null };
+  const activas = items.filter(v => v.status === 'active');
+  const last = activas.filter(v => v.lastAt && !Number.isNaN(Date.parse(v.lastAt))).sort((a, b) => Date.parse(b.lastAt!) - Date.parse(a.lastAt!))[0];
+  return { reglas: activas.filter(v => v.kind === 'rule').length, agentes: activas.filter(v => v.kind === 'agent').length,
+    inactivas: items.length - activas.length, ultimo: last ? { at: last.lastAt!, ok: last.health !== 'failed' } : null };
+}
+
+/** Estado de una vigilancia en palabras, con su tono (guía §6.1). */
+export function estadoVigilancia(v: Vigil): { tone: 'ok' | 'error' | 'off'; text: string } {
+  if (v.status === 'active') return v.health === 'failed' ? { tone: 'error', text: 'Falló la última pasada' } : { tone: 'ok', text: 'Activa' };
+  return { tone: 'off', text: ({ paused: 'En pausa', pending: 'Sin activar', met: 'Se cumplió', expired: 'Vencida', cancelled: 'Cancelada' } as Record<string, string>)[v.status] || 'En pausa' };
 }

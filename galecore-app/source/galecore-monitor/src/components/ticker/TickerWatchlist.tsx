@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, ChevronDown, ChevronRight, ArrowRightLeft, Pencil, Trash2, MoreHorizontal } from 'lucide-react';
+import { X, ChevronDown, ChevronRight, Pencil, Trash2, MoreHorizontal } from 'lucide-react';
 import { TickerState } from '../../types/market';
 import { calcChange, fmtPct, fmtPrice, fmtTime, isStale } from '../../utils/formatters';
 import { PremarketQuote } from '../../api/marketdata';
 import { PremarketCell } from './PremarketCell';
 import { WATCHLIST_COLUMNS, WatchlistColumn } from './watchlistColumns';
+import { ContextMenu, MenuItem } from '../common/ContextMenu';
 
 interface Props {
   tickers: TickerState[];
@@ -32,19 +33,19 @@ function TickerLogo({ symbol }: { symbol: string }) {
 
 interface RowContext {
   onSelect: Props['onSelect']; onRemoveSymbol?: Props['onRemoveSymbol']; groupActions?: Props['groupActions'];
-  setMoving: React.Dispatch<React.SetStateAction<string | null>>;
+  openMenu: (symbol: string, e: React.MouseEvent) => void;
   startDrag: (e:React.DragEvent, kind:'ticker' | 'group', name:string) => void; endDrag: () => void;
   drop: (group:string, symbol?:string) => React.HTMLAttributes<HTMLTableRowElement>;
 }
 
 interface RowProps {
   ticker: TickerState; ctx: React.MutableRefObject<RowContext>; stale: boolean; selected: boolean; removable: boolean;
-  editable: boolean; group?: string; namesKey: string; moving: boolean; dropClass: string; showPremarket: boolean;
-  columnCount: number; showLast: boolean; showChg: boolean; showChgPct: boolean; premarket?: PremarketQuote; premarketLoading?: boolean; premarketError?: boolean;
+  editable: boolean; group?: string; dropClass: string; showPremarket: boolean;
+  showLast: boolean; showChg: boolean; showChgPct: boolean; premarket?: PremarketQuote; premarketLoading?: boolean; premarketError?: boolean;
 }
 
 /** Una fila; se re-dibuja sólo si cambia su ticker, su vigencia o su estado de edición. */
-const WatchlistRow = React.memo(function WatchlistRow({ ticker, ctx, stale, selected, removable, editable, group, namesKey, moving, dropClass, showPremarket, columnCount, showLast, showChg, showChgPct, premarket, premarketLoading, premarketError }: RowProps) {
+const WatchlistRow = React.memo(function WatchlistRow({ ticker, ctx, stale, selected, removable, editable, group, dropClass, showPremarket, showLast, showChg, showChgPct, premarket, premarketLoading, premarketError }: RowProps) {
   // Los callbacks se leen del ref al ocurrir el evento: la fila puede no re-dibujarse entre renders.
   const c = () => ctx.current;
   const dropHandlers = (group:string, symbol:string): React.HTMLAttributes<HTMLTableRowElement> => ({
@@ -52,7 +53,6 @@ const WatchlistRow = React.memo(function WatchlistRow({ ticker, ctx, stale, sele
     onDragLeave: e => c().drop(group, symbol).onDragLeave?.(e as React.DragEvent<HTMLTableRowElement>),
     onDrop: e => c().drop(group, symbol).onDrop?.(e as React.DragEvent<HTMLTableRowElement>),
   });
-  const names: string[] = JSON.parse(namesKey);
   const hasPrice = Number.isFinite(ticker.price) && ticker.price > 0;
   const hasClose = ticker.prevClose != null && Number.isFinite(ticker.prevClose) && ticker.prevClose > 0;
   const change = hasPrice && !ticker.error.price && hasClose ? calcChange(ticker.price, ticker.prevClose!) : null;
@@ -63,6 +63,7 @@ const WatchlistRow = React.memo(function WatchlistRow({ ticker, ctx, stale, sele
     <tr className={(selected ? 'selected' : '') + dropClass} draggable={editable || undefined}
       onClick={e => { if (!(e.target as HTMLElement).closest('button')) c().onSelect(ticker.symbol); }}   // el precio y la variación también abren el símbolo
       onDragStart={editable ? e => c().startDrag(e, 'ticker', ticker.symbol) : undefined} onDragEnd={() => c().endDrag()}
+      onContextMenu={e => c().openMenu(ticker.symbol, e)}
       {...(editable && group ? dropHandlers(group, ticker.symbol) : {})}
       title={ticker.lastUpdate ? 'Recepción ' + fmtTime(ticker.lastUpdate) + ' ET' + (stale ? ' · lectura anterior' : '') : 'Sin fecha de recepción'}>
       <th scope="row">
@@ -84,15 +85,10 @@ const WatchlistRow = React.memo(function WatchlistRow({ ticker, ctx, stale, sele
         {ticker.lastUpdate ? fmtTime(ticker.lastUpdate) : '—'}
       </td>
       <td className="watchlist-action">
-        {editable && names.length > 1 && <button className="watchlist-remove" aria-label={'Mover ' + ticker.symbol + ' a otro grupo'} aria-expanded={moving}
-          onClick={() => c().setMoving(m => m === ticker.symbol ? null : ticker.symbol)}><ArrowRightLeft size={15} /></button>}
         {removable && <button className="watchlist-remove" aria-label={'Quitar ' + ticker.symbol + ' del seguimiento'}
           onClick={() => c().onRemoveSymbol?.(ticker.symbol)}><X size={16} /></button>}
       </td>
     </tr>
-    {moving && editable && <tr className="watchlist-move"><td colSpan={columnCount}>
-      <span>Mover a</span>{names.filter(n => n !== group).map(n => <button key={n} onClick={() => { c().groupActions?.onMove(ticker.symbol, n); c().setMoving(null); }}>{n}</button>)}
-    </td></tr>}
     </React.Fragment>
   );
 });
@@ -121,8 +117,11 @@ export function TickerWatchlist({ tickers, showPremarket = true, hiddenColumns =
   const show = (id: WatchlistColumn) => !hiddenColumns.includes(id);
   const columnCount = 3 + (['last', 'chg', 'chgPct'] as WatchlistColumn[]).filter(show).length + (showPremarket ? 1 : 0);
   const [collapsed,setCollapsed] = useState<string[]>([]);
-  const [moving,setMoving] = useState<string | null>(null);
   const [renaming,setRenaming] = useState<string | null>(null);
+  // Clic derecho en una fila (guía §6.1): abrir, mover de grupo y quitar. Al pasar el mouse sólo queda la ✕ (owner 08/12:
+  // los botones encima tapaban el Chg%).
+  const [menu,setMenu] = useState<{symbol:string; x:number; y:number} | null>(null);
+  const openMenu = (symbol:string, e:React.MouseEvent) => { e.preventDefault(); setMenu({ symbol, x: e.clientX, y: e.clientY }); };
   const dragged = useRef<{kind:'ticker' | 'group'; name:string} | null>(null);
   const [dropOn,setDropOn] = useState<{key:string; after:boolean} | null>(null);
   const names = sections?.map(s => s.label) ?? [];
@@ -157,14 +156,20 @@ export function TickerWatchlist({ tickers, showPremarket = true, hiddenColumns =
   });
   // Lo que la fila necesita del render vigente; por ref, para que la fila memoizada no dependa de
   // la identidad de los callbacks y un Quote de un símbolo no re-dibuje todas las filas (WS-0070).
-  const ctx = useRef<RowContext>({ onSelect, onRemoveSymbol, groupActions, setMoving, startDrag, endDrag, drop });
-  ctx.current = { onSelect, onRemoveSymbol, groupActions, setMoving, startDrag, endDrag, drop };
-  const namesKey = JSON.stringify(names);
+  const ctx = useRef<RowContext>({ onSelect, onRemoveSymbol, groupActions, openMenu, startDrag, endDrag, drop });
+  ctx.current = { onSelect, onRemoveSymbol, groupActions, openMenu, startDrag, endDrag, drop };
+  const menuItems = (symbol:string): MenuItem[] => {
+    const group = groupOf(symbol);
+    const items: MenuItem[] = [{ label: 'Abrir ' + symbol, onSelect: () => onSelect(symbol) }];
+    if (groupActions) names.filter(n => n !== group).forEach(n => items.push({ label: 'Mover a ' + n, onSelect: () => groupActions.onMove(symbol, n) }));
+    if (removableSymbols?.includes(symbol) && onRemoveSymbol) items.push('separator', { label: 'Quitar de la watchlist', danger: true, onSelect: () => onRemoveSymbol(symbol) });
+    return items;
+  };
   const renderTicker = (ticker:TickerState) => <WatchlistRow key={ticker.symbol} ticker={ticker} ctx={ctx}
     stale={!!ticker.lastUpdate && isStale(ticker.lastUpdate)} selected={selectedSymbol === ticker.symbol}
     removable={!!(removableSymbols?.includes(ticker.symbol) && onRemoveSymbol)} editable={!!groupActions}
-    group={groupOf(ticker.symbol)} namesKey={namesKey} moving={moving === ticker.symbol} dropClass={dropClass('ticker:' + ticker.symbol)}
-    showPremarket={showPremarket} columnCount={columnCount} showLast={show('last')} showChg={show('chg')} showChgPct={show('chgPct')} premarket={premarket?.[ticker.symbol]} premarketLoading={premarketLoading} premarketError={premarketError} />;
+    group={groupOf(ticker.symbol)} dropClass={dropClass('ticker:' + ticker.symbol)}
+    showPremarket={showPremarket} showLast={show('last')} showChg={show('chg')} showChgPct={show('chgPct')} premarket={premarket?.[ticker.symbol]} premarketLoading={premarketLoading} premarketError={premarketError} />;
   const header = (label:string) => {
     const open = !collapsed.includes(label);
     const toggle = <button aria-expanded={open} onClick={() => setCollapsed(v => v.includes(label) ? v.filter(s => s !== label) : [...v,label])}>{open ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}{label}</button>;
@@ -197,6 +202,7 @@ export function TickerWatchlist({ tickers, showPremarket = true, hiddenColumns =
         </tr></thead>
         <tbody>{sections ? sections.map(section => <React.Fragment key={section.label}>{header(section.label)}{!collapsed.includes(section.label) && section.symbols.map(symbol => tickers.find(t => t.symbol === symbol)).filter((t): t is TickerState => !!t).map(renderTicker)}{groupActions && !section.symbols.length && <tr className={'watchlist-empty' + dropClass('group:' + section.label)} {...drop(section.label)}><td colSpan={columnCount}>Vacío · arrastrá un ticker acá o agregalo con el buscador</td></tr>}</React.Fragment>) : tickers.map(renderTicker)}</tbody>
       </table>
+      <ContextMenu anchor={menu} items={menu ? menuItems(menu.symbol) : []} onClose={() => setMenu(null)} label={menu ? 'Acciones de ' + menu.symbol : 'Acciones'}/>
       <details className="watchlist-note"><summary>Datos</summary>GaleCore · Cambio contra cierre previo · La hora indica recepción, no origen del precio regular (ET). Premarket usa hora de origen y cierre regular fechado; sin dato no equivale a 0%.</details>
     </div>
   );

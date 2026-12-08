@@ -259,8 +259,8 @@ test('lo agregado, quitado y los grupos se guardan en la cuenta y vuelven al rec
 test('mover un ticker de grupo y renombrar un grupo',async()=>{
   render(<LiveWatchlist {...props}/>);
   await waitFor(()=>expect(screen.getAllByText('101.00')).toHaveLength(2));
-  fireEvent.click(screen.getByRole('button',{name:'Mover AAPL a otro grupo'}));
-  fireEvent.click(within(screen.getByText('Mover a').closest('tr')!).getByRole('button',{name:'ETF'}));
+  fireEvent.contextMenu(screen.getByRole('button',{name:'AAPL'}));
+  fireEvent.click(within(screen.getByRole('menu',{name:'Acciones de AAPL'})).getByRole('menuitem',{name:'Mover a ETF'}));
   fireEvent.click(screen.getByRole('button',{name:'Renombrar grupo ETF'}));
   const name=screen.getByRole('textbox',{name:'Nombre del grupo ETF'});
   fireEvent.change(name,{target:{value:'Principales'}});

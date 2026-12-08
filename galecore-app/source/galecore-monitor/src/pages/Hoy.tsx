@@ -3,9 +3,12 @@ import { ChevronLeft } from 'lucide-react';
 import { fmtCurrency } from '../utils/formatters';
 import { fetchSpace, SpaceItem } from '../api/space';
 import { decideFicha } from '../api/lab';
-import { useVigilando } from '../api/vigilando';
+import { useVigilando, Vigil } from '../api/vigilando';
+import { Button } from '../components/common/Button';
+import { DataTable } from '../components/common/DataTable';
+import { Status } from '../components/common/Status';
 import { agoText } from '../components/shadow/ficha';
-import { Cartera, FichaPendiente, borradorDeFicha, fetchCartera, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
+import { Cartera, FichaPendiente, borradorDeFicha, estadoVigilancia, fetchCartera, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
 import { Resumen } from './Resumen';
 import './Resumen.css';
@@ -45,8 +48,28 @@ function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title
   </article>;
 }
 
+/** Lo que se cuenta en «Vigilando», abierto: lo activo arriba; lo pausado, cumplido o vencido aparte. */
+function VigilandoLista({ items, onBack, onAgentes }: { items: Vigil[]; onBack: () => void; onAgentes: () => void }) {
+  const activas = items.filter(v => v.status === 'active'), otras = items.filter(v => v.status !== 'active');
+  const columns = [
+    { key: 'name', header: 'Qué mira', render: (v: Vigil) => <><strong className="hoy-vig-name">{v.name}</strong>{v.what && v.what !== v.name && <span className="hoy-vig-what">{v.what}</span>}</> },
+    { key: 'kind', header: 'Tipo', render: (v: Vigil) => v.kind === 'agent' ? 'Agente' : 'Regla' },
+    { key: 'cadence', header: 'Cada', render: (v: Vigil) => v.cadence || '—' },
+    { key: 'last', header: 'Última pasada', render: (v: Vigil) => v.lastAt ? agoText(v.lastAt) : '—' },
+    { key: 'status', header: 'Estado', render: (v: Vigil) => { const e = estadoVigilancia(v); return <Status tone={e.tone}>{e.text}</Status>; } },
+  ];
+  return <div className="rs hoy">
+    <button className="btn hoy-back" onClick={onBack}><ChevronLeft size={16}/> Hoy</button>
+    <h1 className="hoy-title">Vigilando</h1>
+    {activas.length ? <DataTable label="Vigilancias activas" columns={columns} rows={activas} rowKey={v => v.id}/> : <p>Nada activo ahora.</p>}
+    {otras.length > 0 && <><h2 className="hoy-vig-sub">En pausa o terminadas</h2><DataTable compact label="Vigilancias en pausa o terminadas" columns={columns} rows={otras} rowKey={v => v.id}/></>}
+    <Button className="hoy-vig-go" onClick={onAgentes}>Gestionar agentes</Button>
+  </div>;
+}
+
 export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void }) {
   const [detail, setDetail] = useState(false);
+  const [vigilando, setVigilando] = useState(false);
   const [pieces, setPieces] = useState<SpaceItem[] | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [cartera, setCartera] = useState<Cartera | null>(null);
@@ -67,6 +90,8 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
     <button className="btn hoy-back" onClick={() => setDetail(false)}><ChevronLeft size={16}/> Hoy</button>
     <Resumen onNavigate={onNavigate}/>
   </div>;
+
+  if (vigilando) return <VigilandoLista items={vig.items} onBack={() => setVigilando(false)} onAgentes={() => onNavigate('agentes')}/>;
 
   const pending = pieces ? fichasPendientes(pieces) : [];
   const watching = resumenVigilando(vig.items);
@@ -97,10 +122,11 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
     </section>
 
     <section className="rs-card hoy-block" aria-label="Vigilando">
-      <button className="hoy-link" onClick={() => onNavigate('agentes')}>
+      <button className="hoy-link" onClick={() => setVigilando(true)}>
         <h2>Vigilando</h2>
         <p><strong>{watching.reglas}</strong> {watching.reglas === 1 ? 'regla' : 'reglas'} · <strong>{watching.agentes}</strong> {watching.agentes === 1 ? 'agente' : 'agentes'}
-          {watching.ultimo && <span> (último: {agoText(watching.ultimo.at)}, {watching.ultimo.ok ? 'ok' : 'falló'})</span>}</p>
+          {watching.ultimo && <span> (último: {agoText(watching.ultimo.at)}, {watching.ultimo.ok ? 'ok' : 'falló'})</span>}
+          {watching.inactivas > 0 && <span> · {watching.inactivas} en pausa o terminadas</span>}</p>
       </button>
     </section>
   </div>;

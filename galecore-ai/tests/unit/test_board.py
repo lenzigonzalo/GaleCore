@@ -528,3 +528,20 @@ def test_a_board_that_points_outside_the_project_is_refused(proj, tmp_path):
     except OSError:
         pytest.skip("sin permiso para crear enlaces en esta PC")
     _refused("bad_name", board.show, kb, "p", "fuga")
+
+
+def test_a_down_block_does_not_refuse_the_piece(proj):
+    """Owner 08/12: INDEC caído (bloque ``ok: false``, ``data: null``) no es un camino mal escrito: la pieza entra y
+    muestra la caída al dibujarse; un camino mal escrito en un bloque que sí respondió se sigue rechazando."""
+    kb, files = proj  # noqa: F811
+    down = {"blocks": {"balanza": {"id": "balanza", "ok": False, "error": "indec: respondió 521", "data": None},
+                       "tasas": {"ok": True, "data": [{"name": "BADLAR", "last": 30}]}}}
+    nums = {"id": "balanza", "title": "Balanza", "shape": "numbers", "capability": "argentina.board",
+            "fields": [{"path": "blocks.balanza.data.0.last", "label_from": "blocks.balanza.data.0.name"}]}
+    board.add_piece(kb, "p", "qqq", nums, Ask(down), TODAY)
+    chart = {"id": "grafico", "title": "Balanza", "shape": "table", "capability": "argentina.board",
+             "rows": "blocks.balanza.data.0.series", "fields": [{"path": "valor"}]}
+    board.add_piece(kb, "p", "qqq", chart, Ask(down), TODAY)
+    assert [p["id"] for p in _stored(files)["pieces"]] == ["balanza", "grafico"]
+    _refused("bad_path", board.add_piece, kb, "p", "qqq",
+             {**nums, "id": "tasas", "fields": [{"path": "blocks.tasas.data.0.ultimo"}]}, Ask(down), TODAY)

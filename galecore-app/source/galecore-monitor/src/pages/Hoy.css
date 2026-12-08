@@ -15,3 +15,8 @@
 .hoy-back { display:inline-flex; align-items:center; gap:4px; margin-bottom:12px; }
 .hoy-ficha .hoy-line { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
 .hoy-ficha .hoy-line.open { white-space:normal; }
+.hoy .hoy-vig-name { display:block; font-size:inherit; font-weight:600; }
+.hoy .hoy-vig-what { display:block; color:var(--text-secondary); }
+.hoy .hoy-vig-sub { margin:24px 0 12px; }
+.hoy .hoy-vig-go { margin-top:16px; }
+.hoy .ui-table td { padding-top:8px; padding-bottom:8px; }
