@@ -31,8 +31,6 @@ interface State extends Prefs {
   side: Record<string, Side>;
   /** Chat de la mesa: un solo hilo aunque se vea al costado o en su pestaña. null = todavía no se escribió. */
   chatId: string | null;
-  /** Referencias que el trader sacó del mensaje (se vuelven a mostrar cuando cambia la selección). */
-  hiddenRefs: string[];
   loadCartera: (force?: boolean) => Promise<void>;
   setAmbito: (a: Ambito) => void;
   select: (row: Row | null) => void;
@@ -43,14 +41,13 @@ interface State extends Prefs {
   setSideOpen: (open: boolean) => void;
   setRatio: (view: string, ratio: number) => void;
   setChatId: (id: string | null) => void;
-  hideRef: (id: string) => void;
   reset: () => void;
 }
 
 let inflight: Promise<void> | null = null;
 export const useMesaStore = create<State>((set, get) => ({
   ...readPrefs(),
-  cartera: null, carteraError: false, loading: false, sel: null, cuenta: null, side: {}, chatId: null, hiddenRefs: [],
+  cartera: null, carteraError: false, loading: false, sel: null, cuenta: null, side: {}, chatId: null,
   loadCartera: (force = false) => {
     if (inflight) return inflight;
     if (get().cartera && !force) return Promise.resolve();
@@ -68,13 +65,12 @@ export const useMesaStore = create<State>((set, get) => ({
     set({ ambito, sel: sel && scope && !scope.includes(sel.broker) ? null : sel, cuenta: cuenta && scope && !scope.includes(cuenta) ? null : cuenta });
     savePrefs({ ambito, sideOpen: get().sideOpen, ratio: get().ratio });
   },
-  select: sel => set({ sel, hiddenRefs: [] }),
-  selectCuenta: cuenta => set({ cuenta, hiddenRefs: [] }),
+  select: sel => set({ sel }),
+  selectCuenta: cuenta => set({ cuenta }),
   setSide: (view, side) => set(s => ({ side: { ...s.side, [view]: side }, sideOpen: true })),
   closeSide: view => set(s => { const side = { ...s.side }; delete side[view]; return { side }; }),
   setSideOpen: sideOpen => { set({ sideOpen }); savePrefs({ ambito: get().ambito, sideOpen, ratio: get().ratio }); },
   setRatio: (view, r) => { const ratio = { ...get().ratio, [view]: Math.min(0.8, Math.max(0.4, r)) }; set({ ratio }); savePrefs({ ambito: get().ambito, sideOpen: get().sideOpen, ratio }); },
   setChatId: chatId => set({ chatId }),
-  hideRef: id => set(s => ({ hiddenRefs: [...s.hiddenRefs, id] })),
-  reset: () => { inflight = null; set({ cartera: null, carteraError: false, loading: false, sel: null, cuenta: null, side: {}, chatId: null, hiddenRefs: [] }); },
+  reset: () => { inflight = null; set({ cartera: null, carteraError: false, loading: false, sel: null, cuenta: null, side: {}, chatId: null }); },
 }));

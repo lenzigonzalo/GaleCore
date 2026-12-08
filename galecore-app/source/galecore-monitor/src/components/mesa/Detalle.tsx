@@ -3,30 +3,10 @@ import { LineChart, MessageSquare } from 'lucide-react';
 import { fmtCurrency } from '../../utils/formatters';
 import { Cartera, Exposicion, fetchExposicion } from '../../api/hoy';
 import { Row, brokerState, filasDe, weight } from '../hoy/CarteraUnificada';
-import type { ChatRef } from '../lab/LabChatPane';
 import { AMBITOS, Ambito, scopeOf } from '../../store/useMesaStore';
 
-const dia = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' }) : '';
 const METHOD: Record<string, string> = { value: 'por valor', delta: 'por delta' };
 const pct1 = (n: number) => n.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
-
-/** Corte del ámbito: la fecha más vieja entre sus cuentas con datos. */
-export function corteDe(cartera: Cartera | null, scope: string[] | null): string | undefined {
-  return (cartera?.brokers ?? []).filter(b => b.status === 'ok' && (!scope || scope.includes(b.id))).map(b => b.asOf).filter((d): d is string => !!d).sort()[0];
-}
-
-/** Lo que el trader está mirando, como referencias del chat: el ámbito con su corte y la fila elegida. */
-export function refsDe(ambito: Ambito, cartera: Cartera | null, sel: Row | null, extra: ChatRef[] = [], cuenta: string | null = null): ChatRef[] {
-  const scope = scopeOf(ambito, (cartera?.brokers ?? []).map(b => b.id));
-  const corte = corteDe(cartera, scope);
-  const label = AMBITOS.find(a => a.id === ambito)!.label;
-  return [
-    { id: 'ambito:' + ambito, label: `${ambito === 'global' ? 'Todas las cuentas' : label}${corte ? ' · corte ' + dia(corte) : ''}` },
-    ...(cuenta && !sel ? [{ id: 'cuenta:' + cuenta, label: cartera?.brokers?.find(b => b.id === cuenta)?.name ?? cuenta }] : []),
-    ...(sel ? [{ id: 'sel:' + sel.key, label: sel.symbol ?? 'Efectivo' }] : []),
-    ...extra,
-  ];
-}
 
 /**
  * Detalle de la fila elegida (WS-0118): dónde está, cuánto pesa en el ámbito, la exposición directa que calcula la API

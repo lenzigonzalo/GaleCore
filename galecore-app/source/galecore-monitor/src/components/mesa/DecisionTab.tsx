@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Decision } from './Decision';
 import { useFichas } from './useFichas';
 import { MesaLayout } from './MesaLayout';
-import { refsDe } from './Detalle';
+import { useOfferRefs } from '../lab/chatRefs';
 import { useMesaStore } from '../../store/useMesaStore';
 
 /**
@@ -11,7 +11,6 @@ import { useMesaStore } from '../../store/useMesaStore';
  */
 export function DecisionTab({ id, visible = true, onBack }: { id: string; visible?: boolean; onBack: () => void }) {
   const fichas = useFichas();
-  const { ambito, cartera } = useMesaStore();
   const setSide = useMesaStore(s => s.setSide);
   const [done, setDone] = useState<string | null>(null);
   const p = fichas.pending.find(x => x.ficha.id === id);
@@ -20,6 +19,7 @@ export function DecisionTab({ id, visible = true, onBack }: { id: string; visibl
     : !p ? <div className="rs"><p className="hoy-quiet">{!fichas.loaded ? 'Leyendo…' : fichas.error ? 'No se pudo leer la decisión.' : 'Esta decisión ya no está pendiente.'}</p>
       <button type="button" className="btn" onClick={onBack}>Volver a Inicio</button></div>
     : <><button type="button" className="mz-back" onClick={onBack}>‹ Inicio</button><Decision p={p} onAskChat={() => setSide(view, 'chat')} onDone={title => { setDone(title); void fichas.reload(); }}/></>;
-  const refs = refsDe(ambito, cartera, null, p ? [{ id: 'decision:' + id, label: 'Decisión: ' + (p.ficha.decision ?? id) }] : []);
-  return <MesaLayout view={view} visible={visible} main={main} refs={refs} panes={[]}/>;
+  useOfferRefs('decision:' + id, p ? [{ id: 'decision:' + id, kind: 'decisión', label: p.ficha.decision ?? id,
+    summary: [p.ficha.decision, ...(p.ficha.alternativas ?? []).map((a, i) => `${i + 1}) ${a.titulo}`)].filter(Boolean).join(' · '), tools: [`space show agent/${p.agent}`] }] : [], visible);
+  return <MesaLayout view={view} visible={visible} main={main} panes={[]}/>;
 }

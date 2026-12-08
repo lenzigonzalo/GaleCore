@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useOfferRefs, visto } from './chatRefs';
 import { createPortal } from 'react-dom';
 import { GridLayout, setTransform, verticalCompactor } from 'react-grid-layout';
 import type { Layout } from 'react-grid-layout';
@@ -461,6 +462,10 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
   const cache = useRef(new Map<string, { promise?: Promise<unknown>; at: number; data?: unknown }>());
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { if (board?.title) onTitle?.(board.title); }, [board?.title, onTitle]);
+  // Contexto del chat (chatRefs, WS-0107/0118): el tablero ofrece qué muestra y cómo leerlo entero.
+  useOfferRefs('tablero:' + (project ?? '') + '/' + (name ?? ''), board && project && name ? [{ id: `tablero:${project}/${name}`, kind: 'tablero', label: board.title || name, at: visto(),
+    summary: [board.about?.length ? `sobre ${board.about.join(', ')}` : '', `piezas: ${pieces.map(p => p.title).join(', ')}`].filter(Boolean).join(' · '),
+    tools: [`board show ${name} --project ${project}`] }] : []);
 
   const setState = useCallback((id: string, sig: string, next: PieceState) => {
     if (!live.current || sigs.current[id] !== sig) return;

@@ -29,6 +29,7 @@ import { useAccountStore } from '../../store/useAccountStore';
 import { Mesa } from '../mesa/Mesa';
 import { DecisionTab } from '../mesa/DecisionTab';
 import { MesaContext, MesaWork } from '../mesa/MesaLayout';
+import { useChatRefs } from './chatRefs';
 import { useMesaStore } from '../../store/useMesaStore';
 import { useFichas } from '../mesa/useFichas';
 import { Resumen } from '../../pages/Resumen';
@@ -281,10 +282,11 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   /** Volver a Inicio desde una decisión: se cierra su pestaña (no se acumulan) y se enfoca la portada. */
   const toMesa = (uid?: string) => setWs(w => focusInicio(uid ? closeTab(w, uid) : w));
   const mesaWork: MesaWork = {
-    renderChat: ({ refs, onRemoveRef, live: on }) => <LabChatPane project={projectOf(mesaProject)} projectId={mesaProject} state={state} chatId={chatId}
+    renderChat: ({ live: on }) => <LabChatPane project={projectOf(mesaProject)} projectId={mesaProject} state={state} chatId={chatId}
       draftId={chatId ? mesaProject + '/' + chatId : 'new:mesa'} live={live && on} focused={live && on} blocked={blocked || !on} pieces={pieces}
       drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues} onChatId={setChatId}
-      onOpenFile={path => open('file', path, mesaProject)} refresh={refresh} refs={refs} onRemoveRef={onRemoveRef} welcome="Preguntá sobre lo que estás viendo"/>,
+      onOpenFile={path => open('file', path, mesaProject)} refresh={refresh} welcome="Preguntá lo que quieras"/>,
+    askAbout: ref => useChatRefs.getState().attach(chatId ? mesaProject + '/' + chatId : 'new:mesa', ref),
     openChatTab: () => { if (chatId) setWs(w => openTab(w, makeTab('chat', chatId, mesaProject))); },
     // Desde Inicio o Cartera el gráfico se abre en Mercado (Inicio no es un espacio de pestañas).
     openChart: symbol => { void showSymbol(symbol).then(ok => { if (ok) onNavigate('gex'); }); },

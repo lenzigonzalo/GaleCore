@@ -11,7 +11,9 @@ import './MesaLayout.css';
  */
 export interface MesaWork {
   /** El chat de la mesa (un hilo del Lab) montado donde se lo pida. */
-  renderChat: (opts: { refs: ChatRef[]; onRemoveRef: (id: string) => void; live: boolean }) => React.ReactNode;
+  renderChat: (opts: { live: boolean }) => React.ReactNode;
+  /** Suma una referencia al chat de la mesa (la elige el trader: «Preguntar» en un detalle). */
+  askAbout: (ref: ChatRef) => void;
   openChatTab: () => void;
   openChart: (symbol: string) => void;
   /** El gráfico del símbolo con sus capas (precio, operaciones, avisos, resultados), para mostrarlo en el lugar. */
@@ -31,7 +33,7 @@ interface Pane { id: Side; label: string; content: React.ReactNode }
  * Vista con panel derecho (60/40 al empezar): se arrastra el divisor (o flechas), se colapsa y se recuerda por vista.
  * El panel tiene pestañas; todas quedan montadas: cambiar de una a otra no pierde scroll, selección ni borrador.
  */
-export function MesaLayout({ view, main, panes, refs = [], visible = true, onDemand = false }: { view: string; main: React.ReactNode; panes: Pane[]; refs?: ChatRef[]; visible?: boolean;
+export function MesaLayout({ view, main, panes, visible = true, onDemand = false }: { view: string; main: React.ReactNode; panes: Pane[]; visible?: boolean;
   /** El panel no está hasta que se lo pide (elegir una fila, «Chat»): cerrado, la vista ocupa todo el ancho y no deja riel. */
   onDemand?: boolean }) {
   const work = useMesaWork();
@@ -40,11 +42,9 @@ export function MesaLayout({ view, main, panes, refs = [], visible = true, onDem
   const chosen = useMesaStore(s => s.side[view]);
   const open = useMesaStore(s => onDemand ? !!s.side[view] : s.sideOpen);
   const chatId = useMesaStore(s => s.chatId);
-  const hidden = useMesaStore(s => s.hiddenRefs);
-  const { setRatio, setSideOpen, setSide, closeSide, setChatId, hideRef } = useMesaStore.getState();
+  const { setRatio, setSideOpen, setSide, closeSide, setChatId } = useMesaStore.getState();
   const all: Pane[] = work ? [...panes, { id: 'chat', label: 'Chat', content: null }] : panes;
   const active = all.find(p => p.id === chosen)?.id ?? all[0]?.id;
-  const shownRefs = refs.filter(r => !hidden.includes(r.id));
   const drag = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId) || !box.current) return;
     const r = box.current.getBoundingClientRect();
@@ -69,7 +69,7 @@ export function MesaLayout({ view, main, panes, refs = [], visible = true, onDem
         <button type="button" className="ml-icon" title={onDemand ? 'Cerrar' : 'Ocultar panel'} aria-label={onDemand ? 'Cerrar el panel' : 'Ocultar panel'} onClick={() => onDemand ? closeSide(view) : setSideOpen(false)}>{onDemand ? <X size={16}/> : <PanelRightClose size={16}/>}</button>
       </div>
       {all.map(p => <div key={p.id} role="tabpanel" className={'ml-pane' + (p.id === 'chat' ? ' chat' : '')} hidden={active !== p.id}>
-        {p.id === 'chat' && work ? work.renderChat({ refs: shownRefs, onRemoveRef: hideRef, live: visible && open && active === 'chat' }) : p.content}
+        {p.id === 'chat' && work ? work.renderChat({ live: visible && open && active === 'chat' }) : p.content}
       </div>)}
     </aside>
       : !onDemand && <div className="ml-rail">

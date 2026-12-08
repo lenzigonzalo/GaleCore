@@ -8,7 +8,9 @@ import { AGRUPAR, Agrupar, Row, Tabla, brokerState, filasDe } from '../hoy/Carte
 import { useMesaStore } from '../../store/useMesaStore';
 import { useFichas } from './useFichas';
 import { MesaLayout, useMesaWork } from './MesaLayout';
-import { Detalle, refsDe } from './Detalle';
+import { Detalle } from './Detalle';
+import { useOfferRefs } from '../lab/chatRefs';
+import { refCuenta, refPosicion } from './refs';
 import './Mesa.css';
 
 /**
@@ -16,7 +18,9 @@ import './Mesa.css';
  * completa es Cartera); a la derecha, en pestañas que conservan su estado, lo que preparó la mesa, el detalle de lo
  * elegido y el chat. Montos y exposición vienen de la API; el front sólo suma lo que ya da (subtotal de un ámbito).
  */
-const dia = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' }) : '';
+// Una fecha de día («2026-12-04») es ese día en cualquier huso: leída como UTC, en Argentina caía el anterior.
+const dia = (iso?: string | null) => !iso ? '' : /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${Number(iso.slice(8, 10))}/${Number(iso.slice(5, 7))}`
+  : !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' }) : '';
 
 /** Cuentas como pestañas: Todos y una por cuenta conectada, cada una con su patrimonio y la vigencia de su dato. */
 function CuentasTabs({ cartera, cuenta, onCuenta }: { cartera: Cartera; cuenta: string | null; onCuenta: (id: string | null) => void }) {
@@ -27,7 +31,7 @@ function CuentasTabs({ cartera, cuenta, onCuenta }: { cartera: Cartera; cuenta: 
       <span>{name}</span><strong>{value != null ? fmtCurrency(value) : '—'}</strong><small className={off ? 'warn' : ''}>{meta}</small></button>;
   return <div className="mz-accts" role="tablist" aria-label="Cuenta">
     {tab(null, 'Todos', cartera.totalUsd, faltan ? `falta ${faltan} de ${brokers.length}` : `${brokers.length} cuentas`)}
-    {brokers.map(b => { const [, estado] = brokerState(b); return tab(b.id, b.name, b.totalUsd, b.status !== 'ok' ? 'sin datos' : b.isClose && b.asOf ? `cierre ${dia(b.asOf)}` : estado, b.status !== 'ok'); })}
+    {brokers.map(b => { const [, estado] = brokerState(b); return tab(b.id, b.name, b.totalUsd, b.status !== 'ok' ? 'sin datos' : b.isClose && (b.reportDate || b.asOf) ? `cierre ${dia(b.reportDate || b.asOf)}` : estado, b.status !== 'ok'); })}
   </div>;
 }
 
@@ -41,7 +45,7 @@ function Evolucion({ scope, total }: { scope: string[] | null; total: number }) 
   const puntos = (historia?.points ?? []).map(p => {
     const bs = p.brokers.filter(x => !scope || scope.includes(x.broker));
     const ok = bs.length > 0 && bs.every(x => x.totalUsd != null) && (scope ? bs.length === scope.length : p.complete);
-    return ok ? { time: p.date, value: bs.reduce((a, x) => a + (x.totalUsd ?? 0), 0) } : null;
+    return ok ? { time: p.date.length === 10 ? p.date + 'T12:00:00' : p.date, value: bs.reduce((a, x) => a + (x.totalUsd ?? 0), 0) } : null;
   }).filter((p): p is { time: string; value: number } => !!p);
   const serie = puntos.length ? [...puntos, { time: new Date().toISOString(), value: total }] : [];
   const delta = serie.length > 1 ? total - serie[0].value : null;
@@ -76,6 +80,10 @@ export function Mesa({ visible = true }: { visible?: boolean }) {
   const cambio = (r: Row) => cambiosEn.find(c => c.broker === r.broker && c.symbol === r.symbol);
   const salieron = cambiosEn.filter(c => c.kind === 'baja');
   const pendiente = fichas.pending[0];
+  const cuentaRef = cartera ? refCuenta(cartera, cuenta) : null;
+  const selRef = cartera && sel ? refPosicion(sel, cartera, total, cuenta) : null;
+  useOfferRefs('inicio', [cuentaRef, selRef].filter((r): r is NonNullable<typeof r> => !!r), visible);
+  const preguntar = () => { if (selRef) work?.askAbout(selRef); else if (cuentaRef) work?.askAbout(cuentaRef); setSide('mesa', 'chat'); };
   const nota = [cambios?.from && cambios?.to ? `Cambios: cierre ${dia(cambios.from)} → ${dia(cambios.to)}${cambiosEn.length ? '' : ', sin cambios'}` : '',
     cartera?.fx?.rate ? `ARS al ${cartera.fx.name ?? 'MEP'} ${cartera.fx.rate.toLocaleString('es-AR')}` : ''].filter(Boolean).join(' · ');
 
@@ -102,7 +110,7 @@ export function Mesa({ visible = true }: { visible?: boolean }) {
     </> : <p className="mz-quiet">{carteraError ? 'No se pudo leer la cartera.' : 'Leyendo la cartera…'}</p>}
   </div>;
 
-  return <MesaLayout view="mesa" visible={visible} onDemand main={main} refs={refsDe('global', cartera, sel, [], cuenta)} panes={[
-    { id: 'detalle', label: 'Detalle', content: <Detalle row={sel} cartera={cartera} ambito="global" cuenta={cuenta} onAsk={() => setSide('mesa', 'chat')} onChart={work?.openChart}/> },
+  return <MesaLayout view="mesa" visible={visible} onDemand main={main} panes={[
+    { id: 'detalle', label: 'Detalle', content: <Detalle row={sel} cartera={cartera} ambito="global" cuenta={cuenta} onAsk={preguntar} onChart={work?.openChart}/> },
   ]}/>;
 }

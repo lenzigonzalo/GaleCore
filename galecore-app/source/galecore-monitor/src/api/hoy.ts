@@ -71,9 +71,10 @@ export function borradorDeFicha(p: FichaPendiente): string {
 
 // ── Cartera consolidada ──
 
-export interface CarteraBroker { id: string; name: string; status: string; totalUsd?: number | null; asOf?: string | null; isClose?: boolean; message?: string | null }
+/** `reportDate`: el día del dato de cierre (IBKR Flex); `asOf` es la hora de la consulta. */
+export interface CarteraBroker { id: string; name: string; status: string; totalUsd?: number | null; asOf?: string | null; reportDate?: string | null; isClose?: boolean; message?: string | null }
 export interface CarteraPosicion { broker: string; symbol: string; description?: string; type: string; quantity: number; marketValueUsd?: number | null; pnlUsd?: number | null; currency?: string }
-export interface CarteraEfectivo { broker?: string; currency?: string; amountUsd?: number | null }
+export interface CarteraEfectivo { broker?: string; currency?: string; amount?: number | null; amountUsd?: number | null }
 export interface CarteraFx { name?: string; rate?: number; asOf?: string; source?: string }
 export interface Cartera { totalUsd: number | null; cashUsd: number | null; cashPct: number | null; sinDatos: string[]
   brokers?: CarteraBroker[]; positions?: CarteraPosicion[]; cash?: CarteraEfectivo[]; fx?: CarteraFx | null }

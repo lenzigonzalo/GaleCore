@@ -264,6 +264,28 @@ function claudeUsage(chat,event){
   recordUsage(chat,{input,cached:num(u.cache_read_input_tokens)||0,output:num(u.output_tokens)||0,...(num(event.total_cost_usd)!==undefined?{costUsd:event.total_cost_usd}:{})},
     windows.length?{context:{used,window:Math.max(...windows)}}:{});
 }
+// Referencias del chat (WS-0107/0118, 08/12): lo que el trader eligió como contexto de la conversación (una cuenta, una
+// posición, un gráfico con su período, un tablero…). Llegan estructuradas desde el monitor, se recortan acá y van al
+// motor como un bloque al principio del pedido: lo que vio en pantalla, con su hora, y qué consultas lo amplían. No
+// limitan la pregunta. Genérico por tipo: el Lab no conoce cada objeto, sólo el formato.
+const REF_TEXT=(v,n)=>String(v??'').replace(/\s+/g,' ').trim().slice(0,n);
+function refsOf(list){
+  const out=[];let size=0;
+  for(const r of (Array.isArray(list)?list:[]).slice(0,12)){
+    if(!r||typeof r!=='object')continue;
+    const ref={id:REF_TEXT(r.id,120),kind:REF_TEXT(r.kind,40),label:REF_TEXT(r.label,80),summary:REF_TEXT(r.summary,900),
+      tools:(Array.isArray(r.tools)?r.tools:[]).slice(0,6).map(t=>REF_TEXT(t,160)).filter(Boolean),...(r.at?{at:REF_TEXT(r.at,40)}:{})};
+    if(!ref.id||!ref.label)continue;
+    size+=ref.label.length+ref.summary.length+ref.tools.join('').length;if(size>6000)break;
+    out.push(ref);
+  }
+  return out;
+}
+function refsBlock(refs){
+  if(!refs.length)return '';
+  return '[Referencias que eligió el trader para esta conversación: lo que estaba viendo en GaleCore, con su hora. Son el punto de partida, no limitan la pregunta: si pregunta otra cosa, respondé eso. Para más detalle o datos frescos, consultá GaleCore.]\n'
+    +refs.map(r=>'- '+r.label+(r.kind?' ('+r.kind+')':'')+(r.summary?': '+r.summary:'')+(r.at?' · visto '+r.at:'')+(r.tools.length?' · para ampliar: '+r.tools.join(' · '):'')).join('\n');
+}
 // «/skill» y «@agente» del chat (WS-0067): el trader elige una pieza de su espacio (o compartida con él) o una skill de la plataforma (se lee del repo) y el Lab se la indica al
 // motor con el mismo mecanismo de siempre: leerla con `space show <tipo>/<clave>`. Igual para Claude y Codex (D-0014).
 function mentionLine(list,root){
@@ -628,7 +650,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     // Legacy chats have no recoverable original model metadata. Freeze the fallback once,
     // before the next send; subsequent environment changes cannot alter this selection.
     if(chat.model === undefined || chat.effort === undefined){Object.assign(chat,normalize(chat.provider,chat),{selectionSource:'legacy-fallback'});saveChat(chat);}
-    const ask={id:crypto.randomUUID(),role:'user',text:words,at:new Date().toISOString(),...(options.attachments?.length?{attachments:options.attachments}:{})};chat.messages.push(ask);
+    const ask={id:crypto.randomUUID(),role:'user',text:words,at:new Date().toISOString(),...(options.attachments?.length?{attachments:options.attachments}:{}),...(options.refs?.length?{refs:options.refs,refsText:options.refsText}:{})};chat.messages.push(ask);
     if(!chat.titleLocked&&chat.messages.filter(m=>m.role==='user').length===1)chat.title=(words||options.attachments?.[0]?.replace(/^adjuntos\/\d+-/,'')||'Adjunto').replace(/\s+/g,' ').slice(0,65);
     chat.state='running';chat.error=null;chat.notice=null;chat.activity='Pensando';chat.steps=[];chat.permission=null;chat.refused=[];chat.tasks=[];delete chat.limitResetsAt;chat.mode=mode;chat.turnStartedAt=Date.now()-1000;saveChat(chat);
     const skill=path.join(root,'galecore-lab','skills','lab-strategy-bootstrap','SKILL.md');
@@ -952,7 +974,8 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
         // Editar el último mensaje (WS-0067): el motor no rebobina; el Lab saca del transcript ese pedido y su respuesta y le avisa que el texto nuevo lo reemplaza.
         let prompt;if(b.replace===true){if(jobs.has(c.id))throw fail('La conversación está respondiendo.',409);const at=c.messages.map(m=>m.role).lastIndexOf('user');if(at<0)throw fail('No hay un mensaje para reemplazar.',409);const old=c.messages[at].text;c.messages.splice(at);saveChat(c);if(b.retry!==true)prompt='[Este mensaje reemplaza al pedido anterior ("'+old.replace(/\s+/g,' ').slice(0,300)+'"): ignorá ese pedido y tu respuesta; lo que ya hiciste en archivos sigue ahí.]\n\n'+text;}
         const mentions=mentionLine(b.mentions,root);if(mentions)prompt=mentions+'\n\n'+(prompt||text);
-        json(res,202,send(c,words,{mode:b.mode,attachments:files,prompt:prompt||text}));return true;}
+        const refs=refsOf(b.refs),block=refsBlock(refs);if(block)prompt=block+'\n\n'+(prompt||text);
+        json(res,202,send(c,words,{mode:b.mode,attachments:files,prompt:prompt||text,refs,refsText:block}));return true;}
       if(req.method==='POST'&&parts[2]==='rename'){const title=String((await readBody(req)).title||'').trim();if(!title||title.length>100)throw fail('Indicá un nombre de hasta 100 caracteres.');c.title=title;c.titleLocked=true;saveChat(c);json(res,200,{id:c.id,title});return true;}
       // Mover la conversación a otro proyecto (WS-0107): el proyecto destino tiene que existir y la conversación no puede estar respondiendo.
       if(req.method==='POST'&&parts[2]==='move'){const to=String((await readBody(req)).project||'').trim();project(to);if(jobs.has(c.id))throw fail('La conversación está respondiendo. Detenela antes de moverla.',409);c.project=to;saveChat(c);json(res,200,{id:c.id,project:to});return true;}
@@ -985,4 +1008,4 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
   }
   return {route,listProjects,reserveShell,isBusy:()=>jobs.size>0||listProjects().some(p=>sharing.isRunning(p)),shutdown(){for(const j of jobs.values())j.proc?.kill();}};
 }
-module.exports={CODEX_WAITS,engineFailure,permissionMode,mentionLine,platformSkills,createWorkspaces,safeFile,tree,consumeEvent,parseMapa,describeStep,codexLimits,codexTelemetry,claudeLastUsage};
+module.exports={CODEX_WAITS,engineFailure,permissionMode,mentionLine,refsOf,refsBlock,platformSkills,createWorkspaces,safeFile,tree,consumeEvent,parseMapa,describeStep,codexLimits,codexTelemetry,claudeLastUsage};

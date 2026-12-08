@@ -6,6 +6,7 @@ import { MesaContext, MesaWork } from './MesaLayout';
 import { resetFichas } from './useFichas';
 import { useMesaStore } from '../../store/useMesaStore';
 import { decideFicha } from '../../api/lab';
+import { useAttachedRefs, useChatRefs } from '../lab/chatRefs';
 
 const mockFicha = {
   id: 'f1', estado: 'requiere_decision', actualizada: new Date().toISOString(), decision: '¿Qué hacemos con la caja sin plan?',
@@ -31,28 +32,34 @@ jest.mock('../../api/hoy', () => ({ ...jest.requireActual('../../api/hoy'),
   fetchCambios: () => Promise.resolve({ changes: [], note: 'Hace falta una segunda foto' }) }));
 
 const work = (): MesaWork => ({
-  renderChat: ({ refs, onRemoveRef }) => <div aria-label="chat de la mesa">{refs.map(r => <button key={r.id} onClick={() => onRemoveRef(r.id)}>{r.label}</button>)}</div>,
+  renderChat: () => <ChatFake/>,
+  askAbout: jest.fn(ref => useChatRefs.getState().attach('new:mesa', ref)),
   openChatTab: jest.fn(), openChart: jest.fn(), renderChart: () => null, openDecision: jest.fn(), openChat: jest.fn(), openAgentes: jest.fn(),
   recientes: [{ id: 'c1', project: 'semis', projectName: 'Semis', title: 'Semis vs S&P', at: Date.now() - 60_000 }],
 });
+/** El chat de la mesa, reducido a sus referencias (el de verdad es LabChatPane). */
+function ChatFake() {
+  const refs = useAttachedRefs('new:mesa');
+  return <div aria-label="chat de la mesa">{refs.map(r => <button key={r.id} onClick={() => useChatRefs.getState().detach('new:mesa', r.id)}>{r.label}</button>)}</div>;
+}
 const renderMesa = (w = work()) => { render(<MesaContext.Provider value={w}><Mesa/></MesaContext.Provider>); return w; };
 
 beforeEach(() => {
-  localStorage.clear(); resetFichas(); useMesaStore.getState().reset(); useMesaStore.getState().setAmbito('global'); 
+  localStorage.clear(); resetFichas(); useMesaStore.getState().reset(); useChatRefs.getState().reset(); useMesaStore.getState().setAmbito('global');
   mockExposicion.mockResolvedValue({ underlying: 'SPY', totalUsd: 9000, pctOfPortfolio: 45, portfolioUsd: 20000,
     rows: [{ broker: 'ibkr', symbol: 'SPY', type: 'STK', method: 'valor', exposureUsd: 8000 }], missing: [], notes: [] });
 });
 
 test('Inicio muestra lo pendiente de decidir arriba y lo abre por su id; sin panel fijo', async () => {
-  const w = renderMesa();
+  const view = renderMesa();
   const asunto = await screen.findByRole('button', { name: /Qué hacemos con la caja sin plan/ });
   expect(screen.queryByRole('tab', { name: 'Detalle' })).not.toBeInTheDocument();
   fireEvent.click(asunto);
-  expect(w.openDecision).toHaveBeenCalledWith('f1');
+  expect(view.openDecision).toHaveBeenCalledWith('f1');
 });
 
 test('elegir una posición abre su detalle a pedido, sin tocar Mercado; Preguntar lleva al chat con las referencias', async () => {
-  const w = renderMesa();
+  const view = renderMesa();
   const filas = await screen.findAllByRole('row', { name: /SPY/ });
   fireEvent.click(filas[0]);
   expect(screen.getByRole('tab', { name: 'Detalle' })).toHaveAttribute('aria-selected', 'true');
@@ -61,13 +68,23 @@ test('elegir una posición abre su detalle a pedido, sin tocar Mercado; Pregunta
   expect(within(detalle).getByText('IOL')).toBeInTheDocument();
   expect(await within(detalle).findByText(/45,0 %/)).toBeInTheDocument();
   expect(within(detalle).queryByText('Sin motivo registrado.')).not.toBeInTheDocument();
-  expect(w.openChart).not.toHaveBeenCalled();
+  expect(view.openChart).not.toHaveBeenCalled();
   fireEvent.click(within(detalle).getByRole('button', { name: /Preguntar/ }));
   expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
+  // «Preguntar» suma la posición elegida (cuenta e instrumento) al chat; nada más se pega solo.
   const chat = screen.getByLabelText('chat de la mesa');
-  expect(within(chat).getByRole('button', { name: 'Todas las cuentas' })).toBeInTheDocument();
-  fireEvent.click(within(chat).getByRole('button', { name: 'SPY' }));
-  expect(within(chat).queryByRole('button', { name: 'SPY' })).not.toBeInTheDocument();
+  const ref = within(chat).getByRole('button', { name: 'SPY · IBKR' });
+  expect(within(chat).getAllByRole('button')).toHaveLength(1);
+  const sent = useChatRefs.getState().attached['new:mesa'][0];
+  expect(sent).toMatchObject({ id: 'posicion:ibkr:SPY', kind: 'posición' });
+  expect(sent.summary).toMatch(/cantidad 10 · valor USD 8\.000,00 · 40,0 % de todas las cuentas · resultado no realizado \+USD 100,00/);
+  // Inicio ofrece lo que se ve (para el «+» de cualquier chat): todas las cuentas y la posición.
+  expect(Object.values(useChatRefs.getState().offered).flat().map(r => r.label)).toEqual(['Todas las cuentas', 'SPY · IBKR']);
+  // Elegir otra fila no cambia el contexto de la conversación.
+  fireEvent.click(screen.getAllByRole('row', { name: /SPY/ })[1]);
+  expect(useChatRefs.getState().attached['new:mesa'].map(r => r.label)).toEqual(['SPY · IBKR']);
+  fireEvent.click(ref);
+  expect(within(chat).queryByRole('button', { name: 'SPY · IBKR' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Cerrar el panel' }));
   expect(screen.queryByRole('tab', { name: 'Chat' })).not.toBeInTheDocument();
 });

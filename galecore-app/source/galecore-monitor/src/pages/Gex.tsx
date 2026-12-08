@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useOfferRefs, visto } from '../components/lab/chatRefs';
 import { createPortal } from 'react-dom';
 import { RefreshCw, Crosshair, PanelRight } from 'lucide-react';
 import { MarketWatchlist } from '../components/ticker/MarketWatchlist';
@@ -234,6 +235,13 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
   /** Vencimientos que se comparan con el elegido (sus muros van como líneas). Es del símbolo: se vacía al cambiar. */
   const [compare, setCompare] = useState<string[]>([]);
   useEffect(() => { setCompare([]); }, [selectedSymbol]);
+  // Contexto del chat (chatRefs, WS-0107/0118): el gráfico ofrece el símbolo con su período, las capas a la vista y lo
+  // que se comparaba. No se pega solo a ningún chat: el trader lo suma con el «+» de la caja.
+  const capas = CHART_LAYERS.filter(l => layers.on[l.id]).map(l => l.name);
+  useOfferRefs(lab ? 'grafico:' + (active ?? '') : 'mercado', active ? [{ id: `grafico:${active}:${interval.id}`, kind: 'gráfico', label: `${active} · ${interval.label}`, at: visto(),
+    summary: [`velas de ${interval.label} de los últimos ${interval.fromDays} días`, ticker?.price ? `último ${ticker.price.toLocaleString('es-AR')}` : '',
+      capas.length ? `capas a la vista: ${capas.join(', ')}` : '', compare.length ? `vencimientos comparados: ${compare.join(', ')}` : ''].filter(Boolean).join(' · '),
+    tools: [`galecore get market_data.candles --symbol ${active} --param interval=${interval.id}`, `galecore get market_data.quote --symbol ${active}`, `galecore get compute.gex_analysis --symbol ${active}`] }] : []);
 
   useEffect(() => { if (!useGexStore.getState().rules) loadRules(); }, [loadRules]);
 
