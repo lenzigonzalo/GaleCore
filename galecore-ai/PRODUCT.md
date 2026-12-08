@@ -57,10 +57,15 @@ Pedidos de un comando, sin skill:
   De una idea o estrategia en armado, no: la regla va a su ficha y la activa `strategy activate` tras su «sí» a «¿La
   activo?». Por hora: `supervise remind --on <AAAA-MM-DD> --at 13:50 --text "…" --prompt "…"`; por evaluación:
   `supervise remind --on-evaluation --instance <id> --text "…" --prompt "…"` (uno por evaluación, no se apaga solo).
-  Avisa una vez en el monitor, en la rueda. `supervise watches` · `supervise unwatch <id>`. GEX neto, cruces entre dos
+  Avisa una vez en el monitor, en la rueda. `supervise watches` · `supervise unwatch <id>` · «¿por qué no
+  entró?» de un aviso suelto: `supervise explain <id>`. GEX neto, cruces entre dos
   números o noticias no están soportados: lo más cercano o anotarlo. Ambiguo: una pregunta.
+- **Mis operaciones:** cuando cuenta que compró o vendió (o pega la orden) → `operacion add --symbol X --side buy|sell
+  --qty N --price P --at <AAAA-MM-DD[THH:MM]> [--note "<motivo>"] --text "<sus palabras>" --prompt "<pedido>"`; preguntá
+  sólo lo que falte. Se marca en su gráfico; no es SHADOW ni la cuenta del broker. `operacion list|remove <id>`.
 - **Agentes:** se crean con `capability_builder` (ficha, corrida real, dos «sí»); después `task
-  status|history|pause|resume|set-frequency|cancel <id>`; uno en la nube, `agent pause|resume <clave>`. Sólo leen:
+  status|history|pause|resume|set-frequency|cancel <id>`; uno en la nube, `agent pause|resume <clave>`. Al crear uno: `agent new … --about NVDA [--purpose-kind
+  strategy|study --purpose-name "<nombre>"]` (sin `--about` no sale en el gráfico). Sólo leen:
   nunca aprueban, despliegan, frenan ni operan. Una corrida fallida se dice.
 - **Proyecto** → `project show strategy:<nombre>` | `project show portfolio`, en tablas. Una tesis, decisión,
   pendiente o historia → `project add <nombre> --kind thesis|decision|pending|story|done --text "<sus palabras>"`.

@@ -36,6 +36,7 @@ Usage:
     python -m galecore_ai.adapters.cli galecore list | get CAPABILITY --symbol SYM [--param k=v ...] [--out FILE]
     python -m galecore_ai.adapters.cli space context | list [--kind K] | show K/KEY | put K/KEY --title T [--visibility V] [--format F] < content | delete K/KEY | import
     python -m galecore_ai.adapters.cli news [--days N] [--limit N] [--mentioned NVDA,AAPL]
+    python -m galecore_ai.adapters.cli operacion add --symbol SYM --side buy|sell --qty N --price P --at ISO [--instrument "..."] [--note "..."] [--chat ID] [--project P] --text "..." --prompt "..." | list [--symbol SYM] | remove ID
     python -m galecore_ai.adapters.cli inbox add --text "..." [--context "..."] [--ref REF] | list [--status S] | show ID
     python -m galecore_ai.adapters.cli inbox resolve ID --to roadmap|backlog:BL-NNN|work-item:ID|done|discarded --note "..." --prompt "..."
     python -m galecore_ai.adapters.cli contrast pack [--symbol SPY]
@@ -1081,6 +1082,9 @@ def _board_ask(capability: str, params: dict):
 def _cmd_board(args: argparse.Namespace) -> None:
     """A project's board as a recipe (WS-0107, D-0018): `files/<name>.board.json`, each piece checked against a real answer."""
     from galecore_ai.application import board
+    if args.board_command == "library":
+        _json_out(board.library())
+        return
     kb = _build_knowledge_base()
     project = args.project or _current_project()
     if not project:
@@ -1111,7 +1115,7 @@ def _cmd_board(args: argparse.Namespace) -> None:
             out = board.set_piece(kb, project, args.name, args.piece_id, piece_of(args.piece), _board_ask)
         elif c == "apply":
             try:
-                ops = json.loads(args.ops)
+                ops = json.loads(_read_stdin() if args.ops == "-" else args.ops)   # «-»: JSON por stdin, sin comillas que escapar
             except ValueError as exc:
                 raise board.BoardError("invalid_ops", f"--ops no es JSON válido: {exc}") from None
             out = board.apply_ops(kb, project, args.name, ops, _board_ask, title=args.title, about=args.about,
@@ -1130,6 +1134,28 @@ def _cmd_board(args: argparse.Namespace) -> None:
         _json_out({"ok": False, "error": "project_not_found", "message": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
         return
     _json_out(out)
+
+
+def _cmd_operacion(args: argparse.Namespace) -> None:
+    """«Mis operaciones» (WS-0107): lo que el trader cuenta que compró o vendió, en su espacio (data/operaciones)."""
+    from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
+    from galecore_ai.application import operacion
+
+    c = args.operacion_command
+    try:
+        if c == "add":
+            op = operacion.build(symbol=args.symbol, side=args.side, qty=args.qty, price=args.price, at=args.at,
+                                 words=args.text, prompt=args.prompt, instrument=args.instrument, note=args.note,
+                                 chat=args.chat, project=args.project or _current_project())
+            _json_out({"status": "SAVED", "operation": operacion.add(SpaceClient(), op)})
+        elif c == "list":
+            _json_out({"operations": operacion.listing(SpaceClient(), args.symbol)})
+        else:
+            _json_out({"status": "REMOVED", "operation": operacion.remove(SpaceClient(), args.id)})
+    except KnowledgeError as exc:
+        _json_out({"ok": False, "error": "invalid_operation", "message": str(exc)}, exit_code=_EXIT_VALIDATION_ERROR)
+    except SpaceError as exc:
+        _error_out(str(exc), exit_code=1)
 
 
 async def _cmd_inbox(args: argparse.Namespace) -> None:
@@ -1221,7 +1247,11 @@ def _cmd_agent_cloud(args: argparse.Namespace) -> None:
                 _error_out("Argument error: --when es un JSON con frequency (daily|weekdays|days|market_hours), time, timezone "
                            "y days si hace falta", exit_code=_EXIT_VALIDATION_ERROR)
                 return
-            _json_out({"status": "REQUESTED", **ac.new(client, args.name, args.what, when, skills=args.skill)})
+            purpose = ({"kind": args.purpose_kind, "name": args.purpose_name or ""}
+                       if args.purpose_kind or args.purpose_name else None)
+            _json_out({"status": "REQUESTED", **ac.new(client, args.name, args.what, when, skills=args.skill,
+                                                       about=args.about, project=args.project,
+                                                       from_chat=args.from_chat, purpose=purpose)})
     except ac.AgentCloudError as exc:
         _error_out(str(exc), exit_code=_EXIT_VALIDATION_ERROR)
     except SpaceError as exc:
@@ -1451,6 +1481,9 @@ async def _cmd_supervise(args: argparse.Namespace) -> None:
         elif c == "watches":
             from galecore_ai.application import watch
             _json_out({"rules": watch.view(kb)})
+        elif c == "explain":
+            from galecore_ai.application import watch_runs
+            _json_out(watch_runs.explain(kb, args.rule))
         elif c == "unwatch":
             from galecore_ai.application import watch
             mark = watch.cancel(kb, args.rule, words=args.text or "", prompt=args.prompt)
@@ -2105,6 +2138,13 @@ def build_parser() -> _JsonArgumentParser:
                           help='e.g. {"frequency":"daily","time":"08:00","timezone":"America/New_York"}')
     p_ag_new.add_argument("--skill", action="append", metavar="KEY",
                           help="Key of a skill of your space (own or shared) the agent follows; repeat for up to 5")
+    p_ag_new.add_argument("--about", action="append", metavar="SYMBOL",
+                          help="Ticker the agent watches (repeat for several): it shows on that chart")
+    p_ag_new.add_argument("--project", help="Project id (default: the one open in the chat)")
+    p_ag_new.add_argument("--from-chat", dest="from_chat", help="Chat id (default: the one open now)")
+    p_ag_new.add_argument("--purpose-kind", dest="purpose_kind", choices=["strategy", "study"],
+                          help="What it serves: a strategy or a study (with --purpose-name)")
+    p_ag_new.add_argument("--purpose-name", dest="purpose_name", help="Name of that strategy or study")
     p_ag_env = ag_sub.add_parser("env", help="The claude.ai environment the cloud agents run in (Lab config)")
     p_ag_env.add_argument("--set", metavar="LINK_OR_ID", help="Save it (the env_… id or the claude.ai link)")
 
@@ -2210,6 +2250,9 @@ def build_parser() -> _JsonArgumentParser:
     p_sv_remind.add_argument("--prompt", required=True, help="The owner's request")
     p_sv_remind.add_argument("--host-model", dest="host_model")
     sv_sub.add_parser("watches", help="The owner's rules and their state (active, met, cancelled, expired)")
+    sv_sub.add_parser("explain", help="«¿Por qué no entré?» of a loose rule: its passes, how close it got, failures "
+                                      "apart from «not met», days and gaps (code, no model)"
+                      ).add_argument("rule", help="Rule id (supervise watches)")
     p_sv_unwatch = sv_sub.add_parser("unwatch", help="Cancel an active rule")
     p_sv_unwatch.add_argument("rule", help="Rule id (supervise watches)")
     p_sv_unwatch.add_argument("--text", help="The owner's words, verbatim")
@@ -2264,16 +2307,18 @@ def build_parser() -> _JsonArgumentParser:
     p_bd_new.add_argument("--serves", help="Strategy it serves")
     _board_cmd("show", "The board as stored (JSON)")
     _board_cmd("list", "The project's boards", board_name=False)
+    _board_cmd("library", "Template pieces and boards ready to add with add_library (JSON)", board_name=False)
     p_bd_add = _board_cmd("add", "Add a piece (JSON); it is checked with one real call before it is written")
     p_bd_add.add_argument("--piece", required=True, help="JSON of the piece, without request")
     p_bd_set = _board_cmd("set", "Replace a whole piece")
     p_bd_set.add_argument("--piece-id", required=True)
     p_bd_set.add_argument("--piece", required=True)
-    p_bd_apply = _board_cmd("apply", "Several operations in one call (add/set/remove/move); creates the board with "
+    p_bd_apply = _board_cmd("apply", "Several operations in one call (add/add_library/set/remove/move/layout); creates the board with "
                                      "--title if it does not exist; written once")
     p_bd_apply.add_argument("--ops", required=True,
-                            help='JSON list: {"op":"add","piece":{…}} | {"op":"set","id":…,"piece":{…}} | '
-                                 '{"op":"remove","id":…} | {"op":"move","id":…,"to":n}')
+                            help='JSON list, or «-» to read it from stdin: {"op":"add","piece":{…}} | {"op":"add_library","key":…,"symbol":…} | '
+                                 '{"op":"set","id":…,"piece":{…}} | {"op":"remove","id":…} | {"op":"move","id":…,"to":n} | '
+                                 '{"op":"layout","items":[{"id":…,"x":…,"y":…,"w":…,"h":…}]}')
     p_bd_apply.add_argument("--title", help="Required to create the board; on an existing one it renames it")
     p_bd_apply.add_argument("--about", nargs="+", help="Tickers or themes it is about")
     p_bd_apply.add_argument("--from-chat", dest="from_chat")
@@ -2282,6 +2327,25 @@ def build_parser() -> _JsonArgumentParser:
     p_bd_move = _board_cmd("move", "Move a piece to an index (0 = first)")
     p_bd_move.add_argument("--piece-id", required=True)
     p_bd_move.add_argument("--to", type=int, required=True)
+
+    p_op = sub.add_parser("operacion", help="«Mis operaciones»: lo que el trader cuenta que compró o vendió, para "
+                                            "marcarlo en el gráfico (WS-0107); no es SHADOW ni la cuenta del broker")
+    op_sub = p_op.add_subparsers(dest="operacion_command", required=True)
+    p_op_add = op_sub.add_parser("add", help="Registrar una compra o venta con las palabras del trader")
+    p_op_add.add_argument("--symbol", required=True, help="Ticker, e.g. NVDA")
+    p_op_add.add_argument("--side", required=True, choices=["buy", "sell"])
+    p_op_add.add_argument("--qty", type=float, required=True, help="Cantidad, mayor que 0")
+    p_op_add.add_argument("--price", type=float, required=True, help="Precio de ejecución, mayor que 0")
+    p_op_add.add_argument("--at", required=True, help="AAAA-MM-DD o AAAA-MM-DDTHH:MM (sin zona: America/New_York)")
+    p_op_add.add_argument("--instrument", help="Texto libre, p. ej. la opción")
+    p_op_add.add_argument("--note", help="El motivo")
+    p_op_add.add_argument("--chat", help="Id del chat donde lo contó")
+    p_op_add.add_argument("--project", help="Proyecto (default: el proyecto donde corre el proceso)")
+    p_op_add.add_argument("--text", required=True, help="Las palabras del trader, tal cual")
+    p_op_add.add_argument("--prompt", required=True, help="El pedido del trader")
+    p_op_list = op_sub.add_parser("list", help="Las operaciones registradas")
+    p_op_list.add_argument("--symbol")
+    op_sub.add_parser("remove", help="Sacar una operación de la lista").add_argument("id")
 
     p_inbox = sub.add_parser("inbox", help="Idea inbox: note the owner's idea now, review it later (GC-AI-0018)")
     in_sub = p_inbox.add_subparsers(dest="inbox_command", required=True)
@@ -2595,6 +2659,8 @@ def main() -> None:
             _cmd_gap(args)
         elif args.command == "board":
             _cmd_board(args)
+        elif args.command == "operacion":
+            _cmd_operacion(args)
         elif args.command == "inbox":
             asyncio.run(_cmd_inbox(args))
         elif args.command == "project":

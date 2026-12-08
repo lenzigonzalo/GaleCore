@@ -510,6 +510,19 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "changeUnit, last, changeDay, changeWeek, changeMonth, asOf (data date), source]]]], missing",
     ),
     CapabilityDefinition(
+        capability_id="argentina.board",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Argentina in one answer, as the monitor's Argentina page: dollars with gap and daily change, country "
+        "risk, inflation (monthly, 12 months, REM expectation), peso curve (letras), reserves, monetary base, rates, "
+        "trade balance, dollar futures (implied devaluation and TNA) and agro futures; each block with its source, "
+        "date and ok/error. Everything computed by GaleCore (~200 KB: use --out)",
+        parameters=[],
+        returns="asOf, blocks{dolares, riesgoPais, inflacion{mensual, interanual, rem}, curvaPesos, reservas, "
+        "baseMonetaria, tasas, balanza, futurosDolar{referencia, contratos}, agro{referencia, contratos}}: each block "
+        "[id, ok, error, source, asOf, notes, data]; series items [id, name, unit, last, date, changeAbs, changePct, "
+        "series[fecha, valor]]",
+    ),
+    CapabilityDefinition(
         capability_id="macro.catalog",
         semantic_class=SemanticClass.PURE_QUERY,
         description="What the Macro board covers: each series' definition, family, region, unit, source and frequency",

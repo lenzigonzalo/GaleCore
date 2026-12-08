@@ -1,0 +1,799 @@
+groups:
+  - key: precio
+    label: Precio y volatilidad
+    pieces:
+      - key: velas
+        label: Velas diarias
+        what: "Velas diarias de {symbol}, últimos 3 meses"
+        needs_symbol: true
+        piece:
+          id: velas-{symbol}
+          title: "{symbol} · velas diarias (3 meses)"
+          shape: candles
+          capability: market_data.candles
+          params: {symbol: "{symbol}", interval: 1d, fromTime: -90d}
+          refresh: live
+      - key: vix
+        label: VIX diario
+        what: "Cierre diario del VIX, últimos 3 meses"
+        needs_symbol: false
+        piece:
+          id: vix
+          title: VIX diario (3 meses)
+          shape: line
+          capability: history.index_daily
+          params: {Index: VIX, From: -90d}
+          rows: data
+          series: {x: date, y: close}
+          refresh: 1d
+      - key: iv-rank
+        label: IV rank
+        what: "IV rank y percentil de la volatilidad implícita de {symbol}"
+        needs_symbol: true
+        piece:
+          id: iv-rank-{symbol}
+          title: "{symbol} · IV rank"
+          shape: numbers
+          capability: compute.iv_rank
+          params: {symbol: "{symbol}"}
+          fields:
+            - {path: ivRank, label: IV rank}
+            - {path: ivPercentile, label: Percentil}
+          refresh: 15m
+  - key: opciones
+    label: Opciones y gamma
+    pieces:
+      - key: muros
+        label: Muros de gamma
+        what: "Strikes con más gamma de calls y de puts de {symbol} (todos los vencimientos)"
+        needs_symbol: true
+        piece:
+          id: muros-{symbol}
+          title: "{symbol} · muros de gamma"
+          shape: numbers
+          capability: compute.gex_analysis
+          params: {symbol: "{symbol}"}
+          fields:
+            - {path: gex.global.callWall, label: Muro de calls, format: price}
+            - {path: gex.global.putWall, label: Muro de puts, format: price}
+          refresh: 5m
+      - key: top-strikes
+        label: Top 5 strikes por gamma
+        what: "Los 5 strikes de {symbol} con más gamma neta, en valor absoluto"
+        needs_symbol: true
+        piece:
+          id: top-strikes-{symbol}
+          title: "{symbol} · 5 strikes con más gamma neta"
+          shape: table
+          capability: compute.gex_analysis
+          params: {symbol: "{symbol}"}
+          rows: gex.global.strikes
+          sort: {by: netGEX, abs: true, desc: true}
+          limit: 5
+          fields:
+            - {path: strike, label: Strike, format: price}
+            - {path: netGEX, label: Gamma neta, unit: musd, format: compact}
+          refresh: 5m
+  - key: macro
+    label: Macro y Argentina
+    pieces:
+      - key: dolares
+        label: Dólares en Argentina
+        what: "Cotización de compra y venta de los dólares en Argentina y su brecha"
+        needs_symbol: false
+        piece:
+          id: dolares
+          title: Dólares en Argentina
+          shape: table
+          capability: argentina.dolares
+          rows: data
+          fields:
+            - {path: nombre, label: Dólar}
+            - {path: compra, label: Compra, format: price}
+            - {path: venta, label: Venta, format: price}
+            - {path: brechaPct, label: Brecha, unit: pct}
+          refresh: 15m
+      - key: calendario-macro
+        label: Calendario macro (próximos datos)
+        what: "Próximas publicaciones de datos macro de EE. UU."
+        needs_symbol: false
+        piece:
+          id: calendario-macro
+          title: Próximos datos macro de EE. UU.
+          shape: table
+          capability: calendar.macro_releases
+          rows: data
+          limit: 8
+          fields:
+            - {path: date, label: Fecha, format: date}
+            - {path: releaseName, label: Dato}
+          refresh: 1h
+  - key: noticias
+    label: Noticias
+    pieces:
+      - key: noticias
+        label: Noticias de un símbolo
+        what: "Últimas noticias de {symbol}"
+        needs_symbol: true
+        piece:
+          id: noticias-{symbol}
+          title: "{symbol} · últimas noticias"
+          shape: list
+          capability: news.by_ticker
+          params: {tickers: "{symbol}", limit: 10}
+          rows: data.items
+          fields:
+            - {path: title, label: Titular}
+            - {path: publisher, label: Fuente}
+            - {path: publishedAt, label: Fecha, format: date}
+          refresh: 15m
+  - key: macro-global
+    label: Macro global
+    pieces:
+    - key: macro-numeros
+      label: Seis números del mercado
+      what: S&P 500, Tesoro 10 años, dólar, oro, petróleo y VIX con su cambio del día
+      needs_symbol: false
+      piece:
+        id: macro-numeros
+        title: Mercado hoy
+        shape: numbers
+        capability: macro.board
+        refresh: 5m
+        fields:
+        - path: strip.0.last
+          label: S&P 500
+          label_from: strip.0.name
+          unit_from: strip.0.unit
+          delta: {path: strip.0.changeDay, unit_from: strip.0.changeUnit}
+        - path: strip.1.last
+          label: Tesoro 10 años
+          label_from: strip.1.name
+          unit_from: strip.1.unit
+          delta: {path: strip.1.changeDay, unit_from: strip.1.changeUnit}
+        - path: strip.2.last
+          label: Dólar amplio (Fed)
+          label_from: strip.2.name
+          unit_from: strip.2.unit
+          delta: {path: strip.2.changeDay, unit_from: strip.2.changeUnit}
+        - path: strip.3.last
+          label: Oro
+          label_from: strip.3.name
+          unit_from: strip.3.unit
+          delta: {path: strip.3.changeDay, unit_from: strip.3.changeUnit}
+        - path: strip.4.last
+          label: Petróleo WTI
+          label_from: strip.4.name
+          unit_from: strip.4.unit
+          delta: {path: strip.4.changeDay, unit_from: strip.4.changeUnit}
+        - path: strip.5.last
+          label: VIX
+          label_from: strip.5.name
+          unit_from: strip.5.unit
+          delta: {path: strip.5.changeDay, unit_from: strip.5.changeUnit}
+    - key: macro-resumen-riesgo
+      label: Resumen · ¿Hay apetito por riesgo?
+      what: 'Macro: Resumen · ¿Hay apetito por riesgo? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-resumen-riesgo
+        title: Resumen · ¿Hay apetito por riesgo?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.0.sections.0.groups
+        group: {rows: rows, label: name}
+        fields: &id001
+        - {path: name, label: Mercado}
+        - {path: last, label: Último, unit_from: unit}
+        - {path: changeDay, label: Hoy, format: change, unit_from: changeUnit}
+        - {path: changeWeek, label: 1 semana, format: change, unit_from: changeUnit}
+        - {path: changeMonth, label: 1 mes, format: change, unit_from: changeUnit}
+        - {path: spark, label: Último mes, format: spark}
+    - key: macro-resumen-tasas
+      label: Resumen · ¿Qué descuentan las tasas?
+      what: 'Macro: Resumen · ¿Qué descuentan las tasas? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-resumen-tasas
+        title: Resumen · ¿Qué descuentan las tasas?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.0.sections.1.groups
+        group: {rows: rows, label: name}
+        fields: *id001
+    - key: macro-resumen-lidera
+      label: Resumen · ¿Quién lidera?
+      what: 'Macro: Resumen · ¿Quién lidera? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-resumen-lidera
+        title: Resumen · ¿Quién lidera?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.0.sections.2.groups
+        group: {rows: rows, label: name}
+        fields: *id001
+    - key: macro-resumen-mercados
+      label: Resumen · ¿Lo confirman los demás mercados?
+      what: 'Macro: Resumen · ¿Lo confirman los demás mercados? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-resumen-mercados
+        title: Resumen · ¿Lo confirman los demás mercados?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.0.sections.3.groups
+        group: {rows: rows, label: name}
+        fields: *id001
+    - key: macro-riesgo
+      label: Riesgo y tasas · ¿Hay apetito por riesgo?
+      what: 'Macro: Riesgo y tasas · ¿Hay apetito por riesgo? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-riesgo
+        title: Riesgo y tasas · ¿Hay apetito por riesgo?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.1.sections.0.groups
+        group: {rows: rows, label: name}
+        fields: *id001
+    - key: macro-tasas
+      label: Riesgo y tasas · ¿Qué descuentan las tasas?
+      what: 'Macro: Riesgo y tasas · ¿Qué descuentan las tasas? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-tasas
+        title: Riesgo y tasas · ¿Qué descuentan las tasas?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.1.sections.1.groups
+        group: {rows: rows, label: name}
+        fields: *id001
+    - key: macro-liderazgo
+      label: Liderazgo · ¿Quién lidera?
+      what: 'Macro: Liderazgo · ¿Quién lidera? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-liderazgo
+        title: Liderazgo · ¿Quién lidera?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.2.sections.0.groups
+        group: {rows: rows, label: name}
+        fields: *id001
+    - key: macro-mercados
+      label: Mercados · ¿Lo confirman los demás mercados?
+      what: 'Macro: Mercados · ¿Lo confirman los demás mercados? (último, hoy, semana, mes y el último mes)'
+      needs_symbol: false
+      piece:
+        id: macro-mercados
+        title: Mercados · ¿Lo confirman los demás mercados?
+        shape: table
+        capability: macro.board
+        refresh: 5m
+        rows: tabs.3.sections.0.groups
+        group: {rows: rows, label: name}
+        fields: *id001
+  - key: argentina
+    label: Argentina
+    pieces:
+    - key: ar-dolares-numeros
+      label: Dólares (números)
+      what: Dólar oficial, MEP y CCL con su variación diaria y la brecha del CCL
+      needs_symbol: false
+      piece:
+        id: ar-dolares-numeros
+        title: Dólares hoy
+        shape: numbers
+        capability: argentina.board
+        refresh: 15m
+        fields:
+        - path: blocks.dolares.data.0.venta
+          label: Oficial
+          format: price
+          delta: {path: blocks.dolares.data.0.varDiariaPct, unit: '%'}
+        - path: blocks.dolares.data.2.venta
+          label: MEP
+          format: price
+          delta: {path: blocks.dolares.data.2.varDiariaPct, unit: '%'}
+        - path: blocks.dolares.data.3.venta
+          label: CCL
+          format: price
+          delta: {path: blocks.dolares.data.3.varDiariaPct, unit: '%'}
+        - {path: blocks.dolares.data.3.brechaPct, label: Brecha CCL, unit: '%'}
+    - key: ar-pais-numeros
+      label: Riesgo país, reservas e inflación
+      what: Riesgo país, reservas del BCRA e inflación del último mes con su cambio
+      needs_symbol: false
+      piece:
+        id: ar-pais-numeros
+        title: Argentina hoy
+        shape: numbers
+        capability: argentina.board
+        refresh: 15m
+        fields:
+        - path: blocks.riesgoPais.data.last
+          label: Riesgo país
+          unit: pb
+          delta: {path: blocks.riesgoPais.data.changeAbs, unit: pb}
+        - path: blocks.reservas.data.last
+          label: Reservas, US$ M
+          format: int
+          delta: {path: blocks.reservas.data.changeAbs, unit: musd}
+        - path: blocks.inflacion.data.mensual.last
+          label: Inflación último mes
+          unit: '%'
+          delta: {path: blocks.inflacion.data.mensual.changeAbs, unit: pts}
+    - key: ar-dolares
+      label: Dólares
+      what: Compra, venta, brecha y variación diaria de cada dólar
+      needs_symbol: false
+      piece:
+        id: ar-dolares
+        title: Dólares
+        shape: table
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.dolares.data
+        fields:
+        - {path: nombre, label: Casa}
+        - {path: compra, label: Compra, format: price}
+        - {path: venta, label: Venta, format: price}
+        - {path: brechaPct, label: Brecha, unit: '%'}
+        - {path: varDiariaPct, label: Var. diaria, unit: '%', format: change}
+    - key: ar-a3500
+      label: Dólar A3500
+      what: Dólar de referencia A3500 del BCRA
+      needs_symbol: false
+      piece:
+        id: ar-a3500
+        title: A3500
+        shape: number
+        capability: argentina.board
+        refresh: 15m
+        fields:
+        - {path: blocks.futurosDolar.data.referencia.a3500, label: A3500, format: price}
+    - key: ar-futuros-dolar
+      label: Futuros de dólar
+      what: Contratos de dólar futuro de A3 con devaluación implícita y TNA
+      needs_symbol: false
+      piece:
+        id: ar-futuros-dolar
+        title: Futuros de dólar
+        shape: table
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.futurosDolar.data.contratos
+        fields:
+        - {path: ticker, label: Contrato}
+        - {path: vencimiento, label: Vence, format: date}
+        - {path: ajuste, label: Precio, format: price}
+        - {path: devaluacionPct, label: Devaluación, unit: '%'}
+        - {path: tnaPct, label: TNA, unit: '%'}
+    - key: ar-inflacion-numeros
+      label: Inflación (números)
+      what: Inflación del último mes, de los últimos 12 meses y la esperada (REM)
+      needs_symbol: false
+      piece:
+        id: ar-inflacion-numeros
+        title: Inflación
+        shape: numbers
+        capability: argentina.board
+        refresh: 15m
+        fields:
+        - {path: blocks.inflacion.data.mensual.last, label: Último mes, unit: '%'}
+        - {path: blocks.inflacion.data.interanual.last, label: Últimos 12 meses, unit: '%'}
+        - {path: blocks.inflacion.data.rem.last, label: Esperada próx. 12 meses (REM), unit: '%'}
+    - key: ar-inflacion-mensual
+      label: Inflación mensual
+      what: Inflación de cada mes (INDEC), en barras
+      needs_symbol: false
+      piece:
+        id: ar-inflacion-mensual
+        title: Inflación mensual (%)
+        shape: vega
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.inflacion.data.mensual.series
+        spec:
+          mark: {type: bar}
+          encoding:
+            x: {field: fecha, type: temporal, timeUnit: yearmonth, title: Mes}
+            y: {field: valor, type: quantitative, title: '% mensual'}
+            tooltip:
+            - {field: fecha, type: temporal, timeUnit: yearmonth, title: Mes}
+            - {field: valor, type: quantitative, title: '%', format: ',.2f'}
+    - key: ar-inflacion-12m
+      label: Inflación 12 meses vs REM
+      what: Inflación de los últimos 12 meses y la esperada por el REM del BCRA
+      needs_symbol: false
+      piece:
+        id: ar-inflacion-12m
+        title: Inflación de 12 meses vs. esperada (%)
+        shape: vega
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.inflacion.data.interanual.series
+        sources:
+        - name: rem
+          capability: argentina.board
+          params: {}
+          rows: blocks.inflacion.data.rem.series
+        spec:
+          layer:
+          - mark: {type: line}
+            encoding:
+              x: &id002 {field: fecha, type: temporal, title: null}
+              y: {field: valor, type: quantitative, title: '% anual'}
+              tooltip:
+              - {field: fecha, type: temporal, title: Mes}
+              - {field: valor, type: quantitative, title: 12 meses %, format: ',.2f'}
+          - mark:
+              type: line
+              color: '#3ecf8e'
+              strokeDash: [5, 4]
+            encoding:
+              x: *id002
+              y: {field: valor, type: quantitative}
+              tooltip:
+              - {field: fecha, type: temporal, title: Relevamiento}
+              - {field: valor, type: quantitative, title: REM %, format: ',.2f'}
+            data: {name: rem}
+    - key: ar-curva-pesos
+      label: Curva en pesos
+      what: TNA de cada letra según los días al vencimiento
+      needs_symbol: false
+      piece:
+        id: ar-curva-pesos
+        title: 'Curva en pesos: TNA por días al vencimiento'
+        shape: vega
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.curvaPesos.data
+        spec:
+          mark: {type: line, point: true}
+          encoding:
+            x: {field: dias, type: quantitative, title: Días al vencimiento}
+            y:
+              field: tnaPct
+              type: quantitative
+              title: TNA %
+              scale: {zero: false}
+            tooltip:
+            - {field: ticker, title: Letra}
+            - {field: dias, title: Días}
+            - {field: tnaPct, title: TNA %, format: ',.2f'}
+    - key: ar-letras
+      label: Letras en pesos
+      what: Precio, TNA y TEM de cada letra en pesos
+      needs_symbol: false
+      piece:
+        id: ar-letras
+        title: Letras en pesos
+        shape: table
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.curvaPesos.data
+        fields:
+        - {path: ticker, label: Letra}
+        - {path: vencimiento, label: Vence, format: date}
+        - {path: dias, label: Días, format: int}
+        - {path: precio, label: Precio, format: price}
+        - {path: tnaPct, label: TNA, unit: '%'}
+        - {path: temPct, label: TEM, unit: '%'}
+    - key: ar-reservas-numeros
+      label: Reservas y base (números)
+      what: Reservas internacionales y base monetaria con su último cambio
+      needs_symbol: false
+      piece:
+        id: ar-reservas-numeros
+        title: Reservas y base monetaria
+        shape: numbers
+        capability: argentina.board
+        refresh: 15m
+        fields:
+        - path: blocks.reservas.data.last
+          label: Reservas, US$ M
+          format: int
+          delta: {path: blocks.reservas.data.changeAbs, unit: musd}
+        - path: blocks.baseMonetaria.data.last
+          label: Base monetaria, millones de $
+          format: int
+          delta: {path: blocks.baseMonetaria.data.changePct, unit: pct}
+    - key: ar-reservas
+      label: Reservas (gráfico)
+      what: Reservas internacionales del BCRA, diario
+      needs_symbol: false
+      piece:
+        id: ar-reservas
+        title: Reservas internacionales (US$ millones)
+        shape: vega
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.reservas.data.series
+        spec:
+          mark: {type: line}
+          encoding:
+            x: *id002
+            y:
+              field: valor
+              type: quantitative
+              title: US$ millones
+              scale: {zero: false}
+            tooltip:
+            - {field: fecha, type: temporal, title: Día}
+            - {field: valor, type: quantitative, title: US$ M, format: ',d'}
+    - key: ar-tasas
+      label: Tasas
+      what: BADLAR, plazo fijo y otras tasas del BCRA con su último cambio
+      needs_symbol: false
+      piece:
+        id: ar-tasas
+        title: Tasas
+        shape: table
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.tasas.data
+        fields:
+        - {path: name, label: Tasa}
+        - {path: last, label: Último, unit: '%'}
+        - {path: changeAbs, label: Cambio, unit: pts, format: change}
+        - {path: date, label: Fecha, format: date}
+    - key: ar-balanza-numeros
+      label: Balanza comercial (números)
+      what: Exportaciones, importaciones y saldo del último mes (INDEC)
+      needs_symbol: false
+      piece:
+        id: ar-balanza-numeros
+        title: Balanza comercial (US$ millones)
+        shape: numbers
+        capability: argentina.board
+        refresh: 15m
+        fields:
+        - {path: blocks.balanza.data.0.last, label: Exportaciones, label_from: blocks.balanza.data.0.name, format: int}
+        - {path: blocks.balanza.data.1.last, label: Importaciones, label_from: blocks.balanza.data.1.name, format: int}
+        - {path: blocks.balanza.data.2.last, label: Saldo, label_from: blocks.balanza.data.2.name, format: change}
+    - key: ar-balanza
+      label: Balanza comercial (gráfico)
+      what: Exportaciones e importaciones por mes
+      needs_symbol: false
+      piece:
+        id: ar-balanza
+        title: Exportaciones e importaciones (US$ millones)
+        shape: vega
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.balanza.data.0.series
+        sources:
+        - name: impo
+          capability: argentina.board
+          params: {}
+          rows: blocks.balanza.data.1.series
+        spec:
+          layer:
+          - mark: {type: line, color: '#3ecf8e'}
+            encoding:
+              x: *id002
+              y: {field: valor, type: quantitative, title: US$ millones}
+              tooltip:
+              - {field: fecha, type: temporal, title: Mes}
+              - {field: valor, type: quantitative, title: Exportaciones, format: ',d'}
+          - mark: {type: line, color: '#9a9a9a'}
+            encoding:
+              x: *id002
+              y: {field: valor, type: quantitative}
+              tooltip:
+              - {field: fecha, type: temporal, title: Mes}
+              - {field: valor, type: quantitative, title: Importaciones, format: ',d'}
+            data: {name: impo}
+    - key: ar-agro
+      label: Futuros agro
+      what: Contratos agrícolas de A3 con su precio y variación
+      needs_symbol: false
+      piece:
+        id: ar-agro
+        title: Agro
+        shape: table
+        capability: argentina.board
+        refresh: 15m
+        rows: blocks.agro.data.contratos
+        fields:
+        - {path: ticker, label: Contrato}
+        - {path: ajuste, label: Precio, format: price}
+        - {path: variacionPct, label: Var., unit: '%', format: change}
+  - key: metricas
+    label: Métricas de un símbolo
+    pieces:
+    - key: met-mercado
+      label: Mercado (VIX)
+      what: VIX y su estructura (9 y 30 días) en el barrido de {symbol}
+      needs_symbol: true
+      piece:
+        id: met-mercado-{symbol}
+        title: '{symbol} · mercado'
+        shape: numbers
+        capability: compute.gex_analysis
+        params: {symbol: '{symbol}'}
+        refresh: 5m
+        fields:
+        - {path: macroRegime.checks.vixAbsolute.value, label: VIX, format: price}
+        - {path: macroRegime.checks.vixTermStructure.vix9d, label: VIX 9D, format: price}
+        - {path: macroRegime.checks.vixTermStructure.vix30d, label: VIX 30D, format: price}
+    - key: met-volatilidad
+      label: Volatilidad
+      what: IV rank, IV ATM, momentum de la IV y volatilidad realizada 10/30 de {symbol}
+      needs_symbol: true
+      piece:
+        id: met-volatilidad-{symbol}
+        title: '{symbol} · volatilidad'
+        shape: numbers
+        capability: compute.gex_analysis
+        params: {symbol: '{symbol}'}
+        refresh: 5m
+        fields:
+        - {path: macroRegime.checks.ivRank.value, label: IV rank, format: price}
+        - {path: structureInputs.priceZScore.ivAtm, label: IV ATM, unit: '%'}
+        - {path: macroRegime.checks.ivMomentum.value, label: IV momentum 5d, unit: '%', format: change}
+        - {path: structureInputs.realizedVolRegime.rv10d, label: RV 10d, unit: '%'}
+        - {path: structureInputs.realizedVolRegime.rv30d, label: RV 30d, unit: '%'}
+    - key: met-gamma
+      label: Estructura gamma
+      what: GEX global, qué muro domina y el spot contra el nivel de gamma cero de {symbol}
+      needs_symbol: true
+      piece:
+        id: met-gamma-{symbol}
+        title: '{symbol} · estructura gamma'
+        shape: numbers
+        capability: compute.gex_analysis
+        params: {symbol: '{symbol}'}
+        refresh: 5m
+        fields:
+        - {path: macroRegime.checks.gexTotal.value, label: GEX global, unit: busd, format: compact}
+        - {path: structureInputs.gexSign.skewRatio, label: Skew de muros (calls / total), format: price}
+        - {path: macroRegime.checks.spotVsZgl.spot, label: Spot, format: price}
+        - {path: macroRegime.checks.spotVsZgl.zgl, label: Gamma cero (ZGL), format: price}
+    - key: met-precio
+      label: Precio (z-score y tendencia)
+      what: z-score del retorno de 5 días y medias de 20 y 50 de {symbol}
+      needs_symbol: true
+      piece:
+        id: met-precio-{symbol}
+        title: '{symbol} · precio'
+        shape: numbers
+        capability: compute.gex_analysis
+        params: {symbol: '{symbol}'}
+        refresh: 5m
+        fields:
+        - {path: structureInputs.priceZScore.value, label: z-score 5d, format: change}
+        - {path: structureInputs.trend.ema20, label: EMA 20, format: price}
+        - {path: structureInputs.trend.ema50, label: EMA 50, format: price}
+    - key: met-skew
+      label: Skew del vencimiento más cercano
+      what: Skew 25Δ put / ATM, strike del put 25Δ y movimiento esperado del vencimiento más cercano de {symbol}
+      needs_symbol: true
+      piece:
+        id: met-skew-{symbol}
+        title: '{symbol} · skew del primer vencimiento'
+        shape: numbers
+        capability: compute.gex_analysis
+        params: {symbol: '{symbol}'}
+        refresh: 5m
+        fields:
+        - {path: gex.byExpiry.0.expiration, label: Vencimiento, format: date}
+        - {path: gex.byExpiry.0.putSkew25d, label: Skew 25Δ put / ATM, format: price}
+        - {path: gex.byExpiry.0.put25DeltaStrike, label: Put 25Δ, format: price}
+        - {path: gex.byExpiry.0.expectedMove, label: Movimiento esperado, format: price}
+    - key: met-sonrisa
+      label: Sonrisa de volatilidad
+      what: 'IV por strike del vencimiento más cercano de {symbol}: puts bajo el precio, calls arriba'
+      needs_symbol: true
+      piece:
+        id: met-sonrisa-{symbol}
+        title: '{symbol} · sonrisa de volatilidad (primer vencimiento)'
+        shape: vega
+        capability: compute.gex_analysis
+        params: {symbol: '{symbol}'}
+        refresh: 5m
+        rows: gex.byExpiry.0.strikes
+        spec:
+          transform:
+          - {calculate: abs(datum.callDelta - 0.5), as: dist}
+          - joinaggregate:
+            - {op: min, field: dist, as: md}
+          - {calculate: 'datum.dist == datum.md ? datum.strike : null', as: atmK}
+          - joinaggregate:
+            - {op: max, field: atmK, as: spot}
+          - {calculate: 'datum.strike <= datum.spot ? datum.putIV : datum.callIV', as: iv}
+          - {filter: datum.iv > 0 && abs(datum.strike / datum.spot - 1) <= 0.12}
+          - {calculate: datum.iv * 100, as: ivPct}
+          layer:
+          - mark: {type: line}
+            encoding:
+              x:
+                field: strike
+                type: quantitative
+                title: Strike
+                scale: {zero: false}
+              y:
+                field: ivPct
+                type: quantitative
+                title: IV %
+                scale: {zero: false}
+              tooltip:
+              - {field: strike, type: quantitative, title: Strike, format: ',.2f'}
+              - {field: ivPct, type: quantitative, title: IV %, format: ',.2f'}
+          - transform:
+            - {filter: datum.dist == datum.md}
+            mark:
+              type: rule
+              strokeDash: [3, 4]
+              color: '#9a9a9a'
+            encoding:
+              x: {field: strike, type: quantitative}
+          - transform:
+            - {filter: datum.dist == datum.md}
+            - {calculate: '''spot '' + format(datum.strike, '',.0f'')', as: label}
+            mark: {type: text, color: '#9a9a9a', baseline: top, dy: 2, dx: 4, align: left}
+            encoding:
+              x: {field: strike, type: quantitative}
+              y: {value: 0}
+              text: {field: label}
+templates:
+  - key: gamma-de-un-simbolo
+    label: Gamma de un símbolo
+    pieces: [velas, muros, top-strikes]
+  - key: macro-global
+    label: Macro global
+    title: Macro global
+    pieces: [macro-numeros, macro-resumen-riesgo, macro-resumen-tasas, macro-resumen-lidera, macro-resumen-mercados, macro-riesgo, macro-tasas, macro-liderazgo, macro-mercados]
+    layout:
+    - {id: macro-numeros, x: 0, y: 0, w: 12, h: 2}
+    - {id: macro-resumen-riesgo, x: 0, y: 2, w: 6, h: 4}
+    - {id: macro-resumen-tasas, x: 6, y: 2, w: 6, h: 4}
+    - {id: macro-resumen-lidera, x: 0, y: 6, w: 6, h: 5}
+    - {id: macro-resumen-mercados, x: 6, y: 6, w: 6, h: 5}
+    - {id: macro-riesgo, x: 0, y: 11, w: 6, h: 7}
+    - {id: macro-tasas, x: 6, y: 11, w: 6, h: 7}
+    - {id: macro-liderazgo, x: 0, y: 18, w: 6, h: 8}
+    - {id: macro-mercados, x: 6, y: 18, w: 6, h: 8}
+  - key: argentina
+    label: Argentina
+    title: Argentina
+    pieces: [ar-dolares-numeros, ar-pais-numeros, ar-dolares, ar-a3500, ar-futuros-dolar, ar-inflacion-numeros, ar-inflacion-mensual, ar-inflacion-12m, ar-curva-pesos, ar-letras, ar-reservas-numeros, ar-reservas,
+      ar-tasas, ar-balanza-numeros, ar-balanza, ar-agro]
+    layout:
+    - {id: ar-dolares-numeros, x: 0, y: 0, w: 7, h: 2}
+    - {id: ar-pais-numeros, x: 7, y: 0, w: 5, h: 2}
+    - {id: ar-dolares, x: 0, y: 2, w: 6, h: 5}
+    - {id: ar-futuros-dolar, x: 6, y: 2, w: 6, h: 5}
+    - {id: ar-inflacion-numeros, x: 0, y: 7, w: 9, h: 2}
+    - {id: ar-a3500, x: 9, y: 7, w: 3, h: 2}
+    - {id: ar-inflacion-mensual, x: 0, y: 9, w: 6, h: 4}
+    - {id: ar-inflacion-12m, x: 6, y: 9, w: 6, h: 4}
+    - {id: ar-curva-pesos, x: 0, y: 13, w: 6, h: 4}
+    - {id: ar-letras, x: 6, y: 13, w: 6, h: 4}
+    - {id: ar-reservas-numeros, x: 0, y: 17, w: 6, h: 2}
+    - {id: ar-balanza-numeros, x: 6, y: 17, w: 6, h: 2}
+    - {id: ar-reservas, x: 0, y: 19, w: 6, h: 4}
+    - {id: ar-balanza, x: 6, y: 19, w: 6, h: 4}
+    - {id: ar-tasas, x: 0, y: 23, w: 6, h: 4}
+    - {id: ar-agro, x: 6, y: 23, w: 6, h: 4}
+  - key: metricas
+    label: Métricas de un símbolo
+    title: Métricas de {symbol}
+    needs_symbol: true
+    pieces: [met-mercado, met-volatilidad, met-gamma, met-precio, met-skew, met-sonrisa]
+    layout:
+    - {id: 'met-mercado-{symbol}', x: 0, y: 0, w: 5, h: 2}
+    - {id: 'met-gamma-{symbol}', x: 5, y: 0, w: 7, h: 2}
+    - {id: 'met-volatilidad-{symbol}', x: 0, y: 2, w: 12, h: 2}
+    - {id: 'met-precio-{symbol}', x: 0, y: 4, w: 5, h: 2}
+    - {id: 'met-skew-{symbol}', x: 5, y: 4, w: 7, h: 2}
+    - {id: 'met-sonrisa-{symbol}', x: 0, y: 6, w: 12, h: 5}

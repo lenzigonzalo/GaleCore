@@ -1,0 +1,26 @@
+.vf { max-width: 720px; margin: 0 auto; padding: 18px 20px 32px; display: grid; gap: 18px; color: var(--text-primary); font-size: 14px; }
+.vf header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.vf h2 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 600; }
+.vf h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.vf-state { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px; border: 1px solid var(--border-dark); border-radius: 999px; font-size: 12px; }
+.vf-state.bad, .vf-bad { color: #ff747b; }
+.vf-ok { color: #56d9ad; }
+.vf-list { margin: 0; display: grid; gap: 6px; }
+.vf-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 10px; }
+.vf-row dt { color: var(--text-muted); }
+.vf-row dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.vf-link { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.vf-link:hover { text-decoration: underline; }
+.vf-fold { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--text-secondary); font: inherit; font-weight: 600; cursor: pointer; }
+.vf-days { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.vf-days li { display: flex; flex-wrap: wrap; gap: 4px 14px; font-variant-numeric: tabular-nums; }
+.vf-days li b { font-weight: 500; min-width: 70px; }
+.vf-sum { flex-basis: 100%; color: var(--text-secondary); }
+.vf-none { margin: 8px 0 0; }
+.vf footer { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.wt-asst-vig { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 4px; }
+.wt-asst-vig button { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 6px 8px; border: 1px solid var(--border-dark); border-radius: 7px; background: var(--bg-secondary); color: var(--text-primary); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.wt-asst-vig button:hover { background: var(--bg-tertiary); }
+.wt-asst-vig button.bad { color: #ff747b; border-color: rgba(255, 116, 123, 0.5); }
+.wt-asst-vig svg { flex-shrink: 0; margin-top: 2px; }

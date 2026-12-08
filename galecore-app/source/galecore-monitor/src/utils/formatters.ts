@@ -197,8 +197,9 @@ function esNum(abs: number, decimals: number): string {
 const signOf = (n: number, plus: boolean) => n < 0 ? MINUS : plus && n > 0 ? '+' : '';
 
 /**
- * Valor de una pieza de tablero según la receta: `format` (price, int, pct, date, compact) y `unit` (usd, musd, busd, pct, pts).
- * Sin `format`, la unidad decide: pct → porcentaje, plata → compacto, el resto → número de 2 decimales.
+ * Valor de una pieza de tablero según la receta: `format` (price, int, pct, date, compact, change; level cuando la unidad la trae
+ * la fila) y `unit` (usd, musd, busd, pct, pts, %, pb). Sin `format`, la unidad decide: pct → porcentaje, plata → compacto,
+ * % y pb → nivel con su sufijo, el resto → número de 2 decimales.
  */
 export function fmtBoardValue(value: unknown, unit?: string | null, format?: string | null): string {
   if (value === null || value === undefined || value === '') return '—';
@@ -207,10 +208,29 @@ export function fmtBoardValue(value: unknown, unit?: string | null, format?: str
     if (Number.isNaN(d.getTime())) return String(value);
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) {
+    const d = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(value) ? value : value + 'Z');   // sin zona viene en UTC
+    if (!Number.isNaN(d.getTime())) {
+      const p = (x: number) => String(x).padStart(2, '0');
+      return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+  }
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
   if (!Number.isFinite(n)) return typeof value === 'string' ? value : '—';
-  const kind = format || (unit === 'pct' ? 'pct' : unit === 'usd' || unit === 'musd' || unit === 'busd' ? 'compact' : 'price');
+  const money = unit === 'usd' || unit === 'musd' || unit === 'busd';
   const abs = Math.abs(n);
+  // §9: «change» = cambio con signo en la unidad del campo (% en precios, pb en tasas, puntos en volatilidad), como Macro.
+  if (format === 'change' && !money && unit !== 'pct') {
+    const body = unit === 'pb' ? esNum(Math.round(abs), 0) : esNum(abs, 2);
+    return `${n > 0 ? '+' : n < 0 ? MINUS : ''}${body}${unit === '%' ? ' %' : unit === 'pb' ? ' pb' : ''}`;
+  }
+  // «level» (unidad que trae la fila) y las unidades «%» y «pb»: el nivel con los decimales que pide su magnitud.
+  if (format === 'level' || (!format && (unit === '%' || unit === 'pb'))) {
+    if (unit === 'rel') return '';   // un cociente se lee por su cambio, no por su nivel
+    const text = unit === 'pb' ? esNum(Math.round(abs), 0) : abs >= 1000 ? esNum(abs, 1).replace(/,0$/, '') : abs >= 10 || unit === '%' ? esNum(abs, 2) : abs >= 1 ? esNum(abs, 4) : esNum(abs, 6);
+    return `${n < 0 ? MINUS : ''}${text}${unit === '%' ? ' %' : unit === 'pb' ? ' pb' : ''}`;
+  }
+  const kind = format === 'change' ? (unit === 'pct' ? 'pct' : 'compact') : format || (unit === 'pct' ? 'pct' : money ? 'compact' : 'price');
   if (kind === 'int') return signOf(n, false) + esNum(Math.round(abs), 0);
   if (kind === 'pct') return `${signOf(n, true)}${esNum(abs, 2)} %`;
   if (kind === 'compact') {
@@ -227,7 +247,7 @@ export function fmtBoardValue(value: unknown, unit?: string | null, format?: str
 
 /** Una pieza pinta verde/rojo sólo los valores de plata y de porcentaje. */
 export function boardTone(value: unknown, unit?: string | null, format?: string | null): 'up' | 'down' | undefined {
-  const signed = unit === 'usd' || unit === 'musd' || unit === 'busd' || unit === 'pct' || format === 'pct';
+  const signed = unit === 'usd' || unit === 'musd' || unit === 'busd' || unit === 'pct' || format === 'pct' || format === 'change';
   const n = typeof value === 'number' ? value : NaN;
   return signed && Number.isFinite(n) && n !== 0 ? (n > 0 ? 'up' : 'down') : undefined;
 }

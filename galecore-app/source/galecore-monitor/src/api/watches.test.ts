@@ -45,6 +45,11 @@ test('allWatches devuelve todas las métricas y descarta lo mal formado', () => 
   expect(allWatches(null)).toEqual([]);
 });
 
+test('allWatches no devuelve un aviso con baja pendiente (el × no vuelve al reabrir), salvo que la baja falló', () => {
+  const content = { watches: [w({}), w({ id: 'b' }), w({ id: 'c' })], unwatch: { b: { at: 'x' }, c: { at: 'x' } }, unwatch_errors: { c: 'no' } };
+  expect(allWatches(content).map(x => x.id)).toEqual(['a', 'c']);
+});
+
 test('watchText usa label y, sin él, símbolo + condición + umbral', () => {
   expect(watchText(w({ label: ' precio de SPY ≤ 489 ' }))).toBe('precio de SPY ≤ 489');
   expect(watchText(w({}))).toBe('SPY ≤ 489');

@@ -226,7 +226,8 @@ def test_active_price_rules_are_published_and_the_monitor_can_delete_them(kb, re
     fake, client = galecore
     space.publish_agents(client, kb, None, now=IN_SESSION, supervise=read)
     piece = json.loads(fake.rows[("agent", "supervisor")]["content"])
-    assert {w["id"] for w in piece["watches"]} == {keep.id, gone.id} and "unwatch_errors" not in piece
+    assert {w["id"] for w in piece["watches"] if w["status"] == "active"} == {keep.id, gone.id}
+    assert [w["id"] for w in piece["watches"] if w["status"] == "cancelled"] == [old.id] and "unwatch_errors" not in piece
     assert all(w["label"] and w["label"].startswith("precio de SPY") for w in piece["watches"])
     assert watch.describe(watch.add(kb, threshold=1188.5, **{**mk, "symbol": "NVDA"})) == "precio de NVDA ≤ 1.188,5"
     assert watch._fmt_ar(222.29) == "222,29" and watch._fmt_ar(1188) == "1.188" and watch._fmt_ar(760.0) == "760"
@@ -237,7 +238,7 @@ def test_active_price_rules_are_published_and_the_monitor_can_delete_them(kb, re
         client.put("agent", "supervisor", title="Supervisor", fmt="json", content=json.dumps({**piece, **request}))
         space.publish_agents(client, kb, None, now=IN_SESSION, supervise=read)
     piece = json.loads(fake.rows[("agent", "supervisor")]["content"])
-    assert [w["id"] for w in piece["watches"]] == [keep.id] and "unwatch_errors" not in piece
+    assert [w["id"] for w in piece["watches"] if w["status"] == "active"] == [keep.id] and "unwatch_errors" not in piece
     assert watch.status(kb, next(r for r in watch.rules(kb) if r.id == gone.id)) == "cancelled"
 
 

@@ -54,6 +54,9 @@ export async function labRequest<T>(url: string, body?: object, timeout = 12000)
 /** BF-0023: el Lab ya no sondea el Space cada minuto; se le avisa cuando se pide algo para la nube. Best-effort: quien llama ignora el error. */
 export const applyLabAgents = () => labRequest<{ status: string }>('/agents/apply', {});
 
+/** WS-0107: decide una ficha de un agente desde Hoy (`choice`: número de alternativa, `no_tocar` o `no_por_ahora`). El Lab corre la CLI, que publica la ficha. */
+export const decideFicha = (id: string, choice: string, text: string) => labRequest<{ status: string }>('/fichas/decide', { id, choice, text }, 70000);
+
 /** WS-0106: estado de los motores en el Lab que se está usando, y login de Codex con código de dispositivo. */
 export interface LabProviderAuth { id: 'claude' | 'codex'; status: 'authenticated' | 'signed-out' | 'not-installed' | 'unknown' }
 export const fetchLabProviderAuth = () => labRequest<{ providers: LabProviderAuth[]; codexLoginPending?: boolean; claudeLoginPending?: boolean }>('/providers/auth', undefined, 20000);
@@ -117,3 +120,15 @@ export async function labRaw(projectId: string, path: string): Promise<Blob> {
 export interface PlatformSkill { key: string; title: string; description: string; version: string; files: Record<string, string> }
 export const fetchPlatformSkills = async (): Promise<PlatformSkill[]> =>
   (await labRequest<{ skills: PlatformSkill[] }>('/skills/platform')).skills ?? [];
+
+/** WS-0107: biblioteca de piezas del tablero y edición a mano (`board apply` sin modelo). */
+export interface BoardLibraryEntry { key: string; label: string; what: string; needs_symbol: boolean; piece: { id: string; title?: string; shape?: string } }
+export interface BoardLibrary { groups: { key: string; label: string; pieces: BoardLibraryEntry[] }[]; templates: BoardTemplate[] }
+/** Plantilla de tablero: sus piezas de la biblioteca; con `title` (y `{symbol}` si pide símbolo) se abre como tablero nuevo desde ＋ Abrir. */
+export interface BoardTemplate { key: string; label: string; title?: string; needs_symbol?: boolean; pieces: string[]; layout?: ({ id: string } & Record<'x' | 'y' | 'w' | 'h', number>)[] }
+export interface BoardApplyResult { ok: boolean; version?: number; applied: unknown[]; failed: { i: number; op: string; id?: string; error: string; message: string }[] }
+export type BoardOp = Record<string, unknown>;
+export const fetchBoardLibrary = (project: string) => labRequest<BoardLibrary>('/workspaces/' + encodeURIComponent(project) + '/boards/library');
+/** Con `title`, crea el tablero si no existe (plantilla de ＋ Abrir); una plantilla grande pide varias veces a GaleCore. */
+export const applyBoard = (project: string, name: string, ops: BoardOp[], title?: string) =>
+  labRequest<BoardApplyResult>('/workspaces/' + encodeURIComponent(project) + '/boards/' + encodeURIComponent(name) + '/apply', title ? { ops, title } : { ops }, title ? 90000 : 30000);

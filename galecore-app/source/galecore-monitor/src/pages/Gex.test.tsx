@@ -11,6 +11,8 @@ let mockSummaryExtra: Record<string, unknown> = {};
 jest.mock('../api/gex', () => ({ GEX_SWITCH_ENDPOINT:'/test/switch', fetchGexRules:jest.fn(), fetchGexAnalysis:jest.fn() }));
 jest.mock('../api/account', () => ({ ...jest.requireActual('../api/account'), fetchAccountOverview: () => Promise.resolve({ positions: [] }) }));
 jest.mock('../api/space', () => ({ fetchSpace:jest.fn(), saveSpaceItem:jest.fn() }));
+jest.mock('../api/chartShadow', () => ({ useSymbolShadow: () => ({ positions: [], names: {} }) }));   // WS-0107: sin red en el test
+jest.mock('../api/chartEvents', () => ({ ...jest.requireActual('../api/chartEvents'), useChartEvents: () => [] }));
 jest.mock('../api/marketdata', () => ({ ...jest.requireActual('../api/marketdata'), fetchMarketSummary: () => Promise.resolve({ symbol: 'SPY', last: 771.74, prevClose: 769.6, change: 2.14, changePct: 0.28, volume: 43300000, high: 772.87, low: 764.43, sessionDate: '2026-10-15', ...mockSummaryExtra }) }));
 jest.mock('../store/useStrategySwitchStore', () => ({ useSwitchEnabled:()=>mockEnabled, useStrategySwitchStore:(select:any)=>select({read:()=>Promise.resolve()}) }));
 jest.mock('../store/useAppConfigStore', () => ({ useSwitchEndpoint:()=>'/test/switch', useAppConfigStore:(select:any)=>select({tickers:['SPY','QQQ']}) }));
@@ -54,7 +56,7 @@ test('Precio envía al gráfico los avisos activos y distingue precio 700 de pis
 test('un solo gráfico de precio con capas; Métricas conserva símbolo y scope elegido', () => {
   localStorage.setItem('galecore:market:layers', JSON.stringify({ walls: true, bars: true, positions: true, alerts: true }));   // Vencimiento sólo con barras
   render(<Gex {...props}/>);
-  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,alerts');
+  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,operations,shadow,earnings,alerts');
   expect(screen.queryByRole('button',{name:'Gamma'})).not.toBeInTheDocument();
   expect(screen.queryByText('GEX Global')).not.toBeInTheDocument();   // owner 06/11: van en Métricas
   fireEvent.click(screen.getByRole('button',{name:'Toda la cadena'}));
@@ -77,13 +79,13 @@ test('el menú de capas prende y apaga cada capa y recuerda el estado', () => {
   render(<Gex {...props}/>);
   expect(screen.queryByLabelText('Capas del gráfico')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'Capas'}));
-  const walls = screen.getByRole('switch',{name:'Muros GEX'}), bars = screen.getByRole('switch',{name:'Barras por strike'}), alerts = screen.getByRole('switch',{name:'Avisos'});
+  const walls = screen.getByRole('switch',{name:'Muros GEX'}), bars = screen.getByRole('switch',{name:'Barras por strike'}), alerts = screen.getByRole('switch',{name:'Vigilando'});
   expect(walls).toBeChecked(); expect(bars).not.toBeChecked(); expect(alerts).toBeChecked();
   fireEvent.click(bars);
-  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,alerts');
+  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · walls,bars,positions,operations,shadow,earnings,alerts');
   fireEvent.click(walls);
-  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · bars,positions,alerts');
-  expect(JSON.parse(localStorage.getItem('galecore:market:layers')!)).toEqual({ walls: false, bars: true, positions: true, alerts: true });
+  expect(screen.getByTestId('chart')).toHaveTextContent('SPY · bars,positions,operations,shadow,earnings,alerts');
+  expect(JSON.parse(localStorage.getItem('galecore:market:layers')!)).toEqual({ walls: false, bars: true, positions: true, operations: true, shadow: true, earnings: true, macro: false, alerts: true });
 });
 test('las capas guardadas se restauran y el menú se cierra con Escape y con clic afuera', () => {
   localStorage.setItem('galecore:market:layers', JSON.stringify({ walls: false, bars: true }));
@@ -159,4 +161,25 @@ test('fuera de la sesión regular el número grande es el cierre de la API y al 
   expect(extended.textContent).toMatch(/1[.,]06/);
   expect(extended).toHaveAttribute('title', expect.stringContaining('After-hours'));
   expect(container.querySelector('.market-symbol-price > strong')?.textContent).toMatch(/689[.,]81/);
+});
+
+test('Lab: el panel «En este gráfico» arranca plegado y muestra operaciones y adjuntos del símbolo', async () => {
+  const op = { id: 'op-1', symbol: 'SPY', side: 'buy', qty: 1, price: 90, at: '2026-11-28T11:00:00-05:00' };
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ kind: 'data', key: 'operaciones', isOwn: true, version: 1, content: JSON.stringify({ operations: [op] }) }] });
+  const onOpenChat = jest.fn();
+  const lab = { chats: [{ id: 'c1', title: 'SPY y la Fed' }, { id: 'c2', title: 'QQQ' }], files: [], onOpenChat, onOpenFile: jest.fn(), onOpenVigil: jest.fn() };
+  render(<Gex {...props} indicator="price" lab={lab}/>);
+  expect(screen.queryByLabelText('En este gráfico: SPY')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'En este gráfico' }));
+  const panel = await screen.findByLabelText('En este gráfico: SPY');
+  await waitFor(() => expect(panel).toHaveTextContent('Compra 90,00 · 28/11 11:00'));
+  expect(panel).toHaveTextContent('Mis operaciones');
+  expect(panel).toHaveTextContent('SPY y la Fed');
+  expect(panel).not.toHaveTextContent('QQQ');
+  fireEvent.click(screen.getByRole('button', { name: /SPY y la Fed/ }));
+  expect(onOpenChat).toHaveBeenCalledWith('c1');
+});
+test('fuera del Lab no hay botón del panel', () => {
+  render(<Gex {...props} indicator="price"/>);
+  expect(screen.queryByRole('button', { name: 'En este gráfico' })).not.toBeInTheDocument();
 });

@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 from galecore_ai.adapters.galecore_space import SpaceClient, SpaceError
 from galecore_ai.adapters.knowledge_base import PRODUCT_ROOT
-from galecore_ai.application import space
+from galecore_ai.application import hilo, space, watch
 from galecore_ai.contracts.task import WEEKDAYS, Schedule
 
 REPO_URL = "https://github.com/lenzigonzalo/GaleCore"
@@ -238,7 +238,8 @@ def effective(content: dict) -> dict:
     out = {k: v for k, v in content.items() if k not in ("request", "request_error")}
     if isinstance(req.get("create"), dict):
         c = req["create"]
-        out.update({k: c[k] for k in ("id", "objective", "schedule_spec", "model", "skills") if k in c})
+        out.update({k: c[k] for k in ("id", "objective", "schedule_spec", "model", "skills", "about", "project",
+                                      "from_chat", "purpose") if k in c})
     if isinstance(req.get("settings"), dict):
         out.update({k: v for k, v in req["settings"].items() if k in ("objective", "schedule_spec", "model", "skills")})
     if req.get("status") in ("active", "paused"):
@@ -355,9 +356,33 @@ def skills_spec(client: SpaceClient, keys: list[str]) -> list[str]:
     return keys
 
 
+def _about(symbols: list[str] | None) -> list[str]:
+    out = []
+    for raw in symbols or []:
+        symbol = raw.strip().upper()
+        if not watch.SYMBOL.match(symbol):
+            raise AgentCloudError(f"«sobre» {raw!r}: un ticker como NVDA")
+        if symbol not in out:
+            out.append(symbol)
+    return out
+
+
+def _purpose(purpose: dict | None) -> dict | None:
+    if not purpose:
+        return None
+    kind, name = str(purpose.get("kind") or "").strip(), str(purpose.get("name") or "").strip()
+    if kind not in ("strategy", "study") or not name:
+        raise AgentCloudError("«para qué» es una estrategia o un estudio con su nombre (strategy|study)")
+    return {"kind": kind, "name": name}
+
+
 def new(client: SpaceClient, name: str, what: str, when: dict, now: datetime | None = None,
-        skills: list[str] | None = None) -> dict:
-    """An agent asked for in the chat: the same piece the monitor writes, with its `request.create`."""
+        skills: list[str] | None = None, about: list[str] | None = None, project: str | None = None,
+        from_chat: str | None = None, purpose: dict | None = None) -> dict:
+    """An agent asked for in the chat: the same piece the monitor writes, with its `request.create`.
+
+    WS-0107: ``about`` (symbols), ``project``, ``from_chat`` (default: the chat and project open now) and ``purpose``
+    ({kind: strategy|study, name}) say what it watches and why; without ``about`` it does not show on the chart."""
     key = space._slug(name)
     if any(i["key"] == key for i in client.items("agent")["items"]):
         raise AgentCloudError(f"Ya hay un agente «{key}» en tu espacio.")
@@ -368,13 +393,17 @@ def new(client: SpaceClient, name: str, what: str, when: dict, now: datetime | N
     cron_utc(schedule)       # the same check the routine will pass
     if skills:
         skills = skills_spec(client, skills)
+    symbols, purpose = _about(about), _purpose(purpose)
+    stamp = hilo.stamp()
+    project, from_chat = project or stamp["project"], from_chat or stamp["from_chat"]
+    thread = {"about": symbols, "project": project, "from_chat": from_chat, "purpose": purpose}
     at = (now or datetime.now(UTC)).isoformat()
     spec = schedule.model_dump(exclude_none=True)
     piece = {"id": name.strip(), "runs_on": "cloud", "capability": "routine", "status": "pending",
              "objective": what.strip(), "schedule_spec": spec, "schedule": schedule.describe(), "model": DEFAULT_MODEL,
              "trigger_id": None, "routine_url": None, "created_at": at,
              "request": {"create": {"id": name.strip(), "objective": what.strip(), "schedule_spec": spec,
-                                   **({"skills": skills} if skills else {})}, "at": at},
-             **({"skills": skills} if skills else {})}
+                                   **({"skills": skills} if skills else {}), **thread}, "at": at},
+             **({"skills": skills} if skills else {}), **thread}
     client.put("agent", key, title=name.strip(), content=json.dumps(piece, ensure_ascii=False), fmt="json")
     return {"agent": key, "status": "pending"}

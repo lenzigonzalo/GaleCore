@@ -1,31 +1,107 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { GridLayout, setTransform, verticalCompactor } from 'react-grid-layout';
+import type { Layout } from 'react-grid-layout';
+import { RefreshCw, X } from 'lucide-react';
 import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts';
 import apiClient from '../../api/client';
+import { applyBoard } from '../../api/lab';
 import { normalizeCandles } from '../../api/marketdata';
 import { useMarketStore } from '../../store/useMarketStore';
 import { boardTone, etDateParts, fmtBoardValue } from '../../utils/formatters';
 import type { CandleItem } from '../../types/api';
 import type { MarketProps } from './LabWork';
+import { LabBoardLibrary } from './LabBoardLibrary';
+import { LabBoardVega } from './LabBoardVega';
+import 'react-grid-layout/css/styles.css';
 import './LabBoard.css';
+import { appZoom, cssViewport } from '../../utils/appZoom';
 
 // Tablero como receta (WS-0107, D-0018): `files/<nombre>.board.json` lista piezas; cada una dice qué capacidad pedir a GaleCore,
 // cada cuánto, con qué forma se dibuja y qué rutas de la respuesta la llenan. El monitor sólo pide y dibuja: no calcula (API-first).
 
-interface BoardField { path: string; label?: string; unit?: string | null; format?: string | null }
+/** `unit_from`/`label_from`: la unidad o el rótulo salen de otra ruta de la misma fila; `delta`: el cambio debajo del número. */
+interface BoardField { path: string; label?: string; unit?: string | null; format?: string | null; unit_from?: string; label_from?: string;
+  delta?: { path: string; unit?: string | null; unit_from?: string } }
+export interface Rect { x: number; y: number; w: number; h: number }
 interface BoardPiece {
+  layout?: Rect; info?: { what?: string; origin?: string; refresh?: string };
   id: string; title: string; shape: string; refresh: string; capability?: string; params?: Record<string, unknown>;
-  fields?: BoardField[]; rows?: string; sort?: { by: string; abs?: boolean; desc?: boolean }; limit?: number; series?: { x: string; y: string };
+  fields?: BoardField[]; rows?: string; group?: { rows: string; label?: string }; sort?: { by: string; abs?: boolean; desc?: boolean }; limit?: number; series?: { x: string; y: string };
   request: { path: string; query?: Record<string, unknown>; relative?: string[] };
+  /** Forma «vega»: el gráfico de Vega-Lite y las fuentes extra (cada una con su nombre en el spec). */
+  spec?: Record<string, unknown>; sources?: { name: string; capability?: string; rows: string; request: BoardPiece['request'] }[];
 }
 interface Board { title?: string; about?: string[]; from_chat?: string | null; serves?: string | null; pieces: BoardPiece[]; version?: number }
 type Status = 'loading' | 'ok' | 'error';
-interface PieceState { sig: string; status: Status; data?: unknown; at: number; attempt: number }
+interface PieceState { sig: string; status: Status; data?: unknown; at: number; attempt: number; why?: string }
 
 const INTERVALS: Record<string, number> = { '1m': 60e3, '5m': 5 * 60e3, '15m': 15 * 60e3, '1h': 3600e3, '1d': 86400e3 };
+type PositionStrategy = NonNullable<React.ComponentProps<typeof GridLayout>['positionStrategy']>;
 const TICK_MS = 10_000;
+/** Rect en px CSS: según la versión, Chrome informa los rects con el zoom de <html> aplicado o no; se mide en el momento
+ *  (como `inside` de LabTabBar) en vez de suponerlo. */
+function box(el: HTMLElement) {
+  const r = el.getBoundingClientRect(), k = el.offsetWidth ? r.width / el.offsetWidth : 1;
+  return { left: r.left / k, right: r.right / k, top: r.top / k, bottom: r.bottom / k, k };
+}
+
+/** El zoom global (--app-zoom): con `scale` la grilla pasa bien los desplazamientos del mouse, pero la posición inicial la
+ *  arma con rects divididos por la escala; acá se le devuelve la que deja la pieza bajo el cursor sea cual sea la unidad. */
+function zoomStrategy(gridEl: () => HTMLElement | null | undefined): PositionStrategy {
+  const scale = appZoom();
+  return { type: 'transform', scale, calcStyle: setTransform,
+    calcDragPosition: (clientX: number, clientY: number, offsetX: number, offsetY: number) => {
+      const el = gridEl(), r = el?.getBoundingClientRect(), k = el?.offsetWidth && r ? r.width / el.offsetWidth : scale;
+      const g = r ?? { left: 0, top: 0 };   // c = clientX − offsetX es el borde de la pieza, en las unidades de los rects
+      return { left: (clientX - offsetX - g.left) / k + g.left / scale, top: (clientY - offsetY - g.top) / k + g.top / scale };
+    } };
+}
 const REUSE_MS = 3_000;
 const RELATIVE = /^([+-])(\d+)d$/;
+const COLS = 12, ROW = 58, GAP = 10, NARROW = 640;
+const DEFAULT_SIZE: Record<string, [number, number]> = { candles: [12, 4], table: [6, 4], numbers: [6, 3], number: [6, 3], line: [6, 3], vega: [6, 4] };
+const REFRESH_TEXT: Record<string, string> = { live: 'en vivo', '1m': 'cada 1 min', '5m': 'cada 5 min', '15m': 'cada 15 min', '1h': 'cada hora', '1d': 'una vez al día', manual: 'a mano' };
+
+/** Mínimo (ancho, alto) en celdas con el que la pieza todavía se dibuja bien: el mismo que valida el harness (`board.min_size`). */
+// Un vega hecho sólo de textos (una cifra y su fecha) se puede achicar como una tarjeta de número.
+const onlyText = (spec: unknown): boolean => {
+  const s = spec as { mark?: unknown; layer?: unknown[] } | undefined;
+  if (!s || typeof s !== 'object') return false;
+  if (Array.isArray(s.layer)) return s.layer.length > 0 && s.layer.every(onlyText);
+  const mark = typeof s.mark === 'string' ? s.mark : (s.mark as { type?: string } | undefined)?.type;
+  return mark === 'text';
+};
+
+export function minSize(piece: Pick<BoardPiece, 'shape' | 'fields'> & { spec?: unknown }): [number, number] {
+  switch (piece.shape) {
+    case 'candles': return [6, 3];
+    case 'numbers': return [Math.max(3, 2 * (piece.fields?.length || 0) - 1), 2];
+    case 'table': return [4, 4];
+    case 'line': return [3, 3];
+    case 'list': return [4, 3];
+    case 'gex_profile': return [4, 4];
+    case 'vega': return onlyText(piece.spec) ? [2, 2] : [4, 3];
+    default: return [3, 2];
+  }
+}
+
+const isRect = (r: unknown): r is Rect => !!r && typeof r === 'object' && ['x', 'y', 'w', 'h'].every(k => Number.isFinite((r as Record<string, unknown>)[k]));
+/** Posición de cada pieza: la de la receta; las que no la traen, por defecto y al final (los saltos de fila los acomoda la compactación). */
+export function layoutOf(pieces: BoardPiece[]): Record<string, Rect> {
+  const out: Record<string, Rect> = {};
+  let bottom = 0;
+  for (const p of pieces) if (isRect(p.layout)) { out[p.id] = { x: p.layout.x, y: p.layout.y, w: p.layout.w, h: p.layout.h }; bottom = Math.max(bottom, p.layout.y + p.layout.h); }
+  let x = 0, y = bottom, rowH = 0;
+  for (const p of pieces) {
+    if (out[p.id]) continue;
+    const [w, h] = DEFAULT_SIZE[p.shape] || [6, 4];
+    if (x + w > COLS) { x = 0; y += rowH; rowH = 0; }
+    out[p.id] = { x, y, w, h }; x += w; rowH = Math.max(rowH, h);
+  }
+  return out;
+}
+const sameRect = (a?: Rect, b?: Rect) => !!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
 
 /** Parte la receta; devuelve el tablero o el motivo por el que no se puede leer. */
 export function parseBoard(text: string): { board: Board } | { error: string } {
@@ -67,7 +143,7 @@ export function getPath(data: unknown, path: string): unknown {
   return cur;
 }
 
-const signature = (p: BoardPiece) => JSON.stringify([p.request, p.shape, p.fields, p.rows, p.sort, p.limit, p.series, p.refresh]);
+const signature = (p: BoardPiece) => JSON.stringify([p.request, p.shape, p.fields, p.rows, p.sort, p.limit, p.series, p.refresh, p.spec, p.sources]);
 const liveSymbol = (p: BoardPiece): string => {
   const params = p.params || {}, v = params.symbol ?? params.Symbol ?? params.Ticker ?? params.ticker ?? p.request.query?.symbol ?? p.request.query?.Symbol;
   return typeof v === 'string' ? v.toUpperCase() : '';
@@ -94,11 +170,30 @@ function ago(at: number, now: number): string {
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
 const toneClass = (tone?: 'up' | 'down') => tone ? ' ' + tone : '';
 
-class Boundary extends React.Component<{ reset: unknown; fallback: React.ReactNode; children: React.ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  componentDidUpdate(prev: { reset: unknown }) { if (prev.reset !== this.props.reset && this.state.failed) this.setState({ failed: false }); }
-  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+class Boundary extends React.Component<{ reset: unknown; fallback: (why: string) => React.ReactNode; children: React.ReactNode }, { failed: boolean; why: string }> {
+  state = { failed: false, why: '' };
+  static getDerivedStateFromError(e: unknown) { return { failed: true, why: drawWhy(e) }; }
+  componentDidUpdate(prev: { reset: unknown }) { if (prev.reset !== this.props.reset && this.state.failed) this.setState({ failed: false, why: '' }); }
+  render() { return this.state.failed ? this.props.fallback(this.state.why) : this.props.children; }
+}
+
+/** El porqué en palabras del trader: lo que la pieza esperaba y no vino (los errores propios ya lo dicen). */
+function drawWhy(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  if (e instanceof TypeError || !text) return 'el dato llegó sin los campos que esta pieza usa';
+  return { 'rows no es una lista': 'el dato no trae la lista que esta pieza usa', 'sin velas': 'el dato llegó sin velas', 'sin puntos': 'el dato llegó sin puntos para graficar', 'sin campos': 'la pieza no tiene campos para mostrar', 'faltan campos': 'la pieza no tiene campos para mostrar', 'sin gráfico': 'la pieza no tiene gráfico', 'forma desconocida': 'el monitor no conoce esta forma de pieza' }[text] || text;
+}
+
+/** Por qué no llegó el dato: lo que dice la respuesta de GaleCore, o que no hubo respuesta. */
+function fetchWhy(e: unknown): string {
+  if ((e as { outside?: boolean })?.outside) return 'la pieza pide un dato que no es de GaleCore';
+  const r = (e as { response?: { status?: number } })?.response;
+  if (!r) return 'GaleCore no respondió (sin conexión o se cortó)';
+  if (r.status === 401) return 'la sesión venció: volvé a entrar';
+  if (r.status === 403) return 'tu usuario no tiene permiso para este dato';
+  if (r.status === 404) return 'GaleCore ya no tiene este dato (la ruta cambió)';
+  if (r.status === 400) return 'GaleCore rechazó el pedido (parámetros de la pieza)';
+  return `GaleCore respondió con error ${r.status}`;
 }
 
 // ── Gráficos (lightweight-charts) ──
@@ -106,19 +201,27 @@ function useChart(build: (api: typeof import('lightweight-charts'), chart: IChar
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current) return;
-    let chart: IChartApi | undefined, undo: (() => void) | void, alive = true;
+    let chart: IChartApi | undefined, undo: (() => void) | void, observer: ResizeObserver | undefined, alive = true;
     void import('lightweight-charts').then(api => {
       if (!alive || !host.current) return;
       const css = getComputedStyle(host.current);
-      chart = api.createChart(host.current, { autoSize: true,
+      chart = api.createChart(host.current, { width: host.current.clientWidth, height: host.current.clientHeight,
         layout: { attributionLogo: false, background: { type: api.ColorType.Solid, color: 'transparent' }, textColor: css.getPropertyValue('--text-secondary').trim() || '#b5b5b5', fontSize: 12 },
         grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } },
         localization: { priceFormatter: (v: number) => fmtBoardValue(v, undefined, 'price') },
         timeScale: { borderVisible: false }, rightPriceScale: { borderVisible: false } });
       undo = build(api, chart);
       chart.timeScale().fitContent();
+      // Al cambiar el tamaño de la pieza (agrandar, achicar, otro ancho de panel) el gráfico se vuelve a ajustar entero.
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(entries => {
+          const { width, height } = entries[0]?.contentRect || { width: 0, height: 0 };
+          if (chart && width > 0 && height > 0) { chart.applyOptions({ width, height }); chart.timeScale().fitContent(); }
+        });
+        observer.observe(host.current);
+      }
     });
-    return () => { alive = false; if (typeof undo === 'function') undo(); chart?.remove(); };
+    return () => { alive = false; observer?.disconnect(); if (typeof undo === 'function') undo(); chart?.remove(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   return host;
@@ -176,20 +279,64 @@ function Line({ piece, data }: { piece: BoardPiece; data: unknown }) {
   </>;
 }
 
+/** Un valor de la receta: unidad fija o la de la fila (`unit_from`, nivel como en Macro), con su color si es cambio o plata. */
+function Value({ base, f, as = 'span' }: { base: unknown; f: { path: string; unit?: string | null; format?: string | null; unit_from?: string }; as?: 'span' | 'b' }) {
+  const v = getPath(base, f.path);
+  if (f.format === 'spark') return <Spark points={v}/>;
+  const unit = f.unit_from ? String(getPath(base, f.unit_from) ?? '') : f.unit;
+  const format = f.unit_from && !f.format ? 'level' : f.format;
+  const Tag = as;
+  return <Tag className={'lb-tone' + toneClass(boardTone(v, unit, format))}>{fmtBoardValue(v, unit, format)}</Tag>;
+}
+
+/** El último mes en una línea (`format: spark`): la ruta es una lista de {value}; verde si terminó arriba de donde empezó. */
+function Spark({ points }: { points: unknown }) {
+  const v = Array.isArray(points) ? points.map(p => Number((p as { value?: unknown })?.value)).filter(Number.isFinite) : [];
+  if (v.length < 2) return <span/>;
+  const min = Math.min(...v), span = Math.max(...v) - min || 1;
+  const pts = v.map((y, i) => `${(i / (v.length - 1)) * 96 + 2},${26 - ((y - min) / span) * 22}`).join(' ');
+  return <svg className="lb-spark" viewBox="0 0 100 30" aria-hidden="true"><polyline points={pts} fill="none" stroke={v[v.length - 1] >= v[0] ? 'var(--green)' : 'var(--red-gc)'} strokeWidth="1.6"/></svg>;
+}
+
+const labelOf = (base: unknown, f: BoardField) => { const l = f.label_from ? getPath(base, f.label_from) : undefined; return typeof l === 'string' && l ? l : f.label || f.path; };
+
 function Numbers({ piece, data }: { piece: BoardPiece; data: unknown }) {
   const fields = piece.fields || [];
   if (!fields.length) throw new Error('sin campos');
   return <div className={'lb-nums' + (piece.shape === 'number' ? ' one' : '')}>
-    {fields.map(f => { const v = getPath(data, f.path); return <div key={f.path}><span>{f.label || f.path}</span><b className={'lb-tone' + toneClass(boardTone(v, f.unit, f.format))}>{fmtBoardValue(v, f.unit, f.format)}</b></div>; })}
+    {fields.map(f => <div key={f.path}><span>{labelOf(data, f)}</span><Value base={data} f={f} as="b"/>
+      {f.delta && <Value base={data} f={{ format: 'change', ...f.delta }}/>}</div>)}
   </div>;
 }
 
+const isUrl = (v: unknown): v is string => typeof v === 'string' && /^https?:\/\//.test(v);
+
+/** Un campo que trae un enlace no se muestra como texto: el primer campo de la fila lo abre. */
+function splitLink(fields: BoardField[], rows: unknown[]) {
+  const linkPaths = fields.filter(f => rows.some(r => isUrl(getPath(r, f.path)))).map(f => f.path);
+  const shown = fields.filter(f => !linkPaths.includes(f.path));
+  const href = (r: unknown) => linkPaths.map(p => getPath(r, p)).find(isUrl);
+  return { shown: shown.length ? shown : fields, href };
+}
+
+function Linked({ href, children }: { href?: string; children: React.ReactNode }) {
+  return href ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>;
+}
+
 function Table({ piece, data }: { piece: BoardPiece; data: unknown }) {
-  const fields = piece.fields || [], rows = rowsOf(piece, data);
-  if (!fields.length) throw new Error('sin campos');
+  if (!piece.fields?.length) throw new Error('sin campos');
+  // `group`: rows es la lista de grupos y cada grupo trae sus filas y su subtítulo (Macro: una tabla por pregunta).
+  const groups = piece.group ? rowsOf(piece, data).map(g => ({ label: piece.group!.label ? getPath(g, piece.group!.label) : undefined, rows: getPath(g, piece.group!.rows) }))
+    .map(g => ({ label: typeof g.label === 'string' ? g.label : '', rows: Array.isArray(g.rows) ? g.rows : [] }))
+    : [{ label: '', rows: rowsOf(piece, data) }];
+  const { shown: fields, href } = splitLink(piece.fields, groups.flatMap(g => g.rows));
   return <div className="lb-scroll"><table className="lb-table">
     <thead><tr>{fields.map((f, i) => <th key={f.path} className={i === 0 ? 'first' : undefined}>{f.label || f.path}</th>)}</tr></thead>
-    <tbody>{rows.map((r, i) => <tr key={i}>{fields.map((f, k) => { const v = getPath(r, f.path); return <td key={f.path} className={(k === 0 ? 'first' : '') + toneClass(boardTone(v, f.unit, f.format))}>{fmtBoardValue(v, f.unit, f.format)}</td>; })}</tr>)}</tbody>
+    {groups.map((g, gi) => <tbody key={gi}>
+      {g.label && <tr className="lb-group"><th colSpan={fields.length} className="first">{g.label}</th></tr>}
+      {g.rows.map((r, i) => <tr key={i}>{fields.map((f, k) => <td key={f.path} className={k === 0 ? 'first' : undefined}>
+        {k === 0 ? <Linked href={href(r)}><Value base={r} f={f}/></Linked> : <Value base={r} f={f}/>}</td>)}</tr>)}
+    </tbody>)}
   </table></div>;
 }
 
@@ -206,9 +353,32 @@ function Profile({ piece, data }: { piece: BoardPiece; data: unknown }) {
 }
 
 function List({ piece, data }: { piece: BoardPiece; data: unknown }) {
-  const fields = piece.fields || [];
-  if (!fields.length) throw new Error('sin campos');
-  return <ul className="lb-list">{rowsOf(piece, data).map((r, i) => <li key={i}>{fields.map((f, k) => <span key={f.path} className={k === 0 ? 'first' : undefined}>{fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</span>)}</li>)}</ul>;
+  const rows = rowsOf(piece, data);
+  if (!piece.fields?.length) throw new Error('sin campos');
+  const { shown: fields, href } = splitLink(piece.fields, rows);
+  return <ul className="lb-list">{rows.map((r, i) => <li key={i}>{fields.map((f, k) => <span key={f.path} className={k === 0 ? 'first' : undefined}>{k === 0 ? <Linked href={href(r)}>{fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</Linked> : fmtBoardValue(getPath(r, f.path), f.unit, f.format)}</span>)}</li>)}</ul>;
+}
+
+/** Filas para Vega: las velas pasan por la misma limpieza que el gráfico de velas (DXLink manda velas con «NaN» y repetidas),
+ *  con `time` en milisegundos; en las demás, un «NaN» de texto queda vacío. */
+export function vegaRows(capability: string | undefined, response: unknown, rows: unknown): unknown[] {
+  if (capability === 'market_data.candles') return normalizeCandles(response).map(c => ({ ...c, time: c.time * 1000 }));
+  if (!Array.isArray(rows)) return [];
+  return rows.map(r => r && typeof r === 'object' && !Array.isArray(r)
+    ? Object.fromEntries(Object.entries(r as Record<string, unknown>).map(([k, v]) => [k, v === 'NaN' || v === 'Infinity' || v === '-Infinity' ? null : v]))
+    : r);
+}
+
+/** Con fuentes extra, `data` es la lista de respuestas (la principal primero). */
+function Vega({ piece, data }: { piece: BoardPiece; data: unknown }) {
+  const datasets = useMemo(() => {
+    const all = piece.sources?.length ? data as unknown[] : [data];
+    const out: Record<string, unknown[]> = { main: vegaRows(piece.capability, all[0], rowsOf(piece, all[0])) };
+    piece.sources?.forEach((s, i) => { out[s.name] = vegaRows(s.capability, all[i + 1], getPath(all[i + 1], s.rows)); });
+    return out;
+  }, [piece, data]);
+  if (!piece.spec) throw new Error('sin gráfico');
+  return <LabBoardVega spec={piece.spec} datasets={datasets}/>;
 }
 
 function Body({ piece, data }: { piece: BoardPiece; data: unknown }) {
@@ -219,39 +389,73 @@ function Body({ piece, data }: { piece: BoardPiece; data: unknown }) {
     case 'candles': return <Candles data={data} symbol={liveSymbol(piece)} interval={String(piece.request.query?.interval ?? piece.params?.interval ?? '')}/>;
     case 'gex_profile': return <Profile piece={piece} data={data}/>;
     case 'list': return <List piece={piece} data={data}/>;
+    case 'vega': return <Vega piece={piece} data={data}/>;
     default: throw new Error('forma desconocida');
   }
 }
 const MemoBody = React.memo(Body);
 
-function Failure({ text, retryAt, onRetry }: { text: string; retryAt?: number; onRetry: () => void }) {
-  return <div className="lb-err" role="alert"><b>{text}</b>{retryAt !== undefined && <span>Reintenta solo a las {clock(retryAt)}.</span>}<button type="button" onClick={onRetry}>Reintentar</button></div>;
+function Failure({ text, why, hint, retryAt, onRetry }: { text: string; why?: string; hint?: string; retryAt?: number; onRetry: () => void }) {
+  return <div className="lb-err" role="alert"><b>{text}</b>{why && <span>{why[0].toUpperCase() + why.slice(1)}.</span>}{hint && <span>{hint}</span>}
+    {retryAt !== undefined && <span>Reintenta solo a las {clock(retryAt)}.</span>}<button type="button" onClick={onRetry} title="Vuelve a pedir el dato a GaleCore">Reintentar</button></div>;
 }
 
-function Card({ piece, state, now, wide, onRetry }: { piece: BoardPiece; state?: PieceState; now: number; wide: boolean; onRetry: () => void }) {
+/** Detalle de la pieza al pasar el mouse por su estado: sólo lo que la receta sabe. */
+function Detail({ piece, state, anchor }: { piece: BoardPiece; state?: PieceState; anchor: ReturnType<typeof box> }) {
+  const every = INTERVALS[piece.refresh];
+  const next = piece.refresh === 'live' ? '—' : piece.refresh === 'manual' ? 'a mano' : every && state?.attempt ? clock(state.attempt + every) : '—';
+  const rows: [string, string | undefined][] = [['Dato', piece.info?.what], ['Origen', piece.info?.origin], ['Se actualiza', piece.info?.refresh || REFRESH_TEXT[piece.refresh]], ['Próxima', next]];
+  return createPortal(<div className="lb-inf" role="tooltip" style={{ left: Math.max(8, Math.min(cssViewport().width - 300, anchor.right - 280)), top: anchor.bottom + 6 }}>
+    <b>{piece.title}</b>{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><span>{k}</span>{v}</div>)}
+  </div>, document.body);
+}
+
+/** La hora del dato que trae GaleCore (`asOf`; si es sólo hora, el día sale de `retrievedAt`), o nada. */
+export function dataTime(data: unknown): string {
+  const body = (Array.isArray(data) ? data[0] : data) as { asOf?: unknown; retrievedAt?: unknown } | undefined;
+  const asOf = body && typeof body === 'object' ? body.asOf : undefined;
+  if (typeof asOf !== 'string' || !asOf) return '';
+  const hm = /^(\d{2}):(\d{2})(:\d{2})?$/.exec(asOf);
+  if (!hm) { const shown = fmtBoardValue(asOf, undefined, /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? 'date' : undefined); return shown === asOf ? '' : shown; }
+  const day = typeof body?.retrievedAt === 'string' ? fmtBoardValue(body.retrievedAt).split(' ')[0] : '';
+  return (day ? day + ' ' : '') + hm[1] + ':' + hm[2];
+}
+
+function Card({ piece, state, now, sizeLabel, onRetry, onRemove }: { piece: BoardPiece; state?: PieceState; now: number; sizeLabel?: string; onRetry: () => void; /** Tablero editable: quitar la pieza (× y confirmar). */ onRemove?: () => void }) {
   const interval = INTERVALS[piece.refresh];
+  const [confirm, setConfirm] = useState(false);
   const failed = state?.status === 'error';
-  const lastX = piece.shape === 'line' && state?.data !== undefined ? (() => { try { const rows = rowsOf(piece, state.data); return String(getPath(rows[rows.length - 1], piece.series!.x) ?? ''); } catch { return ''; } })() : '';
+  const [tip, setTip] = useState<ReturnType<typeof box> | null>(null);
+  // Fecha del dato de una línea: la más nueva, venga el orden que venga.
+  const lastX = piece.shape === 'line' && state?.data !== undefined ? (() => { try { const xs = rowsOf(piece, state.data).map(r => String(getPath(r, piece.series!.x) ?? '')).filter(Boolean).sort(); return xs[xs.length - 1] || ''; } catch { return ''; } })() : '';
   let status: React.ReactNode = null;
   if (piece.refresh === 'live') status = <span className="lb-live"><i/>en vivo</span>;
-  else if (state?.at && state.status !== 'loading') status = piece.refresh === '1d' ? 'cierre ' + fmtBoardValue(lastX || new Date(state.at).toISOString(), undefined, 'date') : ago(state.at, now);
-  return <section className={'lb-piece' + (wide ? ' wide' : '') + (failed ? ' err' : '')} aria-label={piece.title}>
-    <header><h3>{piece.title}</h3><span className="lb-status">{status}</span></header>
+  else if (state?.data !== undefined && state.status !== 'loading' && dataTime(state.data) && !(piece.refresh === '1d' && lastX)) status = 'al ' + dataTime(state.data);
+  else if (state?.at && state.status !== 'loading') status = piece.refresh === '1d' && lastX ? 'cierre ' + fmtBoardValue(lastX, undefined, 'date') : ago(state.at, now);   // sin fecha del dato, cuándo se trajo: nunca la de hoy como cierre
+  return <section className={'lb-piece' + (failed ? ' err' : '') + (sizeLabel ? ' sizing' : '')} aria-label={piece.title}>
+    <header><h3>{piece.title}</h3><span className="lb-status" data-testid="lb-status" onMouseEnter={e => setTip(box(e.currentTarget))} onMouseLeave={() => setTip(null)}>{status}</span>
+      {onRemove && (confirm
+        ? <button type="button" className="lb-rm sure" onClick={onRemove} onBlur={() => setConfirm(false)} autoFocus>Quitar</button>
+        : <button type="button" className="lb-rm" aria-label={'Quitar ' + piece.title} title="Quitar del tablero" onClick={() => setConfirm(true)}><X size={14}/></button>)}</header>
     {!state || (state.status === 'loading' && state.data === undefined) ? <p className="lb-wait" role="status">Cargando…</p>
-      : state.data === undefined ? <Failure text="No llegó el dato de GaleCore" retryAt={interval ? state.attempt + interval : undefined} onRetry={onRetry}/>
-      : <Boundary reset={state.data} fallback={<Failure text="No se pudo dibujar esta pieza" onRetry={onRetry}/>}><MemoBody piece={piece} data={state.data}/></Boundary>}
+      : state.data === undefined ? <Failure text="No llegó el dato de GaleCore" why={state.why} retryAt={interval ? state.attempt + interval : undefined} onRetry={onRetry}/>
+      : <Boundary reset={state.data} fallback={why => <Failure text="No se pudo dibujar esta pieza" why={why} hint="Pedile al chat que la corrija." onRetry={onRetry}/>}><MemoBody piece={piece} data={state.data}/></Boundary>}
+    {sizeLabel && <span className="lb-szl">{sizeLabel}</span>}
+    {tip && status && <Detail piece={piece} state={state} anchor={tip}/>}
   </section>;
 }
 
 /** Tablero vivo: dibuja la receta `text` (el contenido de un `.board.json`). */
-export function LabBoard({ text, market, chats, onOpenChat, onReload, onTitle }: {
-  text: string; market?: Pick<MarketProps, 'subscribeSymbol' | 'unsubscribeSymbol'> & Partial<Pick<MarketProps, 'socketStatus'>>;
+export function LabBoard({ text, project, name, market, chats, onOpenChat, onReload, onTitle }: {
+  text: string; /** Proyecto y nombre del tablero: con ellos se puede mover, agrandar y sumar piezas (se guarda con `board apply`). */ project?: string; name?: string; market?: Pick<MarketProps, 'subscribeSymbol' | 'unsubscribeSymbol'> & Partial<Pick<MarketProps, 'socketStatus'>>;
   /** Chats del proyecto, para nombrar el chat del que salió el tablero. */ chats?: { id: string; title: string }[]; onOpenChat?: (id: string) => void;
   /** Vuelve a leer la receta (lo hace el panel que la contiene). */ onReload?: () => void; onTitle?: (title: string) => void;
 }) {
   const parsed = useMemo(() => parseBoard(text), [text]);
   const board = 'board' in parsed ? parsed.board : null;
-  const pieces = useMemo(() => (board?.pieces || []).filter(p => p && typeof p.id === 'string' && p.request?.path), [board]);
+  // Un gráfico vega guardado antes de 03/12 con «live» se redibuja por tiempo (lo mismo que hace hoy el harness).
+  const pieces = useMemo(() => (board?.pieces || []).filter(p => p && typeof p.id === 'string' && p.request?.path)
+    .map(p => p.shape === 'vega' && p.refresh === 'live' ? { ...p, refresh: '5m' } : p), [board]);
   const [states, setStates] = useState<Record<string, PieceState>>({});
   const live = useRef(true), current = useRef<Record<string, PieceState>>({}), sigs = useRef<Record<string, string>>({});
   const cache = useRef(new Map<string, { promise?: Promise<unknown>; at: number; data?: unknown }>());
@@ -271,29 +475,46 @@ export function LabBoard({ text, market, chats, onOpenChat, onReload, onTitle }:
     const key = piece.request.path + '?' + JSON.stringify(Object.keys(query).sort().map(k => [k, query[k]]));
     const attempt = Date.now();
     setState(piece.id, sig, { sig, status: 'loading', data: prev?.data, at: prev?.at ?? 0, attempt });
-    let hit = cache.current.get(key);
-    let promise: Promise<unknown>;
-    if (hit?.promise) promise = hit.promise;
-    else if (!force && hit && hit.data !== undefined && attempt - hit.at < REUSE_MS) promise = Promise.resolve(hit.data);
-    else {
+    const fetchOne = (path: string, params: Record<string, unknown>, key: string): Promise<unknown> => {
+      const hit = cache.current.get(key);
+      if (hit?.promise) return hit.promise;
+      if (!force && hit && hit.data !== undefined && attempt - hit.at < REUSE_MS) return Promise.resolve(hit.data);
       const entry: { promise?: Promise<unknown>; at: number; data?: unknown } = { at: 0 };
-      entry.promise = apiClient.get(piece.request.path, { params: query }).then(r => r.data);
+      // Sólo rutas de GaleCore: una receta tocada a mano no puede mandar el pedido (con la sesión) a otro sitio.
+      entry.promise = /^\/[A-Za-z]/.test(path) ? apiClient.get(path, { params }).then(r => r.data) : Promise.reject(Object.assign(new Error('ruta'), { outside: true }));
       cache.current.set(key, entry);
       entry.promise.then(d => { entry.promise = undefined; entry.data = d; entry.at = Date.now(); }, () => { cache.current.delete(key); });
-      promise = entry.promise;
-    }
+      return entry.promise;
+    };
+    const keyOf = (path: string, q: Record<string, unknown>) => path + '?' + JSON.stringify(Object.keys(q).sort().map(k => [k, q[k]]));
+    const main = fetchOne(piece.request.path, query, key);
+    const promise: Promise<unknown> = piece.sources?.length
+      ? Promise.all([main, ...piece.sources.map(s => { const q = resolveQuery(s.request); return fetchOne(s.request.path, q, keyOf(s.request.path, q)); })])
+      : main;
     promise.then(
       data => setState(piece.id, sig, { sig, status: 'ok', data, at: Date.now(), attempt }),
-      () => setState(piece.id, sig, { sig, status: 'error', data: undefined, at: prev?.at ?? 0, attempt }),
+      e => setState(piece.id, sig, { sig, status: 'error', data: undefined, at: prev?.at ?? 0, attempt, why: fetchWhy(e) }),
     );
   }, [setState]);
 
+  // A la vista de verdad: con el Lab oculto (otra sección del monitor) o la pestaña del grupo en otra, no se pide nada
+  // ni se escucha el precio (revisión de Codex, 04/12). Sin IntersectionObserver (tests), siempre a la vista.
+  const grid = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(true);
+  const shownRef = useRef(true);
+  useEffect(() => {
+    const el = grid.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => { const on = entries[entries.length - 1].isIntersecting; shownRef.current = on; setShown(on); });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [board]);   // la grilla aparece cuando la receta se pudo leer
   // Al releer la receta: las piezas que no cambiaron conservan sus datos; las nuevas o cambiadas piden; las sacadas desaparecen.
   useEffect(() => {
     const next: Record<string, string> = {}, kept: Record<string, PieceState> = {};
     for (const p of pieces) { next[p.id] = signature(p); if (current.current[p.id]?.sig === next[p.id]) kept[p.id] = current.current[p.id]; }
     sigs.current = next; current.current = kept; setStates(kept);
-    for (const p of pieces) if (!kept[p.id]) load(p, false);
+    if (shownRef.current) for (const p of pieces) if (!kept[p.id]) load(p, false);   // oculto: lo pide tick al volver
   }, [pieces, load]);
 
   const [now, setNow] = useState(() => Date.now());
@@ -301,12 +522,12 @@ export function LabBoard({ text, market, chats, onOpenChat, onReload, onTitle }:
   useEffect(() => { piecesRef.current = pieces; }, [pieces]);
   /** Por tiempo: sólo con la pestaña a la vista; al volver, lo que venció se pide. */
   const tick = useCallback(() => {
-    if (document.visibilityState !== 'visible') return;
+    if (document.visibilityState !== 'visible' || !shownRef.current) return;
     const t = Date.now();
     setNow(t);
     for (const p of piecesRef.current) {
       const every = INTERVALS[p.refresh], s = current.current[p.id];
-      if (every && s && s.status !== 'loading' && t - s.attempt >= every) load(p, false);
+      if (!s || (every && s.status !== 'loading' && t - s.attempt >= every)) load(p, false);
     }
   }, [load]);
   useEffect(() => {
@@ -314,41 +535,112 @@ export function LabBoard({ text, market, chats, onOpenChat, onReload, onTitle }:
     document.addEventListener('visibilitychange', tick);
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
   }, [tick]);
+  useEffect(() => { if (shown) tick(); }, [shown, tick]);
 
   // En vivo: el precio llega por el socket del monitor; el histórico se pide una vez.
   const subscribe = market?.subscribeSymbol, unsubscribe = market?.unsubscribeSymbol, socket = market?.socketStatus;
   const symbols = useMemo(() => Array.from(new Set(pieces.filter(p => p.refresh === 'live').map(liveSymbol).filter(Boolean))), [pieces]);
   const symbolsKey = symbols.join('|');
   useEffect(() => {
-    if (!subscribe || !unsubscribe) return;
+    if (!subscribe || !unsubscribe || !shown) return;
     symbols.forEach(symbol => subscribe(symbol));
     return () => symbols.forEach(symbol => unsubscribe(symbol));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [symbolsKey, subscribe, unsubscribe, socket]);
+  }, [symbolsKey, subscribe, unsubscribe, socket, shown]);
 
   const refreshAll = () => { onReload?.(); setNow(Date.now()); for (const p of pieces) load(p, true); };
 
-  const grid = useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(false);
+  // Ancho del tablero: menos de 640 px es una columna, sin mover ni agrandar.
+  const [width, setWidth] = useState(0);
+  const positionStrategy = useMemo(() => zoomStrategy(() => grid.current?.querySelector<HTMLElement>('.react-grid-layout')), []);
   useEffect(() => {
     const el = grid.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(entries => setWide((entries[0]?.contentRect.width ?? 0) >= 640));
+    if (!el) return;
+    if (typeof ResizeObserver === 'undefined') { setWidth(1280); return; }
+    setWidth(el.clientWidth);
+    const observer = new ResizeObserver(entries => setWidth(Math.floor(entries[0]?.contentRect.width ?? 0)));
     observer.observe(el);
     return () => observer.disconnect();
   }, [board]);
+  const narrow = width < NARROW;
+  const editable = !!project && !!name && !narrow;
+
+  // Posiciones: las de la receta; al soltar se muestran ya (optimista) y se guardan con una sola llamada.
+  const base = useMemo(() => layoutOf(pieces), [pieces]);
+  const [layout, setLayout] = useState(base);
+  const layoutRef = useRef(base);
+  useEffect(() => { setLayout(base); layoutRef.current = base; }, [base]);
+  const [saveError, setSaveError] = useState('');
+  const [sizing, setSizing] = useState<{ id: string; w: number; h: number } | null>(null);
+  const commit = useCallback((next: Layout) => {
+    setSizing(null);
+    if (!project || !name) return;
+    const prev = layoutRef.current, merged = { ...prev }, items: ({ id: string } & Rect)[] = [];
+    for (const it of next) {
+      const r = { x: it.x, y: it.y, w: it.w, h: it.h };
+      merged[it.i] = r;
+      if (!sameRect(prev[it.i], r)) items.push({ id: it.i, ...r });
+    }
+    if (!items.length) return;
+    setSaveError(''); setLayout(merged); layoutRef.current = merged;
+    const back = (message: string) => { setSaveError(message); setLayout(prev); layoutRef.current = prev; };
+    applyBoard(project, name, [{ op: 'layout', items }]).then(
+      res => { if (res.failed?.length) back(res.failed[0].message || 'No se pudo guardar la posición.'); else onReload?.(); },
+      e => back(e instanceof Error ? e.message : 'No se pudo guardar la posición.'),
+    );
+  }, [project, name, onReload]);
+  const cells = useMemo(() => pieces.map(p => {
+    const r = layout[p.id] || { x: 0, y: 0, w: 6, h: 4 }, [minW, minH] = minSize(p);
+    return { i: p.id, x: r.x, y: r.y, w: Math.max(r.w, minW), h: Math.max(r.h, minH), minW, minH, maxH: 8 };
+  }), [pieces, layout]);
+
+  const [adding, setAdding] = useState(false);
+  const remove = useCallback((id: string) => {
+    if (!project || !name) return;
+    setSaveError('');
+    applyBoard(project, name, [{ op: 'remove', id }]).then(
+      res => { if (res.failed?.length) setSaveError(res.failed[0].message || 'No se pudo quitar la pieza.'); else onReload?.(); },
+      e => setSaveError(e instanceof Error ? e.message : 'No se pudo quitar la pieza.'),
+    );
+  }, [project, name, onReload]);
+  const symbol = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const p of pieces) { const s = liveSymbol(p); if (s) count.set(s, (count.get(s) || 0) + 1); }
+    return Array.from(count).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  }, [pieces]);
 
   if (!board) return <p className="lab-mapa-empty" role="alert">{'error' in parsed ? parsed.error : ''}</p>;
   const chat = board.from_chat ? chats?.find(c => c.id === board.from_chat) : undefined;
-  return <div className="lb">
-    <header className="lb-head">
-      <h2>{board.title || 'Tablero'}</h2>
-      {chat && (onOpenChat ? <button type="button" className="lb-chip" title="Chat donde se armó" onClick={() => onOpenChat(chat.id)}>{chat.title}</button> : <span className="lb-chip" title="Chat donde se armó">{chat.title}</span>)}
-      <span className="lb-sp"/>
-      <button type="button" className="lb-btn" aria-label="Actualizar todo" title="Actualizar todo" onClick={refreshAll}><RefreshCw size={15}/></button>
-    </header>
-    <div ref={grid} className={'lb-grid' + (wide ? ' two' : '')}>
-      {pieces.map(p => <Card key={p.id} piece={p} state={states[p.id]} now={now} wide={wide && p.shape === 'candles'} onRetry={() => load(p, true)}/>)}
+  return <div className="lb-root">
+    <div className={'lb' + (editable ? ' edit' : '')}>
+      <header className="lb-head">
+        <h2>{board.title || 'Tablero'}</h2>
+        {chat && (onOpenChat ? <button type="button" className="lb-chip" title="Chat donde se armó" onClick={() => onOpenChat(chat.id)}>{chat.title}</button> : <span className="lb-chip" title="Chat donde se armó">{chat.title}</span>)}
+        <span className="lb-sp"/>
+        {saveError && <span className="lb-note" role="alert">{saveError}</span>}
+        {editable && <button type="button" className="lb-add" onClick={() => setAdding(a => !a)}>＋ Pieza</button>}
+        <button type="button" className="lb-btn" aria-label="Actualizar todo" title="Actualizar todo" onClick={refreshAll}><RefreshCw size={15}/></button>
+      </header>
+      <div ref={grid} className="lb-grid">
+        {width > 0 && (narrow
+          ? <div className="lb-stack">{[...cells].sort((a, b) => a.y - b.y || a.x - b.x).map(c => {
+              const p = pieces.find(q => q.id === c.i)!;
+              return <div key={c.i} className="lb-cell" style={{ height: c.h * ROW + (c.h - 1) * GAP }}><Card piece={p} state={states[p.id]} now={now} onRetry={() => load(p, true)}/></div>;
+            })}</div>
+          : <GridLayout width={width} layout={cells} compactor={verticalCompactor} positionStrategy={positionStrategy}
+              gridConfig={{ cols: COLS, rowHeight: ROW, margin: [GAP, GAP], containerPadding: [0, 0], maxRows: Infinity }}
+              dragConfig={{ enabled: editable, bounded: false, cancel: 'button, .lb-status, .react-resizable-handle', threshold: 3 }}
+              resizeConfig={{ enabled: editable, handles: ['s', 'e', 'se'] }}
+              onDragStop={commit}
+              onResizeStart={(_l, _o, item) => item && setSizing({ id: item.i, w: item.w, h: item.h })}
+              onResize={(_l, _o, item) => item && setSizing({ id: item.i, w: item.w, h: item.h })}
+              onResizeStop={commit}>
+              {pieces.map(p => <div key={p.id} className="lb-cell"><Card piece={p} state={states[p.id]} now={now} sizeLabel={sizing?.id === p.id ? `${sizing.w} × ${sizing.h}` : undefined} onRetry={() => load(p, true)} onRemove={editable ? () => remove(p.id) : undefined}/></div>)}
+            </GridLayout>)}
+      </div>
     </div>
+    {adding && project && name && <LabBoardLibrary project={project} name={name} symbol={symbol} existing={pieces.map(p => p.id)}
+      onClose={() => setAdding(false)} onAdded={() => { setAdding(false); onReload?.(); }}
+      onAskChat={chat && onOpenChat ? () => { setAdding(false); onOpenChat(chat.id); } : undefined}/>}
   </div>;
 }

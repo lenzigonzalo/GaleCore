@@ -209,12 +209,14 @@ function readBody(req) {
 }
 const { createUpdater, gitIn, relaunch } = require('./lab-update');
 const { createAgents } = require('./lab-agents');
+const { createFichas } = require('./lab-fichas');
 const updater = createUpdater({
   git: gitIn(ROOT), busy: () => workspaces.isBusy(),
   restart: () => { relaunch(__dirname); shutdown(); },
 });
 const workspaces = createWorkspaces({ root:ROOT, contextDir:path.join(__dirname, 'context'), kb:KB, local:LOCAL, binaries, environment, legacyProjects:projects, legacySessions:()=>[...sessions.values()], autoSync:true, refreshBinaries:createBinaryRefresher({ binaries, resolve: binary }), update:() => updater.info(), onAgentRequest: () => agents.applyOnce().catch(() => {}) });
 const agents = createAgents({ root: ROOT, environment, binary: binaries.claude });   // WS-0079: rutinas en la nube al instante
+const fichas = createFichas({ root: ROOT, environment });   // WS-0107: decidir una ficha desde Hoy
 const server = http.createServer(async (req, res) => {
   if (!validHost(req) || !validOrigin(req)) return json(res, 403, { error: 'Sólo se admite GaleCore: la plataforma o el monitor local de esta PC.' });
   res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
@@ -236,6 +238,7 @@ const server = http.createServer(async (req, res) => {
     if (await workspaces.route(req,res,url,json,readBody)) return;
     // BF-0023: el monitor avisa que pidió algo en la nube; se aplica sin esperar (el loop ya no corre por intervalo).
     if (req.method === 'POST' && url.pathname === '/agents/apply') { agents.applyOnce({ fromMonitor: true }).catch(() => {}); return json(res, 202, { status: 'accepted' }); }
+    if (req.method === 'POST' && url.pathname === '/fichas/decide') { const r = await fichas.decide(await readBody(req)); return json(res, r.status, r.body); }
     if (req.method === 'POST' && url.pathname === '/update') return json(res, 200, { status: await updater.request((await readBody(req)).commit) });
     if (req.method === 'GET' && url.pathname === '/state') return json(res, 200, {
       projects: projects().map(({ id, label }) => ({ id, label })),
