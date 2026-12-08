@@ -25,6 +25,9 @@ namespace DataFeed.Api.Infrastructure
         {
             get
             {
+                // Un proceso de fondo corriendo «como» un usuario (WS-0120) manda sobre el request.
+                if (CurrentUserScope.Current is { } pinned) return pinned;
+
                 var raw = Principal?.FindFirst("sub")?.Value
                        ?? Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 

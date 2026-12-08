@@ -141,6 +141,78 @@ class TestDispatcherHTTP:
         assert result.latency_ms >= 0
 
 
+class TestUserScopedRoute:
+    """WS-0108: account.portfolio son los brokers del usuario; va con su sesión, no con la clave de API."""
+
+    @pytest.mark.asyncio
+    async def test_sends_user_authorization(self, monkeypatch):
+        seen = {}
+
+        async def fake_get(self, url, params=None, headers=None):
+            seen.update(url=url, headers=headers)
+            return httpx.Response(200, json={"totalUsd": 1.0}, request=httpx.Request("GET", url))
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+        d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known(),
+                                 user_auth=lambda: "Bearer tok")
+        result = await d.invoke("account.portfolio", {})
+        assert result.ok and result.data == {"totalUsd": 1.0}
+        assert seen["url"].endswith("/Data/Portfolio/Consolidated")
+        assert seen["headers"]["Authorization"] == "Bearer tok"
+
+    @pytest.mark.asyncio
+    async def test_without_session_is_an_error_not_a_raise(self):
+        def no_session() -> str:
+            raise RuntimeError("no credentials")
+
+        d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known(), user_auth=no_session)
+        result = await d.invoke("account.portfolio", {})
+        assert not result.ok and "no credentials" in result.error
+
+
+class TestPortfolioSnapshotRoutes:
+    """WS-0120: fotos diarias y exposición; van con la sesión del usuario y pasan sus parámetros opcionales tal cual."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "capability, path, params",
+        [
+            ("account.portfolio_changes", "/Data/Portfolio/Changes", {"from": "2026-12-01", "to": "2026-12-02"}),
+            ("account.idle_cash", "/Data/Portfolio/IdleCash", {}),
+            ("account.portfolio_history", "/Data/Portfolio/History", {"days": 30}),
+            ("account.exposure", "/Data/Portfolio/Exposure", {"underlying": "SPY"}),
+        ],
+    )
+    async def test_route_with_user_session_and_params(self, monkeypatch, capability, path, params):
+        seen = {}
+
+        async def fake_get(self, url, params=None, headers=None):
+            seen.update(url=url, params=params, headers=headers)
+            return httpx.Response(200, json={"ok": True}, request=httpx.Request("GET", url))
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+        d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known(),
+                                 user_auth=lambda: "Bearer tok")
+        result = await d.invoke(capability, params)
+        assert result.ok
+        assert seen["url"].endswith(path)
+        assert seen["headers"]["Authorization"] == "Bearer tok"
+        assert seen["params"] == params
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("capability", ["account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure"])
+    async def test_without_session_is_not_answered(self, capability):
+        d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known())
+        result = await d.invoke(capability, {})
+        assert not result.ok and "no user session" in result.error
+
+    def test_contracts_cover_the_new_routes(self):
+        from galecore_ai.capabilities.contracts import KNOWN_CAPABILITIES
+
+        ids = {c.capability_id for c in KNOWN_CAPABILITIES}
+        assert {"account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure"} <= ids
+
+
 class TestCapabilityResult:
     @pytest.mark.asyncio
     async def test_ok_result(self):

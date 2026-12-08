@@ -167,6 +167,14 @@ _ROUTE_TABLE: dict[str, dict[str, str]] = {
     "account.balances": {"method": "GET", "path": "/Data/Tastytrade/Account/Balances", "param_key": "", "source_param": ""},
     "account.positions": {"method": "GET", "path": "/Data/Tastytrade/Account/Positions", "param_key": "", "source_param": ""},
     "account.spreads": {"method": "GET", "path": "/Data/Tastytrade/Account/Spreads", "param_key": "", "source_param": ""},
+    # WS-0108: todos los brokers del usuario; va con su sesión como todo account.* (BF-0026).
+    "account.portfolio": {"method": "GET", "path": "/Data/Portfolio/Consolidated", "param_key": "", "source_param": ""},
+    # WS-0120: fotos diarias de la cartera (cierre de NY) y exposición en vivo; también con la sesión del usuario (account.*).
+    # Los parámetros opcionales (from, to, days, underlying) pasan tal cual a la consulta.
+    "account.portfolio_changes": {"method": "GET", "path": "/Data/Portfolio/Changes", "param_key": "", "source_param": ""},
+    "account.idle_cash": {"method": "GET", "path": "/Data/Portfolio/IdleCash", "param_key": "", "source_param": ""},
+    "account.portfolio_history": {"method": "GET", "path": "/Data/Portfolio/History", "param_key": "", "source_param": ""},
+    "account.exposure": {"method": "GET", "path": "/Data/Portfolio/Exposure", "param_key": "", "source_param": ""},
     "macro.board": {"method": "GET", "path": "/App/Macro/Board", "param_key": "", "source_param": ""},
     "macro.catalog": {"method": "GET", "path": "/App/Macro/Catalog", "param_key": "", "source_param": ""},
     "market_data.option_greeks": {
