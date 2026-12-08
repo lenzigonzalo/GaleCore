@@ -273,3 +273,9 @@ export function fmtPp(n: number | null | undefined, decimals = 1): string {
   if (n == null || !Number.isFinite(n)) return '—';
   return `${signOf(n, true)}${esAR(n, decimals)} pp`;
 }
+
+/** Cotización sin moneda (el instrumento ya la dice): `723,58`. Faltante: «—». */
+export function fmtQuote(n: number | null | undefined, decimals = 2): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${signOf(n, false)}${esAR(n, decimals)}`;
+}

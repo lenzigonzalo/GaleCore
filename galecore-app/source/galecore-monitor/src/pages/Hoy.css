@@ -2,7 +2,6 @@
 .hoy section > h2, .hoy .hoy-block h2 { font-size:16px; font-weight:600; margin:0 0 12px; }
 .hoy .hoy-block { margin-bottom:16px; }
 .hoy .hoy-block p { margin:0; font-size:15px; }
-.hoy .hoy-block strong { font-size:28px; font-weight:600; font-variant-numeric:tabular-nums; }
 .hoy .hoy-link { display:block; width:100%; background:none; border:0; padding:0; color:inherit; font:inherit; text-align:left; cursor:pointer; }
 .hoy .hoy-link h2 { margin-bottom:8px; }
 .hoy-ficha { margin-bottom:16px; }
@@ -20,3 +19,23 @@
 .hoy .hoy-vig-sub { margin:24px 0 12px; }
 .hoy .hoy-vig-go { margin-top:16px; }
 .hoy .ui-table td { padding-top:8px; padding-bottom:8px; }
+/* Inicio 60/40 (owner 08/12): cartera y mercado al frente; decisiones y vigilancia al costado. Angosta: una columna. */
+.hoy { container-type:inline-size; }
+.hoy-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:16px; align-items:start; }
+.hoy-main, .hoy-side { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.hoy-grid .hoy-block { margin-bottom:0; }
+.hoy > .hoy-decide { margin-bottom:16px; }
+.hoy-decide .hoy-block { margin-bottom:0; }
+.hoy .hoy-sub { margin-top:8px; color:var(--text-secondary); }
+.hoy .hoy-missing { margin-top:12px; }
+.hoy-evo { margin:16px 0 0; }
+.hoy-evo svg { display:block; width:100%; height:56px; overflow:visible; }
+.hoy-evo polyline { fill:none; stroke:var(--series-1); stroke-width:2; vector-effect:non-scaling-stroke; }
+.hoy-evo figcaption { margin-top:6px; color:var(--text-secondary); font-size:13px; }
+/* Angosta: una columna en el orden acordado (decisión, cartera, mercado, vigilando). */
+@container (max-width: 760px) {
+  .hoy-grid { grid-template-columns:minmax(0,1fr); }
+  .hoy-main, .hoy-side { display:contents; }
+  .hoy-grid .hoy-decide { order:0; } .hoy-grid [aria-label="Tu cartera"] { order:1; }
+  .hoy-grid [aria-label="Mercado"] { order:2; } .hoy-grid [aria-label="Vigilando"] { order:3; }
+}

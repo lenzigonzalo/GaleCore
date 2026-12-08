@@ -93,3 +93,19 @@ export function estadoVigilancia(v: Vigil): { tone: 'ok' | 'error' | 'off'; text
   if (v.status === 'active') return v.health === 'failed' ? { tone: 'error', text: 'Falló la última pasada' } : { tone: 'ok', text: 'Activa' };
   return { tone: 'off', text: ({ paused: 'En pausa', pending: 'Sin activar', met: 'Se cumplió', expired: 'Vencida', cancelled: 'Cancelada' } as Record<string, string>)[v.status] || 'En pausa' };
 }
+
+// ── Evolución de la cartera (fotos diarias, WS-0120) ──
+
+export interface PuntoCartera { date: string; totalUsd: number; complete: boolean }
+interface HistoryResponse { points?: { date?: string; totalUsd?: number | null; complete?: boolean }[] }
+
+/** El total por día tal como lo guarda la API; los días sin total no se dibujan. */
+export function puntosDe(r: HistoryResponse): PuntoCartera[] {
+  return (r.points ?? []).filter(p => typeof p.date === 'string' && typeof p.totalUsd === 'number')
+    .map(p => ({ date: p.date!, totalUsd: p.totalUsd!, complete: p.complete !== false }));
+}
+
+export async function fetchEvolucion(days = 30): Promise<PuntoCartera[]> {
+  const { data } = await apiClient.get<HistoryResponse>('/Data/Portfolio/History', { params: { days }, timeout: 30_000 });
+  return puntosDe(data ?? {});
+}
