@@ -1,15 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
-import { calcChange, fmtAmount, fmtChangePct, fmtQuote } from '../utils/formatters';
-import { useMarketStore } from '../store/useMarketStore';
-import { FigureStrip } from '../components/common/FigureStrip';
-import { fetchMarketDataBatch } from '../api/marketdata';
-import { applyMarketData } from '../components/ticker/TickerGrid';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { fmtAmount } from '../utils/formatters';
+import { NetLiqChart } from '../components/account/NetLiqChart';
 import { fetchSpace, SpaceItem } from '../api/space';
 import { decideFicha } from '../api/lab';
 import { useVigilando, Vigil } from '../api/vigilando';
 import { Button } from '../components/common/Button';
-import { DataTable } from '../components/common/DataTable';
 import { Status } from '../components/common/Status';
 import { agoText } from '../components/shadow/ficha';
 import { Cartera, FichaPendiente, PuntoCartera, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
@@ -20,19 +16,13 @@ import './Hoy.css';
 
 /** Pantalla «Hoy» (WS-0107): reemplaza al Inicio. Spec: WS-0107-pruebas/spec-hoy.md. */
 
-/** Lo que se mira del mercado en Inicio: llega en vivo por el socket de la plataforma (no se consulta aparte). */
-const MERCADO = ['SPY', 'QQQ', 'IWM', 'TLT'];
-const diaMes = (iso: string) => { const [, m, d] = iso.slice(0, 10).split('-'); return m && d ? `${d}/${m}` : iso; };
-
-/** Evolución del total por día (fotos de la API), una línea sin ejes: el valor exacto está arriba y en el detalle. */
+/** La serie diaria de la cartera unificada con el mismo gráfico que la cartera por dentro (verde si sube, rojo si baja). */
 function Evolucion({ puntos }: { puntos: PuntoCartera[] }) {
-  const vals = puntos.map(p => p.totalUsd), min = Math.min(...vals), span = Math.max(...vals) - min || 1;
-  const line = puntos.map((p, i) => `${(i / (puntos.length - 1)) * 100},${34 - ((p.totalUsd - min) / span) * 32}`).join(' ');
-  const first = puntos[0], last = puntos[puntos.length - 1];
-  return <figure className="hoy-evo" aria-label={`Evolución desde el ${diaMes(first.date)}: de ${fmtAmount(first.totalUsd)} a ${fmtAmount(last.totalUsd)}`}>
-    <svg viewBox="0 0 100 36" preserveAspectRatio="none" aria-hidden="true"><polyline points={line}/></svg>
-    <figcaption>Desde el {diaMes(first.date)}</figcaption>
-  </figure>;
+  // Sólo las fotos completas: un día con un broker caído suma menos y dibujaría una caída que no existió.
+  const ok = puntos.filter(p => p.complete);
+  if (ok.length < 2) return <p className="hoy-evo-empty">El gráfico aparece con dos días de fotos completas de todos los brokers.</p>;
+  const points = ok.map(p => ({ time: p.date, value: p.totalUsd }));
+  return <NetLiqChart points={points} up={ok[ok.length - 1].totalUsd >= ok[0].totalUsd} label="Valor de la cartera por día"/>;
 }
 
 function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title: string) => void; onAskChat: (project: string | null, text: string) => void }) {
@@ -67,19 +57,33 @@ function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title
 
 /** Lo que se cuenta en «Vigilando», abierto: lo activo arriba; lo pausado, cumplido o vencido aparte. */
 function VigilandoLista({ items, onBack, onAgentes }: { items: Vigil[]; onBack: () => void; onAgentes: () => void }) {
-  const activas = items.filter(v => v.status === 'active'), otras = items.filter(v => v.status !== 'active');
-  const columns = [
-    { key: 'name', header: 'Qué mira', render: (v: Vigil) => <><strong className="hoy-vig-name">{v.name}</strong>{v.what && v.what !== v.name && <span className="hoy-vig-what">{v.what}</span>}</> },
-    { key: 'kind', header: 'Tipo', render: (v: Vigil) => v.kind === 'agent' ? 'Agente' : 'Regla' },
-    { key: 'cadence', header: 'Cada', render: (v: Vigil) => v.cadence || '—' },
-    { key: 'last', header: 'Última pasada', render: (v: Vigil) => v.lastAt ? agoText(v.lastAt) : '—' },
-    { key: 'status', header: 'Estado', render: (v: Vigil) => { const e = estadoVigilancia(v); return <Status tone={e.tone}>{e.text}</Status>; } },
-  ];
+  const activas = items.filter(v => v.status === 'active');
+  // Las terminadas iguales (mismo nombre, qué mira y estado) van en una fila con «×N».
+  const otras = Object.values(items.filter(v => v.status !== 'active').reduce<Record<string, { v: Vigil; n: number }>>((acc, v) => {
+    const k = [v.name, v.what, v.status, v.kind].join('|');
+    acc[k] = acc[k] ? { v: acc[k].v, n: acc[k].n + 1 } : { v, n: 1 };
+    return acc;
+  }, {}));
+  const row = (v: Vigil, n = 1) => {
+    const e = estadoVigilancia(v);
+    const meta = [v.kind === 'agent' ? 'Agente' : 'Regla', v.cadence && `cada ${v.cadence}`.replace('cada de ', ''), v.lastAt && `última pasada ${agoText(v.lastAt)}`].filter(Boolean).join(' · ');
+    return <li key={v.id + n} className="hoy-vig-row">
+      <div className="hoy-vig-main"><strong>{v.name}{n > 1 && <span className="hoy-vig-n"> ×{n}</span>}</strong>
+        {v.what && v.what !== v.name && <span>{v.what}</span>}</div>
+      <div className="hoy-vig-meta"><Status tone={e.tone}>{e.text}</Status><span>{meta}</span></div>
+    </li>;
+  };
   return <div className="rs hoy">
     <button className="btn hoy-back" onClick={onBack}><ChevronLeft size={16}/> Hoy</button>
     <h1 className="hoy-title">Vigilando</h1>
-    {activas.length ? <DataTable label="Vigilancias activas" columns={columns} rows={activas} rowKey={v => v.id}/> : <p>Nada activo ahora.</p>}
-    {otras.length > 0 && <><h2 className="hoy-vig-sub">En pausa o terminadas</h2><DataTable compact label="Vigilancias en pausa o terminadas" columns={columns} rows={otras} rowKey={v => v.id}/></>}
+    <section className="rs-card hoy-vig-card" aria-label="Vigilancias activas">
+      <h2>Activas <span className="hoy-vig-count">{activas.length}</span></h2>
+      {activas.length ? <ul className="hoy-vig-list">{activas.map(v => row(v))}</ul> : <p>Nada activo ahora.</p>}
+    </section>
+    {otras.length > 0 && <section className="rs-card hoy-vig-card" aria-label="Vigilancias en pausa o terminadas">
+      <h2>En pausa o terminadas <span className="hoy-vig-count">{otras.reduce((t, o) => t + o.n, 0)}</span></h2>
+      <ul className="hoy-vig-list">{otras.map(o => row(o.v, o.n))}</ul>
+    </section>}
     <Button className="hoy-vig-go" onClick={onAgentes}>Gestionar agentes</Button>
   </div>;
 }
@@ -92,7 +96,6 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
   const [cartera, setCartera] = useState<Cartera | null>(null);
   const [carteraError, setCarteraError] = useState(false);
   const vig = useVigilando(null, true);
-  const tickers = useMarketStore(s => s.tickers);
   const [evolucion, setEvolucion] = useState<PuntoCartera[] | null>(null);
 
   const loadFichas = useCallback(() => {
@@ -103,8 +106,6 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
     let active = true;
     fetchCartera().then(c => { if (active) setCartera(c); }).catch(() => { if (active) setCarteraError(true); });
     fetchEvolucion().then(p => { if (active) setEvolucion(p); }).catch(() => { if (active) setEvolucion([]); });
-    // Cierre previo y último una vez al abrir (como el watchlist); después actualiza el socket, sin consultas periódicas.
-    fetchMarketDataBatch(MERCADO).then(r => { if (active) r.forEach(applyMarketData); }).catch(() => undefined);
     return () => { active = false; };
   }, []);
 
@@ -130,23 +131,14 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
     {pending.length > 0 && decisiones}
     <div className="hoy-grid">
       <div className="hoy-main">
-        <section className="rs-card hoy-block" aria-label="Tu cartera">
-          <button className="hoy-link" onClick={() => setDetail(true)}>
-            <h2>Tu cartera</h2>
-            {cartera && cartera.totalUsd != null
-              ? <FigureStrip label="Cartera" figures={[{ label: 'Total', value: fmtAmount(cartera.totalUsd), main: true },
-                  { label: 'Efectivo', value: cartera.cashPct != null ? `${Math.round(cartera.cashPct)} %` : undefined, missing: 'Sin dato de efectivo' }]}/>
-              : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
-          </button>
+        <section className="rs-card hoy-block hoy-cartera" aria-label="Tu cartera">
+          <header className="hoy-cartera-head"><h2>Tu cartera</h2><button className="hoy-more" onClick={() => setDetail(true)}>Ver detalle <ChevronRight size={15}/></button></header>
+          {cartera && cartera.totalUsd != null
+            ? <div className="hoy-total"><strong>{fmtAmount(cartera.totalUsd)}</strong>
+                {cartera.cashUsd != null && <span>Efectivo {fmtAmount(cartera.cashUsd)}{cartera.cashPct != null ? ` (${Math.round(cartera.cashPct)} %)` : ''}</span>}</div>
+            : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
           {cartera?.sinDatos.length ? <p className="hoy-missing"><Status tone="warning">Sin datos de {cartera.sinDatos.join(', ')}</Status></p> : null}
-          {evolucion && evolucion.length >= 2 && <Evolucion puntos={evolucion}/>}
-        </section>
-        <section className="rs-card hoy-block" aria-label="Mercado">
-          <h2>Mercado</h2>
-          <FigureStrip label="Índices" figures={MERCADO.map(sym => {
-            const t = tickers[sym], c = t && t.price > 0 && t.prevClose ? calcChange(t.price, t.prevClose) : null;
-            return { label: sym, value: t && t.price > 0 ? fmtQuote(t.price) : undefined, delta: c ? fmtChangePct(c.pct) : undefined, missing: 'Sin cotización todavía' };
-          })}/>
+          {evolucion && <Evolucion puntos={evolucion}/>}
         </section>
       </div>
       <div className="hoy-side">

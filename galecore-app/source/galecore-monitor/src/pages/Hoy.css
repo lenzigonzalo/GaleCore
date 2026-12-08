@@ -14,11 +14,7 @@
 .hoy-back { display:inline-flex; align-items:center; gap:4px; margin-bottom:12px; }
 .hoy-ficha .hoy-line { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
 .hoy-ficha .hoy-line.open { white-space:normal; }
-.hoy .hoy-vig-name { display:block; font-size:inherit; font-weight:600; }
-.hoy .hoy-vig-what { display:block; color:var(--text-secondary); }
-.hoy .hoy-vig-sub { margin:24px 0 12px; }
 .hoy .hoy-vig-go { margin-top:16px; }
-.hoy .ui-table td { padding-top:8px; padding-bottom:8px; }
 /* Inicio 60/40 (owner 08/12): cartera y mercado al frente; decisiones y vigilancia al costado. Angosta: una columna. */
 .hoy { container-type:inline-size; }
 .hoy-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:16px; align-items:start; }
@@ -28,14 +24,33 @@
 .hoy-decide .hoy-block { margin-bottom:0; }
 .hoy .hoy-sub { margin-top:8px; color:var(--text-secondary); }
 .hoy .hoy-missing { margin-top:12px; }
-.hoy-evo { margin:16px 0 0; }
-.hoy-evo svg { display:block; width:100%; height:56px; overflow:visible; }
-.hoy-evo polyline { fill:none; stroke:var(--series-1); stroke-width:2; vector-effect:non-scaling-stroke; }
-.hoy-evo figcaption { margin-top:6px; color:var(--text-secondary); font-size:13px; }
 /* Angosta: una columna en el orden acordado (decisión, cartera, mercado, vigilando). */
 @container (max-width: 760px) {
   .hoy-grid { grid-template-columns:minmax(0,1fr); }
   .hoy-main, .hoy-side { display:contents; }
   .hoy-grid .hoy-decide { order:0; } .hoy-grid [aria-label="Tu cartera"] { order:1; }
-  .hoy-grid [aria-label="Mercado"] { order:2; } .hoy-grid [aria-label="Vigilando"] { order:3; }
+  .hoy-grid [aria-label="Vigilando"] { order:2; }
 }
+/* Cartera como por dentro (owner 08/12): total grande, efectivo debajo, área con ejes. */
+.hoy-cartera-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+.hoy .hoy-cartera-head h2 { margin:0; }
+.hoy-more { display:inline-flex; align-items:center; gap:2px; background:none; border:0; padding:4px 6px; margin-right:-6px; border-radius:6px; color:var(--text-2); font:inherit; font-size:14px; cursor:pointer; }
+.hoy-more:hover { background:var(--hover); color:var(--text-1); }
+.hoy-total strong { display:block; font-size:40px; font-weight:600; line-height:1.1; font-variant-numeric:tabular-nums; }
+.hoy-total span { display:block; margin-top:6px; color:var(--text-2); font-size:15px; font-variant-numeric:tabular-nums; }
+.hoy-cartera .rs-chart { height:200px; margin-top:16px; }
+/* Vigilando abierto: filas aireadas, el estado y el detalle a la derecha. */
+.hoy-vig-card { margin-bottom:16px; }
+.hoy .hoy-vig-card h2 { margin:0 0 4px; }
+.hoy-vig-count { margin-left:6px; color:var(--text-3); font-weight:500; }
+.hoy-vig-list { list-style:none; margin:0; padding:0; }
+.hoy-vig-row { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:12px 0; border-top:1px solid var(--separator); }
+.hoy-vig-row:first-child { border-top:0; }
+.hoy-vig-main { min-width:0; }
+.hoy-vig-main strong { display:block; font-size:15px; font-weight:600; }
+.hoy-vig-main > span { display:block; margin-top:2px; color:var(--text-2); font-size:14px; }
+.hoy-vig-n { color:var(--text-3); font-weight:500; }
+.hoy-vig-meta { display:flex; flex-direction:column; align-items:flex-end; gap:3px; flex:none; text-align:right; }
+.hoy-vig-meta > span { color:var(--text-3); font-size:13px; }
+@container (max-width: 560px) { .hoy-vig-row { flex-direction:column; align-items:flex-start; gap:6px; } .hoy-vig-meta { align-items:flex-start; text-align:left; } }
+.hoy .hoy-block .hoy-evo-empty { margin-top:16px; color:var(--text-2); font-size:14px; }
