@@ -1,0 +1,93 @@
+/* Recursos comunes de la guía (§6, §11). Sólo roles de index.css; nada de valores sueltos. */
+
+/* ── Botón (§6.1) ── */
+.ui-btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--space-2); height:36px; padding:0 var(--space-4); border:1px solid var(--control-border); border-radius:var(--radius-control); background:transparent; color:var(--text-1); font:500 var(--font-row)/22px var(--font-sans); white-space:nowrap; cursor:pointer; transition:background-color 150ms, border-color 150ms; }
+.ui-btn.compact { height:32px; padding:0 var(--space-3); font-size:var(--font-label); }
+.ui-btn:hover:not(:disabled) { background:var(--hover); }
+.ui-btn:active:not(:disabled) { background:var(--pressed); }
+.ui-btn.primary { background:var(--interaction); border-color:var(--interaction); color:var(--interaction-ink); }
+.ui-btn.primary:hover:not(:disabled) { background:var(--interaction); filter:brightness(1.08); }
+.ui-btn.primary:active:not(:disabled) { filter:brightness(.94); }
+.ui-btn.destructive { color:var(--error); }
+.ui-btn.ghost { border-color:transparent; color:var(--text-2); }
+.ui-btn.ghost:hover:not(:disabled) { color:var(--text-1); }
+.ui-btn:disabled { color:var(--text-off); border-color:var(--separator); cursor:not-allowed; }
+.ui-btn.primary:disabled { background:var(--control); border-color:var(--separator); color:var(--text-off); }
+.ui-btn[aria-busy="true"] { cursor:progress; }
+.ui-btn svg { flex:none; }
+.ui-spin { width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spin .7s linear infinite; }
+
+/* ── Menú contextual (§6.5) ── */
+.ui-menu { position:fixed; z-index:200; min-width:200px; max-width:320px; padding:var(--space-1); background:var(--elevated); border:1px solid var(--separator); border-radius:var(--radius-panel); box-shadow:var(--shadow-float); }
+.ui-menu-item { display:flex; align-items:center; gap:var(--space-2); width:100%; min-height:34px; padding:0 var(--space-3); border:0; border-radius:var(--radius-control); background:transparent; color:var(--text-1); font:400 var(--font-row)/22px var(--font-sans); text-align:left; cursor:pointer; }
+.ui-menu-item:hover, .ui-menu-item:focus-visible { background:var(--hover); outline:none; }
+.ui-menu-item:focus-visible { box-shadow:inset 0 0 0 2px var(--focus); }
+.ui-menu-item.danger { color:var(--error); }
+.ui-menu-item:disabled { color:var(--text-off); cursor:not-allowed; background:transparent; }
+.ui-menu-item span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ui-menu-item kbd { font:inherit; font-size:var(--font-label); color:var(--text-3); }
+.ui-menu-sep { height:1px; margin:var(--space-1) var(--space-2); background:var(--separator); }
+.ui-icon-btn { display:inline-grid; place-items:center; width:32px; height:32px; border:0; border-radius:var(--radius-control); background:transparent; color:var(--text-2); cursor:pointer; }
+.ui-icon-btn:hover, .ui-icon-btn[aria-expanded="true"] { background:var(--hover); color:var(--text-1); }
+
+/* ── Ayuda contextual (§6.4) ── */
+.ui-help { display:inline-grid; place-items:center; width:20px; height:20px; margin-left:var(--space-1); padding:0; border:0; border-radius:50%; background:transparent; color:var(--text-3); vertical-align:middle; cursor:pointer; }
+.ui-help:hover, .ui-help[aria-expanded="true"] { color:var(--text-1); background:var(--hover); }
+.ui-help-pop { position:fixed; z-index:210; max-width:320px; padding:var(--space-3) var(--space-4); background:var(--elevated); border:1px solid var(--separator); border-radius:var(--radius-panel); box-shadow:var(--shadow-float); color:var(--text-1); font:400 var(--font-label)/20px var(--font-sans); }
+.ui-help-pop strong { display:block; margin-bottom:var(--space-1); font-weight:600; }
+
+/* ── Chip de referencia (§6.1) ── */
+.ui-chip { display:inline-flex; align-items:center; gap:6px; max-width:260px; height:28px; padding:0 var(--space-2); border:1px solid var(--separator); border-radius:var(--radius-control); background:var(--control); color:var(--text-1); font:500 var(--font-label)/20px var(--font-sans); vertical-align:middle; }
+.ui-chip > span, .ui-chip-open > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ui-chip svg { flex:none; color:var(--text-2); }
+.ui-chip-open { display:inline-flex; align-items:center; gap:6px; min-width:0; padding:0; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.ui-chip.link:hover { border-color:var(--control-border); background:var(--hover); }
+.ui-chip-x { display:inline-grid; place-items:center; margin-right:-4px; padding:2px; border:0; border-radius:4px; background:transparent; color:var(--text-3); cursor:pointer; }
+.ui-chip-x:hover { color:var(--text-1); background:var(--pressed); }
+
+/* ── Selector segmentado (§6.1) ── */
+.ui-seg { display:inline-flex; gap:2px; padding:2px; border:1px solid var(--separator); border-radius:var(--radius-panel); background:var(--control); }
+.ui-seg button { height:30px; padding:0 var(--space-3); border:0; border-radius:var(--radius-control); background:transparent; color:var(--text-2); font:500 var(--font-label)/20px var(--font-sans); cursor:pointer; }
+.ui-seg button:hover:not(:disabled) { color:var(--text-1); }
+.ui-seg button[aria-checked="true"] { background:var(--elevated); color:var(--text-1); box-shadow:inset 0 -2px 0 var(--interaction); }
+.ui-seg button:disabled { color:var(--text-off); cursor:not-allowed; }
+
+/* ── Interruptor (§6.1) ── */
+.ui-switch { display:inline-flex; align-items:center; gap:var(--space-2); padding:0; border:0; background:transparent; color:var(--text-1); font:400 var(--font-row)/22px var(--font-sans); cursor:pointer; }
+.ui-switch-track { position:relative; width:36px; height:20px; border-radius:10px; background:var(--control-border); transition:background-color 150ms; flex:none; }
+.ui-switch-track::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--text-1); transition:transform 150ms; }
+.ui-switch[aria-checked="true"] .ui-switch-track { background:var(--interaction); }
+.ui-switch[aria-checked="true"] .ui-switch-track::after { transform:translateX(16px); background:var(--interaction-ink); }
+.ui-switch:disabled { color:var(--text-off); cursor:not-allowed; }
+.ui-switch:disabled .ui-switch-track { opacity:.5; }
+.ui-switch[aria-busy="true"] .ui-switch-track { opacity:.6; }
+
+/* ── Estado: punto + texto (§6.1, nunca con apariencia de botón) ── */
+.ui-status { display:inline-flex; align-items:center; gap:6px; color:var(--text-1); font:400 var(--font-row)/22px var(--font-sans); }
+.ui-status::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--st, var(--text-3)); flex:none; }
+.ui-status.ok { --st:var(--success); } .ui-status.warning { --st:var(--warning); } .ui-status.error { --st:var(--error); }
+.ui-status.info { --st:var(--info); } .ui-status.off { --st:var(--text-off); color:var(--text-2); }
+.ui-status.running::before { background:var(--interaction); animation:pulse-dot 1.6s ease-in-out infinite; }
+
+/* ── Franja de cifras ── */
+.ui-figures { display:flex; flex-wrap:wrap; gap:var(--space-4) var(--space-6); }
+.ui-figure { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.ui-figure dt { color:var(--text-2); font:500 var(--font-label)/20px var(--font-sans); }
+.ui-figure dd { margin:0; color:var(--text-1); font:600 var(--font-indicator)/28px var(--font-sans); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.ui-figure.main dd { font-size:var(--font-figure); line-height:40px; }
+.ui-figure small { color:var(--text-2); font:400 var(--font-label)/20px var(--font-sans); font-variant-numeric:tabular-nums; }
+.ui-figure small.pos { color:var(--positive); } .ui-figure small.neg { color:var(--negative); }
+
+/* ── Tabla con fila seleccionable ── */
+.ui-table-wrap { overflow:auto; max-width:100%; }
+.ui-table { width:100%; border-collapse:collapse; font:400 var(--font-row)/22px var(--font-sans); font-variant-numeric:tabular-nums; }
+.ui-table th { position:sticky; top:0; z-index:1; height:40px; padding:0 var(--space-3); background:var(--canvas); border-bottom:1px solid var(--separator); color:var(--text-2); font:500 var(--font-label)/20px var(--font-sans); text-align:left; white-space:nowrap; }
+.ui-table td { height:44px; padding:0 var(--space-3); border-bottom:1px solid var(--separator); color:var(--text-1); }
+.ui-table.compact td { height:34px; font-size:var(--font-label); }
+.ui-table.compact th { height:34px; }
+.ui-table .num { text-align:right; white-space:nowrap; }
+.ui-table tbody tr[tabindex] { cursor:pointer; }
+.ui-table tbody tr[tabindex]:hover { background:var(--hover); }
+.ui-table tbody tr[aria-selected="true"] { background:var(--selection); box-shadow:inset 2px 0 0 var(--interaction); }
+.ui-table tbody tr:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
+.ui-table .missing { color:var(--text-3); }
