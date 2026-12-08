@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -36,8 +36,9 @@
 
   /* ── Tipografía (§4): escala cerrada ── */
   --font-sans: 'DM Sans', 'Segoe UI', sans-serif;
-  /* Una sola tipografía para letras y números (owner, 14/10): cifras tabulares; la monoespaciada sólo para código. */
-  --font-mono: var(--font-sans);
+  /* Cifras (§4): la DM Sans de Google Fonts no trae cifras tabulares (`111,11` y `888,88` medían distinto), así que los
+     números van en Inter con `tnum` (WS-0126, 08/12; owner: «la que te parezca mejor»). El texto sigue en DM Sans. */
+  --font-mono: 'Inter', var(--font-sans);
   --font-code: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'SF Mono', monospace;
   --font-figure:    32px;   /* cifra dominante, 40 */
   --font-page:      24px;   /* título de vista, 32 */
@@ -106,7 +107,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-.font-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.font-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-feature-settings: 'tnum'; }
 code, pre {
   font-family: var(--font-code);
 }
