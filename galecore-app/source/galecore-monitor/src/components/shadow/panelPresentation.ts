@@ -36,7 +36,7 @@ export const metricText = (metric: Metric, format: (n: number) => string = fmtPr
 export function readPanelError(error: unknown): string {
   const e = error as { response?: { status?: number }; message?: string };
   if (e.response?.status === 404) return 'Esta estrategia todavía no tiene posiciones SHADOW';
-  if (e.response?.status === 503) return 'SHADOW no tiene persistencia disponible';
+  if (e.response?.status === 503) return 'Simulación no disponible: el servidor de SHADOW no está guardando datos. Reintentá en unos minutos; si sigue, revisá la API.';
   if (/timeout|aborted/i.test(e.message || '')) return 'El panel tardó demasiado en responder. Reintentá la lectura.';
   return e.message || 'No se pudo leer el panel de rendimiento.';
 }

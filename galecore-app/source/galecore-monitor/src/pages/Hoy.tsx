@@ -1,56 +1,50 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { fmtCurrency } from '../utils/formatters';
 import { fetchSpace, SpaceItem } from '../api/space';
-import { decideFicha } from '../api/lab';
 import { useVigilando } from '../api/vigilando';
 import { agoText } from '../components/shadow/ficha';
-import { Cartera, FichaPendiente, borradorDeFicha, fetchCartera, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
+import { Cambios, Cartera, Exposicion, FichaPendiente, fetchCambios, fetchCartera, fetchExposicion, fichasPendientes, hayAgentes } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
 import { Resumen } from './Resumen';
+import { CarteraUnificada } from '../components/hoy/CarteraUnificada';
+import { Decision } from '../components/mesa/Decision';
 import './Resumen.css';
 import './Hoy.css';
 
-/** Pantalla «Hoy» (WS-0107): reemplaza al Inicio. Spec: WS-0107-pruebas/spec-hoy.md. */
+/**
+ * La Mesa (WS-0118, spec A4): entender el día en menos de un minuto. Franja con patrimonio, cobertura, corte, caja y
+ * SPY; «Necesita tu decisión» (lo que prepararon los agentes, abre la Decisión) junto a «Qué cambió»; la cartera; lo que
+ * la mesa está siguiendo. Todo viene de la API o del espacio: el front no calcula.
+ */
 
 const fecha = () => { const t = new Date().toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }); return t.charAt(0).toUpperCase() + t.slice(1); };
+const dia = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' }) : '';
+const pct1 = (n: number) => n.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
 
-function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title: string) => void; onAskChat: (project: string | null, text: string) => void }) {
-  const f = p.ficha;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);   // «Sabe» y «No mide» van en una línea; un clic los despliega
-  const decide = async (choice: string) => {
-    const title = tituloDeEleccion(f, choice);
-    setBusy(true); setError('');
-    try { await decideFicha(f.id, choice, title); onDone(title); }
-    catch (e) { setError(e instanceof Error ? e.message : 'No se pudo anotar la decisión.'); setBusy(false); }
-  };
-  const alts = f.alternativas ?? [];
-  return <article className="rs-card hoy-ficha" aria-label={`Ficha de ${p.agent}`}>
-    <header><strong>{p.agent.charAt(0).toUpperCase() + p.agent.slice(1)}</strong>{f.actualizada && <span> · {agoText(f.actualizada)}</span>}</header>
-    <h3 className="hoy-decision">{f.decision}</h3>
-    {!!f.sabe?.length && <p className={'hoy-line' + (open ? ' open' : '')} onClick={() => setOpen(o => !o)}><b>Sabe:</b> {f.sabe.join(' · ')}</p>}
-    {!!f.no_mide?.length && <p className={'hoy-line' + (open ? ' open' : '')} onClick={() => setOpen(o => !o)}><b>No mide:</b> {f.no_mide.join(' · ')}</p>}
-    {alts.map((a, i) => <div className="hoy-alt" key={i}>
-      <span><b>{a.titulo}</b>{a.cambia ? ` — ${a.cambia}` : ''}</span>
-      <button className="btn" disabled={busy} onClick={() => decide(String(i + 1))}>Elegir</button>
-    </div>)}
-    <div className="hoy-actions">
-      <button className="btn" disabled={busy} onClick={() => decide('no_tocar')}>No tocar</button>
-      <button className="btn" disabled={busy} onClick={() => decide('no_por_ahora')}>No por ahora</button>
-      <button className="btn" disabled={busy} onClick={() => onAskChat(p.project, borradorDeFicha(p))}>Preguntar en el chat</button>
-    </div>
-    {error && <p className="rs-alert urgent" role="alert">{error}</p>}
-  </article>;
+function Franja({ cartera, spy }: { cartera: Cartera; spy: Exposicion | null }) {
+  const brokers = cartera.brokers ?? [];
+  const ok = brokers.filter(b => b.status === 'ok');
+  const corte = ok.map(b => b.asOf).filter((d): d is string => !!d).sort()[0];
+  return <div className="mesa-franja" aria-label="Patrimonio">
+    <div><span>Patrimonio</span><strong>{cartera.totalUsd != null ? fmtCurrency(cartera.totalUsd) : '—'}</strong>
+      <small>{ok.length} de {brokers.length} cuentas{corte && ` · corte ${dia(corte)}`}</small></div>
+    <div><span>Caja</span><strong>{cartera.cashUsd != null ? fmtCurrency(cartera.cashUsd) : '—'}</strong>
+      <small>{cartera.cashPct != null ? pct1(cartera.cashPct) : ''}</small></div>
+    <div><span>SPY</span><strong>{spy ? pct1(spy.pctOfPortfolio) : '—'}</strong>
+      <small>{spy ? fmtCurrency(spy.totalUsd) : ''}</small></div>
+  </div>;
 }
 
 export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void }) {
   const [detail, setDetail] = useState(false);
+  const [open, setOpen] = useState<FichaPendiente | null>(null);
   const [pieces, setPieces] = useState<SpaceItem[] | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [cartera, setCartera] = useState<Cartera | null>(null);
   const [carteraError, setCarteraError] = useState(false);
+  const [spy, setSpy] = useState<Exposicion | null>(null);
+  const [cambios, setCambios] = useState<Cambios | null>(null);
   const vig = useVigilando(null, true);
 
   const loadFichas = useCallback(() => {
@@ -60,48 +54,65 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
   useEffect(() => {
     let active = true;
     fetchCartera().then(c => { if (active) setCartera(c); }).catch(() => { if (active) setCarteraError(true); });
+    fetchExposicion('SPY').then(e => { if (active) setSpy(e); }).catch(() => {});
+    fetchCambios().then(c => { if (active) setCambios(c); }).catch(() => { if (active) setCambios({ changes: [], note: 'No se pudo leer qué cambió.' }); });
     return () => { active = false; };
   }, []);
 
   if (detail) return <div className="rs">
-    <button className="btn hoy-back" onClick={() => setDetail(false)}><ChevronLeft size={16}/> Hoy</button>
+    <button className="btn hoy-back" onClick={() => setDetail(false)}><ChevronLeft size={16}/> Mesa</button>
     <Resumen onNavigate={onNavigate}/>
+  </div>;
+  if (open) return <div className="rs">
+    <Decision p={open} onAskChat={onAskChat} onBack={() => setOpen(null)}
+      onDone={title => { setNotes(n => [...n, title]); setOpen(null); loadFichas(); }}/>
   </div>;
 
   const pending = pieces ? fichasPendientes(pieces) : [];
-  const watching = resumenVigilando(vig.items);
+  const siguiendo = [...vig.items].sort((a, b) => Number(b.health === 'failed') - Number(a.health === 'failed'));
   return <div className="rs hoy">
-    <h1 className="hoy-title">Hoy · {fecha()}</h1>
+    <h1 className="hoy-title">Mesa · {fecha()}</h1>
+    {cartera && cartera.totalUsd != null && <Franja cartera={cartera} spy={spy}/>}
 
-    <section aria-label="Te pide decisión">
-      <h2>Te pide decisión{pending.length ? ` (${pending.length})` : ''}</h2>
-      {notes.map((n, i) => <p className="hoy-note" key={i} role="status">Anotado: {n}</p>)}
-      {pieces && pending.map(p => <FichaCard key={p.agent + '/' + p.ficha.id} p={p} onAskChat={onAskChat}
-        onDone={title => { setNotes(n => [...n, title]); loadFichas(); }}/>)}
-      {pieces && !pending.length && <div className="rs-card hoy-block"><p className="rs-empty">{hayAgentes(pieces) ? 'Nada para decidir' : 'Activá Cartera u otro agente, o creá uno desde el chat'}</p></div>}
+    <div className="mesa-cols">
+      <section aria-label="Necesita tu decisión">
+        <h2>Necesita tu decisión{pending.length ? ` (${pending.length})` : ''}</h2>
+        {notes.map((n, i) => <p className="hoy-note" key={i} role="status">Registrado: {n}</p>)}
+        {pieces && !pending.length && <p className="hoy-quiet">{hayAgentes(pieces) ? 'Nada pendiente' : 'Activá Cartera u otro agente, o creá uno desde el chat'}</p>}
+        {pending.map(p => <button key={p.agent + '/' + p.ficha.id} className="mesa-row" onClick={() => setOpen(p)}>
+          <span className="mesa-row-main">{p.ficha.decision}</span>
+          <span className="mesa-row-meta">{p.agent.charAt(0).toUpperCase() + p.agent.slice(1)}{p.ficha.actualizada && ` · ${agoText(p.ficha.actualizada)}`}</span>
+          <ChevronRight size={16}/>
+        </button>)}
+      </section>
+
+      <section aria-label="Qué cambió">
+        <h2>Qué cambió</h2>
+        {!cambios ? <p className="hoy-quiet">Leyendo…</p>
+          : cambios.changes.length
+            ? cambios.changes.map((c, i) => <div className="mesa-line" key={i}>
+                <span><b>{c.symbol}</b> · {c.kind === 'alta' ? 'entró' : c.kind === 'baja' ? 'salió' : 'cambió'} en {c.broker}</span>
+                {c.amountUsd != null && <span>{fmtCurrency(c.amountUsd)}</span>}
+              </div>)
+            : <p className="hoy-quiet">{cambios.note || 'Sin cambios desde la última foto'}</p>}
+      </section>
+    </div>
+
+    <section className="rs-card hoy-block" aria-label="Cartera">
+      <h2>Cartera</h2>
+      {cartera && cartera.totalUsd != null
+        ? <CarteraUnificada cartera={cartera} onDetail={() => setDetail(true)}/>
+        : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
     </section>
 
-    <section className="rs-card hoy-block" aria-label="Tu cartera">
-      <button className="hoy-link" onClick={() => setDetail(true)}>
-        <h2>Tu cartera</h2>
-        {cartera && cartera.totalUsd != null
-          ? <p><strong>{fmtCurrency(cartera.totalUsd)}</strong>{cartera.cashPct != null && <span> · efectivo {Math.round(cartera.cashPct)} %</span>}</p>
-          : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
-      </button>
-      {cartera?.sinDatos.map(n => <p key={n}>Sin datos de {n}</p>)}
-    </section>
-
-    <section className="rs-card hoy-block" aria-label="Hoy en el mercado">
-      <h2>Hoy en el mercado</h2>
-      <p>Activá la Mesa para ver el resumen del día</p>
-    </section>
-
-    <section className="rs-card hoy-block" aria-label="Vigilando">
-      <button className="hoy-link" onClick={() => onNavigate('agentes')}>
-        <h2>Vigilando</h2>
-        <p><strong>{watching.reglas}</strong> {watching.reglas === 1 ? 'regla' : 'reglas'} · <strong>{watching.agentes}</strong> {watching.agentes === 1 ? 'agente' : 'agentes'}
-          {watching.ultimo && <span> (último: {agoText(watching.ultimo.at)}, {watching.ultimo.ok ? 'ok' : 'falló'})</span>}</p>
-      </button>
+    <section aria-label="La mesa está siguiendo">
+      <h2>La mesa está siguiendo</h2>
+      {!siguiendo.length && <p className="hoy-quiet">Nada por ahora</p>}
+      {siguiendo.slice(0, 6).map(v => <div className={'mesa-line' + (v.health === 'failed' ? ' fail' : '')} key={v.id}>
+        <span><b>{v.name}</b>{v.what && v.what !== v.name && ` · ${v.what}`}</span>
+        <span>{v.health === 'failed' ? 'no pudo mirar' : v.lastAt ? `miró ${agoText(v.lastAt)}` : 'sin pasadas'}</span>
+      </div>)}
+      {siguiendo.length > 6 && <button className="hoy-link mesa-more" onClick={() => onNavigate('agentes')}>Ver las {siguiendo.length}</button>}
     </section>
   </div>;
 }

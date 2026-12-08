@@ -1,0 +1,41 @@
+/* Boceto WS-0118: ficha guiada de una estrategia (tipo, pasos, reglas, qué la vigila). */
+.ficha-guiada { display:flex; flex-direction:column; gap:16px; margin-bottom:24px; }
+.fg-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.fg-kind { display:inline-flex; align-items:center; gap:6px; font-size:var(--font-label); font-weight:600; padding:4px 10px; border-radius:999px; }
+.fg-kind.trade { background:rgba(96,165,250,.14); color:#93c5fd; }
+.fg-kind.bot { background:rgba(163,216,108,.14); color:var(--accent); }
+.fg-tag { font-size:var(--font-label); color:var(--text-secondary); border:1px solid var(--border); padding:3px 9px; border-radius:999px; }
+.fg-status { margin-left:auto; font-size:var(--font-label); padding:4px 10px; border-radius:999px; }
+.fg-status.on { color:var(--accent); background:rgba(163,216,108,.1); }
+.fg-status.off { color:var(--text-secondary); background:var(--bg-secondary); }
+.fg-steps { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:0; counter-reset:none; }
+.fg-steps li { display:flex; align-items:center; gap:8px; font-size:var(--font-label); color:var(--text-secondary); padding:6px 12px 6px 6px; border-radius:999px; background:var(--bg-secondary); }
+.fg-steps li > span { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:var(--bg-tertiary); font-size:12px; }
+.fg-steps li.done { color:var(--text-primary); }
+.fg-steps li.done > span { background:rgba(163,216,108,.18); color:var(--accent); }
+.fg-steps li.now { color:var(--text-primary); background:var(--bg-elevated); outline:1px solid var(--accent); }
+.fg-steps li.now > span { background:var(--accent); color:var(--accent-ink); font-weight:600; }
+.fg-next { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; font-size:15px; color:var(--text-primary); }
+.fg-chat { display:inline-flex; align-items:center; gap:6px; font-size:var(--font-label); color:var(--accent); border:1px solid var(--border); background:transparent; padding:6px 12px; border-radius:8px; cursor:pointer; }
+.fg-chat:hover { background:var(--bg-hover); }
+.fg-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:16px; }
+.fg-card { background:var(--bg-secondary); border-radius:var(--panel-radius); padding:16px 18px; min-width:0; }
+.fg-card h3 { font-size:var(--font-label); color:var(--text-secondary); font-weight:500; margin:0 0 6px; }
+.fg-card h3:not(:first-child) { margin-top:14px; }
+.fg-card p { margin:0; font-size:15px; line-height:1.55; color:var(--text-primary); overflow-wrap:anywhere; }
+.fg-card ul { margin:0; padding-left:18px; font-size:15px; }
+.fg-rules { width:100%; border-collapse:collapse; }
+.fg-rules th { text-align:left; vertical-align:top; font-size:var(--font-label); color:var(--text-secondary); font-weight:500; padding:8px 12px 8px 0; white-space:nowrap; width:1%; }
+.fg-rules td { padding:8px 0; border-top:1px solid var(--border); }
+.fg-rules tr:first-child td { border-top:none; }
+.fg-rules small { display:block; margin-top:4px; font-size:13px; }
+.fg-watch { color:var(--accent); }
+.fg-nowatch { color:var(--yellow-gc); }
+.fg-missing { display:flex; gap:10px; margin-top:12px; padding:10px 12px; border-left:3px solid var(--yellow-gc); background:var(--bg-tertiary); font-size:14px; }
+.fg-missing strong { color:var(--yellow-gc); font-weight:600; }
+.fg-muted { color:var(--text-secondary); }
+.fg-watching .fg-row { display:grid; grid-template-columns:24px minmax(0,1fr) auto; align-items:center; gap:10px; padding:6px 0; font-size:15px; }
+.fg-ico { display:inline-flex; color:var(--text-secondary); }
+.fg-detail > summary { font-size:var(--font-label); color:var(--text-secondary); cursor:pointer; padding:10px 0; }
+@media(max-width:900px) { .fg-grid { grid-template-columns:1fr; } .fg-status { margin-left:0; } }
+.fg-card li { font-size:15px; font-weight:400; color:var(--text-primary); margin:4px 0; }

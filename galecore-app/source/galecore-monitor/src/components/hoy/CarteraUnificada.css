@@ -1,0 +1,36 @@
+/* Boceto WS-0118 v2: cartera unificada del Inicio. Prefijo .hoy .hoy-block para ganarle a los estilos de la tarjeta. */
+.cu { display:flex; flex-direction:column; gap:14px; }
+.cu-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px; }
+.cu-box { background:var(--bg-tertiary); border-radius:10px; padding:14px 16px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.cu-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; font-size:var(--font-label); color:var(--text-secondary); }
+.hoy .hoy-block .cu-head .cu-total { font-size:26px; color:var(--text-primary); }
+.cu-brokers, .cu-bars { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.cu-brokers button { width:100%; display:grid; grid-template-columns:minmax(0,1fr) auto 84px; align-items:center; gap:10px; background:none; border:1px solid transparent; border-radius:8px; padding:5px 8px; color:var(--text-primary); font-size:14px; cursor:pointer; text-align:left; }
+.cu-brokers button:hover:not(:disabled), .cu-brokers button.on { border-color:var(--border); background:var(--bg-elevated); }
+.cu-brokers button:disabled { cursor:default; color:var(--text-secondary); }
+.cu-bval { font-variant-numeric:tabular-nums; text-align:right; font-size:14px; }
+.cu-bars li { display:grid; grid-template-columns:84px minmax(0,1fr) 56px; align-items:center; gap:10px; }
+.cu-bar { height:6px; border-radius:3px; background:var(--bg-secondary); overflow:hidden; }
+.cu-bar i { display:block; height:100%; border-radius:3px; }
+.cu-note { margin:0; font-size:12px; color:var(--text-secondary); }
+.cu-pill { display:inline-flex; align-items:center; justify-content:center; font-size:12px; font-weight:500; line-height:1; padding:4px 8px; border-radius:999px; white-space:nowrap; }
+.cu-pill.blue { color:#93c5fd; background:rgba(96,165,250,.14); } .cu-bar i.blue { background:#60a5fa; }
+.cu-pill.violet { color:#c4b5fd; background:rgba(167,139,250,.14); } .cu-bar i.violet { background:#a78bfa; }
+.cu-pill.amber { color:#fcd34d; background:rgba(251,191,36,.13); } .cu-bar i.amber { background:#fbbf24; }
+.cu-pill.teal { color:#5eead4; background:rgba(45,212,191,.13); } .cu-bar i.teal { background:#2dd4bf; }
+.cu-pill.green, .cu-pill.live { color:var(--accent); background:rgba(163,216,108,.13); } .cu-bar i.green { background:var(--accent); }
+.cu-pill.gray, .cu-pill.close { color:var(--text-secondary); background:var(--bg-secondary); } .cu-bar i.gray { background:#6b7280; }
+.cu-pill.off { color:#fca5a5; background:rgba(248,113,113,.12); }
+.cu-tablehead { display:flex; align-items:center; gap:14px; font-size:var(--font-label); color:var(--text-secondary); }
+.cu-tablehead span { margin-right:auto; }
+.cu-table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:14px; }
+.cu-table th { text-align:left; font-size:12px; font-weight:500; color:var(--text-secondary); padding:6px 8px; border-bottom:1px solid var(--border); }
+.cu-table td { padding:7px 8px; border-bottom:1px solid var(--border); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+.cu-table tbody tr:hover { background:var(--bg-hover); }
+.hoy .hoy-block .cu-sym { font-size:14px; font-weight:600; margin-right:8px; }
+.cu-blabel, .cu-table .cu-sub { font-size:13px; color:var(--text-secondary); }
+.cu-desc { color:var(--text-secondary); font-size:13px; }
+.cu-table .n { text-align:right; font-variant-numeric:tabular-nums; }
+.cu-table .pos { color:var(--accent); } .cu-table .neg { color:#f87171; }
+.cu-more { display:inline-flex; align-items:center; gap:4px; background:none; border:none; color:var(--accent); font-size:var(--font-label); cursor:pointer; padding:0; }
+@media(max-width:800px) { .cu-grid { grid-template-columns:1fr; } .cu-table th:nth-child(3), .cu-table td:nth-child(3), .cu-table th:nth-child(5), .cu-table td:nth-child(5) { display:none; } }

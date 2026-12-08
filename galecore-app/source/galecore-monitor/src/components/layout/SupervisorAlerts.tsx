@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { fetchSpace, SpaceItem } from '../../api/space';
 import { fetchStrikeAlerts, StrikeAlert } from '../../api/account';
 import { AgentAlert, fetchAgentAlerts } from '../../api/agents';
@@ -177,9 +178,11 @@ function AlertCard({ alert }: { alert: Alert }) {
   );
 }
 
-/** Avisos armados (WS-0064 AC-6): todos los de la pieza, con × para borrar (se oculta al instante). Sin avisos, no se muestra. */
+/** Avisos armados (WS-0064 AC-6): todos los de la pieza. Borrar pide confirmar en el mismo lugar (UX A5: la × se
+ * confundía con cerrar el panel); confirmado, se oculta al instante. Sin avisos, no se muestra. */
 function ArmedWatches({ watches }: { watches: Watch[] }) {
   const [removed, setRemoved] = useState<Set<string>>(new Set());
+  const [asking, setAsking] = useState<string | null>(null);
   const remove = (id: string) => {
     setRemoved(prev => new Set(prev).add(id));
     removeWatch(id).catch(() => setRemoved(prev => { const n = new Set(prev); n.delete(id); return n; }));
@@ -190,7 +193,9 @@ function ArmedWatches({ watches }: { watches: Watch[] }) {
     <h3>Avisos armados</h3>
     {shown.map(w => <div key={w.id} className="armed-watch" title={w.words}>
       <span>{watchText(w)}</span>
-      <button type="button" aria-label={`Borrar aviso ${watchText(w)}`} onClick={() => remove(w.id)}>×</button>
+      {asking === w.id
+        ? <button type="button" className="armed-confirm" autoFocus onBlur={() => setAsking(null)} onClick={() => remove(w.id)}>Borrar</button>
+        : <button type="button" aria-label={`Borrar aviso ${watchText(w)}`} title="Borrar aviso" onClick={() => setAsking(w.id)}><Trash2 size={13}/></button>}
     </div>)}
   </section>;
 }
