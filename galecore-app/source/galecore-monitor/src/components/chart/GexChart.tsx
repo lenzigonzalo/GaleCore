@@ -20,6 +20,7 @@ import { appZoom } from '../../utils/appZoom';
 import { gammaZoneRange } from './gammaZone';
 import { GEX_BARS_W } from '../gex/graphLayout';
 import type { AlertLevel, AxisLabels, ChartLayer, LayerCtx, PositionLevel } from './chartLayers';
+import type { ChartMark, MarkKind } from './chartMarks';
 
 const BARS_W_KEY = 'galecore:market:bars-width';
 const BARS_W_MIN = 160;
@@ -59,7 +60,16 @@ interface Props {
   /** Las capas disponibles y cuáles están prendidas (panel lateral de la pantalla). */
   layers?: ChartLayer[];
   layerOn?: Record<string, boolean>;
+  /** Marcas sobre el precio (WS-0107): operaciones, SHADOW y eventos, ya armadas; las dibujan sus capas. */
+  marks?: Record<MarkKind, ChartMark[]>;
+  /** «Ver en el chat» del detalle de una operación; sólo lo pasa el Lab. */
+  onOpenChat?: (chat: string, project?: string) => void;
+  onDeleteOperation?: (id: string) => Promise<void> | void;
+  /** «Abrir ficha» de una marca de vigilancia; sólo lo pasa el Lab. */
+  onOpenVigil?: (id: string) => void;
 }
+
+const NO_MARKS: Record<MarkKind, ChartMark[]> = { operation: [], shadow: [], earnings: [], macro: [], watch: [] };
 
 const EMPTY_REASON = 'Sin velas para este período: mercado cerrado o sin datos del bróker.';
 
@@ -201,11 +211,17 @@ export function GexChart({
   extraLevels,
   layers = [],
   layerOn = {},
+  marks = NO_MARKS,
+  onOpenChat,
+  onDeleteOperation,
+  onOpenVigil,
 }: Props) {
   const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'empty' | 'error'>('loading');
   const [historyError, setHistoryError] = useState('');
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
+  // Sube con cada carga de velas: las marcas se vuelven a pegar a su vela.
+  const [candlesVersion, setCandlesVersion] = useState(0);
   const outerRef      = useRef<HTMLDivElement>(null);   // flex container
   const containerRef  = useRef<HTMLDivElement>(null);   // chart div
   const chartRef      = useRef<IChartApi | null>(null);
@@ -567,6 +583,7 @@ export function GexChart({
         candlesRef.current = candles;
         fitView();
       }
+      setCandlesVersion(v => v + 1);
       setHistoryState('ready');
     }).catch((err) => {
       if (cancelled) return;
@@ -663,6 +680,8 @@ export function GexChart({
     alive: () => chartRef.current !== null,
     alertLevels: alertLevels ?? [], positionLevels: positionLevels ?? [], axisLabels: labelsRef.current.api, priceToY,
     paneWidth, paneHeight, axisWidth, sideWidth,
+    marks, chart: () => chartRef.current, candleTimes: () => candlesRef.current.map(c => c.time), bucketSeconds: candleBucketSeconds,
+    candlesVersion, onOpenChat, onDeleteOperation, onOpenVigil,
   };
 
   return (

@@ -46,7 +46,7 @@ export function LabFilePanel({ projectId, folder, path, board = false, onOpen, t
     {isImageFile(path) ? <LabFilePreview projectId={projectId} path={path} />
       : error ? <p className="lab-mapa-empty" role="alert">{error}</p>
       : text === null ? <p className="lab-mapa-empty" role="status">Abriendo…</p>
-      : recipe ? <LabBoard text={text} market={market} chats={chats} onOpenChat={onOpenChat} onReload={reload} onTitle={title => onTitle?.(path, title)}/>
+      : recipe ? <LabBoard text={text} project={projectId} name={name.replace(/\.board\.json$/i, '')} market={market} chats={chats} onOpenChat={onOpenChat} onReload={reload} onTitle={title => onTitle?.(path, title)}/>
       : board || isHtmlFile(path) ? (board ? <iframe className="lab-file-frame wt-board-frame" title={'Tablero ' + name} sandbox="allow-scripts allow-popups" srcDoc={text} /> : <LabFilePreview projectId={projectId} path={path} text={text} />)
       : isSheetFile(path) ? <LabTable text={text} path={path} />
       : /\.md$/i.test(path) ? <div className="lab-file-panel-body"><LabMarkdown text={text} files={{ folder, open: onOpen }} /></div>

@@ -389,14 +389,11 @@ ALERTS_SHOWN = 20
 
 
 def active_watches(kb: KnowledgeBase, now: datetime | None = None, names: dict[str, str] | None = None) -> list[dict]:
-    """The same active rules for a supervisor pass and an immediate chart refresh."""
-    from galecore_ai.application import watch
+    """What the supervisor's piece publishes (WS-0107 tramo 3): the active rules and those that ended in the last 7 days,
+    each with its summary (last pass, closest reading, met, failures, days, gaps); no reminders, no raw lines."""
+    from galecore_ai.application import watch_runs
 
-    met = watch._met(kb)
-    return [{"id": r.id, "symbol": r.symbol, "metric": r.metric.value, "condition": r.condition.value,
-             "threshold": r.threshold, "words": r.words, "created_at": r.created_at.isoformat(),
-             "label": watch.describe(r, names)}
-            for r in watch.rules(kb) if watch.status(kb, r, now, met=met) == "active"]
+    return watch_runs.published(kb, now, names)
 
 
 def _watch_piece(kb: KnowledgeBase, item: dict | None, now: datetime | None = None) -> dict:

@@ -808,7 +808,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     }
     if(req.method==='POST'&&parts[0]==='workspaces'&&parts[1]&&(parts[2]==='rename'||parts[2]==='archive')&&parts.length===3){
       const p=project(parts[1]);
-      if(sharing.isRunning(p)||busy(p))throw fail('El proyecto está trabajando; volvé a intentar al terminar.',409);
+      if(sharing.isRunning(p))throw fail('El proyecto se está sincronizando; volvé a intentar en un momento.',409);   // un turno del chat no bloquea mover piezas
       if(parts[2]==='rename'){const label=String((await readBody(req)).label||'').trim();if(!label||label.length>100)throw fail('Indicá un nombre de hasta 100 caracteres.');setOverride(p.id,{label});json(res,200,{...publicProject(p),label});return true;}
       // Eliminar un proyecto lo borra de verdad con lo que cuelga de él (WS-0063); queda un commit en knowledge/ para deshacerlo.
       if(p.id==='personal')throw fail('El espacio personal no se elimina.');
@@ -818,7 +818,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     }
     if(req.method==='POST'&&parts[0]==='workspaces'&&parts[2]==='files'&&parts[3]&&parts.length===4){
       const p=project(parts[1]), b=await readBody(req), op=parts[3];
-      if(sharing.isRunning(p)||busy(p))throw fail('El proyecto está trabajando; volvé a intentar al terminar.',409);
+      if(sharing.isRunning(p))throw fail('El proyecto se está sincronizando; volvé a intentar en un momento.',409);   // un turno del chat no bloquea mover piezas
       if(op==='write'){
         const target=projectPath(p.dir,b.path,{editable:true});const text=String(b.text??'');
         if(!TEXT.test(target))throw fail('Sólo se editan archivos de texto (md, txt, csv, yaml, py).');
@@ -904,6 +904,22 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       }));
       const chats=listChats().filter(c=>c.project===p.id).map(c=>{const m=loadChat(c.id).messages;return {id:c.id,title:c.title,updated:m.at(-1)?.at||c.createdAt||null};}).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
       json(res,200,{...data,chats});return true;
+    }
+    // Tablero editable (WS-0107 paso 4): biblioteca de piezas y edición por ops las resuelve el harness (`board library|apply`); nunca llama al modelo.
+    const boardCli=(args,bad)=>new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli',...args],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:4*1024*1024},(e,out)=>{
+      let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la respuesta del harness para el tablero.',502));}
+      resolve({status:parsed&&parsed.ok===false&&!Array.isArray(parsed.applied)?bad:200,body:parsed});   // apply con fallas parciales: 200 tal cual (applied/failed)
+    }));
+    if(req.method==='GET'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='boards'&&parts[3]==='library'&&parts.length===4){
+      project(parts[1]);const r=await boardCli(['board','library'],502);json(res,r.status,r.body);return true;
+    }
+    if(req.method==='POST'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='boards'&&parts[3]&&parts[4]==='apply'&&parts.length===5){
+      const p=project(parts[1]),b=await readBody(req)||{};
+      if(!/^[a-zA-Z0-9-]+$/.test(parts[3]))throw fail('Nombre de tablero inválido: sólo letras, números y guiones.');
+      if(!Array.isArray(b.ops)||!b.ops.length)throw fail('Indicá al menos un cambio (ops).');
+      if(sharing.isRunning(p))throw fail('El proyecto se está sincronizando; volvé a intentar en un momento.',409);   // un turno del chat no bloquea mover piezas
+      const title=typeof b.title==='string'&&b.title.trim()?['--title',b.title.trim().slice(0,120)]:[];   // plantilla de ＋ Abrir: crea el tablero si no existe
+      const r=await boardCli(['board','apply',parts[3],'--project',p.id,'--ops',JSON.stringify(b.ops),...title],400);json(res,r.status,r.body);return true;
     }
     if(req.method==='GET'&&parts[0]==='workspaces'&&parts[2]==='files'){
       const p=project(parts[1]), rel=url.searchParams.get('path');

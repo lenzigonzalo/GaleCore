@@ -17,7 +17,7 @@ jest.mock('./components/layout/WorkspaceHeader', () => ({WorkspaceHeader:({onSym
 jest.mock('./components/layout/WorkspaceNav', () => ({WorkspaceNav:({onChange}:any)=><nav>
   {['inicio','gex','lab'].map(tab=><button key={tab} onClick={()=>onChange(tab)}>{tab}</button>)}
 </nav>}));
-jest.mock('./pages/Resumen', () => ({Resumen:()=> <h1>Inicio del usuario</h1>}));
+jest.mock('./pages/Hoy', () => ({Hoy:()=> <h1>Inicio del usuario</h1>}));
 jest.mock('./pages/Macro', () => ({Macro:()=>null}));
 jest.mock('./pages/Lab', () => ({Lab:({chartRequest}:any)=> <h1>Chat del usuario{chartRequest ? ' · gráfico ' + chartRequest.symbol : ''}</h1>}));
 jest.mock('./pages/Admin', () => ({Admin:()=>null}));

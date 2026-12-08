@@ -143,8 +143,6 @@
   reason: "PENDIENTE: posiciones de la cuenta real cerca del strike vendido, según el aviso del usuario (necesita su login)"
 - route: "GET /App/Gex/Scope"
   reason: "PENDIENTE: GEX recortado a los vencimientos elegidos de un símbolo (409 si no tiene barrido)"
-- route: "GET /App/Macro/Argentina"
-  reason: "PENDIENTE: tablero Argentina completo: dólares, tasas, inflación, bonos, reservas, futuros y balanza"
 - route: "GET /App/Strategies/Settings"
   reason: "PENDIENTE: etapa (SHADOW|PAPER|LIVE) y modo de cada estrategia"
 - route: "GET /App/Runtime/Performance/Summary"

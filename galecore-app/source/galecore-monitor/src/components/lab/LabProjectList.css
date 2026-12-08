@@ -82,3 +82,41 @@
 .lab-project-list .lab-favorite:focus-visible { outline:2px solid var(--focus-ring); outline-offset:1px; }
 .lab-project-list .lab-list-tabs button,.lab-project-list .lab-group-toggle { font-size:14px; }
 .lab-group-options > .lab-option-sync small { display:block; margin-top:1px; font-size:11px; color:var(--text-muted); }
+
+/* WS-0107 (owner 03/12): la lista pega con la barra de pestañas — letra pareja de 14 px sin negritas, un cuadrado del
+   color del proyecto (como su píldora), el elegido con el tinte de su color, acciones y estrella sólo al pasar. */
+.lab-plist.lab-project-list { --pl-hover:#1c1c1c; font-size:14px; }
+.lab-plist .lab-list-head { margin:0 2px 8px; }
+.lab-plist .lab-list-tabs { padding:3px; border-color:#262626; background:#111; border-radius:9px; }
+.lab-plist .lab-list-tabs button { padding:5px 8px; font-size:13px; color:#8a8a8a; border-radius:6px; }
+.lab-plist .lab-list-tabs button[aria-selected=true] { background:#222; color:#ececec; }
+.lab-plist .lab-project-heading > div { justify-content:flex-end; gap:2px; margin:0 2px 4px; }
+.lab-plist .lab-list-action { width:30px; height:30px; border-radius:7px; color:#7d7d7d; }
+.lab-plist .lab-list-action svg { width:17px; height:17px; }
+.lab-plist .lab-list-action:hover { background:var(--pl-hover); color:#ececec; }
+.lab-plist .lab-project-row { margin:0 2px 2px; border-radius:8px; transition:background .12s; }
+.lab-plist .lab-project-row:hover { background:var(--pl-hover); }
+.lab-plist .lab-project-row.selected { background:color-mix(in srgb, var(--pc, #19d3c5) 18%, transparent); }
+.lab-plist .lab-project-row.selected .lab-project-select { color:#f2f2f2; }
+.lab-plist.lab-project-list .lab-project-select { gap:10px; padding:7px 6px; font:400 14px/1.4 var(--font-sans); color:#d6d6d6; }
+.lab-plist .lab-project-select > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.lab-proj-mark { flex:none; width:10px; height:10px; border-radius:3px; background:var(--pc, #19d3c5); }
+.lab-plist .lab-favorite { flex:0 0 22px; width:22px; padding:3px; opacity:0; transition:opacity .12s; }
+.lab-plist .lab-favorite svg { width:13px; height:13px; }
+.lab-plist .lab-project-row:hover .lab-favorite, .lab-plist .lab-chat-row:hover .lab-favorite, .lab-plist .lab-favorite:focus-visible { opacity:1; }
+.lab-plist .lab-favorite[aria-pressed=true] { opacity:1; color:#c9a04a; }
+.lab-plist .lab-project-chats { margin:0 2px 6px 24px; padding-left:8px; border-left:1px solid #262626; }
+.lab-plist.lab-project-list .lab-chat-row > .lab-chat-select { gap:8px; padding:6px 6px; font:400 13.5px/1.35 var(--font-sans); color:#c8c8c8; }
+.lab-plist .lab-chat-row { border-radius:7px; }
+.lab-plist .lab-chat-row:hover { background:var(--pl-hover); }
+.lab-plist .lab-chat-select[aria-current=page] { color:#f2f2f2; }
+.lab-plist .lab-chat-row:has(.lab-chat-select[aria-current=page]) { background:#1f1f1f; }
+.lab-plist.lab-project-list .lab-chat-provider { font-size:11.5px; color:#6f6f6f; }
+.lab-plist .lab-project-new { padding:6px 6px; font-size:13px; color:#7d7d7d; border-radius:7px; }
+.lab-plist .lab-project-new:hover { background:var(--pl-hover); color:#19d3c5; }
+.lab-plist .lab-group-toggle { padding:6px 8px; font-size:12px; font-weight:400; letter-spacing:.04em; color:#8a8a8a; text-transform:uppercase; }
+.lab-plist .lab-sidebar-group-content { margin-left:12px; border-left-color:#262626; }
+.lab-plist .lab-ungrouped-heading { padding:6px 8px; font-size:12px; letter-spacing:.04em; color:#8a8a8a; text-transform:uppercase; }
+.lab-plist .lab-search { margin:0 2px 8px; padding:6px 10px; background:#151515; border:1px solid #262626; }
+.lab-plist .lab-search:focus-within { border-color:#19d3c5; }
+.lab-plist .lab-list-action svg + svg { width:10px; height:10px; margin-left:-6px; }

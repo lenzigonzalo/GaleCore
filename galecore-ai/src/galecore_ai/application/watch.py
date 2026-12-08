@@ -390,21 +390,26 @@ def _evaluation_alerts(rule: WatchRule, read, cache: dict, names: dict[str, str]
 def evaluate(kb: KnowledgeBase, read, now: datetime) -> tuple[list[Alert], list[str], int]:
     """Check every active rule once. Returns (alerts to write, problems, rules checked). One read per source.
 
-    A rule of a strategy in Seguimiento (``role``) also leaves one line in its runs (WS-0107): not_met, met or failed.
+    Every metric rule leaves one line per pass in ``supervision/runs/<rule>.jsonl`` (``watch_runs``) and a rule of a
+    strategy in Seguimiento (``role``) also one in the strategy's runs (WS-0107): not_met, met or failed.
     A failed read raises a health alert (one per rule and day); a met invalidation stops the strategy's other rules."""
     met = _met(kb)
     active = [r for r in rules(kb) if status(kb, r, now, met) == "active"]
     cache: dict[str, object] = {}
     out, problems = [], []
-    from galecore_ai.application import seguimiento, supervisor
+    from galecore_ai.application import seguimiento, supervisor, watch_runs
     known = {a.key for a in supervisor.alerts(kb)}
     names: dict[str, str] = {}
     stopped: set[str] = set()
 
+    def note(rule: WatchRule, outcome: str, value: float | None, reason: str = "") -> None:
+        seguimiento.note_run(kb, rule, now, outcome, value, reason)     # a strategy's runs (rules with a role)
+        watch_runs.note(kb, rule, now, outcome, value, reason)          # the rule's own runs (not reminders)
+
     def failed(rule: WatchRule, reason: str) -> None:
         problems.append(f"regla {rule.id}: {reason}")
+        note(rule, "failed", None, reason)
         if rule.role:
-            seguimiento.note_run(kb, rule, now, "failed", None, reason)
             alert = seguimiento.failure_alert(kb, rule, reason, now)
             if alert.key not in known:
                 known.add(alert.key)
@@ -442,7 +447,7 @@ def evaluate(kb: KnowledgeBase, read, now: datetime) -> tuple[list[Alert], list[
             failed(rule, f"GaleCore no dio {METRIC_LABELS[rule.metric]} de {rule.symbol or rule.instance_id[:8]}")
             continue
         hit = value <= rule.threshold if rule.condition == WatchCondition.BELOW else value >= rule.threshold
-        seguimiento.note_run(kb, rule, now, "met" if hit else "not_met", value)
+        note(rule, "met" if hit else "not_met", value)
         if not hit:
             continue
         if rule.metric in REMINDERS:
