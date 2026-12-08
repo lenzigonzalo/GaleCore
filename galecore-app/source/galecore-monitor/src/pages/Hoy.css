@@ -14,7 +14,7 @@
 .hoy-back { display:inline-flex; align-items:center; gap:4px; margin-bottom:12px; }
 .hoy-ficha .hoy-line { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
 .hoy-ficha .hoy-line.open { white-space:normal; }
-.hoy .hoy-vig-go { margin-top:16px; }
+.hoy .hoy-vig-go { margin-top:0; }
 /* Inicio 60/40 (owner 08/12): cartera y mercado al frente; decisiones y vigilancia al costado. Angosta: una columna. */
 .hoy { container-type:inline-size; }
 .hoy-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:16px; align-items:start; }
@@ -39,18 +39,19 @@
 .hoy-total strong { display:block; font-size:40px; font-weight:600; line-height:1.1; font-variant-numeric:tabular-nums; }
 .hoy-total span { display:block; margin-top:6px; color:var(--text-2); font-size:15px; font-variant-numeric:tabular-nums; }
 .hoy-cartera .rs-chart { height:200px; margin-top:16px; }
-/* Vigilando abierto: filas aireadas, el estado y el detalle a la derecha. */
-.hoy-vig-card { margin-bottom:16px; }
+/* Vigilando abierto: agrupado por estrategia (con símbolo y proyecto); cada fila dice su papel, qué mira y su estado. */
+.hoy-vig-card { margin-bottom:16px; max-width:960px; }
 .hoy .hoy-vig-card h2 { margin:0 0 4px; }
 .hoy-vig-count { margin-left:6px; color:var(--text-3); font-weight:500; }
+.hoy-vig-group { padding:14px 0 6px; border-top:1px solid var(--separator); }
+.hoy-vig-group:first-of-type { border-top:0; }
+.hoy-vig-group h3 { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; margin:0 0 6px; font-size:16px; font-weight:600; }
+.hoy-vig-group h3 span { color:var(--text-2); font-size:14px; font-weight:400; }
 .hoy-vig-list { list-style:none; margin:0; padding:0; }
-.hoy-vig-row { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:12px 0; border-top:1px solid var(--separator); }
-.hoy-vig-row:first-child { border-top:0; }
-.hoy-vig-main { min-width:0; }
-.hoy-vig-main strong { display:block; font-size:15px; font-weight:600; }
-.hoy-vig-main > span { display:block; margin-top:2px; color:var(--text-2); font-size:14px; }
-.hoy-vig-n { color:var(--text-3); font-weight:500; }
-.hoy-vig-meta { display:flex; flex-direction:column; align-items:flex-end; gap:3px; flex:none; text-align:right; }
-.hoy-vig-meta > span { color:var(--text-3); font-size:13px; }
-@container (max-width: 560px) { .hoy-vig-row { flex-direction:column; align-items:flex-start; gap:6px; } .hoy-vig-meta { align-items:flex-start; text-align:left; } }
+.hoy-vig-row { display:grid; grid-template-columns:110px minmax(0,1fr) auto 150px; align-items:center; gap:12px; padding:7px 0; font-size:15px; }
+.hoy-vig-role { color:var(--text-2); }
+.hoy-vig-what { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hoy-vig-n { color:var(--text-3); }
+.hoy-vig-meta { color:var(--text-3); font-size:13px; text-align:right; }
+@container (max-width: 640px) { .hoy-vig-row { grid-template-columns:90px minmax(0,1fr); } .hoy-vig-meta { grid-column:2; text-align:left; } .hoy-vig-row .ui-status { grid-column:2; } }
 .hoy .hoy-block .hoy-evo-empty { margin-top:16px; color:var(--text-2); font-size:14px; }
