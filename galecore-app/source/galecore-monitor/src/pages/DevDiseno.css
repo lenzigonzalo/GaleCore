@@ -1,0 +1,31 @@
+/* Catálogo /dev/diseno (guía §11): sólo roles de index.css. */
+.dd { min-height:100vh; padding:var(--space-5) var(--space-6) var(--space-7); background:var(--canvas); color:var(--text-1); }
+.dd-head { position:sticky; top:0; z-index:5; display:flex; align-items:center; justify-content:space-between; gap:var(--space-4); margin:0 calc(-1 * var(--space-6)) var(--space-5); padding:var(--space-3) var(--space-6); background:var(--canvas); border-bottom:1px solid var(--separator); }
+.dd-head h1 { margin:0; font-size:var(--font-page); line-height:32px; font-weight:600; }
+.dd-head nav { display:flex; gap:var(--space-4); }
+.dd-head a { color:var(--interaction); font-size:var(--font-row); text-decoration:none; }
+.dd-head a:hover { text-decoration:underline; }
+.dd-section { max-width:1200px; margin-bottom:var(--space-7); }
+.dd-section h2 { margin:0 0 var(--space-4); font-size:var(--font-section); line-height:24px; font-weight:600; }
+.dd-section h3 { margin:var(--space-5) 0 var(--space-3); color:var(--text-2); font-size:var(--font-label); font-weight:500; }
+.dd-note, .dd-log { color:var(--text-2); font-size:var(--font-label); }
+.dd-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:var(--space-3); }
+.dd-swatch { display:flex; align-items:center; gap:var(--space-3); padding:var(--space-2); border:1px solid var(--separator); border-radius:var(--radius-panel); background:var(--surface); }
+.dd-swatch strong { display:block; font-size:var(--font-row); font-weight:500; }
+.dd-swatch code, .dd-type code { color:var(--text-2); font-size:var(--font-label); font-family:var(--font-code); }
+.dd-swatch small { display:block; color:var(--text-3); font-size:var(--font-label); }
+.dd-chip { width:40px; height:40px; flex:none; border-radius:var(--radius-control); border:1px solid var(--control-border); }
+.dd-type { display:grid; grid-template-columns:260px 1fr; align-items:baseline; gap:var(--space-4); padding:var(--space-2) 0; border-bottom:1px solid var(--separator); }
+.dd-type small { color:var(--text-2); font-size:var(--font-label); }
+.dd-type > span { font-weight:600; font-variant-numeric:tabular-nums; }
+.dd-nums { display:inline-flex; flex-direction:column; align-items:flex-end; font-size:var(--font-figure); }
+.dd-nums span { outline:1px dashed var(--separator); }
+.dd-spaces { display:flex; flex-wrap:wrap; gap:var(--space-4); color:var(--text-2); font-size:var(--font-label); }
+.dd-spaces span { display:flex; align-items:center; gap:var(--space-2); }
+.dd-spaces i { display:inline-block; height:16px; background:var(--interaction); }
+.dd-radii { display:flex; gap:var(--space-4); margin-top:var(--space-4); }
+.dd-radii span { padding:var(--space-4) var(--space-5); border:1px solid var(--control-border); background:var(--surface); color:var(--text-2); font-size:var(--font-label); }
+.dd-row { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3); margin:0; }
+.dd-target { padding:var(--space-3) var(--space-4); border:1px dashed var(--control-border); border-radius:var(--radius-control); color:var(--text-2); font-size:var(--font-row); }
+.dd-pos { color:var(--positive); } .dd-neg { color:var(--negative); }
+.dd-narrow { display:flex; flex-direction:column; gap:var(--space-4); width:360px; padding:var(--space-4); border:1px solid var(--separator); border-radius:var(--radius-panel); background:var(--surface); }

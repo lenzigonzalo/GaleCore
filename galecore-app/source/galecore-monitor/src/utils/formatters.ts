@@ -251,3 +251,25 @@ export function boardTone(value: unknown, unit?: string | null, format?: string 
   const n = typeof value === 'number' ? value : NaN;
   return signed && Number.isFinite(n) && n !== 0 ? (n > 0 ? 'up' : 'down') : undefined;
 }
+
+// ── Formatos de la guía §7.2 (es-AR, WS-0126). Las vistas migran a éstos por tandas. ──────────────────────────────
+// Usan `esNum` y `signOf` de arriba: es-AR igual en cualquier entorno y el menos tipográfico (U+2212).
+const esAR = (n: number, decimals: number) => esNum(Math.abs(n), decimals);
+
+/** Monto con moneda explícita: `128.460,25 USD`, `−668,00 USD`; `signed` agrega «+» a los positivos. Faltante: «—». */
+export function fmtAmount(n: number | null | undefined, currency = 'USD', opts: { decimals?: number; signed?: boolean } = {}): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${signOf(n, !!opts.signed)}${esAR(n, opts.decimals ?? 2)} ${currency}`;
+}
+
+/** Variación porcentual con signo: `+0,68 %`, `−2,41 %`, `0,00 %`. */
+export function fmtChangePct(n: number | null | undefined, decimals = 2): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${signOf(n, true)}${esAR(n, decimals)} %`;
+}
+
+/** Puntos porcentuales con signo: `−0,8 pp`. */
+export function fmtPp(n: number | null | undefined, decimals = 1): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${signOf(n, true)}${esAR(n, decimals)} pp`;
+}
