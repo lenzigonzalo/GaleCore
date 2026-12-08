@@ -43,6 +43,10 @@
 .wt-tab-main { display:flex; align-items:center; gap:7px; align-self:stretch; min-width:0; padding:0 4px 0 11px; }
 .wt-tab-main span { overflow:hidden; text-overflow:ellipsis; }
 .wt-tab-main svg { flex:none; }
+/* Todas del mismo ancho, como en Chrome (BF-0029): el nombre largo se corta con «…» (completo en el title) y la cruz queda siempre en el mismo lugar */
+.wt-tab:not(.pinned) { width:180px; }
+.wt-tab:not(.pinned) .wt-tab-main { flex:1; }
+.wt-tab-main span { flex:1; min-width:0; text-align:left; }
 .wt-tab.pinned { width:36px; height:32px; justify-content:center; }
 .wt-tab.pinned .wt-tab-main { width:100%; height:100%; padding:0; justify-content:center; }
 .wt-dot { position:absolute; left:50%; bottom:3px; width:6px; height:6px; margin-left:-3px; border-radius:50%; background:var(--pc, var(--accent)); pointer-events:none; }
