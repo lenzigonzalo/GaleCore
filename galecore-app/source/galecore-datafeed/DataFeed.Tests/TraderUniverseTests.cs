@@ -43,6 +43,13 @@ namespace DataFeed.Tests
         }
 
         [Fact]
+        public void Treasuries_es_el_bono_de_Tastytrade()
+        {
+            Assert.True(TraderUniverse.Parse("{\"instruments\":[\"treasuries\"]}").Matches("Bond", null));
+            Assert.False(TraderUniverse.Parse("{\"instruments\":[\"bonos-ar\"]}").Matches("Bond", null));
+        }
+
+        [Fact]
         public void Cripto_como_mercado_o_instrumento()
         {
             Assert.True(TraderUniverse.Parse("{\"markets\":[\"cripto\"]}").Matches("Cryptocurrency", null));

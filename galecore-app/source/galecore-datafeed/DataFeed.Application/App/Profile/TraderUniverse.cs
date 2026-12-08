@@ -14,8 +14,8 @@ namespace DataFeed.Application.App.Profile
     {
         public static readonly TraderUniverse Empty = new(Array.Empty<string>(), Array.Empty<string>());
 
-        public static readonly string[] InstrumentIds = { "acciones", "etf", "opciones", "bonos", "cedear", "futuros", "cripto", "monedas", "fci" };
-        public static readonly string[] MarketIds = { "nyse", "nasdaq", "cboe", "cme", "byma", "mae", "cripto" };
+        public static readonly string[] InstrumentIds = { "acciones", "etf", "opciones", "futuros", "cedear", "bonos-ar", "on", "treasuries", "fci", "cauciones", "cripto", "monedas" };
+        public static readonly string[] MarketIds = { "nyse", "nasdaq", "cboe", "cme", "byma", "mae", "a3", "cripto" };
 
         // Código MIC (`listed-market` de Tastytrade) → tarjeta de mercado.
         private static readonly Dictionary<string, string> MarketByMic = new(StringComparer.OrdinalIgnoreCase)
@@ -34,6 +34,7 @@ namespace DataFeed.Application.App.Profile
             ["Index"] = new[] { "opciones", "futuros", "etf" },
             ["Future"] = new[] { "futuros" },
             ["Cryptocurrency"] = new[] { "cripto" },
+            ["Bond"] = new[] { "treasuries" },
         };
 
         public bool IsEmpty => Instruments.Count == 0 && Markets.Count == 0;

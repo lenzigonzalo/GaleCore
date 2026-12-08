@@ -679,10 +679,11 @@ def _skill_with_code_line(label: str, piece: dict, folder: dict) -> str:
             f"<{scripts}>`): {str(folder.get('description', ''))[:140]}")
 
 
-INSTRUMENTS = {"acciones": "acciones", "etf": "ETF", "opciones": "opciones", "bonos": "bonos", "cedear": "CEDEAR",
-               "futuros": "futuros", "cripto": "cripto", "monedas": "monedas", "fci": "FCI y cauciones"}
+INSTRUMENTS = {"acciones": "acciones", "etf": "ETF", "opciones": "opciones", "futuros": "futuros", "cedear": "CEDEAR",
+               "bonos-ar": "bonos argentinos", "on": "obligaciones negociables", "treasuries": "Treasuries",
+               "fci": "FCI", "cauciones": "cauciones", "cripto": "cripto", "monedas": "monedas"}
 MARKETS = {"nyse": "NYSE", "nasdaq": "Nasdaq", "cboe": "Cboe", "cme": "CME", "byma": "BYMA", "mae": "MAE",
-           "cripto": "cripto"}
+           "a3": "A3 Mercados", "cripto": "cripto"}
 
 
 def universe_line(piece: dict | None) -> str:
