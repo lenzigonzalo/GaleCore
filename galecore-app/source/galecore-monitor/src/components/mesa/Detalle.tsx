@@ -5,7 +5,6 @@ import { Cartera, Exposicion, fetchExposicion } from '../../api/hoy';
 import { Row, brokerState, filasDe, weight } from '../hoy/CarteraUnificada';
 import type { ChatRef } from '../lab/LabChatPane';
 import { AMBITOS, Ambito, scopeOf } from '../../store/useMesaStore';
-import { useMesaWork } from './MesaLayout';
 
 const dia = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' }) : '';
 const METHOD: Record<string, string> = { value: 'por valor', delta: 'por delta' };
@@ -22,7 +21,7 @@ export function refsDe(ambito: Ambito, cartera: Cartera | null, sel: Row | null,
   const corte = corteDe(cartera, scope);
   const label = AMBITOS.find(a => a.id === ambito)!.label;
   return [
-    { id: 'ambito:' + ambito, label: `${label}${corte ? ' · corte ' + dia(corte) : ''}` },
+    { id: 'ambito:' + ambito, label: `${ambito === 'global' ? 'Todas las cuentas' : label}${corte ? ' · corte ' + dia(corte) : ''}` },
     ...(cuenta && !sel ? [{ id: 'cuenta:' + cuenta, label: cartera?.brokers?.find(b => b.id === cuenta)?.name ?? cuenta }] : []),
     ...(sel ? [{ id: 'sel:' + sel.key, label: sel.symbol ?? 'Efectivo' }] : []),
     ...extra,
@@ -33,9 +32,9 @@ export function refsDe(ambito: Ambito, cartera: Cartera | null, sel: Row | null,
  * Detalle de la fila elegida (WS-0118): dónde está, cuánto pesa en el ámbito, la exposición directa que calcula la API
  * y qué sabemos de por qué la tenemos (si no lo sabemos, lo dice). Desde acá se pregunta, se abre el gráfico o la Cartera.
  */
-export function Detalle({ row, cartera, ambito, onAsk, onChart }: { row: Row | null; cartera: Cartera | null; ambito: Ambito;
-  onAsk: () => void; onChart?: (symbol: string) => void }) {
-  const work = useMesaWork();
+export function Detalle({ row, cartera, ambito, cuenta = null, onAsk, onChart }: { row: Row | null; cartera: Cartera | null; ambito: Ambito;
+  /** Cuenta elegida en Inicio: el detalle y su peso se leen sobre esa cuenta. */
+  cuenta?: string | null; onAsk: () => void; onChart?: (symbol: string) => void }) {
   const [expo, setExpo] = useState<Exposicion | null>(null);
   const [expoError, setExpoError] = useState(false);
   const cash = row?.symbol == null;
@@ -50,14 +49,14 @@ export function Detalle({ row, cartera, ambito, onAsk, onChart }: { row: Row | n
 
   const brokers = cartera.brokers ?? [];
   const bname = (id: string) => brokers.find(b => b.id === id)?.name ?? id;
-  const scope = scopeOf(ambito, brokers.map(b => b.id));
+  const scope = cuenta ? [cuenta] : scopeOf(ambito, brokers.map(b => b.id));
   const inScope = (id: string) => !scope || scope.includes(id);
   const total = scope ? brokers.filter(b => inScope(b.id)).reduce((a, b) => a + (b.totalUsd ?? 0), 0) : cartera.totalUsd ?? 0;
   const lines = cash
-    ? (cartera.cash ?? []).filter(c => inScope(c.broker ?? '') && (c.amountUsd ?? 0) >= 1).map(c => ({ k: `${c.broker}:${c.currency}`, broker: c.broker ?? '', what: (c.currency ?? '') + ' disponible', usd: c.amountUsd ?? 0 }))
+    ? (cartera.cash ?? []).filter(c => inScope(c.broker ?? '') && Math.abs(c.amountUsd ?? 0) >= 1).map(c => ({ k: `${c.broker}:${c.currency}`, broker: c.broker ?? '', what: c.currency ?? '', usd: c.amountUsd ?? 0 }))
     : (cartera.positions ?? []).filter(p => p.symbol === row.symbol && inScope(p.broker)).map(p => ({ k: `${p.broker}:${p.type}`, broker: p.broker, what: p.description || p.type, usd: p.marketValueUsd ?? 0 }));
   const sum = lines.reduce((a, l) => a + l.usd, 0);
-  const label = AMBITOS.find(a => a.id === ambito)!.label;
+  const label = cuenta ? bname(cuenta) : ambito === 'global' ? 'la cartera' : AMBITOS.find(a => a.id === ambito)!.label;
 
   return <div className="mz-detail">
     <header>
@@ -66,10 +65,8 @@ export function Detalle({ row, cartera, ambito, onAsk, onChart }: { row: Row | n
     </header>
     <div className="mz-kpi"><strong>{fmtCurrency(sum)}</strong><span>{weight(sum, total)} de {label}</span></div>
 
-    {!cash && row.symbol && work && <div className="mz-chart" aria-label={'Gráfico de ' + row.symbol}>{work.renderChart(row.symbol)}</div>}
     <h3>{cash ? 'Por cuenta' : 'Dónde está'}</h3>
     {lines.map(l => <div className="mz-line" key={l.k}><span>{bname(l.broker)} <em>{l.what}</em></span><span className="n">{fmtCurrency(l.usd)}</span></div>)}
-    {cash && <p className="mz-quiet">Función: sin definir. Cada cuenta es caja aparte; no se suma para comprar en otra.</p>}
 
     {!cash && <>
       <h3>Exposición directa</h3>
@@ -80,8 +77,6 @@ export function Detalle({ row, cartera, ambito, onAsk, onChart }: { row: Row | n
           {expo.rows.map((r, i) => <div className="mz-line sub" key={i}><span>{bname(r.broker)} <em>{r.symbol} · {METHOD[r.method] ?? r.method}</em></span><span className="n">{fmtCurrency(r.exposureUsd)}</span></div>)}
           {[...expo.missing, ...expo.notes].map((n, i) => <p className="mz-quiet" key={i}>{n}</p>)}
         </> : <p className="mz-quiet">Sin exposición directa medida.</p>}
-      <h3>Por qué la tenemos</h3>
-      <p className="mz-quiet">Sin motivo registrado.</p>
     </>}
 
     <div className="mz-actions">

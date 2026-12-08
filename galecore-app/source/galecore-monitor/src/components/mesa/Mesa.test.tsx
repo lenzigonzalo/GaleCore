@@ -38,23 +38,21 @@ const work = (): MesaWork => ({
 const renderMesa = (w = work()) => { render(<MesaContext.Provider value={w}><Mesa/></MesaContext.Provider>); return w; };
 
 beforeEach(() => {
-  localStorage.clear(); resetFichas(); useMesaStore.getState().reset(); useMesaStore.getState().setAmbito('global'); useMesaStore.getState().setSideOpen(true);
+  localStorage.clear(); resetFichas(); useMesaStore.getState().reset(); useMesaStore.getState().setAmbito('global'); 
   mockExposicion.mockResolvedValue({ underlying: 'SPY', totalUsd: 9000, pctOfPortfolio: 45, portfolioUsd: 20000,
     rows: [{ broker: 'ibkr', symbol: 'SPY', type: 'STK', method: 'valor', exposureUsd: 8000 }], missing: [], notes: [] });
 });
 
-test('la Mesa muestra los asuntos con la propuesta a la vista, lo que hay para retomar, y abre la decisión por su id', async () => {
+test('Inicio muestra lo pendiente de decidir arriba y lo abre por su id; sin panel fijo', async () => {
   const w = renderMesa();
-  expect(await screen.findByText('Hace falta una segunda foto')).toBeInTheDocument();
-  expect(screen.getByText('Semis vs S&P')).toBeInTheDocument();
   const asunto = await screen.findByRole('button', { name: /Qué hacemos con la caja sin plan/ });
-  expect(within(asunto).getByText(/Propuesta: Comprar USD 2\.000 de SPY — La caja pesa 30 %/)).toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: 'Detalle' })).not.toBeInTheDocument();
   fireEvent.click(asunto);
   expect(w.openDecision).toHaveBeenCalledWith('f1');
 });
 
-test('elegir una posición abre su detalle al costado; Preguntar lleva al chat con el ámbito y la posición como referencias', async () => {
-  renderMesa();
+test('elegir una posición abre su detalle a pedido, sin tocar Mercado; Preguntar lleva al chat con las referencias', async () => {
+  const w = renderMesa();
   const filas = await screen.findAllByRole('row', { name: /SPY/ });
   fireEvent.click(filas[0]);
   expect(screen.getByRole('tab', { name: 'Detalle' })).toHaveAttribute('aria-selected', 'true');
@@ -62,35 +60,31 @@ test('elegir una posición abre su detalle al costado; Preguntar lleva al chat c
   expect(within(detalle).getByText('IBKR')).toBeInTheDocument();
   expect(within(detalle).getByText('IOL')).toBeInTheDocument();
   expect(await within(detalle).findByText(/45,0 %/)).toBeInTheDocument();
-  expect(within(detalle).getByText('Sin motivo registrado.')).toBeInTheDocument();
+  expect(within(detalle).queryByText('Sin motivo registrado.')).not.toBeInTheDocument();
+  expect(w.openChart).not.toHaveBeenCalled();
   fireEvent.click(within(detalle).getByRole('button', { name: /Preguntar/ }));
   expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
   const chat = screen.getByLabelText('chat de la mesa');
-  expect(within(chat).getByRole('button', { name: 'Global' })).toBeInTheDocument();
+  expect(within(chat).getByRole('button', { name: 'Todas las cuentas' })).toBeInTheDocument();
   fireEvent.click(within(chat).getByRole('button', { name: 'SPY' }));
   expect(within(chat).queryByRole('button', { name: 'SPY' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar el panel' }));
+  expect(screen.queryByRole('tab', { name: 'Chat' })).not.toBeInTheDocument();
 });
 
-test('la distribución filtra la tabla y el ámbito Exterior pesa sobre su subtotal', async () => {
+test('las cuentas son pestañas con su patrimonio: elegir una filtra la tabla y los pesos son sobre esa cuenta', async () => {
   renderMesa();
   await screen.findAllByRole('row', { name: /SPY/ });
-  fireEvent.click(screen.getByRole('button', { name: /CEDEAR/ }));
+  expect(screen.getByRole('tab', { name: /Todos/ })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.click(screen.getByRole('tab', { name: /^IOL/ }));
+  expect(screen.getByRole('tab', { name: /^IOL/ })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getAllByRole('row', { name: /SPY/ })).toHaveLength(1);
-  fireEvent.click(screen.getByRole('button', { name: /CEDEAR/ }));
-  fireEvent.click(screen.getByRole('radio', { name: 'Exterior' }));
-  expect(screen.getByText('Subtotal Exterior')).toBeInTheDocument();
-  expect(screen.queryByText('Cedear SPY')).not.toBeInTheDocument();
-});
-
-test('una cuenta muestra su resumen (no sólo Tastytrade) y filtra la tabla', async () => {
-  renderMesa();
-  await screen.findAllByRole('row', { name: /SPY/ });
-  fireEvent.click(screen.getByRole('button', { name: /^IOL/ }));
-  expect(screen.getByRole('tab', { name: 'Detalle' })).toHaveAttribute('aria-selected', 'true');
-  const panel = screen.getByRole('tabpanel');
-  expect(within(panel).getByRole('heading', { name: 'IOL' })).toBeInTheDocument();
-  expect(within(panel).getByText('Posiciones · 1')).toBeInTheDocument();
-  expect(screen.getAllByRole('row', { name: /SPY/ })).toHaveLength(1);
+  expect(screen.getByRole('row', { name: /Cedear SPY/ })).toHaveTextContent('16,7 %');
+  expect(screen.queryByRole('columnheader', { name: 'Cuenta' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Caja')).not.toBeInTheDocument();
+  expect(screen.queryByText('Mayor tenencia')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('tab', { name: /Todos/ }));
+  expect(screen.getAllByRole('row', { name: /SPY/ })).toHaveLength(2);
 });
 
 test('la decisión no elige por el trader: marca la propuesta, nada preseleccionado, y mantener también se registra', async () => {

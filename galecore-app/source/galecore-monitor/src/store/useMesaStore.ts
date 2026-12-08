@@ -38,6 +38,8 @@ interface State extends Prefs {
   select: (row: Row | null) => void;
   selectCuenta: (id: string | null) => void;
   setSide: (view: string, side: Side) => void;
+  /** Cierra el panel de una vista que lo abre a pedido (Inicio): sin pestaña elegida, no hay panel. */
+  closeSide: (view: string) => void;
   setSideOpen: (open: boolean) => void;
   setRatio: (view: string, ratio: number) => void;
   setChatId: (id: string | null) => void;
@@ -69,6 +71,7 @@ export const useMesaStore = create<State>((set, get) => ({
   select: sel => set({ sel, hiddenRefs: [] }),
   selectCuenta: cuenta => set({ cuenta, hiddenRefs: [] }),
   setSide: (view, side) => set(s => ({ side: { ...s.side, [view]: side }, sideOpen: true })),
+  closeSide: view => set(s => { const side = { ...s.side }; delete side[view]; return { side }; }),
   setSideOpen: sideOpen => { set({ sideOpen }); savePrefs({ ambito: get().ambito, sideOpen, ratio: get().ratio }); },
   setRatio: (view, r) => { const ratio = { ...get().ratio, [view]: Math.min(0.8, Math.max(0.4, r)) }; set({ ratio }); savePrefs({ ambito: get().ambito, sideOpen: get().sideOpen, ratio }); },
   setChatId: chatId => set({ chatId }),

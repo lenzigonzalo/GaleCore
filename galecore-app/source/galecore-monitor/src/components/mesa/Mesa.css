@@ -76,3 +76,31 @@
 /* Gráfico del símbolo en el Detalle: el de Mercado (precio, operaciones, avisos, resultados) en chico. */
 .mz-chart { height:300px; margin:10px 0 4px; border:1px solid var(--border-dark); border-radius:6px; overflow:hidden; display:flex; flex-direction:column; }
 .mz-chart > * { flex:1; min-height:0; }
+
+/* Inicio MVP (08/12): cuentas como pestañas con su patrimonio; sin panel fijo. */
+.mz { max-width:1240px; }
+.mz-top { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.mz-accts { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--border); flex:1; }
+.mz-acct { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:150px; padding:8px 16px 10px; background:none; border:0; border-bottom:2px solid transparent; margin-bottom:-1px; color:var(--text-secondary); font:inherit; cursor:pointer; text-align:left; }
+.mz-acct span { font-size:14px; }
+.mz-acct strong { font-size:22px; line-height:28px; font-weight:600; color:var(--text-primary); font-variant-numeric:tabular-nums; }
+.mz-acct small { font-size:13px; color:var(--text-muted); }
+.mz-acct small.warn { color:var(--yellow-gc); }
+.mz-acct:hover:not(:disabled) { background:var(--bg-hover); }
+.mz-acct.on { border-bottom-color:var(--accent); }
+.mz-acct.on span { color:var(--text-primary); font-weight:600; }
+.mz-acct:first-child strong { font-size:30px; line-height:36px; }
+.mz-acct:disabled { opacity:.6; cursor:default; }
+.mz-acct:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.mz .mz-evo { display:block; min-width:0; }
+.mz .mz-evo .rs-chart { height:200px; }
+.mz-evo-head { margin:0 0 6px; font-size:15px; font-variant-numeric:tabular-nums; }
+.mz-evo-head em { font-style:normal; font-size:13px; color:var(--text-muted); }
+.mz-evo-head .pos { color:var(--green); } .mz-evo-head .neg { color:var(--red-gc); }
+.mz-controls h2 { margin-right:8px; }
+.mz-right { margin-left:auto; }
+.mz-pending { display:flex; align-items:center; gap:12px; width:100%; padding:10px 14px; background:var(--bg-secondary); border:1px solid var(--border); border-left:3px solid var(--accent); border-radius:6px; color:var(--text-primary); font:inherit; font-size:15px; text-align:left; cursor:pointer; }
+.mz-pending b { color:var(--accent); font-weight:600; white-space:nowrap; }
+.mz-pending span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mz-pending:hover { background:var(--bg-tertiary); }
+.cu-chg { margin-left:8px; font-size:12px; font-weight:600; color:var(--accent); }

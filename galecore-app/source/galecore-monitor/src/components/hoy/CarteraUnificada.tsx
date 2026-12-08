@@ -15,11 +15,13 @@ export function brokerState(b: CarteraBroker): [string, string] {
   if (b.status !== 'ok') return ['off', 'sin datos'];
   return b.isClose ? ['close', 'al cierre'] : ['live', 'en vivo'];
 }
-// Peso con un decimal; «<0,1 %» cuando redondear escondería una tenencia chica (UX A4).
+// Peso con un decimal; «<0,1 %» cuando redondear escondería una tenencia chica (UX A4). Un saldo negativo (deuda,
+// descubierto) pesa en negativo: no se esconde como «0 %».
 export const weight = (n: number, total: number) => {
-  if (!total || n <= 0) return '0 %';
-  const w = n / total * 100;
-  return w < 0.1 ? '<0,1 %' : w.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
+  if (!total || n === 0) return '0 %';
+  const w = Math.abs(n / total * 100);
+  const sign = n < 0 ? '−' : '';
+  return w < 0.1 ? sign + '<0,1 %' : sign + w.toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' %';
 };
 const signed = (n?: number | null) => n == null ? '' : (n > 0 ? '+' : '') + fmtCurrency(n);
 export const Pill = ({ tone, children }: { tone: string; children: React.ReactNode }) => <span className={'cu-pill ' + tone}>{children}</span>;
@@ -33,7 +35,7 @@ export function filasDe(cartera: Cartera, scope: string[] | null): { rows: Row[]
   const rows: Row[] = [
     ...(cartera.positions ?? []).filter(p => inScope(p.broker)).map(p => ({ key: `p:${p.broker}:${p.symbol}:${p.type}`, asset: p.symbol, symbol: p.symbol, detail: p.description,
       type: TYPE[p.type] ?? p.type, broker: p.broker, currency: p.currency ?? 'USD', usd: p.marketValueUsd ?? 0, pnl: p.pnlUsd })),
-    ...(cartera.cash ?? []).filter(c => (c.amountUsd ?? 0) >= 1 && inScope(c.broker ?? '')).map(c => ({ key: `c:${c.broker}:${c.currency}`, asset: (c.currency ?? '') + ' disponible', symbol: null,
+    ...(cartera.cash ?? []).filter(c => Math.abs(c.amountUsd ?? 0) >= 1 && inScope(c.broker ?? '')).map(c => ({ key: `c:${c.broker}:${c.currency}`, asset: (c.currency ?? '') + ' disponible', symbol: null,
       type: 'Efectivo', broker: c.broker ?? '', currency: c.currency ?? '', usd: c.amountUsd ?? 0, pnl: null })),
   ].sort((a, b) => b.usd - a.usd);
   const total = scope ? (cartera.brokers ?? []).filter(b => inScope(b.id)).reduce((a, b) => a + (b.totalUsd ?? 0), 0) : cartera.totalUsd ?? 0;
@@ -66,25 +68,30 @@ export type Agrupar = 'ninguno' | 'activo' | 'tipo' | 'cuenta' | 'moneda';
 export const AGRUPAR: { id: Agrupar; label: string }[] = [{ id: 'ninguno', label: 'Posición' }, { id: 'activo', label: 'Activo' }, { id: 'tipo', label: 'Tipo' }, { id: 'cuenta', label: 'Cuenta' }, { id: 'moneda', label: 'Moneda' }];
 
 /** La tabla de posiciones: filas seleccionables (clic, Enter o espacio), agrupables, pesos sobre el total del ámbito. */
-export function Tabla({ rows, total, brokerName, selected, onSelect, agrupar = 'ninguno', limite }: { rows: Row[]; total: number; brokerName: (id: string) => string;
-  selected?: string | null; onSelect?: (row: Row) => void; agrupar?: Agrupar; limite?: number }) {
+export function Tabla({ rows, total, brokerName, selected, onSelect, agrupar = 'ninguno', limite, hideCuenta = false, cambio }: { rows: Row[]; total: number; brokerName: (id: string) => string;
+  selected?: string | null; onSelect?: (row: Row) => void; agrupar?: Agrupar; limite?: number;
+  /** Con una sola cuenta elegida, la columna Cuenta sobra. */ hideCuenta?: boolean;
+  /** Qué cambió en la fila entre las dos últimas fotos de cierre (lo da la API). */ cambio?: (row: Row) => { kind: string; difference?: number } | undefined }) {
   const shown = limite ? rows.slice(0, limite) : rows;
   const groupKey = (r: Row) => agrupar === 'activo' ? (r.symbol ?? 'Efectivo') : agrupar === 'tipo' ? r.type : agrupar === 'cuenta' ? brokerName(r.broker) : agrupar === 'moneda' ? r.currency || '—' : '';
   const groups = agrupar === 'ninguno' ? [{ name: '', rows: shown }]
     : Object.entries(shown.reduce<Record<string, Row[]>>((a, r) => ({ ...a, [groupKey(r)]: [...(a[groupKey(r)] ?? []), r] }), {}))
       .map(([name, list]) => ({ name, rows: list })).sort((a, b) => b.rows.reduce((s, r) => s + r.usd, 0) - a.rows.reduce((s, r) => s + r.usd, 0));
+  const chg = (r: Row) => { const c = cambio?.(r); if (!c) return null;
+    const txt = c.kind === 'alta' ? 'nueva' : c.difference != null ? (c.difference > 0 ? '+' : '−') + Math.abs(c.difference).toLocaleString('es-AR') : 'cambió';
+    return <span className="cu-chg" title="Cambio de cantidad entre las dos últimas fotos de cierre">{txt}</span>; };
   const row = (r: Row) => <tr key={r.key} className={(onSelect ? 'cu-row' : '') + (selected === r.key ? ' sel' : '')} aria-selected={onSelect ? selected === r.key : undefined}
     tabIndex={onSelect ? 0 : undefined} onClick={onSelect ? () => onSelect(r) : undefined}
     onKeyDown={onSelect ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(r); } } : undefined}>
-    <td title={r.detail}><span className="cu-sym">{r.asset}</span>{r.detail && r.detail !== r.asset && <span className="cu-desc">{r.detail}</span>}</td>
-    <td className="cu-sub">{r.type}</td><td className="cu-sub">{brokerName(r.broker)}</td>
+    <td title={r.detail}><span className="cu-sym">{r.asset}</span>{chg(r)}{r.detail && r.detail !== r.asset && <span className="cu-desc">{r.detail}</span>}</td>
+    <td className="cu-sub">{r.type}</td>{!hideCuenta && <td className="cu-sub">{brokerName(r.broker)}</td>}
     <td className="n">{fmtCurrency(r.usd)}</td><td className="n">{weight(r.usd, total)}</td>
     <td className={'n ' + (r.pnl == null ? '' : r.pnl < 0 ? 'neg' : 'pos')}>{signed(r.pnl)}</td></tr>;
   return <table className="cu-table">
-    <colgroup><col/><col style={{ width: 104 }}/><col style={{ width: 104 }}/><col style={{ width: 96 }}/><col style={{ width: 72 }}/><col style={{ width: 84 }}/></colgroup>
-    <thead><tr><th>Activo</th><th>Tipo</th><th>Cuenta</th><th className="n">Valor USD</th><th className="n">Peso</th><th className="n" title="Resultado no realizado que informa cada cuenta">Resultado</th></tr></thead>
+    <colgroup><col/><col style={{ width: 104 }}/>{!hideCuenta && <col style={{ width: 104 }}/>}<col style={{ width: 96 }}/><col style={{ width: 72 }}/><col style={{ width: 84 }}/></colgroup>
+    <thead><tr><th>Activo</th><th>Tipo</th>{!hideCuenta && <th>Cuenta</th>}<th className="n">Valor USD</th><th className="n">Peso</th><th className="n" title="Resultado no realizado que informa cada cuenta">Resultado</th></tr></thead>
     {groups.map(g => <tbody key={g.name || 'todas'}>
-      {g.name && <tr className="cu-group"><th colSpan={3} scope="rowgroup">{g.name}</th>
+      {g.name && <tr className="cu-group"><th colSpan={hideCuenta ? 2 : 3} scope="rowgroup">{g.name}</th>
         <td className="n">{fmtCurrency(g.rows.reduce((s, r) => s + r.usd, 0))}</td><td className="n">{weight(g.rows.reduce((s, r) => s + r.usd, 0), total)}</td><td/></tr>}
       {g.rows.map(row)}</tbody>)}
   </table>;
