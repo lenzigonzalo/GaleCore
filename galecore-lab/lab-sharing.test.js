@@ -102,7 +102,7 @@ test('una sincronización en curso bloquea motor, archivos y apertura de Shell',
   const p=await create(service,'En uso'); share(kb,p.id);
   const run=route(service,'POST','/workspaces/'+p.id+'/sync',{});
   const chat=(await route(service,'POST','/chats',{project:p.id,provider:'claude'})).value;
-  await assert.rejects(route(service,'POST','/workspaces/'+p.id+'/files/write',{path:'README.md',text:'no'}),/trabajando/);
+  await assert.rejects(route(service,'POST','/workspaces/'+p.id+'/files/write',{path:'README.md',text:'no'}),/sincronizando/);
   assert.throws(()=>service.reserveShell(p),/sincronizando/);
   finish({pulled:0,conflicts:[],skipped:[]}); await run;
   assert.equal(calls.length,1);
