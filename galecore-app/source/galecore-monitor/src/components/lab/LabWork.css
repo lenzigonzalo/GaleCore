@@ -1,10 +1,7 @@
-/* Panel de trabajo del Lab (WS-0107): paleta y barra de pestañas de la maqueta, sólo dentro del área central. */
+/* Panel de trabajo del Lab (WS-0107): hereda los roles de la guía (index.css); acá sólo alias locales. */
 .lab-work {
-  --bg-primary:#0d0d0d; --bg-secondary:#141414; --bg-tertiary:#1a1a1a; --bg-elevated:#202020; --bg-hover:#202020;
-  --border-dark:#262626; --border:#2e2e2e; --border-light:#444; --focus-ring:#19d3c5;
-  --text-primary:#ececec; --text-secondary:#9a9a9a; --text-muted:#7d7d7d; --text-disabled:#5c5c5c;
-  --accent:#19d3c5; --accent-ink:#04201d; --green:#3ecf8e; --red-gc:#ed6666; --yellow-gc:#f5a524; --violet:#a78bfa;
-  --wt-p1:#141414; --wt-p2:#1a1a1a; --wt-p3:#202020;
+  --violet:#a78bfa;
+  --wt-p1:var(--surface); --wt-p2:var(--control); --wt-p3:var(--elevated);
   display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; position:relative;
   background:var(--bg-primary); color:var(--text-primary); font-variant-numeric:tabular-nums;
 }
@@ -121,7 +118,7 @@
 .wt-naming button:disabled { opacity:.45; cursor:default; }
 
 /* ＋ Abrir */
-.wt-open { position:absolute; z-index:90; width:380px; max-width:calc(100% - 16px); max-height:min(520px, calc(78 * var(--vh))); display:flex; flex-direction:column; padding:8px; border:1px solid #333; border-radius:12px; background:var(--wt-p2); box-shadow:0 12px 40px #000b; font-size:14px; }
+.wt-open { position:absolute; z-index:90; width:380px; max-width:calc(100% - 16px); max-height:min(520px, 78vh); display:flex; flex-direction:column; padding:8px; border:1px solid #333; border-radius:12px; background:var(--wt-p2); box-shadow:0 12px 40px #000b; font-size:14px; }
 .wt-open-head { padding:2px 4px 8px; font-size:13px; font-weight:600; color:var(--text-primary); }
 .wt-open-symbol { display:flex; gap:6px; padding:2px 4px 6px; }
 .wt-open-symbol input { flex:1; min-width:0; padding:6px 9px; border:1px solid #333; border-radius:7px; background:var(--wt-p3); color:var(--text-primary); font:inherit; text-transform:uppercase; }
@@ -174,14 +171,16 @@
 .wt-shared { padding:2px 9px; border:1px solid #14524d; border-radius:999px; background:#0f2b29; color:var(--accent); font-size:12px; }
 .wt-sp { flex:1; }
 .wt-act { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border:1px solid var(--border-dark); border-radius:7px; background:var(--wt-p2); color:var(--text-primary); font:inherit; font-size:13px; white-space:nowrap; cursor:pointer; }
-.wt-act:hover { border-color:#555; background:var(--wt-p3); }
+.wt-act:hover { border-color:var(--control-border); background:var(--wt-p3); }
 .wt-act.pri:hover { background:var(--accent); filter:brightness(1.08); }
 .wt-home .lab-mapa { overflow:visible; border-left:0; background:none; }
 .wt-home .lab-mapa-design { padding:0; gap:0; }
 .wt-home .lab-groups { grid-template-columns:repeat(2, minmax(0,1fr)); }
 .wt-home .lab-group, .wt-home .lab-portada-nums > div { background:var(--wt-p1); border-color:var(--border-dark); }
 .wt-home .lab-row-open:hover { background:var(--wt-p2); }
-@media (max-width:900px) { .wt-home .lab-groups { grid-template-columns:minmax(0,1fr); } }
+/* Una columna cuando el panel es angosto (vista dividida, rieles abiertos): manda el ancho del panel, no el de la ventana (guía §10). */
+.wt-home { container-type:inline-size; }
+@container (max-width:620px) { .wt-home .lab-groups { grid-template-columns:minmax(0,1fr); } }
 
 /* Tablero a todo el ancho y planillas como tabla */
 .wt-board { border-left:0; }

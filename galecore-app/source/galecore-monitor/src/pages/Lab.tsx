@@ -21,7 +21,6 @@ import { projectColor } from '../components/lab/labColors';
 import { LabRailFavorites } from '../components/lab/LabRailFavorites';
 import './Lab.css';
 import { useTextSize } from '../components/settings/TextSizeSettings';
-import { cssPx } from '../utils/appZoom';
 import { setVisibleInterval } from '../utils/visibleInterval';
 const limitSidebarWidth = (width: number, available: number) => Math.max(200, Math.min(width, 480, Math.max(200, available - 420)));
 // Commit con el que Vercel compiló esta web (vacío en local). Una sola petición de actualización del Lab por carga de página.
@@ -57,7 +56,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     try {
       const stored = Number(localStorage.getItem('galecore:lab:sidebar-width'));
-      return limitSidebarWidth(stored >= 200 && Number.isFinite(stored) ? stored : 310, cssPx(window.innerWidth));
+      return limitSidebarWidth(stored >= 200 && Number.isFinite(stored) ? stored : 310, window.innerWidth);
     } catch { return 310; }
   });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -120,7 +119,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   useEffect(() => {
     try { localStorage.setItem('galecore:lab:sidebar-width', String(sidebarWidth)); } catch { /* disponible hasta recargar */ }
   }, [sidebarWidth]);
-  const resizeSidebar = (width: number) => setSidebarWidth(limitSidebarWidth(width, workspace.current?.clientWidth || cssPx(window.innerWidth)));
+  const resizeSidebar = (width: number) => setSidebarWidth(limitSidebarWidth(width, workspace.current?.clientWidth || window.innerWidth));
 
   useEffect(() => { savePanel(uid, ws); }, [uid, ws]);
   // Los proyectos abiertos que ya no existen (archivados, otro Lab) se sacan de la barra; si no queda ninguno, el personal.
@@ -213,10 +212,10 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
       onProject={selectProject} onHome={p => setWs(w => openTab(w, makeTab('home', '', p.id)))} onChat={selectChat} onNewChat={newChat}/>
     {embedded ? (projectHost && createPortal(projectSidebar, projectHost)) : projectSidebar}
     {!embedded && !hideList && <div className="lab-sidebar-resize" role="separator" tabIndex={0} aria-label="Ancho de proyectos" aria-orientation="vertical" aria-controls="lab-project-sidebar"
-      aria-valuemin={200} aria-valuemax={limitSidebarWidth(480, workspace.current?.clientWidth || cssPx(window.innerWidth))} aria-valuenow={sidebarWidth}
+      aria-valuemin={200} aria-valuemax={limitSidebarWidth(480, workspace.current?.clientWidth || window.innerWidth)} aria-valuenow={sidebarWidth}
       title="Arrastrá para ajustar · flechas para cambiar ancho · doble clic para restablecer"
       onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId); }}
-      onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeSidebar(cssPx(e.clientX - (workspace.current?.getBoundingClientRect().left || 0))); }}
+      onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeSidebar(e.clientX - (workspace.current?.getBoundingClientRect().left || 0)); }}
       onPointerUp={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
       onPointerCancel={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
       onDoubleClick={() => resizeSidebar(310)}

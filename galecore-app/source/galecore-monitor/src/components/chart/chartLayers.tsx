@@ -324,8 +324,7 @@ export function useChartLayers(defs: ChartLayer[]) {
 
 /**
  * Botón «Capas» con su menú flotante anclado debajo (a la derecha del botón). Se cierra con clic
- * afuera o Escape. Va anclado al contenedor del botón y no en `fixed`, así que el zoom global de la
- * plataforma lo escala junto con el botón y no hace falta convertir coordenadas.
+ * afuera o Escape. Va anclado al contenedor del botón y no en `fixed`.
  */
 export function LayersMenu({ defs, on, onToggle, panel }: {
   defs: ChartLayer[];

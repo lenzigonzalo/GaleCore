@@ -3,7 +3,6 @@ import { ChevronDown, ChevronRight, FilePlus, FileText, Folder, FolderOpen, Fold
 import { labRequest, labUpload, WorkspaceFile } from '../../api/lab';
 import { LabMarkdown } from './LabMarkdown';
 import { LabFilePreview, LabViewSwitch, isHtmlFile, isImageFile } from './LabFilePreview';
-import { cssPx, cssRect } from '../../utils/appZoom';
 
 /**
  * Archivos del proyecto como un explorador (owner 17/10): abrir y editar texto, crear archivo o carpeta, subir,
@@ -110,7 +109,7 @@ export function LabFiles({ projectId, folder, openPath, shared = false, unsynced
     const isOpen = !!open[n.path];
     return <li key={n.path}>
       <div className={'lab-files-row' + (selected?.path === n.path ? ' selected' : '')}
-        onContextMenu={e => { e.preventDefault(); setSelected({ path: n.path, kind: n.kind, text: n.text }); setMenu({ path: n.path, x: cssPx(e.clientX), y: cssPx(e.clientY) }); }}>
+        onContextMenu={e => { e.preventDefault(); setSelected({ path: n.path, kind: n.kind, text: n.text }); setMenu({ path: n.path, x: e.clientX, y: e.clientY }); }}>
         <button type="button" className="lab-files-item" aria-expanded={n.kind === 'folder' ? isOpen : undefined}
           onClick={() => n.kind === 'folder' ? (setSelected({ path: n.path, kind: 'folder' }), setOpen(v => ({ ...v, [n.path]: !isOpen }))) : openFile(n)}
           onDoubleClick={() => startRename(n.path)}>
@@ -118,7 +117,7 @@ export function LabFiles({ projectId, folder, openPath, shared = false, unsynced
           {renaming === n.path ? nameInput(() => rename(n.path), () => setRenaming(null)) : <span>{n.name}</span>}
         </button>
         <button type="button" className="lab-files-more" aria-label={'Opciones de ' + n.name} onPointerDown={e => e.stopPropagation()}
-          onClick={e => { const r = cssRect(e.currentTarget); setSelected({ path: n.path, kind: n.kind, text: n.text }); setMenu(menu?.path === n.path ? null : { path: n.path, x: r.right - 160, y: r.bottom + 4 }); }}><MoreHorizontal size={15}/></button>
+          onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setSelected({ path: n.path, kind: n.kind, text: n.text }); setMenu(menu?.path === n.path ? null : { path: n.path, x: r.right - 160, y: r.bottom + 4 }); }}><MoreHorizontal size={15}/></button>
       </div>
       {n.kind === 'folder' && isOpen && rows(n.children || [], n.path)}
     </li>;

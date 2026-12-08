@@ -5,67 +5,94 @@
 @tailwind utilities;
 
 :root {
-  /* Escala global de la plataforma: se ve como Chrome al 90 % con el navegador al 100 %. Único lugar del 0.9. */
-  --app-zoom: 0.9;
-  /* Con zoom en <html>, vh/dvh/vw quedan al 90 %: estas unidades los compensan (usar calc(100 * var(--vh))). */
-  --vh: calc(1vh / var(--app-zoom));
-  --dvh: calc(1dvh / var(--app-zoom));
-  --vw: calc(1vw / var(--app-zoom));
-  --font-label: 14px;
-  --font-body: 16px;
-  --font-page: 24px;
-  --workspace-padding: 24px;
-  --panel-padding: 24px;
-  --panel-radius: 12px;
+  /* Guía única de diseño (.claude/skills/frontend-design/guia-galecore.md, WS-0126). Los valores viven sólo acá; la
+     guía tiene el criterio. Cada rol es un token propio aunque hoy comparta valor con otro. Sin zoom global: los
+     tamaños son los que se ven con el navegador al 100 %. */
+
+  /* ── Color: roles (§3.1) ── */
+  --canvas:          #0E1013;   /* lienzo */
+  --surface:         #15181D;   /* navegación, rieles, regiones persistentes */
+  --control:         #1C2026;   /* campos y superficies interactivas */
+  --elevated:        #232830;   /* menús, ayudas, flotantes */
+  --hover:           #262B33;
+  --pressed:         #2C323B;
+  --separator:       #30353D;
+  --control-border:  #454C57;
+  --text-1:          #F4F5F7;   /* principal */
+  --text-2:          #BBC3CE;   /* secundario */
+  --text-3:          #9AA3AF;   /* auxiliar: sólo metadatos breves */
+  --text-off:        #5F6670;   /* deshabilitado */
+  --interaction:     #19D3C5;   /* acción principal, enlace, foco, pestaña activa */
+  --interaction-ink: #06201E;   /* texto sobre relleno de interacción */
+  --selection:       rgba(25, 211, 197, 0.12);
+  --focus:           #19D3C5;
+  --positive:        #84DF94;
+  --negative:        #FF8089;
+  --error:           #FF6B6B;   /* fallo de la app o de una fuente, no «pérdida» */
+  --warning:         #FFC568;
+  --info:            #7FB2FF;
+  --success:         #5FD39A;
+  --series-1:        #94AFFF;
+
+  /* ── Tipografía (§4): escala cerrada ── */
   --font-sans: 'DM Sans', 'Segoe UI', sans-serif;
-  /* Una sola tipografía para letras y números (owner, 14/10): las cifras usan DM Sans con ancho fijo
-     (tabular-nums) para alinear columnas; la monoespaciada queda sólo para código. */
+  /* Una sola tipografía para letras y números (owner, 14/10): cifras tabulares; la monoespaciada sólo para código. */
   --font-mono: var(--font-sans);
   --font-code: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'SF Mono', monospace;
-  --accent: #a3d86c;
-  --accent-ink: #11170b;
-  /* ── Backgrounds: neutral charcoal ── */
-  --bg-primary:    #090909;
-  --bg-secondary:  #191919;
-  --bg-tertiary:   #202020;
-  --bg-elevated:   #292929;
-  --bg-hover:      #303030;
+  --font-figure:    32px;   /* cifra dominante, 40 */
+  --font-page:      24px;   /* título de vista, 32 */
+  --font-indicator: 20px;   /* métrica importante, 28 */
+  --font-section:   18px;   /* título de sección, 24 */
+  --font-body:      16px;   /* lectura, 24 */
+  --font-row:       15px;   /* fila o control, 22 (compacta 14/20) */
+  --font-label:     14px;   /* etiqueta, 20 */
 
-  /* ── Borders ── */
-  --border-dark:   #242424;
-  --border:        #333333;
-  --border-light:  #484848;
-  --focus-ring:    #b6b6b0;
+  /* ── Espacio, radios y medidas (§5) ── */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px;  --space-4: 16px;  --space-5: 24px;  --space-6: 32px;  --space-7: 40px;
+  --radius-control: 6px;
+  --radius-panel:   8px;
+  --radius-large:   12px;
+  --workspace-padding: 24px;
+  --panel-padding: 24px;
+  --panel-radius: var(--radius-large);
 
-  /* ── Text ── */
-  --text-primary:   #f2f2ef;
-  --text-secondary: #b6b6b0;
-  --text-muted:     #92928b;
-  --text-disabled:  #62625d;
+  /* ── Nombres anteriores: apuntan a los roles (los componentes migran a los roles por tandas) ── */
+  --accent:        var(--interaction);
+  --accent-ink:    var(--interaction-ink);
+  --bg-primary:    var(--canvas);
+  --bg-secondary:  var(--surface);
+  --bg-tertiary:   var(--control);
+  --bg-elevated:   var(--elevated);
+  --bg-hover:      var(--hover);
+  --border-dark:   var(--separator);
+  --border:        var(--separator);
+  --border-light:  var(--control-border);
+  --focus-ring:    var(--focus);
+  --text-primary:   var(--text-1);
+  --text-secondary: var(--text-2);
+  --text-muted:     var(--text-3);
+  --text-disabled:  var(--text-off);
+  --green:         var(--positive);
+  --green-muted:   rgba(132, 223, 148, 0.15);
+  --green-border:  rgba(132, 223, 148, 0.35);
+  --red-gc:        var(--negative);
+  --red-muted:     rgba(255, 128, 137, 0.15);
+  --red-border:    rgba(255, 128, 137, 0.35);
+  --yellow-gc:     var(--warning);
+  --yellow-muted:  rgba(255, 197, 104, 0.15);
+  --yellow-border: rgba(255, 197, 104, 0.35);
+  --blue-gc:       var(--info);
+  --blue-muted:    rgba(127, 178, 255, 0.15);
+  --blue-border:   rgba(127, 178, 255, 0.35);
+  --white-line:    var(--text-3);
 
-  /* ── Semantic ── */
-  --green:         #6bd6a3;
-  --green-muted:   rgba(107, 214, 163, 0.15);
-  --green-border:  rgba(107, 214, 163, 0.35);
-  --red-gc:        #ed6666;
-  --red-muted:     rgba(237, 102, 102, 0.15);
-  --red-border:    rgba(237, 102, 102, 0.35);
-  --yellow-gc:     #f59e0b;
-  --yellow-muted:  rgba(245, 158,  11, 0.15);
-  --yellow-border: rgba(245, 158,  11, 0.35);
-  --blue-gc:       #3b82f6;
-  --blue-muted:    rgba(59,  130, 246, 0.15);
-  --blue-border:   rgba(59,  130, 246, 0.35);
-  --white-line:    #94a3b8;
-
-  /* ── Shadows ── */
+  /* ── Sombras: sólo lo que flota sobre el contenido ── */
   --shadow-sm:        0 1px 3px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.03);
-  --shadow-glow-blue: 0 0 0 1px var(--blue-border), 0 0 16px rgba(59,130,246,0.12);
+  --shadow-float:     0 8px 24px rgba(0,0,0,0.45);
+  --shadow-glow-blue: 0 0 0 1px var(--blue-border), 0 0 16px rgba(127,178,255,0.12);
 }
 
 /* ── Base ── */
-html { zoom: var(--app-zoom); }
-.min-h-screen { min-height: calc(100 * var(--vh)); }
 body {
   margin: 0;
   font-size: 16px;
@@ -171,7 +198,7 @@ summary:focus-visible, [role="button"]:focus-visible {
   --tw-ring-shadow: 0 0 #0000;
   box-shadow: none;
 }
-::selection { background: #a3d86c; color: #11170b; }
+::selection { background: var(--interaction); color: var(--interaction-ink); }
 .dashboard-main > div { scrollbar-gutter: stable; }
 .dashboard-nav button:hover { background-color: var(--bg-tertiary); }
 @media (max-width: 900px) {
@@ -310,8 +337,8 @@ summary:focus-visible, [role="button"]:focus-visible {
 .market-workspace { display: flex; align-items: flex-start; min-height: 100%; }
 .market-analysis { flex: 1; min-width: 0; }
 .market-analysis-label { color: var(--text-muted); font-size: 14px; }
-.market-watchlist-panel { position: sticky; top: 0; flex: 0 0 auto; max-height: calc(calc(100 * var(--vh)) - 110px); overflow: visible; border-left: 1px solid var(--border); background: var(--bg-primary); }
-.market-watchlist-panel > div:last-child { max-height: calc(calc(100 * var(--vh)) - 166px); overflow-y: auto; padding: 0 10px 12px; }
+.market-watchlist-panel { position: sticky; top: 0; flex: 0 0 auto; max-height: calc(100vh - 110px); overflow: visible; border-left: 1px solid var(--border); background: var(--bg-primary); }
+.market-watchlist-panel > div:last-child { max-height: calc(100vh - 166px); overflow-y: auto; padding: 0 10px 12px; }
 .market-watchlist-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 16px 12px; }
 .market-watchlist-heading h2 { font-size: 16px; font-weight: 600; margin: 0; }
 .market-watchlist-heading button { display: inline-flex; padding: 5px; background: transparent; color: var(--text-muted); border: 0; cursor: pointer; }
@@ -421,7 +448,7 @@ summary:focus-visible, [role="button"]:focus-visible {
 .operations-orders { grid-column: 1 / -1; }
 .order-lifecycle { display: grid; grid-template-columns: repeat(4,1fr); gap: 4px; margin-top: 26px; }
 .order-lifecycle span { padding: 12px 16px; border-top: 2px solid var(--border); font-size: var(--font-label); color: var(--text-muted); }
-.lab-studio { min-height: calc(calc(100 * var(--vh)) - 180px); display: grid; grid-template-columns: 210px minmax(0, 1fr) 260px; }
+.lab-studio { min-height: calc(100vh - 180px); display: grid; grid-template-columns: 210px minmax(0, 1fr) 260px; }
 .lab-studio.without-context { grid-template-columns: 210px minmax(0,1fr); }
 .lab-projects { padding: 22px 14px; border-right: 1px solid var(--border-dark); display: flex; flex-direction: column; }
 .lab-new-work { border: 1px solid var(--border); border-radius: 7px; background: var(--bg-secondary); color: var(--text-primary); padding: 11px; display: flex; align-items: center; gap: 9px; font-size: var(--font-label); cursor: pointer; }
@@ -436,9 +463,9 @@ summary:focus-visible, [role="button"]:focus-visible {
 .lab-conversation { min-width: 0; display: flex; flex-direction: column; }
 .lab-session-heading { display: flex; justify-content: space-between; align-items: center; padding: 22px 26px; font-size: var(--font-label); color: var(--text-muted); }
 .lab-session-heading button { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; }
-.lab-start { width: 100%; max-width: 850px; padding: clamp(32px, calc(7 * var(--vh)), 90px) 36px 44px; margin: auto; }
+.lab-start { width: 100%; max-width: 850px; padding: clamp(32px, 7vh, 90px) 36px 44px; margin: auto; }
 .lab-start > .space-eyebrow { text-align: center; }
-.lab-start h2 { font-size: clamp(25px, calc(2.3 * var(--vw)), 37px); font-weight: 500; line-height: 1.25; letter-spacing: -1px; text-align: center; margin: 20px 0 14px; }
+.lab-start h2 { font-size: clamp(25px, 2.3vw, 37px); font-weight: 500; line-height: 1.25; letter-spacing: -1px; text-align: center; margin: 20px 0 14px; }
 .lab-start > p:not(.lab-preview-note) { text-align: center; color: var(--text-muted); font-size: 14px; line-height: 1.7; margin: 0 0 32px; }
 .lab-composer { background: var(--bg-secondary); border: 1px solid var(--border); border-radius: 16px; padding: 20px; box-shadow: 0 14px 50px #0002; }
 .lab-composer:focus-within { border-color: var(--border-light); }

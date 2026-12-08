@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { GridLayout, setTransform, verticalCompactor } from 'react-grid-layout';
+import { GridLayout, verticalCompactor } from 'react-grid-layout';
 import type { Layout } from 'react-grid-layout';
 import { RefreshCw, X } from 'lucide-react';
 import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts';
@@ -15,7 +15,6 @@ import { LabBoardLibrary } from './LabBoardLibrary';
 import { LabBoardVega } from './LabBoardVega';
 import 'react-grid-layout/css/styles.css';
 import './LabBoard.css';
-import { appZoom, cssViewport } from '../../utils/appZoom';
 
 // Tablero como receta (WS-0107, D-0018): `files/<nombre>.board.json` lista piezas; cada una dice qué capacidad pedir a GaleCore,
 // cada cuánto, con qué forma se dibuja y qué rutas de la respuesta la llenan. El monitor sólo pide y dibuja: no calcula (API-first).
@@ -37,7 +36,6 @@ type Status = 'loading' | 'ok' | 'error';
 interface PieceState { sig: string; status: Status; data?: unknown; at: number; attempt: number; why?: string }
 
 const INTERVALS: Record<string, number> = { '1m': 60e3, '5m': 5 * 60e3, '15m': 15 * 60e3, '1h': 3600e3, '1d': 86400e3 };
-type PositionStrategy = NonNullable<React.ComponentProps<typeof GridLayout>['positionStrategy']>;
 const TICK_MS = 10_000;
 /** Rect en px CSS: según la versión, Chrome informa los rects con el zoom de <html> aplicado o no; se mide en el momento
  *  (como `inside` de LabTabBar) en vez de suponerlo. */
@@ -46,17 +44,6 @@ function box(el: HTMLElement) {
   return { left: r.left / k, right: r.right / k, top: r.top / k, bottom: r.bottom / k, k };
 }
 
-/** El zoom global (--app-zoom): con `scale` la grilla pasa bien los desplazamientos del mouse, pero la posición inicial la
- *  arma con rects divididos por la escala; acá se le devuelve la que deja la pieza bajo el cursor sea cual sea la unidad. */
-function zoomStrategy(gridEl: () => HTMLElement | null | undefined): PositionStrategy {
-  const scale = appZoom();
-  return { type: 'transform', scale, calcStyle: setTransform,
-    calcDragPosition: (clientX: number, clientY: number, offsetX: number, offsetY: number) => {
-      const el = gridEl(), r = el?.getBoundingClientRect(), k = el?.offsetWidth && r ? r.width / el.offsetWidth : scale;
-      const g = r ?? { left: 0, top: 0 };   // c = clientX − offsetX es el borde de la pieza, en las unidades de los rects
-      return { left: (clientX - offsetX - g.left) / k + g.left / scale, top: (clientY - offsetY - g.top) / k + g.top / scale };
-    } };
-}
 const REUSE_MS = 3_000;
 const RELATIVE = /^([+-])(\d+)d$/;
 const COLS = 12, ROW = 58, GAP = 10, NARROW = 640;
@@ -405,7 +392,7 @@ function Detail({ piece, state, anchor }: { piece: BoardPiece; state?: PieceStat
   const every = INTERVALS[piece.refresh];
   const next = piece.refresh === 'live' ? '—' : piece.refresh === 'manual' ? 'a mano' : every && state?.attempt ? clock(state.attempt + every) : '—';
   const rows: [string, string | undefined][] = [['Dato', piece.info?.what], ['Origen', piece.info?.origin], ['Se actualiza', piece.info?.refresh || REFRESH_TEXT[piece.refresh]], ['Próxima', next]];
-  return createPortal(<div className="lb-inf" role="tooltip" style={{ left: Math.max(8, Math.min(cssViewport().width - 300, anchor.right - 280)), top: anchor.bottom + 6 }}>
+  return createPortal(<div className="lb-inf" role="tooltip" style={{ left: Math.max(8, Math.min(window.innerWidth - 300, anchor.right - 280)), top: anchor.bottom + 6 }}>
     <b>{piece.title}</b>{rows.filter(([, v]) => v).map(([k, v]) => <div key={k}><span>{k}</span>{v}</div>)}
   </div>, document.body);
 }
@@ -552,7 +539,6 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
 
   // Ancho del tablero: menos de 640 px es una columna, sin mover ni agrandar.
   const [width, setWidth] = useState(0);
-  const positionStrategy = useMemo(() => zoomStrategy(() => grid.current?.querySelector<HTMLElement>('.react-grid-layout')), []);
   useEffect(() => {
     const el = grid.current;
     if (!el) return;
@@ -627,7 +613,7 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
               const p = pieces.find(q => q.id === c.i)!;
               return <div key={c.i} className="lb-cell" style={{ height: c.h * ROW + (c.h - 1) * GAP }}><Card piece={p} state={states[p.id]} now={now} onRetry={() => load(p, true)}/></div>;
             })}</div>
-          : <GridLayout width={width} layout={cells} compactor={verticalCompactor} positionStrategy={positionStrategy}
+          : <GridLayout width={width} layout={cells} compactor={verticalCompactor}
               gridConfig={{ cols: COLS, rowHeight: ROW, margin: [GAP, GAP], containerPadding: [0, 0], maxRows: Infinity }}
               dragConfig={{ enabled: editable, bounded: false, cancel: 'button, .lb-status, .react-resizable-handle', threshold: 3 }}
               resizeConfig={{ enabled: editable, handles: ['s', 'e', 'se'] }}
