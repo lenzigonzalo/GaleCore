@@ -1,0 +1,9 @@
+# Qué cambió en cada versión de opciones (WS-0128). La más nueva primero.
+skill_id: opciones
+versions:
+  - version: "1.0.0"
+    date: 2026-12-08
+    changes: >
+      Primera versión: mecánica de opciones (contrato, estilo, vencimientos, ejercicio y asignación, pin, margen y
+      buying power, roleo, cuenta chica, BYMA) con fuentes oficiales, para acompañar al trader antes de entrar.
+    feedback: []

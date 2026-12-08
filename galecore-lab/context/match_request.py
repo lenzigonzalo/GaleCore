@@ -45,7 +45,16 @@ except ValueError:
 prompt = event.get("prompt", "")
 if not prompt.strip():
     sys.exit(0)
+# WS-0128: una definición de opciones («cómo funciona el ejercicio de una opción») no usa mercado, pero sí el método
+# de la skill opciones (fuentes, cuenta chica); sólo su «Cómo responder», sin catálogo ni precarga.
+OPTIONS_WORD = re.compile(r"\b(opci[oó]n|opciones|puts?|calls?|ejercicio|asignaci[oó]n|vencimiento|buying power|"
+                          r"poder de compra|margen|rolear|roleo|strike|spread)\b", re.I)
 if es_concepto(prompt, event.get("cwd")):  # una explicación no usa mercado ni vigilancia (WS-0050)
+    if OPTIONS_WORD.search(prompt):
+        found = re.search(r"(?ms)^## +Cómo responder *\n(.*?)(?=^## |\Z)",
+                          (SKILLS / "skills" / "opciones" / "SKILL.md").read_text(encoding="utf-8"))
+        if found:
+            print("[capacidad para este pedido] opciones.\n[cómo responder]\n" + found.group(1).strip())
     sys.exit(0)
 in_project = "strategies" in Path(event.get("cwd") or ".").parts
 METHOD = SKILLS / "skills" / "strategy-design" / "method.md"  # sólo en turnos de idea o estrategia (WS-0050)

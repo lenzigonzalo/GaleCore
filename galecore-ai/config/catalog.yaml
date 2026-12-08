@@ -424,3 +424,26 @@ entries:
     controls:
       - "Writes only the trader's own space piece data/operaciones, with the trader's words; symbol, side, quantity, price and date are validated"
       - "Not checked - that the trade really happened or matches the broker account; it is what the trader said"
+
+  - id: opciones
+    kind: investigation
+    serves: >-
+      Cómo se operan las opciones: contrato, vencimientos, estilo americano o europeo, ejercicio y asignación, qué
+      pasa al vencer dentro o fuera del dinero, margen y poder de compra, roleo y regla de day trading, con fuentes
+      oficiales; acompaña antes de entrar, no elige la operación.
+    example_requests:
+      - Qué pasa si mi put vendido vence dentro del dinero
+      - Cómo roleo un spread de opciones
+      - Cuánto margen ocupa un spread de crédito
+      - Me pueden asignar antes del vencimiento
+      - Qué es el buying power en opciones
+    skill: skills/opciones/SKILL.md
+    output_contract: galecore_ai.contracts.research.ResearchContent
+    galecore_capabilities: []
+    data_needs: []
+    flow:
+      - galecore get account.overview   # sólo si la duda es sobre su cuenta (margen, poder de compra)
+    stored_as: none
+    controls:
+      - "Read-only: explains mechanics with cited official sources; broker-specific numbers come from the account or are flagged to verify"
+      - "Not checked - that the broker applies these rules exactly; BYMA details are marked to verify"
