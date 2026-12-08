@@ -6,7 +6,6 @@ import { COLORS, Color, projectColor, projectColorName } from './labColors';
 import { useLabOrganization } from '../../store/useLabOrganization';
 import { strategiesOf } from '../../api/labProjects';
 import './LabProjectList.css';
-import { cssRect, cssViewport } from '../../utils/appZoom';
 
 const DRAG_TYPE = 'application/x-galecore-lab-item';
 type Chat = WorkspaceState['chats'][number];
@@ -60,7 +59,7 @@ export function LabProjectList(props: Props) {
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   useLayoutEffect(() => {
     if (!menu || !lastTrigger.current || !menuPanel.current) return;
-    const anchor = cssRect(lastTrigger.current), panel = cssRect(menuPanel.current), vp = cssViewport();
+    const anchor = lastTrigger.current.getBoundingClientRect(), panel = menuPanel.current.getBoundingClientRect(), vp = { width: window.innerWidth, height: window.innerHeight };
     setMenuPosition({ left: Math.max(8, Math.min(anchor.right - panel.width, vp.width - panel.width - 8)), top: Math.max(8, Math.min(anchor.bottom + 4, vp.height - panel.height - 8)) });
   }, [menu, organization.colors]);
   useEffect(() => {

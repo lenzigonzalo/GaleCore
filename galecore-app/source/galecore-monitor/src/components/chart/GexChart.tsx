@@ -16,9 +16,9 @@ import { fetchEquityCandles } from '../../api/marketdata';
 import { etDateParts, etOffsetMinutes } from '../../utils/formatters';
 import { formatAxisTick, formatCrosshairTime } from '../../utils/chartTime';
 import type { Time } from 'lightweight-charts';
-import { appZoom } from '../../utils/appZoom';
 import { gammaZoneRange } from './gammaZone';
 import { GEX_BARS_W } from '../gex/graphLayout';
+import { cssToken } from '../../utils/cssToken';
 import type { AlertLevel, AxisLabels, ChartLayer, LayerCtx, PositionLevel } from './chartLayers';
 import type { ChartMark, MarkKind } from './chartMarks';
 
@@ -377,12 +377,13 @@ export function GexChart({
     const el = containerRef.current;
     if (!el) return;
 
+    const tok = (name: string) => cssToken(el, name);
     const chart = createChart(el, {
       layout: {
-        background: { type: ColorType.Solid, color: '#090909' },
-        textColor: readable ? '#e5e5df' : '#b6b6b0',
+        background: { type: ColorType.Solid, color: tok('--canvas') },
+        textColor: readable ? tok('--text-1') : tok('--text-2'),
         fontFamily: getComputedStyle(el).getPropertyValue('--font-sans').trim(),
-        fontSize: (readable ? 15 : 13) * appZoom(),
+        fontSize: (readable ? 15 : 13),
         attributionLogo: false,
       },
       localization: { priceFormatter: priceFmt, timeFormatter: (t: Time) => formatCrosshairTime(t, bucketRef.current) },
@@ -392,11 +393,11 @@ export function GexChart({
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: '#484848', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#292929' },
-        horzLine: { color: '#484848', width: 1, style: LineStyle.Dashed, labelBackgroundColor: '#292929' },
+        vertLine: { color: tok('--control-border'), width: 1, style: LineStyle.Dashed, labelBackgroundColor: tok('--elevated') },
+        horzLine: { color: tok('--control-border'), width: 1, style: LineStyle.Dashed, labelBackgroundColor: tok('--elevated') },
       },
       rightPriceScale: {
-        borderColor: '#333333', textColor: '#b6b6b0',
+        borderColor: tok('--separator'), textColor: tok('--text-2'),
         scaleMargins: { top: SCALE_MARGIN, bottom: SCALE_MARGIN },
       },
       // rightOffset mantiene el aire a la derecha cuando el usuario scrollea; fitView lo aplica al
@@ -647,7 +648,7 @@ export function GexChart({
     reflowRaf.current = requestAnimationFrame(() => {
       // El obstáculo es la etiqueta del último valor de la serie, que es el cierre de la última vela.
       const lastClose = candlesRef.current[candlesRef.current.length - 1]?.close;
-      labelsRef.current?.reflow(seriesRef.current, lastClose ?? currentPriceRef.current, 15 * appZoom() + 10, hideTitlesRef.current,
+      labelsRef.current?.reflow(seriesRef.current, lastClose ?? currentPriceRef.current, 15 + 10, hideTitlesRef.current,
         () => chartRef.current?.applyOptions({ localization: { priceFormatter: priceFmt } }));
     });
   }, [priceFmt]);
@@ -685,11 +686,8 @@ export function GexChart({
   };
 
   return (
-    <div ref={outerRef} style={{ display: 'flex', width: '100%', height: "100%", minHeight: 'calc(320px * var(--app-zoom))', zoom: 'calc(1 / var(--app-zoom))' }}>
-      {/* El zoom global de la plataforma se anula acá: lightweight-charts calcula el mouse en píxeles de pantalla y
-          dibuja el canvas con devicePixelRatio, así que bajo zoom el crosshair se corría 10 % y la imagen salía
-          reescalada. Los textos propios (botón, avisos, fuente del gráfico) se reescalan aparte con --app-zoom.
-          El wrapper es `relative`: las capas con overlay (perfil de barras por strike) se posicionan sobre el canvas
+    <div ref={outerRef} style={{ display: 'flex', width: '100%', height: "100%", minHeight: 320 }}>
+      {/* El wrapper es `relative`: las capas con overlay (perfil de barras por strike) se posicionan sobre el canvas
           con el mismo mapeo de precio que las velas (priceToCoordinate). */}
       <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
         {historyState !== 'ready' && <div role="status" className="chart-history-status">

@@ -2,7 +2,6 @@ import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Home, MessageSquare, Plus } from 'lucide-react';
 import type { WorkspaceProject, WorkspaceState } from '../../api/lab';
-import { cssRect } from '../../utils/appZoom';
 
 type Chat = WorkspaceState['chats'][number];
 /** Dos iniciales del nombre («SPY GEX» → SG, «Personal» → PE). */
@@ -15,7 +14,7 @@ export function LabRailFavorites({ host, projects, chats, activeId, name, color,
   const [open, setOpen] = useState<{ id: string; top: number } | null>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   if (!host || !projects.length) return null;
-  const show = (id: string, el: HTMLElement) => { clearTimeout(leave.current); setOpen({ id, top: cssRect(el).top }); };
+  const show = (id: string, el: HTMLElement) => { clearTimeout(leave.current); setOpen({ id, top: el.getBoundingClientRect().top }); };
   const hide = () => { clearTimeout(leave.current); leave.current = setTimeout(() => setOpen(null), 120); };
   const shown = projects.find(p => p.id === open?.id);
   const recent = (c: Chat) => Math.max(c.turnStartedAt || 0, Date.parse(c.createdAt || '') || 0);

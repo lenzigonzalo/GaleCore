@@ -15,7 +15,6 @@ import { readChatPrefs, useChatModes } from './labChatPrefs';
 import { observeChat } from './labChatWatch';
 import { Engine, normalizeMode, PERMISSION_MODES } from './chatPermissions';
 import { useTextSize } from '../settings/TextSizeSettings';
-import { cssRect, cssViewport } from '../../utils/appZoom';
 import { setVisibleInterval } from '../../utils/visibleInterval';
 
 export type Drafts = Record<string, string>;
@@ -257,7 +256,7 @@ export function LabChatPane({ project, projectId, state, chatId, draftId, live, 
       const sel = window.getSelection(), text = sel?.toString().trim() || '';
       const inAnswer = (n: Node | null) => { const el = n instanceof Element ? n : n?.parentElement; return !!el && !!root.current?.contains(el) && !!el.closest('.lab-message.assistant'); };
       if (!sel || sel.isCollapsed || !text || !(inAnswer(sel.anchorNode) || inAnswer(sel.focusNode))) { setQuote(null); return; }
-      const box = cssRect(sel.getRangeAt(0)), vp = cssViewport();
+      const box = sel.getRangeAt(0).getBoundingClientRect(), vp = { width: window.innerWidth, height: window.innerHeight };
       // Debajo de la barra superior y dentro de la ventana; si no hay lugar arriba, va debajo de la selección.
       const above = box.top - 44;
       setQuote({ text, x: Math.min(Math.max(8, box.left), vp.width - 200), y: above > 72 ? above : Math.min(box.bottom + 8, vp.height - 48) });
