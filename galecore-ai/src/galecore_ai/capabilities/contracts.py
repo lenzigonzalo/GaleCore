@@ -449,10 +449,11 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         semantic_class=SemanticClass.PURE_QUERY,
         description="REAL portfolio across all the user's brokers (Tastytrade, IBKR, IOL; read-only), in USD: pesos at "
         "the MEP sell rate; each broker with its own status (one down does not hide the others); IBKR is close-of-day "
-        "data (say so)",
+        "data (say so). check per broker: does GaleCore's total match the broker's own (net liq, NAV, IOL market "
+        "value)? diff = say it, with both totals",
         parameters=[],
         returns="asOf, totalUsd, fx[rate, asOf], brokers[id, name, status, message, isClose, reportDate, totalUsd, "
-        "warnings], positions[broker, account, symbol, description, type, quantity, averageCost, lastPrice, "
+        "brokerTotalUsd, check(ok|diff|none), checkDiffUsd, warnings], positions[broker, account, symbol, description, type, quantity, averageCost, lastPrice, "
         "marketValue, currency, marketValueUsd, pnl, pnlUsd], cash[broker, account, currency, amount, amountUsd], notes",
     ),
     # WS-0120: fotos diarias de la cartera real (una por broker y día, al cierre de NY) y exposición por subyacente en vivo.
@@ -491,13 +492,18 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
     CapabilityDefinition(
         capability_id="account.exposure",
         semantic_class=SemanticClass.PURE_QUERY,
-        description="REAL exposure to one underlying across all brokers (read-only), live, in USD and % of the "
-        "consolidated portfolio: shares/ETF/CEDEAR of the same ticker by market value plus options by delta x quantity x "
-        "multiplier x underlying price (delta from GaleCore, never from the broker). An option without delta is listed "
-        "in missing and does not add",
-        parameters=[CapabilityParameter(name="underlying", type="string", description="ticker, e.g. SPY")],
-        returns="underlying, totalUsd, portfolioUsd, pctOfPortfolio, rows[broker, account, symbol, type, quantity, "
-        "method(value|delta), exposureUsd, delta, multiplier, underlyingPrice], missing[broker, symbol, reason], notes",
+        description="REAL exposure across all brokers (read-only), live, in USD and % of the consolidated portfolio: "
+        "shares/ETF/CEDEAR by market value plus options by delta x quantity x multiplier x underlying price (delta from "
+        "GaleCore, never from the broker). WITHOUT underlying: the whole portfolio in one call, one row per underlying, "
+        "with bonds/letras/ON/funds apart by kind (not measured in delta) and cash apart ('what am I exposed to?'). "
+        "WITH underlying: only that one. An option without delta is listed in missing and does not add",
+        parameters=[CapabilityParameter(name="underlying", type="string", required=False,
+                                        description="ticker, e.g. SPY; omit for the whole portfolio")],
+        returns="without underlying: portfolioUsd, cashUsd, cashPct, underlyings[underlying, exposureUsd, "
+        "pctOfPortfolio, rows[...]], outsideDelta[kind, valueUsd, pctOfPortfolio, symbols], missing, notes. "
+        "With underlying: underlying, totalUsd, portfolioUsd, pctOfPortfolio, rows[broker, account, symbol, type, "
+        "quantity, method(value|delta), exposureUsd, delta, multiplier, underlyingPrice], missing[broker, symbol, "
+        "reason], notes",
     ),
     CapabilityDefinition(
         capability_id="macro.board",

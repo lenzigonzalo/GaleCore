@@ -181,6 +181,7 @@ class TestPortfolioSnapshotRoutes:
             ("account.idle_cash", "/Data/Portfolio/IdleCash", {}),
             ("account.portfolio_history", "/Data/Portfolio/History", {"days": 30}),
             ("account.exposure", "/Data/Portfolio/Exposure", {"underlying": "SPY"}),
+            ("account.exposure", "/Data/Portfolio/Exposure", {}),
         ],
     )
     async def test_route_with_user_session_and_params(self, monkeypatch, capability, path, params):
