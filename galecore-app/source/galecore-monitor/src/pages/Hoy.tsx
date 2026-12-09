@@ -10,7 +10,7 @@ import { Status } from '../components/common/Status';
 import { agoText } from '../components/shadow/ficha';
 import { Cartera, FichaPendiente, PuntoCartera, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
-import { Resumen } from './Resumen';
+import { CarteraDetalle } from '../components/cartera/CarteraDetalle';
 import { ChatRef, useOfferRefs, visto } from '../components/lab/chatRefs';
 import './Resumen.css';
 import './Hoy.css';
@@ -143,7 +143,7 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
 
   if (detail) return <div className="rs">
     <button className="btn hoy-back" onClick={() => setDetail(false)}><ChevronLeft size={16}/> Hoy</button>
-    <Resumen onNavigate={onNavigate}/>
+    <CarteraDetalle onNavigate={onNavigate}/>
   </div>;
 
   if (vigilando) return <VigilandoLista items={vig.items} onBack={() => setVigilando(false)} onAgentes={() => onNavigate('agentes')}/>;

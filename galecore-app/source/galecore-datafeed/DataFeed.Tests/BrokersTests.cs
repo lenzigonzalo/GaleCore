@@ -740,6 +740,25 @@ public class BrokersTests
         Assert.Contains("todavía está generando el reporte", ex.Message);
     }
 
+    [Fact]
+    public async Task Cliente_Ibkr_dos_pedidos_a_la_vez_hacen_una_sola_consulta()
+    {
+        var (client, handler, _, _) = NewFlexClient(IbkrFlexFixture.Report);
+        var reports = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => client.GetReportAsync(User, FlexCreds, true, default))));
+        Assert.All(reports, r => Assert.Single(r.Statements));
+        Assert.Single(handler.Calls, c => c.Url.Contains("SendRequest"));
+    }
+
+    [Fact]
+    public async Task Cliente_Ibkr_limite_de_pedidos_1018_en_SendRequest_se_dice_en_castellano()
+    {
+        var handler = new ScriptedHandler { Respond = _ => (HttpStatusCode.OK, IbkrFlexFixture.Fail("1018", "Too many requests have been made from this token.")) };
+        var client = new IbkrFlexClient(new Factory(handler), null, Array.Empty<TimeSpan>());
+        var ex = await Assert.ThrowsAsync<UpstreamSourceException>(() => client.GetReportAsync(User, FlexCreds, false, default));
+        Assert.Contains("limita las consultas", ex.Message);
+        Assert.DoesNotContain("Too many", ex.Message);
+    }
+
     [Theory]
     [InlineData("1012", "venció")]
     [InlineData("1015", "no reconoce el token")]

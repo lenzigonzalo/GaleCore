@@ -30,6 +30,7 @@ namespace DataFeed.Application.App.Brokers
             r.Brokers = consolidated.Brokers.Where(b => b.Status != "excluded").Select(b => new OverviewBrokerDto
             {
                 Id = b.Id, Name = b.Name, Status = b.Status, ValueUsd = D(b.TotalUsd), IsClose = b.IsClose, ReportDate = b.ReportDate,
+                Check = b.Check, BrokerTotalUsd = D(b.BrokerTotalUsd), CheckDiffUsd = D(b.CheckDiffUsd),
                 Message = b.Message ?? (b.Warnings.Count > 0 && b.Status == "partial" ? string.Join(" ", b.Warnings) : null),
             }).ToList();
 

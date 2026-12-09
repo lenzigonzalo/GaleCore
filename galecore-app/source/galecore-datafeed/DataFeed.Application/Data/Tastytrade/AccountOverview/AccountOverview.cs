@@ -119,6 +119,11 @@ namespace DataFeed.Application.Data.Tastytrade.AccountOverview
         /// <summary>Dato de cierre (IBKR), con su fecha.</summary>
         public bool IsClose { get; set; }
         public string? ReportDate { get; set; }
+        /// <summary>Cierre contra el broker (WS-0130): ok | diff | none; null sin datos.</summary>
+        public string? Check { get; set; }
+        /// <summary>Total que informa el broker y diferencia con el de GaleCore, en USD.</summary>
+        public double? BrokerTotalUsd { get; set; }
+        public double? CheckDiffUsd { get; set; }
     }
 
     public class MarketTotalDto
