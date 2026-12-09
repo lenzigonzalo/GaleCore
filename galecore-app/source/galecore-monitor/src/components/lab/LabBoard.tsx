@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChatRef, useOfferRefs, visto } from './chatRefs';
 import { createPortal } from 'react-dom';
 import { GridLayout, verticalCompactor } from 'react-grid-layout';
 import type { Layout } from 'react-grid-layout';
@@ -453,6 +454,20 @@ function Card({ piece, state, now, sizeLabel, onRetry, onRemove }: { piece: Boar
   </section>;
 }
 
+/** Un dato del tablero como contexto del chat (WS-0129): de dónde sale, si está en vivo, cuándo se actualizó y dónde se lee
+ *  cómo se calcula (el `returns` de la capacidad en `galecore list`). Lo que la receta no declara se dice, no se inventa. */
+export function pieceRef(project: string, name: string, boardTitle: string, p: BoardPiece, st?: PieceState): ChatRef {
+  const params = { ...(p.params || {}), ...(p.request.query || {}) };
+  const args = Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => k.toLowerCase() === 'symbol' ? `--symbol ${v}` : `--param ${k}=${v}`).join(' ');
+  const source = p.capability ? `${p.capability}${args ? ' ' + args : ''}` : p.request.path;
+  const updated = st?.status === 'ok' && st.at ? `actualizado ${visto(new Date(st.at))}` : st?.status === 'error' ? `no se pudo leer${st.why ? ': ' + st.why : ''}` : 'todavía sin leer';
+  return { id: `dato:${project}/${name}/${p.id}`, kind: 'dato', label: `${p.title} · ${boardTitle}`, at: visto(),
+    summary: [p.info?.what, `fuente: GaleCore ${source}`, p.refresh === 'live' ? 'en vivo' : `se actualiza ${REFRESH_TEXT[p.refresh] ?? p.refresh}`, updated,
+      p.info?.origin ? `de dónde sale: ${p.info.origin}` : '',
+      p.capability ? `cómo se calcula: lo dice el campo «returns» de ${p.capability} en galecore list` : 'cómo se calcula: el tablero no lo declara'].filter(Boolean).join(' · '),
+    tools: p.capability ? [`galecore get ${source}`, 'galecore list'] : [] };
+}
+
 /** Tablero vivo: dibuja la receta `text` (el contenido de un `.board.json`). */
 export function LabBoard({ text, project, name, market, chats, onOpenChat, onReload, onTitle }: {
   text: string; /** Proyecto y nombre del tablero: con ellos se puede mover, agrandar y sumar piezas (se guarda con `board apply`). */ project?: string; name?: string; market?: Pick<MarketProps, 'subscribeSymbol' | 'unsubscribeSymbol'> & Partial<Pick<MarketProps, 'socketStatus'>>;
@@ -469,6 +484,11 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
   const cache = useRef(new Map<string, { promise?: Promise<unknown>; at: number; data?: unknown }>());
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { if (board?.title) onTitle?.(board.title); }, [board?.title, onTitle]);
+  // Contexto del chat (chatRefs, WS-0107/0118): el tablero ofrece qué muestra y cómo leerlo entero.
+  useOfferRefs('tablero:' + (project ?? '') + '/' + (name ?? ''), board && project && name ? [{ id: `tablero:${project}/${name}`, kind: 'tablero', label: board.title || name, at: visto(),
+    summary: [board.about?.length ? `sobre ${board.about.join(', ')}` : '', `piezas: ${pieces.map(p => p.title).join(', ')}`].filter(Boolean).join(' · '),
+    tools: [`board show ${name} --project ${project}`] },
+    ...pieces.map(p => pieceRef(project, name, board.title || name, p, states[p.id]))] : []);
 
   const setState = useCallback((id: string, sig: string, next: PieceState) => {
     if (!live.current || sigs.current[id] !== sig) return;

@@ -1,0 +1,52 @@
+import { offeredFor, recentFor, useChatRefs } from './chatRefs';
+import { receivedLayers } from './LabReceived';
+import { pieceRef, BoardPiece } from './LabBoard';
+
+const ref = (id: string, kind = 'cartera') => ({ id, kind, label: id });
+
+beforeEach(() => useChatRefs.getState().reset());
+
+test('lo que una vista deja de mostrar pasa a «visto antes»; un dato suelto de tablero no', () => {
+  const s = () => useChatRefs.getState();
+  s().offer('inicio', [ref('cartera:todas')]);
+  s().offer('tablero', [ref('tablero:p/t', 'tablero'), ref('dato:p/t/a', 'dato')]);
+  s().offer('inicio', []);
+  s().offer('tablero', []);
+  expect(s().recent.map(r => r.id)).toEqual(['tablero:p/t', 'cartera:todas']);
+  // Lo que ya está en pantalla o en la conversación no se repite.
+  expect(recentFor(s().recent, [ref('cartera:todas')], []).map(r => r.id)).toEqual(['tablero:p/t']);
+  expect(recentFor(s().recent, [], [ref('tablero:p/t')]).map(r => r.id)).toEqual(['cartera:todas']);
+});
+
+test('el «+» no repite lo que ya tiene la conversación', () => {
+  expect(offeredFor({ a: [ref('x'), ref('y')], b: [ref('x')] }, [ref('y')]).map(r => r.id)).toEqual(['x']);
+});
+
+test('qué recibió el modelo: cada bloque de los hechos en su capa y lo fijo por nombre y tamaño', () => {
+  const layers = receivedLayers({ id: 'm', role: 'user', text: 'hola', at: '',
+    refs: [{ id: 'cartera:todas', kind: 'cartera', label: 'Tu cartera', tools: ['galecore get account.portfolio'] }], refsText: '[Referencias…]\n- Tu cartera',
+    context: { facts: '[reloj] Ahora\r\n[mercado] SPY 700\r\n[mapa de GaleCore] Lo que sirve\r\n- market_data: quote\r\n[espacio] demo\r\n  nombre: Gonza', asked: '[capacidades] ninguna',
+      fixed: { product: 15360, project: 'Proyecto: personal, carpeta x.' } } });
+  const by = Object.fromEntries(layers.map(l => [l.title, l.text]));
+  expect(Object.keys(by)).toEqual(['Referencias', 'Del momento', 'Tu perfil', 'Puede buscar', 'Siempre']);
+  expect(by['Del momento']).toBe('[reloj] Ahora\n[mercado] SPY 700');
+  expect(by['Tu perfil']).toContain('nombre: Gonza');
+  expect(by['Puede buscar']).toContain('Tu cartera: galecore get account.portfolio');
+  expect(by['Puede buscar']).toContain('- market_data: quote');
+  expect(by['Siempre']).toContain('PRODUCT.md, 15 KB');
+});
+
+test('un dato de tablero dice fuente, si está en vivo, cuándo se leyó y dónde está cómo se calcula', () => {
+  const p: BoardPiece = { id: 'dolares', title: 'Dólares', shape: 'table', refresh: '15m', capability: 'argentina.dolares', request: { path: '/x' },
+    info: { what: 'Dólares y brecha' } };
+  const r = pieceRef('arg', 'tablero', 'Argentina', p, { sig: '', status: 'ok', at: Date.parse('2026-12-09T13:05:00Z'), attempt: 0 });
+  expect(r.id).toBe('dato:arg/tablero/dolares');
+  expect(r.summary).toContain('fuente: GaleCore argentina.dolares');
+  expect(r.summary).toContain('se actualiza cada 15 min');
+  expect(r.summary).toContain('actualizado');
+  expect(r.summary).toContain('«returns» de argentina.dolares');
+  expect(r.tools).toEqual(['galecore get argentina.dolares', 'galecore list']);
+  const sinFuente = pieceRef('arg', 'tablero', 'Argentina', { ...p, capability: undefined, info: undefined });
+  expect(sinFuente.summary).toContain('el tablero no lo declara');
+  expect(sinFuente.summary).toContain('todavía sin leer');
+});
