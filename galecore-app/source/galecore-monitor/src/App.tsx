@@ -168,8 +168,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
           {tab === 'macro' && <Macro />}
           {tab === 'macro-ar' && <Argentina />}
           {strategiesVisited && <div hidden={tab !== 'estrategias'}><Shadow selectedSpec={selectedSpec} onSelectSpec={setSelectedSpec} onOpenChat={openProject} rpf={<Rpf acceptSuggestion={acceptSuggestion} dismissSuggestion={dismissSuggestion} subscribeLeg={subscribeLeg} unsubscribeLeg={unsubscribeLeg} socketStatus={socketStatus}/>} /></div>}
-          {/* Agentes (GC-0009) se monta al entrar y se refresca cada minuto mientras está abierta. */}
-          {tab === 'agentes' && <Agentes />}
+          {tab === 'agentes' && <Agentes onOpenProject={openProject} />}
           </>
           {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} userId={userId} projectRequest={projectRequest} chatDraftRequest={chatDraftRequest} chartRequest={chartRequest} market={{ subscribeSymbol, unsubscribeSymbol, socketStatus }} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab}/></div>}
         </main>
