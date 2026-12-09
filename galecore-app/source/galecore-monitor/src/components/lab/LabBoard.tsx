@@ -460,9 +460,10 @@ export function pieceRef(project: string, name: string, boardTitle: string, p: B
   const params = { ...(p.params || {}), ...(p.request.query || {}) };
   const args = Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => k.toLowerCase() === 'symbol' ? `--symbol ${v}` : `--param ${k}=${v}`).join(' ');
   const source = p.capability ? `${p.capability}${args ? ' ' + args : ''}` : p.request.path;
-  const updated = st?.status === 'ok' && st.at ? `actualizado ${visto(new Date(st.at))}` : st?.status === 'error' ? `no se pudo leer${st.why ? ': ' + st.why : ''}` : 'todavía sin leer';
+  const shown = st?.status === 'ok' && st.data !== undefined ? dataTime(st.data) : '';
+  const updated = st?.status === 'ok' && st.at ? `${shown ? 'dato al ' + shown : 'la fuente no da su hora'}, leído ${visto(new Date(st.at))}` : st?.status === 'error' ? `no se pudo leer${st.why ? ': ' + st.why : ''}` : 'todavía sin leer';
   return { id: `dato:${project}/${name}/${p.id}`, kind: 'dato', label: `${p.title} · ${boardTitle}`, at: visto(),
-    summary: [p.info?.what, `fuente: GaleCore ${source}`, p.refresh === 'live' ? 'en vivo' : `se actualiza ${REFRESH_TEXT[p.refresh] ?? p.refresh}`, updated,
+    summary: [p.info?.what !== p.title ? p.info?.what : '', `fuente: GaleCore ${source}`, p.refresh === 'live' ? 'en vivo' : `se actualiza ${REFRESH_TEXT[p.refresh] ?? p.refresh}`, updated,
       p.info?.origin ? `de dónde sale: ${p.info.origin}` : '',
       p.capability ? `cómo se calcula: lo dice el campo «returns» de ${p.capability} en galecore list` : 'cómo se calcula: el tablero no lo declara'].filter(Boolean).join(' · '),
     tools: p.capability ? [`galecore get ${source}`, 'galecore list'] : [] };

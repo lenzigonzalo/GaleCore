@@ -57,9 +57,11 @@ export const useChatRefs = create<State>((set, get) => ({
     set({ attached }); save(attached);
   },
   offer: (source, refs) => set(s => {
-    // Un dato suelto de un tablero sólo se ofrece a la vista: si no, un tablero grande taparía lo demás.
-    const gone = (s.offered[source] ?? []).filter(r => r.kind !== 'dato' && !refs.some(x => x.id === r.id));
-    const recent = gone.length ? [...gone, ...s.recent.filter(r => !gone.some(g => g.id === r.id))].slice(0, RECENT) : s.recent;
+    const gone = (s.offered[source] ?? []).filter(r => !refs.some(x => x.id === r.id));
+    if (!gone.length) return { offered: { ...s.offered, [source]: refs }, recent: s.recent };
+    const all = [...gone, ...s.recent.filter(r => !gone.some(g => g.id === r.id))];
+    // Los datos sueltos de un tablero llevan su propio tope: un tablero grande no tapa la cartera ni lo demás.
+    const recent = [...all.filter(r => r.kind !== 'dato').slice(0, RECENT), ...all.filter(r => r.kind === 'dato').slice(0, RECENT)];
     return { offered: { ...s.offered, [source]: refs }, recent };
   }),
   reset: () => { set({ attached: {}, offered: {}, recent: [] }); save({}); },

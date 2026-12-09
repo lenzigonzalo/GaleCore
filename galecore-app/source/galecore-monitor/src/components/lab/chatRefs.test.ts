@@ -6,16 +6,19 @@ const ref = (id: string, kind = 'cartera') => ({ id, kind, label: id });
 
 beforeEach(() => useChatRefs.getState().reset());
 
-test('lo que una vista deja de mostrar pasa a «visto antes»; un dato suelto de tablero no', () => {
+test('lo que una vista deja de mostrar pasa a «visto antes»; los datos de tablero van después, con su propio tope', () => {
   const s = () => useChatRefs.getState();
   s().offer('inicio', [ref('cartera:todas')]);
   s().offer('tablero', [ref('tablero:p/t', 'tablero'), ref('dato:p/t/a', 'dato')]);
   s().offer('inicio', []);
   s().offer('tablero', []);
-  expect(s().recent.map(r => r.id)).toEqual(['tablero:p/t', 'cartera:todas']);
+  expect(s().recent.map(r => r.id)).toEqual(['tablero:p/t', 'cartera:todas', 'dato:p/t/a']);
+  s().offer('grande', Array.from({ length: 20 }, (_, i) => ref('dato:g/' + i, 'dato'))); s().offer('grande', []);
+  expect(s().recent.filter(r => r.kind !== 'dato').map(r => r.id)).toEqual(['tablero:p/t', 'cartera:todas']);
+  expect(s().recent.filter(r => r.kind === 'dato')).toHaveLength(8);
   // Lo que ya está en pantalla o en la conversación no se repite.
-  expect(recentFor(s().recent, [ref('cartera:todas')], []).map(r => r.id)).toEqual(['tablero:p/t']);
-  expect(recentFor(s().recent, [], [ref('tablero:p/t')]).map(r => r.id)).toEqual(['cartera:todas']);
+  expect(recentFor(s().recent, [ref('cartera:todas')], []).map(r => r.id)).not.toContain('cartera:todas');
+  expect(recentFor(s().recent, [], [ref('tablero:p/t')]).map(r => r.id)).not.toContain('tablero:p/t');
 });
 
 test('el «+» no repite lo que ya tiene la conversación', () => {
@@ -43,7 +46,8 @@ test('un dato de tablero dice fuente, si está en vivo, cuándo se leyó y dónd
   expect(r.id).toBe('dato:arg/tablero/dolares');
   expect(r.summary).toContain('fuente: GaleCore argentina.dolares');
   expect(r.summary).toContain('se actualiza cada 15 min');
-  expect(r.summary).toContain('actualizado');
+  expect(r.summary).toContain('la fuente no da su hora, leído');
+  expect(pieceRef('arg', 'tablero', 'Argentina', p, { sig: '', status: 'ok', at: 1, attempt: 0, data: { asOf: '2026-12-09' } }).summary).toContain('dato al ');
   expect(r.summary).toContain('«returns» de argentina.dolares');
   expect(r.tools).toEqual(['galecore get argentina.dolares', 'galecore list']);
   const sinFuente = pieceRef('arg', 'tablero', 'Argentina', { ...p, capability: undefined, info: undefined });

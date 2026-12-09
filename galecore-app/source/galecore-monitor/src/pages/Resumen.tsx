@@ -113,7 +113,7 @@ function accountRefs(o: AccountOverview): ChatRef[] {
   const at = visto();
   const cuenta: ChatRef = { id: 'cuenta:tastytrade', kind: 'cuenta', label: 'Tastytrade', at,
     summary: [`valor ${money(o.netLiq)}`, `efectivo ${money(o.cash)}`, o.dayPnl != null ? `hoy ${fmtPnl(o.dayPnl)}` : '',
-      o.maxRiskPct != null ? `riesgo máximo ${fmtPct(o.maxRiskPct)}` : '', `${o.positions.length} posiciones`].filter(Boolean).join(' · '),
+      o.maxRiskPct != null ? `riesgo máximo ${fmtPct(o.maxRiskPct).replace(/^\+/, '')}` : '', `${o.positions.length} posiciones`].filter(Boolean).join(' · '),
     tools: ['galecore get account.overview', 'galecore get account.spreads'] };
   const symbols = Array.from(new Set(o.positions.map(p => p.symbol)));
   return [cuenta, ...symbols.map(sym => {
