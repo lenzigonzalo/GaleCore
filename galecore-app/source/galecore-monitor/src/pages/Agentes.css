@@ -114,14 +114,30 @@
 .agents-edit-actions { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 20px; }
 .agents-detail-grid { grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr); gap: 40px; }
 @container (max-width: 720px) { .agents-catalog, .agents-detail-grid { grid-template-columns: minmax(0, 1fr); } .agents-detail-heading { flex-wrap: wrap; } .agents-result { padding-left: 12px; } }
-/* Lista como tabla, igual que Estrategias (15/10, Claude). */
-.agents-actions { display: flex; align-items: center; gap: 22px; }
-.agents-page .agents-new { font-size: 14px; color: var(--text-primary); }
-.agents-table td:first-child { min-width: 200px; }
-.agents-table td:last-child { min-width: 130px; }
+.agents-list-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); }
+.agents-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.agents-page .agents-new { font-size: var(--font-row); color: var(--text-primary); }
+.agents-table .ui-table { table-layout: fixed; }
+.agents-table td { padding-block: var(--space-2); overflow-wrap: anywhere; }
+.agents-table th { white-space: normal; }
+.agents-table th:first-child { width: 23%; }
+.agents-table :is(th, td):last-child { width: 19%; }
+.agents-name { background: transparent; border: 0; color: var(--text-primary); padding: 0; font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.agents-name:hover { text-decoration: underline; }
+.agents-run-summary time { display: block; color: var(--text-secondary); font-size: var(--font-label); }
+.agents-detail-heading .ui-status { margin-top: var(--space-2); }
+.agents-table .ui-status { align-items: baseline; }
+.agents-table .agents-error { margin: var(--space-1) 0 0; }
+@container (max-width: 760px) {
+  .agents-table :is(th, td):nth-child(2) { display: none; }
+  .agents-table th:first-child { width: 25%; }
+}
+@container (max-width: 510px) {
+  .agents-table :is(th, td):nth-child(3) { display: none; }
+  .agents-table :is(th, td):last-child { width: 25%; }
+}
 .agents-page .agents-failed { color: var(--red-gc); }
 .agents-table .agents-toggle { padding: 0; }
-.agents-table td.strategy-name button { white-space: nowrap; }
 .agents-page .agents-warn { color: var(--yellow-gc); }
 .agents-run-time { width: 46px; flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 14px; }
 .agents-run-model { color: var(--text-secondary); font-size: 14px; }
