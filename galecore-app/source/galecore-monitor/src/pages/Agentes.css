@@ -134,7 +134,10 @@
 }
 @container (max-width: 510px) {
   .agents-table :is(th, td):nth-child(3) { display: none; }
+  .agents-table :is(th, td) { padding-inline: var(--space-2); }
+  .agents-table th:nth-child(5) { width: 28%; }
   .agents-table :is(th, td):last-child { width: 25%; }
+  .agents-table .ui-status { font-size: var(--font-label); }
 }
 .agents-page .agents-failed { color: var(--red-gc); }
 .agents-table .agents-toggle { padding: 0; }
