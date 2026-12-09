@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, Bell, CheckCircle2, ChevronLeft, Cog, FileText, LayoutDashboard, Lightbulb, MessageSquare, MinusCircle } from 'lucide-react';
 import { WorkspaceProject } from '../../api/lab';
+import { useAgentProjectRevision } from '../../api/agentProjects';
 import { cachedOverview, loadOverview } from './labOverview';
 import { strategyName as prettyName } from '../shadow/panelPresentation';
 import './LabMapa.css';
@@ -9,17 +10,17 @@ import './LabMapa.css';
 // El panel sólo lee y muestra; no calcula nada. Cada fila abre lo que ya abría el monitor para ese tipo.
 export type Health = 'ok' | 'fired' | 'failed' | 'no_data' | 'not_due';
 export interface OverviewRun { at: string | null; health: Health; summary: string }
-export interface OverviewAgent { id: string; name: string; about?: string[]; from_chat?: string | null; serves?: string | null; schedule: string; runs_on: string; status: string; runs: OverviewRun[] }
+export interface OverviewAgent { id: string; name: string; about?: string[]; from_chat?: string | null; serves?: string | null; schedule: string; runs_on: string; status: string; runs: OverviewRun[]; linked?: boolean }
 export interface OverviewStrategy { id: string; name: string; stage: string | null; mode: string | null; symbol?: string | null; from_chat?: string | null; updated: string | null; shared_without_design?: boolean }
 export interface OverviewFile { path: string; name: string; modified: string; kind?: 'board' | 'html'; title?: string; about?: string[]; from_chat?: string | null; serves?: string | null; broken?: boolean }
 export interface OverviewChat { id: string; title: string; updated: string | null }
-export interface Overview { project: string; label?: string | null; agents: OverviewAgent[]; strategies: OverviewStrategy[]; files: OverviewFile[]; boards: OverviewFile[]; chats: OverviewChat[] }
+export interface Overview { project: string; label?: string | null; agents: OverviewAgent[]; strategies: OverviewStrategy[]; files: OverviewFile[]; boards: OverviewFile[]; chats: OverviewChat[]; agentLinksUnavailable?: boolean }
 
 const STAGES: Record<string, string> = { idea: 'Idea', hypothesis: 'Hipótesis', rules: 'Reglas', ready: 'Lista', complete: 'Completa' };
 export const HEALTH: Record<Health, string> = { ok: 'Todo bien', fired: 'Avisó', failed: 'Falló', no_data: 'Sin datos', not_due: 'No le tocaba' };
 /** El ícono dice el tipo de archivo (§A16): el nombre va sin la extensión; el tooltip conserva el completo. */
 export const stem = (name: string) => name.replace(/\.board\.json$/i, '').replace(/\.[^./]+$/, '') || name;
-export const RUNS_ON: Record<string, string> = { pc: 'Esta PC', vps: 'Servidor' };
+export const RUNS_ON: Record<string, string> = { pc: 'Esta PC', vps: 'Servidor', cloud: 'Nube' };
 export const STATUS: Record<string, string> = { active: 'Activo', paused: 'Pausado' };
 
 /** Hora si es de hoy, fecha si no; vacío si el dato no existe. */
@@ -31,8 +32,8 @@ export function whenOf(iso?: string | null, now = new Date()): string {
 }
 const fullWhen = (iso?: string | null) => iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 
-export function HealthIcon({ health }: { health?: Health }) {
-  const label = health ? HEALTH[health] : 'Todavía no corrió';
+export function HealthIcon({ health, emptyLabel = 'Todavía no corrió' }: { health?: Health; emptyLabel?: string }) {
+  const label = health ? HEALTH[health] : emptyLabel;
   const icon = health === 'ok' ? <CheckCircle2 size={15}/> : health === 'fired' ? <Bell size={15}/> : health === 'failed' || health === 'no_data' ? <AlertTriangle size={15}/> : <MinusCircle size={15}/>;
   return <span className={'lab-health ' + (health || 'not_due')} title={label} role="img" aria-label={label}>{icon}</span>;
 }
@@ -85,8 +86,9 @@ function Portada({ data, name, open, onResults, bare }: { data: Overview; name: 
       </Group>
       <div className="lab-col">
         <Group icon={<Cog size={16}/>} title="Agentes" count={data.agents.length}>
-          {data.agents.length ? data.agents.map(a => <Row key={a.id} icon={<Cog size={16}/>} title={a.name} label={'Agente ' + a.name} tip={a.schedule} onClick={() => open.agent(a.id)}
-            chip={<HealthIcon health={a.runs[0]?.health}/>} right={whenOf(a.runs[0]?.at)}/>) : <Empty what="Ninguno todavía"/>}
+          {data.agentLinksUnavailable && <Empty what="No se pudieron consultar los vínculos de Agentes."/>}
+          {data.agents.length ? data.agents.map(a => <Row key={a.id} icon={<Cog size={16}/>} title={a.name} label={'Agente ' + a.name} tip={a.linked ? 'Vinculado en Agentes' : a.schedule} onClick={() => open.agent(a.id)}
+            chip={<HealthIcon health={a.runs[0]?.health} emptyLabel={a.linked ? 'Sin corridas publicadas' : undefined}/>} right={whenOf(a.runs[0]?.at)}/>) : !data.agentLinksUnavailable && <Empty what="Ninguno todavía"/>}
         </Group>
         <Group icon={<FileText size={16}/>} title="Archivos" count={data.files.length}>
           {data.files.length ? data.files.map(f => <Row key={f.path} icon={<FileText size={16}/>} title={stem(f.name)} label={'Informe ' + stem(f.name)} right={whenOf(f.modified)} tip={f.name + ' · ' + fullWhen(f.modified)} onClick={() => open.file(f.path)}/>) : <Empty what="Ninguno todavía"/>}
@@ -112,11 +114,11 @@ export function AgentView({ agent, data, open }: { agent: OverviewAgent; data: O
       {strategy && <Chip icon={<Lightbulb size={13}/>} title="Sirve a" label={prettyName(strategy.name || strategy.id)} onClick={() => open.design(strategy.id)}/>}
     </div>}
     <section className="lab-block"><h3>Qué hace</h3>
-      <dl><dt>Cuándo</dt><dd>{agent.schedule}</dd><dt>Dónde</dt><dd>{RUNS_ON[agent.runs_on] || agent.runs_on}</dd><dt>Estado</dt><dd>{STATUS[agent.status] || agent.status}</dd></dl>
+      <dl>{agent.linked && <><dt>Proyecto</dt><dd>Vinculado en Agentes</dd></>}<dt>Cuándo</dt><dd>{agent.schedule || 'Sin horario publicado'}</dd><dt>Dónde</dt><dd>{RUNS_ON[agent.runs_on] || agent.runs_on}</dd><dt>Estado</dt><dd>{STATUS[agent.status] || agent.status}</dd></dl>
     </section>
     <section className="lab-block"><h3>Corridas</h3>
       {agent.runs.length ? agent.runs.map((r, i) => <div className="lab-row static" key={i}><span className="lab-row-ico"><HealthIcon health={r.health}/></span><span className="lab-row-name">{r.summary || HEALTH[r.health]}</span><span className="lab-row-when" title={fullWhen(r.at)}>{whenOf(r.at)}</span></div>)
-        : <Empty what="Todavía no corrió"/>}
+        : <Empty what={agent.linked ? 'Sin corridas publicadas' : 'Todavía no corrió'}/>}
     </section>
   </div>;
 }
@@ -129,6 +131,7 @@ export function LabProyecto({ project, running, onDesign, onResults, onOpenFile,
   const [data, setData] = useState<Overview | null>(cached ? filled(cached) : null);
   const [error, setError] = useState(false);
   const [agentId, setAgentId] = useState<string | null>(null);
+  const linksRevision = useAgentProjectRevision();
 
   useEffect(() => {
     let active = true;
@@ -138,7 +141,7 @@ export function LabProyecto({ project, running, onDesign, onResults, onOpenFile,
     loadOverview<Overview>(project.id)
       .then(v => { if (active) setData(filled(v)); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [project.id, running]);
+  }, [project.id, running, linksRevision]);
   useEffect(() => setAgentId(null), [project.id]);
   useEffect(() => { if (request) setAgentId(request.id); }, [request?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 

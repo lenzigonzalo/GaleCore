@@ -1,9 +1,12 @@
 import React from 'react';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import { LabProyecto } from './LabProyecto';
 import { labRequest } from '../../api/lab';
 import { resetOverviewCache } from './labOverview';
+import { fetchSpace } from '../../api/space';
+import { notifyAgentProjectChange } from '../../api/agentProjects';
 jest.mock('../../api/lab', () => ({ labRequest: jest.fn() }));
+jest.mock('../../api/space', () => ({ fetchSpace: jest.fn() }));
 
 const project = { id: 'sandwich_spy', label: 'Sandwich SPY', relative: 'workspaces/sandwich_spy', strategies: ['bonos_ar', 'evento_ar'] };
 const overview = {
@@ -25,7 +28,47 @@ const empty = { project: 'x', agents: [], strategies: [], files: [], boards: [],
 const show = (cb: Partial<{ onDesign: any; onOpenFile: any; onOpenChat: any; onResults: any }> = {}) =>
   render(<LabProyecto project={project} running={false} onDesign={cb.onDesign || jest.fn()} onOpenFile={cb.onOpenFile || jest.fn()} onOpenChat={cb.onOpenChat} onResults={cb.onResults}/>);
 
-beforeEach(() => { jest.clearAllMocks(); resetOverviewCache(); (labRequest as jest.Mock).mockResolvedValue(overview); });
+beforeEach(() => {
+  jest.clearAllMocks(); resetOverviewCache();
+  (labRequest as jest.Mock).mockResolvedValue(overview);
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [] });
+});
+
+test('la portada muestra el vínculo inverso una vez, mantiene el historial previo y se actualiza al quitarlo', async () => {
+  const link = (agentKey: string, projectId: string, createdAt?: string) => ({
+    isOwn: true, kind: 'preference', key: `agent-project-${agentKey}`, content: JSON.stringify({ agentKey, projectId, createdAt }),
+  });
+  const agent = (key: string, title: string, createdAt?: string) => ({
+    key, title, isOwn: true, kind: 'agent', content: JSON.stringify({ id: key, status: 'active', runs_on: 'cloud', created_at: createdAt }),
+  });
+  let links = [link('a1', project.id), link('cloud', project.id), link('recreated', project.id, 'anterior'), link('other', 'otro-proyecto')];
+  (fetchSpace as jest.Mock).mockImplementation(kind => Promise.resolve({ items: kind === 'preference' ? links : [
+    agent('a1', 'Nombre publicado'), agent('cloud', 'Resumen en la nube'), agent('recreated', 'Agente recreado', 'nuevo'), agent('other', 'Agente de otro proyecto'),
+  ] }));
+  show();
+  const direct = await screen.findByRole('button', { name: 'Agente Resumen en la nube' });
+  expect(screen.getAllByRole('button', { name: 'Agente GEX de SPY' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Agente recreado' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Agente de otro proyecto' })).not.toBeInTheDocument();
+  fireEvent.click(direct);
+  expect(screen.getByText('Vinculado en Agentes')).toBeVisible();
+  expect(screen.getByText('Sin corridas publicadas')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a Sandwich SPY' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Agente GEX de SPY' }));
+  expect(screen.getByText('No llegó la cadena')).toBeVisible();
+  links = [];
+  await act(async () => { notifyAgentProjectChange(); });
+  fireEvent.click(await screen.findByRole('button', { name: 'Volver a Sandwich SPY' }));
+  expect(screen.queryByRole('button', { name: 'Agente Resumen en la nube' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Agente GEX de SPY' })).toBeVisible();
+});
+
+test('si falla la lectura de vínculos, muestra la parte conocida de la portada', async () => {
+  (fetchSpace as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+  show();
+  expect(await screen.findByText('No se pudieron consultar los vínculos de Agentes.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Agente GEX de SPY' })).toBeVisible();
+});
 
 test('la portada lee /overview y muestra los números y los cinco grupos', async () => {
   show();

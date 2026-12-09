@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { AlertTriangle, X } from 'lucide-react';
 import { SupervisorAlerts, useAgentAlerts, useStrikeAlerts } from '../layout/SupervisorAlerts';
 import { cachedOverview, loadOverview } from './labOverview';
+import { useAgentProjectRevision } from '../../api/agentProjects';
 import { nowRows, Vigil } from '../../api/vigilando';
 import './LabVigil.css';
 import { HEALTH, HealthIcon, Overview, OverviewAgent, RUNS_ON, STATUS, whenOf } from './LabProyecto';
@@ -85,7 +86,7 @@ function AgentCard({ agent, onOpen }: { agent: OverviewAgent; onOpen: () => void
       <span className="wt-asst-meta">{agent.schedule} · {RUNS_ON[agent.runs_on] || agent.runs_on} · {STATUS[agent.status] || agent.status}</span>
     </button>
     {agent.runs.length ? agent.runs.slice(0, 3).map((r, i) => <div className="wt-asst-run" key={i}><HealthIcon health={r.health}/><span>{r.summary || HEALTH[r.health]}</span><small>{whenOf(r.at)}</small></div>)
-      : <div className="wt-asst-run none">Todavía no corrió</div>}
+      : <div className="wt-asst-run none">{agent.linked ? 'Sin corridas publicadas' : 'Todavía no corrió'}</div>}
   </div>;
 }
 
@@ -93,15 +94,17 @@ function AgentCard({ agent, onOpen }: { agent: OverviewAgent; onOpen: () => void
 function Agents({ projectId, onOpen }: { projectId: string; onOpen: (agent: string) => void }) {
   const [data, setData] = useState<Overview | null>(() => cachedOverview<Overview>(projectId) ?? null);
   const [failed, setFailed] = useState(false);
+  const linksRevision = useAgentProjectRevision();
   useEffect(() => {
     let live = true; setFailed(false); setData(cachedOverview<Overview>(projectId) ?? null);
     loadOverview<Overview>(projectId).then(v => { if (live) setData(v); }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [projectId]);
+  }, [projectId, linksRevision]);
   if (!data) return failed ? <p className="wt-asst-empty" role="alert">No se pudieron leer los agentes.</p> : <p className="wt-asst-empty" role="status">Leyendo…</p>;
   const agents = data.agents ?? [];
-  return agents.length ? <>{agents.map(a => <AgentCard key={a.id} agent={a} onOpen={() => onOpen(a.id)}/>)}</>
-    : <p className="wt-asst-empty">Este proyecto no tiene agentes todavía</p>;
+  return <>{data.agentLinksUnavailable && <p className="wt-asst-empty">No se pudieron consultar los vínculos de Agentes.</p>}
+    {agents.length ? agents.map(a => <AgentCard key={a.id} agent={a} onOpen={() => onOpen(a.id)}/>)
+      : !data.agentLinksUnavailable && <p className="wt-asst-empty">Este proyecto no tiene agentes todavía</p>}</>;
 }
 
 /** La ventana: «Sobre <proyecto>», pestañas Ahora y Agentes. */
