@@ -2,11 +2,12 @@ import React from 'react';
 import { LineChart, MessageSquare, Search } from 'lucide-react';
 import { WorkspaceProject } from '../../api/lab';
 import { LabProyecto } from './LabProyecto';
+import { LabProjectInstruments } from './LabProjectInstruments';
 
 /** Portada del proyecto (WS-0107): quién es, qué se puede abrir y lo que el proyecto ya tiene (datos reales de su overview). */
-export function LabHome({ project, name, color, running, onNewChat, onChart, onOpenMenu, onOpenChat, onOpenFile, onOpenBoard, onDesign, onResults, agent }: {
+export function LabHome({ project, name, color, running, onNewChat, onChart, onInstrument, onOpenMenu, onOpenChat, onOpenFile, onOpenBoard, onDesign, onResults, agent }: {
   agent?: { id: string; seq: number }; project: WorkspaceProject; name: string; color: string; running: boolean;
-  onNewChat: () => void; onChart: () => void; onOpenMenu: () => void;
+  onNewChat: () => void; onChart: () => void; onInstrument: (symbol: string) => void; onOpenMenu: () => void;
   onOpenChat: (id: string) => void; onOpenFile: (path: string) => void; onOpenBoard: (path: string) => void; onDesign: (strategy: string) => void; onResults?: (strategy: string) => void;
 }) {
   return <div className="wt-home">
@@ -17,6 +18,7 @@ export function LabHome({ project, name, color, running, onNewChat, onChart, onO
       <button type="button" className="wt-act" onClick={onChart}><LineChart size={14}/>Gráfico</button>
       <button type="button" className="wt-act" onClick={onOpenMenu}><Search size={14}/>Abrir…</button>
     </header>
+    <LabProjectInstruments key={project.id} projectId={project.id} running={running} onOpen={onInstrument}/>
     <LabProyecto bare agent={agent} project={project} running={running} onDesign={onDesign} onResults={onResults} onOpenFile={onOpenFile} onOpenBoard={onOpenBoard} onOpenChat={onOpenChat}/>
   </div>;
 }
