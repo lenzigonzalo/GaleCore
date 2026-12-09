@@ -1,6 +1,17 @@
 # Qué cambió en cada versión de opciones (WS-0128). La más nueva primero.
 skill_id: opciones
 versions:
+  - version: "2.0.0"
+    date: 2026-12-09
+    changes: >
+      Pasa a ser lo del bróker (pedido del owner): fuera la mecánica general que el modelo ya sabe y BYMA; SKILL.md
+      corto que elige el archivo del bróker y tastytrade.md con niveles, buying power por estrategia, mínimos,
+      Portfolio Margin, PDT eliminado (04/06/2026), vencimiento, asignación y la forma de operar de tastylive, de la
+      guía de margen de mayo de 2026 y páginas oficiales.
+    feedback: []
+    owner_decision: >-
+      «capaz que lo que tendría que aportar la skill es lógica de tastytrade e ibkr o del cboe, porque info general ya
+      la debe tener el propio llm» (09/12); alcance elegido: Tastytrade e IBKR.
   - version: "1.0.0"
     date: 2026-12-08
     changes: >
