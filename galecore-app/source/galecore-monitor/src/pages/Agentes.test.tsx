@@ -50,8 +50,27 @@ test('pausar conserva la tarea y escribe un pedido sin fingir que ya se aplicó'
   expect([kind, key]).toEqual(['agent', item.key]);
   expect(JSON.parse(body.content)).toMatchObject({ ...task, request: { status: 'paused' } });
   expect(applyLabAgents).not.toHaveBeenCalled();   // BF-0023: una tarea local no la aplica el Lab
-  expect(await screen.findByText('Pausando…')).toBeInTheDocument();
+  expect(await screen.findByText('Activo · Pausa pendiente')).toBeInTheDocument();
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+});
+
+test('una pausa fallida queda junto al control y conserva la última corrida', async () => {
+  (saveSpaceItem as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: item.title }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Pausar tarea' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo pausar el agente');
+  expect(screen.getByRole('switch', { name: 'Pausar tarea' })).toBeChecked();
+  expect(screen.getByText('Completada')).toBeVisible();
+});
+
+test('la lista conserva el resultado de un agente pausado y separa la actividad', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify({ ...task, status: 'paused' }) }] });
+  render(<Agentes />);
+  const table = await screen.findByRole('table', { name: 'Agentes' });
+  expect(within(table).getByText('Sin actividad')).toBeVisible();
+  expect(within(table).getByText('Completada')).toBeVisible();
+  expect(within(table).getByRole('switch', { name: 'Activar tarea' })).not.toBeChecked();
 });
 
 test('el supervisor de SHADOW no aparece entre tus tareas', async () => {
@@ -116,7 +135,7 @@ test('edita instrucciones y modelo mediante un pedido pendiente, sin cambiar fre
   expect(saved.request.settings).toEqual({ objective: 'Observar QQQ y avisar', model: 'haiku' });
   expect(saved.schedule).toBe(task.schedule);
   expect(saved.status).toBe('active');
-  expect(await screen.findByText('Guardando cambios…')).toBeInTheDocument();
+  expect(await screen.findByText('Activo · Cambios pendientes')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Editar' })).toBeDisabled();
 });
 
