@@ -89,7 +89,7 @@
 .agents-day { margin: 26px 0; }
 .agents-day > h3 { color: var(--text-secondary); font-size: 14px; font-weight: 500; padding: 0 8px 6px; }
 .agents-run-group { border-bottom: 1px solid var(--border-dark); }
-.agents-run-group > summary { list-style: none; display: flex; align-items: center; gap: 12px; padding: 16px 8px; cursor: pointer; border-radius: 8px; }
+.agents-run-group > summary { list-style: none; display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: var(--space-2); cursor: pointer; }
 .agents-run-group > summary::-webkit-details-marker { display: none; }
 .agents-run-group > summary:hover { background: var(--bg-secondary); }
 .agents-run-mark { display: inline-flex; color: var(--text-secondary); }
@@ -124,6 +124,16 @@
 .agents-table :is(th, td):last-child { width: 19%; }
 .agents-name { background: transparent; border: 0; color: var(--text-primary); padding: 0; font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
 .agents-name:hover { text-decoration: underline; }
+.agents-linked-label { color: var(--text-secondary); font-size: var(--font-label); }
+.agents-project-link { display: inline-flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.agents-project-link svg { flex: none; }
+.agents-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); padding-bottom: var(--space-5); margin-bottom: var(--space-5); border-bottom: 1px solid var(--separator); }
+.agents-overview > section { padding: 0; border: 0; min-width: 0; }
+.agents-instructions { margin-top: var(--space-3); }
+.agents-instructions summary { cursor: pointer; color: var(--text-secondary); }
+@container (max-width: 620px) {
+  .agents-overview { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+}
 .agents-run-summary time { display: block; color: var(--text-secondary); font-size: var(--font-label); }
 .agents-detail-heading .ui-status { margin-top: var(--space-2); }
 .agents-table .ui-status { align-items: baseline; }

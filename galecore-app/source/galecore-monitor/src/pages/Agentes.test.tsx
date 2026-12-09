@@ -3,10 +3,10 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { Agentes } from './Agentes';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import * as agentsApi from '../api/agents';
-import { applyLabAgents } from '../api/lab';
+import { applyLabAgents, labRequest } from '../api/lab';
 
 jest.mock('../api/space', () => ({ fetchSpace: jest.fn(), saveSpaceItem: jest.fn(), deleteSpaceItem: jest.fn() }));
-jest.mock('../api/lab', () => ({ applyLabAgents: jest.fn() }));
+jest.mock('../api/lab', () => ({ applyLabAgents: jest.fn(), labRequest: jest.fn() }));
 jest.mock('../api/agents', () => ({
   ...jest.requireActual('../api/agents'),
   fetchRuns: jest.fn(),
@@ -25,6 +25,7 @@ beforeEach(() => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [item], shared: [] });
   (saveSpaceItem as jest.Mock).mockResolvedValue(undefined);
   (applyLabAgents as jest.Mock).mockResolvedValue({ status: 'accepted' });
+  (labRequest as jest.Mock).mockResolvedValue({ projects: [] });
 });
 
 test('abre la tarea, muestra el único resultado publicado y vuelve al listado', async () => {
@@ -82,7 +83,11 @@ test('el supervisor de SHADOW no aparece entre tus tareas', async () => {
 });
 
 test('muestra el vacío y permite reintentar una lectura fallida', async () => {
-  (fetchSpace as jest.Mock).mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ items: [], shared: [] });
+  let fail = true;
+  (fetchSpace as jest.Mock).mockImplementation(kind => {
+    if (kind === 'agent' && fail) { fail = false; return Promise.reject(new Error('offline')); }
+    return Promise.resolve({ items: [], shared: [] });
+  });
   render(<Agentes />);
   expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo leer');
   fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
@@ -311,9 +316,9 @@ test('pausar un agente en la nube escribe el status directo y deja el pedido par
   expect(saved.request.status).toBe('paused');
 });
 
-test('el detalle muestra el link a la rutina y ya no ofrece token de disparo', async () => {
+test('el detalle de Agentes conserva el acceso a las corridas sin el enlace a configurar la rutina', async () => {
   await openCloud();
-  expect(screen.getByRole('link', { name: 'Abrir la rutina en claude.ai' })).toHaveAttribute('href', cloud.routine_url);
+  expect(screen.queryByRole('link', { name: 'Abrir la rutina en claude.ai' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Ejecutar sin PC/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Token de la rutina')).not.toBeInTheDocument();
 });
@@ -523,11 +528,45 @@ test('las tareas de la PC no ofrecen «Cada 1 h en rueda»; los agentes en la nu
   expect(within(screen.getByRole('combobox', { name: 'Frecuencia' })).getByRole('option', { name: 'Cada 1 h en rueda' })).toBeInTheDocument();
 });
 
-test('pide del espacio sólo agentes y skills, nunca todo (WS-0106)', async () => {
+test('pide agentes, skills y preferencias por tipo, sin descargar todo el espacio', async () => {
   render(<Agentes />);
   await screen.findByRole('button', { name: /Mi vigilancia de SPY/ });
   const kinds = (fetchSpace as jest.Mock).mock.calls.map(c => c[0]).sort();
-  expect(kinds).toEqual(['agent', 'skill']);
+  expect(kinds).toEqual(['agent', 'preference', 'skill']);
+});
+
+test('vincula y abre un proyecto sin cambiar el agente ni pedir una corrida', async () => {
+  Object.defineProperty(window, 'crypto', { configurable: true, value: { subtle: { digest: jest.fn().mockResolvedValue(new Uint8Array(32).buffer) } } });
+  (labRequest as jest.Mock).mockResolvedValue({ projects: [{ id: 'mercado', label: 'Proyecto de mercado' }] });
+  const onOpenProject = jest.fn();
+  render(<Agentes onOpenProject={onOpenProject} />);
+  fireEvent.click(await screen.findByRole('button', { name: item.title }));
+  const schedule = screen.getByRole('heading', { name: 'Cuándo corre' });
+  const runs = screen.getByRole('heading', { name: 'Corridas' });
+  expect(schedule.compareDocumentPosition(runs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Vincular proyecto' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Proyecto vinculado' }), { target: { value: 'mercado' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto' }));
+  const link = await screen.findByRole('button', { name: 'Proyecto de mercado' });
+  expect(saveSpaceItem).toHaveBeenCalledWith('preference', expect.stringMatching(/^agent-project-/), expect.objectContaining({
+    content: JSON.stringify({ agentKey: item.key, projectId: 'mercado' }), visibility: 'private',
+  }));
+  fireEvent.click(link);
+  expect(onOpenProject).toHaveBeenCalledWith('mercado');
+  expect(applyLabAgents).not.toHaveBeenCalled();
+});
+
+test('un vínculo guardado a un proyecto inaccesible no ofrece abrirlo y se puede quitar', async () => {
+  const link: SpaceItem = { ...item, kind: 'preference', key: 'agent-project-existing', content: JSON.stringify({ agentKey: item.key, projectId: 'archivado' }) };
+  (fetchSpace as jest.Mock).mockImplementation(kind => Promise.resolve({ items: kind === 'preference' ? [link] : [item] }));
+  render(<Agentes onOpenProject={jest.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: item.title }));
+  expect(await screen.findByText('Proyecto no disponible')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cambiar proyecto' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Proyecto vinculado' }), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto' }));
+  expect(await screen.findByText('Sin proyecto vinculado')).toBeVisible();
+  expect(deleteSpaceItem).toHaveBeenCalledWith('preference', link.key);
 });
 
 test('muestra el error de una capacidad que ya no existe', async () => {

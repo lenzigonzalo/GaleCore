@@ -7,6 +7,7 @@ import { Markdown } from '../components/settings/Markdown';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import { applyLabAgents } from '../api/lab';
 import { AgentRun, apiMessage, fetchRuns } from '../api/agents';
+import { useAgentProjects } from './agentProjects';
 
 /**
  * Agentes (GC-0009): lo que corre solo con las instrucciones del trader — si está prendido, si su último
@@ -24,7 +25,7 @@ interface LastRun {
 interface Agent {
   id: string; capability: string; status: 'active' | 'paused' | 'cancelled' | 'pending'; schedule: string;
   skills?: string[]; runs_on?: string; trigger_id?: string | null; routine_url?: string | null;   // WS-0079: agente en la nube (rutina de claude.ai)
-  strategy?: string | null; objective: string; state: string; state_detail?: string;
+  strategy?: string | null; objective: string; state: string; state_detail?: string; created_at?: string;
   next_expected_at?: string | null; last_run?: LastRun | null; runs: number; findings?: string | null;
   result_ref?: string | null; request?: AgentRequest; request_error?: string; capability_error?: string;
   history?: LastRun[]; history_total?: number; model?: string | null; model_default?: string; editable?: boolean; model_editable?: boolean;
@@ -247,6 +248,12 @@ function taskTitle(a: Agent, title: string): string {
   return WHAT[a.capability] ? `${WHAT[a.capability]}${a.strategy ? ' · ' + a.strategy.split('_')[0].toUpperCase() : ''}` : humanize(a.id);
 }
 
+function agentPurpose(a: Agent, skills: SkillOption[] = []) {
+  const opening = a.objective?.trim().split(/\r?\n|(?<=[.!?])\s/, 1)[0];
+  if (opening && opening.length <= 112 && !/^(?:[-*#>`]|\d+\.)|[`*_]/.test(opening)) return opening;
+  return WHAT[a.capability] ?? skills.find(skill => a.skills?.includes(skill.key))?.title;
+}
+
 function resultLabel(run: LastRun): string {
   if (run.failed || run.result === 'FAILED' || run.result === 'ERROR') return 'No se completó';
   if (run.result === 'INCOMPLETE') return 'Análisis incompleto';
@@ -276,6 +283,44 @@ function LastRunSummary({ a }: { a: Agent }) {
     <Status tone={label === 'Completada' ? 'ok' : label === 'No se completó' ? 'error' : 'warning'}>{label}</Status>
     <time dateTime={run.at}>{when(run.at)}</time>
   </div>;
+}
+
+function AgentProject({ a, item, catalog, onOpenProject }: {
+  a: Agent; item: SpaceItem; catalog: ReturnType<typeof useAgentProjects>; onOpenProject?: (id: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  const id = catalog.matchedLink(item.key, a.created_at)?.projectId ?? '';
+  const project = catalog.projects.find(p => p.id === id);
+  const save = async () => {
+    if (draft === null || saving) return;
+    setSaving(true);
+    setError(false);
+    try { await catalog.save(item, a.created_at, draft); setDraft(null); }
+    catch { setError(true); }
+    finally { setSaving(false); }
+  };
+  return <section>
+    <div className="agents-section-heading"><h2>Proyecto</h2>{item.isOwn && draft === null && !catalog.error && !catalog.loading && (id || catalog.projects.length > 0) &&
+      <button className="agents-text-button" onClick={() => setDraft(id)}>{id ? 'Cambiar proyecto' : 'Vincular proyecto'}</button>}
+    </div>
+    {project && !catalog.error && onOpenProject
+      ? <button className="agents-name agents-project-link" onClick={() => onOpenProject(project.id)}>{project.label}<ChevronRight size={15} /></button>
+      : <p>{catalog.loading ? 'Consultando proyectos…' : project?.label ?? (id ? 'Proyecto no disponible' : catalog.error ? 'Vínculo no verificado' : 'Sin proyecto vinculado')}</p>}
+    {a.strategy && <p>Estrategia: {humanize(a.strategy)}</p>}
+    {catalog.error && <p className="agents-error" role="alert">{catalog.error} <button className="agents-text-button" onClick={() => void catalog.load()}>Reintentar proyectos</button></p>}
+    {draft !== null && <div className="agents-edit-form">
+      <label htmlFor="agent-project">Proyecto vinculado</label>
+      <select id="agent-project" value={draft} onChange={e => setDraft(e.target.value)} disabled={saving}>
+        <option value="">Sin proyecto</option>
+        {id && !project && <option value={id} disabled>Proyecto no disponible</option>}
+        {catalog.projects.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+      </select>
+      {error && <p className="agents-error" role="alert">No se pudo guardar el vínculo. Probá de nuevo.</p>}
+      <div className="agents-edit-actions"><button className="agents-primary" disabled={saving || draft === id} onClick={() => void save()}>Guardar proyecto</button><button className="agents-text-button" disabled={saving} onClick={() => { setDraft(null); setError(false); }}>Cancelar</button></div>
+    </div>}
+  </section>;
 }
 
 function RunHistory({ a }: { a: Agent }) {
@@ -326,36 +371,39 @@ function AgentSettings({ a, busy, onSave }: { a: Agent; busy: boolean; onSave: (
     if (!Object.keys(change).length) { setEditing(false); return; }
     void onSave(change).then(saved => { if (saved) setEditing(false); });
   };
-  return <section><div className="agents-section-heading"><h2>Instrucciones y modelo</h2>{!editing && a.editable && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+  return <section><div className="agents-section-heading"><h2>Cuándo corre</h2>{!editing && a.editable && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+    <p><Clock3 size={18} />{scheduleText(a.schedule)}</p>
+    {a.status === 'active' && !silent(a) && a.next_expected_at && <small>Próxima corrida: {when(a.next_expected_at)}</small>}
     {editing ? <form className="agents-edit-form" onSubmit={submit}>
-      <label htmlFor="agent-objective">Qué debe hacer</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       {scheduleEditable && <ScheduleFields value={schedule} onChange={setSchedule} />}
+      <label htmlFor="agent-objective">Qué debe hacer</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       {a.tools_available && a.tools_available.length > 1 && <ToolFields available={a.tools_available} value={tools} onChange={setTools} />}
       {a.delivery && <DeliveryFields value={delivery} onChange={setDelivery} />}
       {a.model_editable && <><label htmlFor="agent-model">Modelo</label><select id="agent-model" value={model} onChange={e => setModel(e.target.value)}><option value="">Automático ({a.model_default || 'según la tarea'})</option><option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select><small>Los cambios se aplican en las próximas corridas.</small></>}
       <div className="agents-edit-actions"><button className="agents-primary" type="submit" disabled={!objective.trim() || (schedule.frequency === 'days' && !(schedule.days?.length)) || busy || pending}><Save size={14} />Guardar cambios</button><button className="agents-text-button" type="button" onClick={() => setEditing(false)}>Cancelar</button></div>
-    </form> : <><p className="agents-objective">{a.objective || 'Sin instrucciones publicadas.'}</p><p><Bot size={18} />{a.model_editable ? a.model || `Automático · ${a.model_default || 'según la tarea'}` : a.capability === 'supervisor' || a.model_editable === false ? 'Ejecución por código' : a.last_run?.model || 'Modelo no publicado'}</p>
+    </form> : <details className="agents-instructions"><summary>Instrucciones y modelo</summary><p className="agents-objective">{a.objective || 'Sin instrucciones publicadas.'}</p><p><Bot size={18} />{a.model_editable ? a.model || `Automático · ${a.model_default || 'según la tarea'}` : a.capability === 'supervisor' || a.model_editable === false ? 'Ejecución por código' : a.last_run?.model || 'Modelo no publicado'}</p>
       {a.tools_available && <p className="agents-secondary">Herramientas: {(a.tools ?? a.tools_available).filter(r => r !== 'Read').map(toolLabel).join(', ') || 'ninguna'}</p>}
       {a.skill_scripts && <div className="agents-secondary"><p>Método: {humanize(a.skill_scripts.skill)}</p>{a.skill_scripts.scripts.map(sc => <p key={sc.script}>{sc.script} · {sc.last_run ? `${sc.last_run.ok ? 'OK' : 'Falló'} · ${when(sc.last_run.at)}${sc.last_run.ok ? '' : sc.last_run.error ? ` · ${sc.last_run.error.split('\n').pop()?.slice(0, 120)}` : ''}` : 'Sin corridas'}</p>)}</div>}
-      {a.delivery?.includes('biblioteca') && <p className="agents-secondary">Deja un informe en el proyecto Biblioteca del chat.</p>}</>}
+      {a.delivery?.includes('biblioteca') && <p className="agents-secondary">Deja un informe en el proyecto Biblioteca del chat.</p>}</details>}
     {!a.editable && a.capability !== 'supervisor' && <small>La edición estará disponible cuando tu PC publique la configuración de esta tarea.</small>}
   </section>;
 }
 
-function AgentDetail({ a, title, publishedAt, onRequest, onSave, busy, actionError, onBack }: {
-  a: Agent; title: string; publishedAt: string; onRequest: (s: 'active' | 'paused') => void; onSave: (settings: AgentSettingsChange) => Promise<boolean>; busy: boolean; actionError?: string; onBack: () => void;
+function AgentDetail({ a, title, publishedAt, onRequest, onSave, busy, actionError, project, onBack }: {
+  a: Agent; title: string; publishedAt: string; onRequest: (s: 'active' | 'paused') => void; onSave: (settings: AgentSettingsChange) => Promise<boolean>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
 }) {
+  const purpose = agentPurpose(a);
   return <>
     <div className="agents-breadcrumb"><button onClick={onBack}><ArrowLeft size={15} />Agentes</button><span>/</span><span>{title}</span></div>
-    <header className="agents-detail-heading"><div><h1>{title}</h1><p>{a.strategy ? humanize(a.strategy) : WHAT[a.capability] || humanize(a.id)}</p><AgentActivity a={a} /></div><div><Toggle a={a} busy={busy} onRequest={onRequest} />{actionError && <p className="agents-error" role="alert">{actionError}</p>}</div></header>
+    <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}<AgentActivity a={a} /></div><div><Toggle a={a} busy={busy} onRequest={onRequest} />{actionError && <p className="agents-error" role="alert">{actionError}</p>}</div></header>
     {a.request && <p className="agents-notice" role="status">{a.request.settings ? 'Cambios enviados.' : 'Pedido enviado.'} Tu PC los aplicará en hasta 5 minutos; tiene que estar encendida.</p>}
-    {a.request_error && <p className="agents-error" role="alert">No se pudo aplicar: {a.request_error}</p>}
+    {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {silent(a) && <p className="agents-notice">Sin noticias de tu PC desde {when(publishedAt)}. El resultado guardado es anterior a la corrida esperada.</p>}
-    <div className="agents-detail-grid"><RunHistory a={a} /><aside className="agents-settings">
-      <section className="agents-schedule"><h2>Cuándo corre</h2><p><Clock3 size={18} />{scheduleText(a.schedule)}</p>{a.status === 'active' && !silent(a) && a.next_expected_at && <small>Próxima corrida: {when(a.next_expected_at)}</small>}</section>
+    <div className="agents-overview agents-settings">
       <AgentSettings a={a} busy={busy} onSave={onSave} />
-    </aside></div>
+      {project}
+    </div><RunHistory a={a} />
   </>;
 }
 
@@ -498,18 +546,23 @@ function CloudSettings({ a, skills, busy, onSave }: { a: Agent; skills: SkillOpt
     if (!Object.keys(change).length) { setEditing(false); return; }
     void onSave(change).then(saved => { if (saved) setEditing(false); });
   };
-  return <section><div className="agents-section-heading"><h2>Instrucciones y horario</h2>{!editing && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+  return <section><div className="agents-section-heading"><h2>Cuándo corre</h2>{!editing && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+    <p><Clock3 size={18} />{scheduleText(a.schedule)}</p>
     {editing ? <form className="agents-edit-form" onSubmit={submit}>
-      <label htmlFor="agent-objective">Qué hace</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       <ScheduleFields value={schedule} onChange={setSchedule} market />
+      <label htmlFor="agent-objective">Qué hace</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       <SkillFields value={picked} options={skills} onChange={setPicked} />
       <div className="agents-edit-actions"><button className="agents-primary" type="submit" disabled={!objective.trim() || (schedule.frequency === 'days' && !(schedule.days?.length)) || busy || pending}><Save size={14} />Guardar cambios</button><button className="agents-text-button" type="button" onClick={() => setEditing(false)}>Cancelar</button></div>
-    </form> : <p className="agents-objective">{a.objective || 'Sin instrucciones.'}</p>}
+    </form> : <details className="agents-instructions"><summary>Instrucciones</summary><p className="agents-objective">{a.objective || 'Sin instrucciones.'}</p></details>}
   </section>;
 }
 
-function RoutineLink({ a }: { a: Agent }) {
-  return a.routine_url ? <section><p><ExternalLink size={16} /><a href={a.routine_url} target="_blank" rel="noreferrer">Abrir la rutina en claude.ai</a></p></section> : null;
+function AgentRequestError({ message }: { message: string }) {
+  if (!/\b(?:HTTP\s+)?(?:502|503|504)\b/i.test(message)) return <p className="agents-error" role="alert">No se pudo aplicar el cambio: {message}</p>;
+  return <div>
+    <p className="agents-error" role="alert">El servicio del agente no respondió. Probá de nuevo en unos minutos.</p>
+    <details className="agents-technical"><summary>Detalle del error</summary><p>{message}</p></details>
+  </div>;
 }
 
 function ConfirmDelete({ title, onConfirm, onClose }: { title: string; onConfirm: () => Promise<void>; onClose: () => void }) {
@@ -523,8 +576,8 @@ function ConfirmDelete({ title, onConfirm, onClose }: { title: string; onConfirm
   </div></div>;
 }
 
-function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, actionError, onBack }: {
-  a: Agent; item: SpaceItem; title: string; skills: SkillOption[]; onChange: (r: AgentRequest) => Promise<boolean>; onDelete: () => Promise<void>; busy: boolean; actionError?: string; onBack: () => void;
+function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, actionError, project, onBack }: {
+  a: Agent; item: SpaceItem; title: string; skills: SkillOption[]; onChange: (r: AgentRequest) => Promise<boolean>; onDelete: () => Promise<void>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [runs, setRuns] = useState<AgentRun[] | null>(null);
@@ -544,19 +597,22 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, actionE
     } finally { setStarting(false); }
   };
   const ready = !!a.trigger_id && a.status !== 'pending';
+  const purpose = agentPurpose(a, skills);
   return <>
     <div className="agents-breadcrumb"><button onClick={onBack}><ArrowLeft size={15} />Agentes</button><span>/</span><span>{title}</span></div>
-    <header className="agents-detail-heading"><div><h1>{title}</h1><p>{scheduleText(a.schedule)}</p>{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}<AgentActivity a={a} /></div>
+    <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}<AgentActivity a={a} /></div>
       <div className="agents-actions"><button className="agents-primary" onClick={run} disabled={!ready || starting || busy}><Play size={14} />Ejecutar</button><Toggle a={a} busy={busy} onRequest={status => { void onChange({ status }); }} />{!a.request?.delete && <button className="agents-text-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={14} />Borrar</button>}</div></header>
     {a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && Object.keys(a.request).some(k => k !== 'status' && k !== 'at') && <p className="agents-notice" role="status">{a.request.create ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
     {actionError && <p className="agents-error" role="alert">{actionError}</p>}
-    {a.request_error && <p className="agents-error" role="alert">No se pudo aplicar: {a.request_error}</p>}
+    {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {notice && <p className={notice.error ? 'agents-error' : 'agents-notice'} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-    <div className="agents-detail-grid"><div>{!!a.skills?.length && runs && <CloudResult runs={runs} titles={Object.fromEntries(skills.map(o => [o.key, o.title]))} />}<CloudRuns runs={runs} error={runsError} /></div><aside className="agents-settings">
+    <div className="agents-overview agents-settings">
       <CloudSettings a={a} skills={skills} busy={busy} onSave={settings => onChange({ settings })} />
-      <RoutineLink a={a} />
-    </aside></div>
+      {project}
+    </div>
+    <CloudRuns runs={runs} error={runsError} />
+    {!!a.skills?.length && runs && <CloudResult runs={runs} titles={Object.fromEntries(skills.map(o => [o.key, o.title]))} />}
     {confirming && <ConfirmDelete title={title} onConfirm={onDelete} onClose={() => setConfirming(false)} />}
   </>;
 }
@@ -601,7 +657,7 @@ function Help() {
   </section>;
 }
 
-export function Agentes() {
+export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => void }) {
   const [items, setItems] = useState<SpaceItem[] | null>(null);
   const [skills, setSkills] = useState<SkillOption[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -610,6 +666,7 @@ export function Agentes() {
   const [actionErrors, setActionErrors] = useState<Record<string, string | undefined>>({});
   const [creating, setCreating] = useState(false);
   const [help, setHelp] = useState(false);
+  const projectCatalog = useAgentProjects();
 
   const load = useCallback(async () => {
     try {
@@ -630,6 +687,7 @@ export function Agentes() {
     .filter((x): x is { item: SpaceItem; a: Agent } => !!x.a && !!x.a.id && x.a.status !== 'cancelled' && x.a.capability !== 'supervisor')
     .sort((x, y) => (x.a.status === y.a.status ? x.a.id.localeCompare(y.a.id) : x.a.status === 'active' ? -1 : 1));
   const current = agents.find((x) => x.item.key === selected);
+  const project = current && <AgentProject key={current.item.key} a={current.a} item={current.item} catalog={projectCatalog} onOpenProject={onOpenProject} />;
 
   // BF-0023: avisa al Lab (best-effort, sólo piezas de la nube) y recarga a los 20 s y a los 90 s para mostrar lo aplicado.
   const reloadTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -703,9 +761,9 @@ export function Agentes() {
   return <div className="agents-page">
     {error && <div className="agents-error" role="alert">{error}<button className="agents-text-button" onClick={load}>Reintentar</button></div>}
     {current && isCloud(current.a) ? <CloudDetail key={current.item.key} a={current.a} item={current.item} skills={skills} title={taskTitle(current.a, current.item.title)}
-      busy={busy === current.item.key} actionError={actionErrors[current.item.key]} onChange={change => request(current.item, current.a, change)} onDelete={() => remove(current.item, current.a)} onBack={() => setSelected(null)} />
+      busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onChange={change => request(current.item, current.a, change)} onDelete={() => remove(current.item, current.a)} onBack={() => setSelected(null)} />
       : current ? <AgentDetail key={current.item.key} a={current.a} title={taskTitle(current.a, current.item.title)}
-      publishedAt={current.item.updatedAt} busy={busy === current.item.key} actionError={actionErrors[current.item.key]} onRequest={status => request(current.item, current.a, { status })} onSave={settings => request(current.item, current.a, { settings })} onBack={() => setSelected(null)} /> : <>
+      publishedAt={current.item.updatedAt} busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onRequest={status => request(current.item, current.a, { status })} onSave={settings => request(current.item, current.a, { settings })} onBack={() => setSelected(null)} /> : <>
       <div className="agents-list-heading"><h1>Agentes</h1>
         <div className="agents-actions"><button className="agents-text-button" aria-expanded={help} onClick={() => setHelp(h => !h)}><HelpCircle size={16} />Ayuda</button>
           <button className="agents-text-button agents-new" onClick={() => setCreating(true)}><Plus size={16} />Nuevo agente</button>
@@ -715,14 +773,20 @@ export function Agentes() {
         {items === null && !error && <p className="agents-empty" role="status">Cargando agentes…</p>}
         {items !== null && agents.length === 0 && <div className="agents-empty-state"><h2>Todavía no tenés agentes</h2><p>Un agente hace una tarea tuya a su hora, sin que tengas nada abierto.</p><button className="agents-text-button" onClick={() => setCreating(true)}>Nuevo agente <ChevronRight size={15} /></button></div>}
         {agents.length > 0 && <div className="agents-table"><DataTable label="Agentes" rows={agents} rowKey={({ item }) => item.key} columns={[
-          { key: 'name', header: 'Agente', render: ({ item, a }) => <button className="agents-name" onClick={() => setSelected(item.key)}>{taskTitle(a, item.title)}</button> },
-          { key: 'purpose', header: 'Propósito', render: ({ a }) => WHAT[a.capability] ?? skills.find(skill => a.skills?.includes(skill.key))?.title ?? (isCloud(a) ? 'Rutina programada' : 'Ver instrucciones') },
+          { key: 'name', header: 'Agente', render: ({ item, a }) => {
+            const id = projectCatalog.matchedLink(item.key, a.created_at)?.projectId;
+            const linked = projectCatalog.projects.find(p => p.id === id);
+            return <><button className="agents-name" onClick={() => setSelected(item.key)}>{taskTitle(a, item.title)}</button>
+              {linked && <div className="agents-linked-label">{linked.label}</div>}</>;
+          } },
+          { key: 'purpose', header: 'Propósito', render: ({ a }) => agentPurpose(a, skills) ?? (isCloud(a) ? 'Rutina programada' : 'Ver instrucciones') },
           { key: 'schedule', header: 'Cuándo corre', render: ({ a }) => scheduleText(a.schedule) },
           { key: 'activity', header: 'Actividad', render: ({ a }) => <AgentActivity a={a} /> },
           { key: 'run', header: 'Última corrida', render: ({ a }) => <LastRunSummary a={a} /> },
           { key: 'status', header: 'Habilitación', render: ({ item, a }) => <>
             <Toggle a={a} busy={busy === item.key} onRequest={status => request(item, a, { status })} />
-            {(actionErrors[item.key] || a.request_error) && <p className="agents-error" role="alert">{actionErrors[item.key] || `No se pudo aplicar: ${a.request_error}`}</p>}
+            {actionErrors[item.key] && <p className="agents-error" role="alert">{actionErrors[item.key]}</p>}
+            {a.request_error && <AgentRequestError message={a.request_error} />}
           </> },
         ]} /></div>}
       </>
