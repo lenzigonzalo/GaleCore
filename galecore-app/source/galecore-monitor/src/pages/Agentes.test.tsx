@@ -5,7 +5,7 @@ import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/sp
 import * as agentsApi from '../api/agents';
 import { applyLabAgents, labRequest } from '../api/lab';
 
-jest.mock('../api/space', () => ({ fetchSpace: jest.fn(), saveSpaceItem: jest.fn(), deleteSpaceItem: jest.fn() }));
+jest.mock('../api/space', () => ({ fetchSpace: jest.fn(), saveSpaceItem: jest.fn(), deleteSpaceItem: jest.fn(), clearSpaceCache: jest.fn() }));
 jest.mock('../api/lab', () => ({ applyLabAgents: jest.fn(), labRequest: jest.fn() }));
 jest.mock('../api/agents', () => ({
   ...jest.requireActual('../api/agents'),
