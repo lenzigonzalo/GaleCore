@@ -143,6 +143,36 @@ namespace DataFeed.Application.App.Brokers
         public List<string> Notes { get; set; } = new();
     }
 
+    /// <summary>Un subyacente dentro de la exposición de toda la cartera (WS-0130).</summary>
+    public sealed class UnderlyingExposureView
+    {
+        public string Underlying { get; set; } = "";
+        public decimal ExposureUsd { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PctOfPortfolio { get; set; }
+        public List<ExposureRowView> Rows { get; set; } = new();
+    }
+
+    /// <summary>Lo que no se mide en delta: bonos, letras, ON y fondos, por tipo.</summary>
+    public sealed class OutsideDeltaView
+    {
+        public string Kind { get; set; } = "";
+        public decimal ValueUsd { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PctOfPortfolio { get; set; }
+        public List<string> Symbols { get; set; } = new();
+    }
+
+    /// <summary>Respuesta de <c>GET /Data/Portfolio/Exposure</c> sin subyacente: toda la cartera, una fila por subyacente.</summary>
+    public sealed class PortfolioExposureResponse
+    {
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PortfolioUsd { get; set; }
+        public decimal CashUsd { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? CashPct { get; set; }
+        public List<UnderlyingExposureView> Underlyings { get; set; } = new();
+        public List<OutsideDeltaView> OutsideDelta { get; set; } = new();
+        public List<ExposureMissingView> Missing { get; set; } = new();
+        public List<string> Notes { get; set; } = new();
+    }
+
     // ── cálculos ──────────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -372,6 +402,58 @@ namespace DataFeed.Application.App.Brokers
         /// multiplicador × precio del subyacente. <paramref name="deltas"/> es por símbolo OCC (de GaleCore, nunca del broker); una opción sin delta,
         /// sin OCC, sin multiplicador, sin precio del subyacente o que no esté en USD se lista en <c>Missing</c> y no suma.
         /// </summary>
+        /// <summary>Se mide en delta: acciones, ETF, CEDEAR y opciones. Bonos, letras, ON y fondos quedan aparte.</summary>
+        public static bool InDelta(ConsolidatedPositionView p) =>
+            IsOption(p) || UnifiedOverview.KindOf(p.Broker, p.Type) is "Acción/ETF" or "CEDEAR" or "Acción";
+
+        /// <summary>Subyacente de una posición en delta: el de la opción o el propio símbolo (un CEDEAR va con su acción de EE. UU.).</summary>
+        public static string UnderlyingOf(ConsolidatedPositionView p) => (IsOption(p) ? p.Underlying ?? p.Symbol : p.Symbol).Trim().ToUpperInvariant();
+
+        /// <summary>
+        /// Exposición de toda la cartera (WS-0130): una fila por subyacente con el mismo cálculo que <see cref="Exposure"/>;
+        /// bonos, letras, ON y fondos por tipo, fuera del delta; y el efectivo aparte.
+        /// </summary>
+        /// <param name="prices">Precio de cada subyacente con opciones; los demás no lo necesitan.</param>
+        public static PortfolioExposureResponse ExposureAll(ConsolidatedPortfolioResponse consolidated,
+            IReadOnlyDictionary<string, decimal?> deltas, IReadOnlyDictionary<string, decimal?> prices)
+        {
+            var portfolio = consolidated.TotalUsd;
+            decimal? Pct(decimal v) => portfolio is > 0 ? Math.Round(v / portfolio.Value * 100m, 2) : null;
+            var response = new PortfolioExposureResponse { PortfolioUsd = portfolio };
+
+            foreach (var p in consolidated.Positions.Where(p => IsOption(p) && p.Underlying == null))
+                response.Missing.Add(new ExposureMissingView { Broker = p.Broker, Symbol = p.Symbol, Reason = "Opción sin subyacente." });
+            var underlyings = consolidated.Positions.Where(p => InDelta(p) && (!IsOption(p) || p.Underlying != null))
+                .Select(UnderlyingOf).Distinct().ToList();
+            foreach (var u in underlyings)
+            {
+                var one = Exposure(u, consolidated, deltas, prices.TryGetValue(u, out var px) ? px : null);
+                response.Missing.AddRange(one.Missing);
+                if (one.Rows.Count == 0) continue;
+                response.Underlyings.Add(new UnderlyingExposureView { Underlying = u, ExposureUsd = one.TotalUsd, PctOfPortfolio = Pct(one.TotalUsd), Rows = one.Rows });
+            }
+            response.Underlyings = response.Underlyings.OrderByDescending(x => Math.Abs(x.ExposureUsd)).ToList();
+
+            foreach (var g in consolidated.Positions.Where(p => !InDelta(p)).GroupBy(p => UnifiedOverview.KindOf(p.Broker, p.Type)))
+            {
+                foreach (var p in g.Where(p => p.MarketValueUsd == null))
+                    response.Missing.Add(new ExposureMissingView { Broker = p.Broker, Symbol = p.Symbol, Reason = "Sin valor en USD." });
+                var value = Math.Round(g.Sum(p => p.MarketValueUsd ?? 0m), 2);
+                response.OutsideDelta.Add(new OutsideDeltaView { Kind = g.Key, ValueUsd = value, PctOfPortfolio = Pct(value), Symbols = g.Select(p => p.Symbol).Distinct().ToList() });
+            }
+            response.OutsideDelta = response.OutsideDelta.OrderByDescending(x => x.ValueUsd).ToList();
+
+            response.CashUsd = Math.Round(consolidated.Cash.Sum(c => c.AmountUsd ?? 0m), 2);
+            response.CashPct = Pct(response.CashUsd);
+
+            response.Notes.Add("Acciones, ETF y CEDEAR por valor de mercado en USD; opciones por delta × cantidad × multiplicador × precio del subyacente (delta de GaleCore).");
+            response.Notes.Add("Bonos, letras, ON y fondos no se miden en delta: van aparte, por tipo y por valor.");
+            if (response.Missing.Count > 0) response.Notes.Add("Lo que está en «missing» no suma: falta algún dato para calcularlo.");
+            foreach (var b in consolidated.Brokers.Where(b => b.Status is "error" or "invalid"))
+                response.Notes.Add($"{b.Name} no respondió: su parte no está incluida.");
+            return response;
+        }
+
         public static ExposureResponse Exposure(string underlying, ConsolidatedPortfolioResponse consolidated,
             IReadOnlyDictionary<string, decimal?> deltas, decimal? underlyingPrice)
         {

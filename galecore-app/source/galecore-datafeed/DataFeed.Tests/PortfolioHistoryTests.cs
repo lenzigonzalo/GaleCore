@@ -578,4 +578,120 @@ public class PortfolioHistoryTests
         Assert.Equal(5000m + 25000m, r.TotalUsd); // 10 × 500 + 0.5 × 1 × 100 × 500
         Assert.Equal(PutOcc, Assert.Single(r.Missing).Symbol);
     }
+
+    // ── exposición de toda la cartera y cierre contra el broker (WS-0130) ─────────────────────────────────────
+
+    private static ConsolidatedPositionView Typed(string broker, string symbol, string type, decimal usd) =>
+        new() { Broker = broker, Account = "A1", Symbol = symbol, Type = type, Quantity = 1, Currency = "USD", MarketValue = usd, MarketValueUsd = usd };
+
+    [Fact]
+    public void ExposureAll_agrupa_por_subyacente_y_deja_bonos_fondos_y_efectivo_aparte()
+    {
+        var spyIbkr = Typed("ibkr", "SPY", "STK", 6000m);
+        var cedear = Typed("iol", "SPY", "CEDEARS", 1000m);
+        var call = Option("tastytrade", CallOcc, 2);                       // 0.3 × 2 × 100 × 500 = 30.000
+        var nvda = Typed("ibkr", "NVDA", "STK", 2000m);
+        var bono = Typed("iol", "TZX27", "TIT. PUBLICOS", 3000m);
+        var fci = Typed("iol", "IOLDOLD", "Fondo Común de Inversión", 50m);
+        var sinValor = new ConsolidatedPositionView { Broker = "iol", Account = "AR", Symbol = "AL30", Type = "TIT. PUBLICOS", Quantity = 1, Currency = "ARS" };
+        var response = PortfolioConsolidator.Combine(DateTime.UtcNow, null, new[]
+        {
+            new SliceData(new BrokerSliceView { Id = "ibkr", Name = "IBKR", Status = "ok", TotalUsd = 10_000m }, new() { spyIbkr, nvda }, new() { Cash("ibkr", 2000m) }),
+            new SliceData(new BrokerSliceView { Id = "iol", Name = "IOL", Status = "ok", TotalUsd = 5_000m }, new() { cedear, bono, fci, sinValor }, new() { Cash("iol", 100000m, "ARS", 100m) }),
+            new SliceData(new BrokerSliceView { Id = "tastytrade", Name = "Tastytrade", Status = "ok", TotalUsd = 5_000m }, new() { call }, new()),
+        });
+
+        var r = PortfolioHistory.ExposureAll(response, new Dictionary<string, decimal?> { [CallOcc] = 0.3m }, new Dictionary<string, decimal?> { ["SPY"] = 500m });
+
+        Assert.Equal(new[] { "SPY", "NVDA" }, r.Underlyings.Select(u => u.Underlying));
+        var spy = r.Underlyings[0];
+        Assert.Equal(6000m + 1000m + 30000m, spy.ExposureUsd);
+        Assert.Equal(3, spy.Rows.Count);
+        Assert.Equal(185m, spy.PctOfPortfolio);                             // 37.000 / 20.000
+        Assert.Equal(new[] { "Bono", "Fondo" }, r.OutsideDelta.Select(o => o.Kind));
+        Assert.Equal(3000m, r.OutsideDelta[0].ValueUsd);
+        Assert.Equal(new[] { "TZX27", "AL30" }, r.OutsideDelta[0].Symbols);
+        Assert.Equal(2100m, r.CashUsd);
+        Assert.Equal("AL30", Assert.Single(r.Missing).Symbol);
+    }
+
+    [Fact]
+    public void ExposureAll_sin_precio_del_subyacente_la_opcion_falta_y_la_accion_suma()
+    {
+        var response = PortfolioConsolidator.Combine(DateTime.UtcNow, null, new[]
+        {
+            new SliceData(new BrokerSliceView { Id = "tastytrade", Status = "ok", TotalUsd = 10_000m },
+                new() { Pos("tastytrade", "SPY", 10, 500), Option("tastytrade", CallOcc, 1), Option("tastytrade", "QQQ   261218C00500000", 1, underlying: "QQQ") }, new()),
+        });
+
+        var r = PortfolioHistory.ExposureAll(response, new Dictionary<string, decimal?> { [CallOcc] = 0.5m }, new Dictionary<string, decimal?>());
+
+        Assert.Equal(5000m, Assert.Single(r.Underlyings).ExposureUsd);
+        Assert.Equal(2, r.Missing.Count);
+        Assert.Empty(r.OutsideDelta);
+    }
+
+    [Theory]
+    [InlineData(12186.79, 12186.79, "ok")]
+    [InlineData(12186.79, 12180.00, "ok")]   // 6,79 ≤ 0,1 % de 12.180
+    [InlineData(12186.79, 12000.00, "diff")]
+    [InlineData(100.50, 100.00, "ok")]       // tolerancia mínima USD 1
+    [InlineData(102.00, 100.00, "diff")]
+    public void SetCheck_cierra_con_tolerancia(double ours, double broker, string expected)
+    {
+        var slice = new BrokerSliceView { Id = "ibkr", Status = "ok", TotalUsd = (decimal)ours };
+        PortfolioConsolidator.SetCheck(slice, (decimal)broker);
+        Assert.Equal(expected, slice.Check);
+        Assert.Equal((decimal)broker, slice.BrokerTotalUsd);
+        Assert.Equal(Math.Round((decimal)ours - (decimal)broker, 2), slice.CheckDiffUsd);
+    }
+
+    [Fact]
+    public void SetCheck_sin_total_del_broker_es_none_y_sin_datos_no_marca()
+    {
+        var conTotal = new BrokerSliceView { TotalUsd = 10m };
+        PortfolioConsolidator.SetCheck(conTotal, null);
+        Assert.Equal("none", conTotal.Check);
+        var sinDatos = new BrokerSliceView();
+        PortfolioConsolidator.SetCheck(sinDatos, 10m);
+        Assert.Null(sinDatos.Check);
+    }
+
+    [Fact]
+    public void FromIol_cierra_con_el_valor_de_mercado_que_informa_IOL_y_detecta_una_escala_mal()
+    {
+        var iol = new IolPortfolioResponse
+        {
+            Positions = { new IolPositionView { Account = "AR", Symbol = "TZX27", Type = "TIT. PUBLICOS", Quantity = 1000, MarketValue = 50_000m, Currency = "ARS" } },
+            Balances = { new IolBalanceView { Account = "AR", Currency = "USD", Total = 100m } },
+            MarketValueTotals = { new IolBalanceView { Account = "AR", Currency = "ARS", Total = 50_000m } },
+        };
+        var fx = new FxView { Rate = 1000m };
+        var ok = PortfolioConsolidator.FromIol(new BrokerView { Id = "iol", Name = "IOL" }, iol, fx);
+        Assert.Equal("ok", ok.Slice.Check);
+        Assert.Equal(150m, ok.Slice.BrokerTotalUsd);
+
+        iol.Positions[0].MarketValue = 5_000_000m;                          // precio por 100 nominales leído como unitario
+        var mal = PortfolioConsolidator.FromIol(new BrokerView { Id = "iol", Name = "IOL" }, iol, fx);
+        Assert.Equal("diff", mal.Slice.Check);
+        Assert.Equal(4950m, mal.Slice.CheckDiffUsd);
+    }
+
+    [Fact]
+    public void FromTastytrade_e_IBKR_cierran_contra_net_liq_y_NAV()
+    {
+        var balances = new AccountBalancesResponse { AccountNumber = "5W1", CashBalance = 2638.89m, NetLiquidatingValue = 2638.89m };
+        var tt = PortfolioConsolidator.FromTastytrade(new BrokerView { Id = "tastytrade", Name = "Tastytrade" }, balances, new AccountPositionsResponse(), null, DateTime.UtcNow);
+        Assert.Equal("ok", tt.Slice.Check);
+
+        var ibkr = new IbkrPortfolioResponse
+        {
+            Positions = { new IbkrPositionView { Account = "U1", Symbol = "SPY", Type = "STK", Quantity = 1, MarketValue = 600m, Currency = "USD" } },
+            Balances = { new IbkrBalanceView { Account = "U1", Currency = "USD", Total = 400m } },
+            Nav = { new IbkrNavView { Account = "U1", Currency = "USD", Total = 1200m } },
+        };
+        var ib = PortfolioConsolidator.FromIbkr(new BrokerView { Id = "ibkr", Name = "IBKR" }, ibkr, null);
+        Assert.Equal("diff", ib.Slice.Check);
+        Assert.Equal(-200m, ib.Slice.CheckDiffUsd);
+    }
 }

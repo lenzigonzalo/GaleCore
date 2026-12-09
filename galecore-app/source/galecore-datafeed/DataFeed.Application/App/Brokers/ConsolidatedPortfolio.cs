@@ -43,6 +43,18 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public decimal? TotalUsd { get; set; }
 
+        /// <summary>Total que informa el propio broker, en USD (net liq de Tastytrade, NAV de IBKR, valor de mercado de IOL). WS-0130.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public decimal? BrokerTotalUsd { get; set; }
+
+        /// <summary>Cierre contra el broker: ok (coincide) | diff (no coincide) | none (el broker no informa total). Null si no hay datos.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string? Check { get; set; }
+
+        /// <summary>TotalUsd − BrokerTotalUsd.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public decimal? CheckDiffUsd { get; set; }
+
         public List<string> Warnings { get; set; } = new();
     }
 
@@ -156,7 +168,9 @@ namespace DataFeed.Application.App.Brokers
             {
                 (new ConsolidatedCashView { Broker = broker.Id, Account = balances.AccountNumber, Currency = "USD", Amount = balances.CashBalance }, null),
             };
-            return Finish(slice, rows, cash, fx, "USD");
+            var data = Finish(slice, rows, cash, fx, "USD");
+            SetCheck(slice, Math.Round(balances.NetLiquidatingValue, 2));
+            return data;
         }
 
         public static SliceData FromIol(BrokerView broker, IolPortfolioResponse portfolio, FxView? fx)
@@ -185,7 +199,18 @@ namespace DataFeed.Application.App.Brokers
                 Currency = b.Currency,
                 Amount = b.Total,
             }, (decimal?)null)).ToList();
-            return Finish(slice, rows, cash, fx, "USD");
+            var data = Finish(slice, rows, cash, fx, "USD");
+            // IOL informa el valor de mercado de las posiciones por cuenta; el efectivo es el mismo dato que ya sumamos.
+            // Sirve para ver si el valor que armamos posición por posición (con la escala de bonos y letras) cierra con el suyo.
+            decimal? reported = null;
+            if (portfolio.MarketValueTotals.Count > 0 || portfolio.Positions.Count == 0)
+            {
+                var parts = portfolio.MarketValueTotals.Select(t => ToUsd(t.Total, t.Currency, fx, null, "USD"))
+                    .Concat(portfolio.Balances.Select(b => ToUsd(b.Total, b.Currency, fx, null, "USD"))).ToList();
+                if (parts.All(v => v != null)) reported = parts.Sum(v => v!.Value);
+            }
+            SetCheck(slice, reported);
+            return data;
         }
 
         public static SliceData FromIbkr(BrokerView broker, IbkrPortfolioResponse portfolio, FxView? fx)
@@ -220,6 +245,8 @@ namespace DataFeed.Application.App.Brokers
                 Amount = b.Total,
             }, (decimal?)null)).ToList();
             var data = Finish(slice, rows, cash, fx, baseCurrency);
+            var nav = portfolio.Nav.Select(n => ToUsd(n.Total, n.Currency, fx, null, baseCurrency)).ToList();
+            SetCheck(slice, nav.Count > 0 && nav.All(v => v != null) ? nav.Sum(v => v!.Value) : null);
             // El aviso de cierre es informativo: no vuelve «partial» al broker.
             if (!string.IsNullOrEmpty(portfolio.ReportDate)) slice.Warnings.Add($"Dato del cierre del {portfolio.ReportDate}.");
             return data;
@@ -246,6 +273,19 @@ namespace DataFeed.Application.App.Brokers
             var thousandths = (long)Math.Round(strike * 1000m);
             return root.PadRight(6) + expiry.ToString("yyMMdd", System.Globalization.CultureInfo.InvariantCulture) + right
                 + thousandths.ToString("D8", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Diferencia que se tolera al cerrar contra el broker: USD 1 o 0,1 % de su total, lo que sea mayor.</summary>
+        public static decimal CheckTolerance(decimal brokerTotalUsd) => Math.Max(1m, Math.Abs(brokerTotalUsd) * 0.001m);
+
+        /// <summary>Cierre contra el broker (WS-0130): compara el total armado por GaleCore con el que informa el broker.</summary>
+        public static void SetCheck(BrokerSliceView slice, decimal? brokerTotalUsd)
+        {
+            if (slice.TotalUsd == null) return;
+            if (brokerTotalUsd is not { } reported) { slice.Check = "none"; return; }
+            slice.BrokerTotalUsd = Math.Round(reported, 2);
+            slice.CheckDiffUsd = Math.Round(slice.TotalUsd.Value - reported, 2);
+            slice.Check = Math.Abs(slice.CheckDiffUsd.Value) <= CheckTolerance(reported) ? "ok" : "diff";
         }
 
         /// <summary>Slice de un broker que no se pidió o no respondió: sin datos y con su motivo.</summary>

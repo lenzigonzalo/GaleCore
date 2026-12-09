@@ -105,6 +105,25 @@ namespace DataFeed.Application.App.Brokers
             return PortfolioHistory.Exposure(underlying, consolidated, deltas, price);
         }
 
+        /// <summary>Exposición de toda la cartera, una fila por subyacente (WS-0130). Deltas y precios sólo de lo que tiene opciones.</summary>
+        public async Task<PortfolioExposureResponse> ExposureAllAsync(Guid userId, CancellationToken ct)
+        {
+            var consolidated = await _brokers.GetConsolidatedAsync(userId, ct);
+            var options = consolidated.Positions.Where(p => PortfolioHistory.IsOption(p) && p.Underlying != null).ToList();
+            using var gate = new SemaphoreSlim(MaxParallelGreeks);
+            async Task<(string Key, decimal? Value)> Read(string key, Func<string, CancellationToken, Task<decimal?>> read)
+            {
+                await gate.WaitAsync(ct);
+                try { return (key, await SafeAsync(() => read(key, ct))); }
+                finally { gate.Release(); }
+            }
+            var priceTasks = options.Select(PortfolioHistory.UnderlyingOf).Distinct().Select(u => Read(u, _underlyingPrice)).ToList();
+            var deltaTasks = options.Select(o => o.OptionSymbol).OfType<string>().Distinct().Select(s => Read(s, _optionDelta)).ToList();
+            var prices = (await Task.WhenAll(priceTasks)).ToDictionary(x => x.Key, x => x.Value);
+            var deltas = (await Task.WhenAll(deltaTasks)).ToDictionary(x => x.Key, x => x.Value);
+            return PortfolioHistory.ExposureAll(consolidated, deltas, prices);
+        }
+
         /// <summary>Un dato de mercado que falla es un dato que falta (queda en «missing»), no una caída de toda la consulta.</summary>
         private async Task<decimal?> SafeAsync(Func<Task<decimal?>> read)
         {

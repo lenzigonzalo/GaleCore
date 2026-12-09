@@ -37,6 +37,8 @@ namespace DataFeed.Application.App.Brokers
         public string Source { get; set; } = "IOL";
         public List<IolPositionView> Positions { get; set; } = new();
         public List<IolBalanceView> Balances { get; set; } = new();
+        /// <summary>Valor de mercado de las posiciones que informa IOL por cuenta (total_market_value), para cerrar contra el broker.</summary>
+        public List<IolBalanceView> MarketValueTotals { get; set; } = new();
         /// <summary>Avisos de la consulta, p. ej. una cuenta de IOL que no respondió y quedó afuera.</summary>
         public List<string> Warnings { get; set; } = new();
     }
@@ -70,6 +72,8 @@ namespace DataFeed.Application.App.Brokers
         private static void AddPositions(IolPortfolioResponse response, string country, IolPositions? data)
         {
             if (data == null) return;
+            if (data.TotalMarketValue is { } tmv)
+                response.MarketValueTotals.Add(new IolBalanceView { Account = country, Currency = NormalizeCurrency(data.Currency) ?? "", Total = tmv });
             foreach (var p in data.Positions ?? new List<IolPosition>())
             {
                 var price = p.MarketValue?.CurrentPrice;
