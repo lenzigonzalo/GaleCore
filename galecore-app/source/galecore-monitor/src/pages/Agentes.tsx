@@ -299,7 +299,7 @@ function RunHistory({ a }: { a: Agent }) {
         <div className="agents-run-meta"><span>{run.invoked_by === 'scheduler' || run.invoked_by === 'vps' ? 'Automática' : run.invoked_by ? 'Manual' : 'Origen no informado'}</span>{run.duration_s != null && <span>{Math.round(run.duration_s)} s</span>}{costText(run.cost_usd) && <span>{costText(run.cost_usd)}</span>}</div>
       </div>
     </details>)}</section>)}
-    <p className="agents-history-note">{a.history_total ?? a.runs} corridas registradas.{a.history && (a.history_total ?? a.runs) > rows.length ? ` Mostrando las últimas ${rows.length}.` : ''}{!a.history && a.runs > 1 ? ' El historial anterior todavía no se publicó desde tu PC.' : ''}</p>
+    <p className="agents-history-note">{a.history_total ?? a.runs} {(a.history_total ?? a.runs) === 1 ? 'corrida registrada.' : 'corridas registradas.'}{a.history && (a.history_total ?? a.runs) > rows.length ? ` Mostrando las últimas ${rows.length}.` : ''}{!a.history && a.runs > 1 ? ' El historial anterior todavía no se publicó desde tu PC.' : ''}</p>
   </section>;
 }
 
