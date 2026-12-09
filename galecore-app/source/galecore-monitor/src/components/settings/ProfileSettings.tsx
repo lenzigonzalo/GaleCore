@@ -1,16 +1,104 @@
 import React, { useEffect, useState } from 'react';
 import { Pencil, Trash2 } from 'lucide-react';
 import { deleteSpaceItem, keyFromTitle, saveSpaceItem, SpaceItem } from '../../api/space';
+import { ChoiceChips } from '../common/ChoiceChips';
 
 /**
- * Perfil (WS-0058): tres secciones y nada más. Nombre, Intereses y Memoria (ítems de título y un renglón que escribe
- * el usuario). Los tres entran en cada turno del chat; topes, objetivos y forma de entrega ya no son del perfil.
+ * Perfil (WS-0058): Nombre, Intereses y Memoria (ítems de título y un renglón que escribe el usuario), más qué opera
+ * (WS-0128): instrumentos y mercados que marca con un clic, guardados en `profile/perfil` de GaleCore. Ordenan la
+ * búsqueda y el chat sin cortar nada; topes, objetivos y forma de entrega no son del perfil.
  * Usuario, email, idioma y contraseña están en Cuenta.
  */
 
 export const NAME_KEY = 'como-te-llamo';
 export const INTERESTS_KEY = 'intereses';
 export const nameFrom = (item?: SpaceItem) => item?.content.match(/«(.+?)»/)?.[1] ?? '';
+export const PROFILE_KEY = 'perfil';
+
+// Los ids son los que lee GaleCore (`TraderUniverse`) y el harness (`space.universe_line`).
+const INSTRUMENTS = [
+  { value: 'acciones', label: 'Acciones', hint: 'Acciones de empresas que cotizan en bolsa (EE. UU. o Argentina).' },
+  { value: 'etf', label: 'ETF', hint: 'Fondos que cotizan como una acción y siguen un índice, un sector o un activo (SPY, QQQ, GLD).' },
+  { value: 'opciones', label: 'Opciones', hint: 'Contratos que dan el derecho a comprar (call) o vender (put) 100 acciones a un precio hasta una fecha.' },
+  { value: 'futuros', label: 'Futuros', hint: 'Contratos para comprar o vender un activo en una fecha futura a un precio pactado hoy (/ES, dólar futuro).' },
+  { value: 'cedear', label: 'CEDEAR', hint: 'Certificados en BYMA que representan acciones o ETF del exterior, en pesos o dólares.' },
+  { value: 'bonos-ar', label: 'Bonos argentinos', hint: 'Deuda del Tesoro o de provincias argentinas: soberanos en dólares, en pesos, CER y letras.' },
+  { value: 'on', label: 'ON', hint: 'Obligaciones negociables: deuda de empresas argentinas, casi siempre en dólares.' },
+  { value: 'treasuries', label: 'Treasuries', hint: 'Bonos y letras del Tesoro de EE. UU.: la tasa libre de riesgo en dólares.' },
+  { value: 'fci', label: 'FCI', hint: 'Fondos comunes de inversión argentinos: money market, renta fija, renta variable.' },
+  { value: 'cauciones', label: 'Cauciones', hint: 'Préstamos de corto plazo garantizados en BYMA: colocar pesos o dólares a tasa por días.' },
+  { value: 'cripto', label: 'Cripto', hint: 'Criptomonedas como bitcoin o ether, y monedas estables.' },
+  { value: 'monedas', label: 'Monedas', hint: 'Compra y venta de divisas: dólar MEP, cable, forex.' },
+];
+const MARKETS = [
+  { value: 'nyse', label: 'NYSE', hint: 'Bolsa de Nueva York (incluye NYSE Arca, donde cotizan SPY y muchos ETF).' },
+  { value: 'nasdaq', label: 'Nasdaq', hint: 'Bolsa de EE. UU. con la mayoría de las tecnológicas (AAPL, NVDA, QQQ).' },
+  { value: 'cboe', label: 'Cboe', hint: 'Mercado de opciones más grande de EE. UU.: SPX, VIX y opciones sobre acciones y ETF.' },
+  { value: 'cme', label: 'CME', hint: 'Mercado de futuros de Chicago: índices (/ES), tasas, petróleo, oro, bitcoin.' },
+  { value: 'byma', label: 'BYMA', hint: 'Bolsas y Mercados Argentinos: acciones, CEDEAR, bonos, ON, opciones y cauciones.' },
+  { value: 'mae', label: 'MAE', hint: 'Mercado Abierto Electrónico: bonos, ON y moneda entre bancos y agentes.' },
+  { value: 'a3', label: 'A3 Mercados', hint: 'Ex Matba Rofex: futuros y opciones argentinos (dólar futuro, índices, granos).' },
+  { value: 'cripto', label: 'Cripto', hint: 'Exchanges de criptomonedas.' },
+];
+type Field = 'instruments' | 'markets';
+
+/** El JSON de `profile/perfil` como objeto; null si lo guardado no es un objeto JSON (no se pisa). */
+function profileOf(item?: SpaceItem): Record<string, unknown> | null {
+  if (!item) return {};
+  try {
+    const data = JSON.parse(item.content);
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
+  } catch { return null; }
+}
+const listOf = (data: Record<string, unknown> | null, field: Field) =>
+  Array.isArray(data?.[field]) ? (data![field] as unknown[]).filter((x): x is string => typeof x === 'string') : [];
+
+function Universe({ item, onChanged }: { item?: SpaceItem; onChanged: () => void }) {
+  const saved = profileOf(item);
+  const [picked, setPicked] = useState({ instruments: listOf(saved, 'instruments'), markets: listOf(saved, 'markets') });
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const content = item?.content;
+  // Lo guardado manda salvo mientras hay un guardado en curso: una recarga vieja no pisa lo que se acaba de marcar.
+  useEffect(() => {
+    if (pending) return;
+    const data = profileOf(item);
+    setPicked({ instruments: listOf(data, 'instruments'), markets: listOf(data, 'markets') });
+  }, [content]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggle = async (field: Field, value: string) => {
+    if (saved === null) { setError('Tu perfil guardado no tiene el formato esperado: no se cambió.'); return; }
+    const before = picked;
+    const list = picked[field].includes(value) ? picked[field].filter((v) => v !== value) : [...picked[field], value];
+    const next = { ...picked, [field]: list };
+    setPicked(next); setPending(true); setError(null);
+    try {
+      await saveSpaceItem('profile', PROFILE_KEY, { title: item?.title ?? 'Perfil', format: 'json', visibility: item?.visibility ?? 'private',
+        content: JSON.stringify({ ...saved, instruments: next.instruments, markets: next.markets }) });
+      onChanged();
+    } catch {
+      setPicked(before);
+      setError(`No se guardó el cambio en ${field === 'instruments' ? 'instrumentos' : 'mercados'}.`);
+    } finally { setPending(false); }
+  };
+
+  return (
+    <section className="prefs-group">
+      <h2>Qué operás</h2>
+      <div className="prefs-block">
+        <span>Instrumentos</span>
+        <ChoiceChips label="Instrumentos" options={INSTRUMENTS} selected={picked.instruments} disabled={pending}
+          onToggle={(v) => void toggle('instruments', v)} />
+      </div>
+      <div className="prefs-block">
+        <span>Mercados</span>
+        <ChoiceChips label="Mercados" options={MARKETS} selected={picked.markets} disabled={pending}
+          onToggle={(v) => void toggle('markets', v)} />
+        {error && <div className="settings-error" role="alert">{error}</div>}
+      </div>
+    </section>
+  );
+}
 
 function MemoryEditor({ item, taken, onDone }: { item?: SpaceItem; taken: Set<string>; onDone: (saved: boolean) => void }) {
   const [title, setTitle] = useState(item?.title ?? '');
@@ -79,6 +167,8 @@ export function ProfileSettings({ items, onChanged }: { items: SpaceItem[]; onCh
           <input id="profile-name" className="prefs-input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} onBlur={saveName} />
         </div>
       </section>
+
+      <Universe item={own.find((i) => i.kind === 'profile' && i.key === PROFILE_KEY)} onChanged={onChanged} />
 
       <section className="prefs-group">
         <h2>Intereses</h2>

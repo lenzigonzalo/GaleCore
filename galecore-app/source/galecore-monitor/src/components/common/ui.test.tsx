@@ -5,6 +5,7 @@ import { MenuButton } from './ContextMenu';
 import { HelpTip } from './HelpTip';
 import { RefChip } from './RefChip';
 import { Segmented } from './Segmented';
+import { ChoiceChips } from './ChoiceChips';
 import { Switch } from './Switch';
 import { Status } from './Status';
 import { FigureStrip } from './FigureStrip';
@@ -103,4 +104,18 @@ test('tabla: la fila se elige con clic o con Enter y queda marcada; el faltante 
   rerender(<DataTable label="Pos" rows={rows} rowKey={r => r.id} selected="b" onSelect={pick} columns={[{ key: 'n', header: 'Instrumento' }, { key: 'p', header: 'Precio', numeric: true }]}/>);
   expect(screen.getByText('QQQ').closest('tr')).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByText('—')).toHaveClass('missing');
+});
+
+test('selección múltiple: cada tarjeta se marca y desmarca con su estado a la vista', () => {
+  function Host() {
+    const [v, setV] = useState<string[]>(['opciones']);
+    const toggle = (x: string) => setV(v.includes(x) ? v.filter(y => y !== x) : [...v, x]);
+    return <ChoiceChips label="Instrumentos" selected={v} onToggle={toggle} options={[{ value: 'opciones', label: 'Opciones' }, { value: 'etf', label: 'ETF' }]}/>;
+  }
+  render(<Host/>);
+  expect(screen.getByRole('group', { name: 'Instrumentos' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'ETF' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones' }));
+  expect(screen.getByRole('button', { name: 'ETF' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Opciones' })).toHaveAttribute('aria-pressed', 'false');
 });

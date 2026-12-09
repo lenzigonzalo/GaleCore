@@ -679,10 +679,34 @@ def _skill_with_code_line(label: str, piece: dict, folder: dict) -> str:
             f"<{scripts}>`): {str(folder.get('description', ''))[:140]}")
 
 
+INSTRUMENTS = {"acciones": "acciones", "etf": "ETF", "opciones": "opciones", "futuros": "futuros", "cedear": "CEDEAR",
+               "bonos-ar": "bonos argentinos", "on": "obligaciones negociables", "treasuries": "Treasuries",
+               "fci": "FCI", "cauciones": "cauciones", "cripto": "cripto", "monedas": "monedas"}
+MARKETS = {"nyse": "NYSE", "nasdaq": "Nasdaq", "cboe": "Cboe", "cme": "CME", "byma": "BYMA", "mae": "MAE",
+           "a3": "A3 Mercados", "cripto": "cripto"}
+
+
+def universe_line(piece: dict | None) -> str:
+    """WS-0128: what the trader operates (cards in `profile/perfil`), one line. It orders and picks examples; it does
+    not cut: anything else is answered just as fully."""
+    try:
+        data = json.loads(piece["content"]) if piece else {}
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    parts = []
+    for key, names, label in (("instruments", INSTRUMENTS, "opera"), ("markets", MARKETS, "mercados")):
+        chosen = [names[i] for i in data.get(key) or [] if isinstance(i, str) and i in names]
+        if chosen:
+            parts.append(f"{label}: {', '.join(chosen)}")
+    return f"  {' · '.join(parts)} (ordena y elige ejemplos; lo demás se responde igual)" if parts else ""
+
+
 def context(client: SpaceClient) -> str:
     """The session's opening summary: the trader's name, interests and memory (the whole profile, WS-0058), and what they have.
-    BF-0017: only the kinds it uses (convention, memory, skill), one call each, not the whole space."""
-    got = [client.items(k) for k in ("convention", "memory", "skill")]
+    BF-0017: only the kinds it uses (convention, memory, skill, profile), one call each, not the whole space."""
+    got = [client.items(k) for k in ("convention", "memory", "skill", "profile")]
     own = [i for g in got for i in g["items"]]
     shared = [i for g in got for i in g["shared"]]
     by_kind: dict[str, list[dict]] = {}
@@ -693,6 +717,8 @@ def context(client: SpaceClient) -> str:
     for key, label in {"como-te-llamo": "nombre", "intereses": "intereses"}.items():
         if text := " ".join(str(conventions.get(key, {}).get("content", "")).split()):
             lines.append(f"  {label}: {text}")
+    if line := universe_line(next((p for p in by_kind.get("profile", []) if p["key"] == "perfil"), None)):
+        lines.append(line)
     for m in by_kind.get("memory", []):  # title + one line each: short enough to go whole
         lines.append(f"  memoria — {m['title']}: " + " ".join(str(m.get("content", "")).split()))
     if by_kind.get("skill"):

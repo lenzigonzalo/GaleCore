@@ -142,7 +142,8 @@ class TestCatalog:
         entries = describe(load_catalog())
         assert {e["id"] for e in entries} == {"capability_builder", "research", "strategy_design", "strategy_followup",
                                               "alert_analysis", "market_story", "company_research", "scheduled_report",
-                                              "tablero", "html_board", "operaciones"}
+                                              "tablero", "html_board", "operaciones",
+                                              "opciones"}
         assert all(e["available"] for e in entries), entries
 
     def test_prepare_skills_are_built_in_and_need_no_catalog_entry(self):   # BF-0024
@@ -330,7 +331,7 @@ class TestCli:
         assert [e["id"] for e in data["entries"]] == ["capability_builder", "research", "strategy_design",
                                                     "strategy_followup", "market_story", "company_research",
                                                     "scheduled_report", "alert_analysis", "tablero", "html_board",
-                                                    "operaciones"]
+                                                    "operaciones", "opciones"]
 
     def test_save_search_show_revise(self, kb, space_env):
         env = {KNOWLEDGE_DIR_ENV: str(kb.base), **space_env}

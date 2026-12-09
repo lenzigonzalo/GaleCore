@@ -424,3 +424,26 @@ entries:
     controls:
       - "Writes only the trader's own space piece data/operaciones, with the trader's words; symbol, side, quantity, price and date are validated"
       - "Not checked - that the trade really happened or matches the broker account; it is what the trader said"
+
+  - id: opciones
+    kind: investigation
+    serves: >-
+      Las reglas de opciones del bróker del trader (hoy Tastytrade): buying power por estrategia, qué permite su nivel
+      y su cuenta, qué hace el bróker al vencer y ante una asignación, y la forma de operar que recomienda, con fuente
+      oficial; acompaña antes de entrar, no elige la operación.
+    example_requests:
+      - Cuánto buying power me ocupa un spread de crédito en Tastytrade
+      - Qué pasa si mi spread queda entre strikes al vencer
+      - Puedo vender un put descubierto en mi cuenta
+      - Cómo recomienda tastylive gestionar un strangle
+      - Me pueden asignar antes del vencimiento
+    skill: skills/opciones/SKILL.md
+    output_contract: galecore_ai.contracts.research.ResearchContent
+    galecore_capabilities: []
+    data_needs: []
+    flow:
+      - galecore get account.overview   # sólo si la duda es sobre su cuenta (margen, poder de compra)
+    stored_as: none
+    controls:
+      - "Read-only: explains mechanics with cited official sources; broker-specific numbers come from the account or are flagged to verify"
+      - "Not checked - that the broker applies these rules exactly; only Tastytrade is covered, other brokers are flagged to verify"

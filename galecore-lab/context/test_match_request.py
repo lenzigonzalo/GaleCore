@@ -73,3 +73,33 @@ def test_board_mention_without_intent(prompt):
 def test_board_request_in_any_sentence(prompt):
     unsure = {"confident": False, "options": [{"capability": "research", "serves": "x", "example": "y"}]}
     assert "[capacidad para este pedido] tablero" in run(prompt, unsure)
+
+
+def concept(prompt):
+    output = Output()
+    with patch("subprocess.run") as catalog, patch.object(sys, "stdout", output), \
+            patch.object(sys, "stdin", io.StringIO(json.dumps({"prompt": prompt}))), \
+            patch.dict(sys.modules, {"concepto": SimpleNamespace(NOT_TICKERS=set(), es_concepto=lambda *a: True)}), \
+            contextlib.suppress(SystemExit):
+        runpy.run_path(str(SCRIPT))
+    assert not catalog.called  # una definición no va al catálogo ni precarga mercado
+    return output.getvalue()
+
+
+def test_an_options_definition_brings_the_options_skill():  # WS-0128
+    text = concept("¿qué es una opción call?")
+    assert text.startswith("[capacidad para este pedido] opciones.\n[cómo responder]\nRespondé la duda concreta")
+    assert concept("¿qué es un dividendo?") == ""
+
+
+@pytest.mark.parametrize("prompt", ["¿cómo funciona el ejercicio de una opción?", "¿qué es el strike?",
+                                    "¿qué pasa con el margen si vendo un put?"])
+def test_options_definitions(prompt):  # WS-0128
+    assert concept(prompt).startswith("[capacidad para este pedido] opciones.")
+
+
+@pytest.mark.parametrize("prompt", ["¿qué es el margen bruto de una empresa?", "¿qué es el spread de un bono?",
+                                    "¿qué es el ejercicio fiscal?", "¿qué es la asignación de activos?",
+                                    "¿qué es un call center?", "¿qué opción me conviene para ahorrar?"])
+def test_words_shared_with_other_topics_do_not_bring_it(prompt):  # WS-0128, revisión
+    assert concept(prompt) == ""
