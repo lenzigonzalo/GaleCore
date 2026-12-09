@@ -705,7 +705,7 @@ def universe_line(piece: dict | None) -> str:
 
 def context(client: SpaceClient) -> str:
     """The session's opening summary: the trader's name, interests and memory (the whole profile, WS-0058), and what they have.
-    BF-0017: only the kinds it uses (convention, memory, skill), one call each, not the whole space."""
+    BF-0017: only the kinds it uses (convention, memory, skill, profile), one call each, not the whole space."""
     got = [client.items(k) for k in ("convention", "memory", "skill", "profile")]
     own = [i for g in got for i in g["items"]]
     shared = [i for g in got for i in g["shared"]]

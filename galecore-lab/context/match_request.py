@@ -46,11 +46,20 @@ prompt = event.get("prompt", "")
 if not prompt.strip():
     sys.exit(0)
 # WS-0128: una definición de opciones («cómo funciona el ejercicio de una opción») no usa mercado, pero sí el método
-# de la skill opciones (fuentes, cuenta chica); sólo su «Cómo responder», sin catálogo ni precarga.
-OPTIONS_WORD = re.compile(r"\b(opci[oó]n|opciones|puts?|calls?|ejercicio|asignaci[oó]n|vencimiento|buying power|"
-                          r"poder de compra|margen|rolear|roleo|strike|spread)\b", re.I)
+# de la skill opciones (fuentes, cuenta chica); sólo su «Cómo responder», sin catálogo ni precarga. Las palabras
+# propias de opciones alcanzan solas; las que también son de otra cosa (margen bruto, spread de un bono, ejercicio
+# fiscal) sólo cuentan de a dos.
+OPTIONS_SURE = re.compile(r"\b(puts?|calls?(?! cent)|strike|buying power|rolear|roleo|iron condor)\b", re.I)
+OPTIONS_MAYBE = re.compile(r"\b(opci[oó]n|opciones|ejercicio|asignaci[oó]n|vencimiento|poder de compra|margen|"
+                           r"spread|prima)\b", re.I)
+
+
+def about_options(text):
+    return bool(OPTIONS_SURE.search(text)) or len({m.lower() for m in OPTIONS_MAYBE.findall(text)}) >= 2
+
+
 if es_concepto(prompt, event.get("cwd")):  # una explicación no usa mercado ni vigilancia (WS-0050)
-    if OPTIONS_WORD.search(prompt):
+    if about_options(prompt):
         found = re.search(r"(?ms)^## +Cómo responder *\n(.*?)(?=^## |\Z)",
                           (SKILLS / "skills" / "opciones" / "SKILL.md").read_text(encoding="utf-8"))
         if found:

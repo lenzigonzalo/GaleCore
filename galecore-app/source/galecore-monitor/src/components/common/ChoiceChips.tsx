@@ -4,7 +4,7 @@ import './ui.css';
 /**
  * Selección múltiple (guía §6.1, WS-0128): tarjetas que se marcan y desmarcan con un clic, para elegir varias opciones
  * de una lista corta y estable (instrumentos, mercados). Cada una es un botón con `aria-pressed`; la marcada lleva el
- * tinte de selección y la marca turquesa. `hint` dice qué es cada opción al pasar el mouse (y lo lee el lector de
+ * tinte de selección, el borde turquesa y una ✓ (no sólo color). `hint` dice qué es cada opción al pasar el mouse (y lo lee el lector de
  * pantalla). Para una opción excluyente, `Segmented`; para listas largas, una búsqueda.
  */
 export interface Choice<T extends string> { value: T; label: string; hint?: string }
