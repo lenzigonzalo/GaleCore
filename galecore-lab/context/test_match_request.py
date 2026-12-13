@@ -103,3 +103,19 @@ def test_options_definitions(prompt):  # WS-0128
                                     "¿qué es un call center?", "¿qué opción me conviene para ahorrar?"])
 def test_words_shared_with_other_topics_do_not_bring_it(prompt):  # WS-0128, revisión
     assert concept(prompt) == ""
+
+
+@pytest.mark.parametrize("prompt", ["¿qué pasa si mi put vence dentro del dinero?",
+                                    "¿cuánto buying power me ocupa un iron condor?",
+                                    "me pueden asignar antes del vencimiento la opción que vendí?"])
+def test_an_options_question_the_catalog_is_unsure_of(prompt):  # BF-0034
+    unsure = {"confident": False, "options": [{"capability": "research", "serves": "x", "example": "y"}]}
+    text = run(prompt, unsure)
+    assert "[capacidad para este pedido] opciones." in text
+    assert "Respondé la duda concreta" in text
+
+
+@pytest.mark.parametrize("prompt", ["¿qué margen bruto tiene MSFT?", "¿cómo viene el spread de los bonos?"])
+def test_other_topics_the_catalog_is_unsure_of_keep_the_list(prompt):  # BF-0034
+    unsure = {"confident": False, "options": [{"capability": "research", "serves": "x", "example": "y"}]}
+    assert "[capacidad para este pedido]" not in run(prompt, unsure)
