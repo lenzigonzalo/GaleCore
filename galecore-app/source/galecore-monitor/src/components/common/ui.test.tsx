@@ -120,6 +120,17 @@ test('selección múltiple: cada tarjeta se marca y desmarca con su estado a la 
   expect(screen.getByRole('button', { name: 'Opciones' })).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('tarjetas: mientras guarda no aceptan clics y conservan el foco', () => {
+  const toggle = jest.fn();
+  render(<ChoiceChips label="Mercados" selected={[]} onToggle={toggle} disabled options={[{ value: 'cboe', label: 'Cboe' }]}/>);
+  const b = screen.getByRole('button', { name: 'Cboe' });
+  b.focus();
+  fireEvent.click(b);
+  expect(toggle).not.toHaveBeenCalled();
+  expect(b).toHaveAttribute('aria-disabled', 'true');
+  expect(b).toHaveFocus();
+});
+
 test('tarjetas: la ayuda la lee el lector de pantalla como descripción', () => {
   render(<ChoiceChips label="Mercados" selected={[]} onToggle={() => {}} options={[{ value: 'cboe', label: 'Cboe', hint: 'Opciones sobre índices y ETF' }, { value: 'cme', label: 'CME' }]}/>);
   expect(screen.getByRole('button', { name: 'Cboe' })).toHaveAccessibleDescription('Opciones sobre índices y ETF');
