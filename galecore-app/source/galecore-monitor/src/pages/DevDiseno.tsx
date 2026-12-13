@@ -5,6 +5,7 @@ import { ContextMenu, MenuButton, MenuItem } from '../components/common/ContextM
 import { HelpTip } from '../components/common/HelpTip';
 import { RefChip } from '../components/common/RefChip';
 import { Segmented } from '../components/common/Segmented';
+import { ChoiceChips } from '../components/common/ChoiceChips';
 import { Switch } from '../components/common/Switch';
 import { Status } from '../components/common/Status';
 import { FigureStrip } from '../components/common/FigureStrip';
@@ -79,6 +80,7 @@ const ROWS: Row[] = [
 
 export function DevDiseno() {
   const [variant, setVariant] = useState<'auto' | 'manual'>('manual');
+  const [picked, setPicked] = useState<string[]>(['Opciones', 'ETF']);
   const [range, setRange] = useState<'5m' | '15m' | '1h' | '1d'>('1h');
   const [on, setOn] = useState(true);
   const [pending, setPending] = useState(false);
@@ -146,6 +148,12 @@ export function DevDiseno() {
       <div className="dd-row">
         <Segmented label="Modo" value={variant} onChange={setVariant} options={[{ value: 'auto', label: 'Auto' }, { value: 'manual', label: 'Manual' }]}/>
         <Segmented label="Intervalo" value={range} onChange={setRange} options={[{ value: '5m', label: '5m' }, { value: '15m', label: '15m' }, { value: '1h', label: '1h' }, { value: '1d', label: '1D', disabled: 'Sin velas diarias para este símbolo' }]}/>
+      </div>
+      <h3>Selección múltiple</h3>
+      <div className="dd-row">
+        <ChoiceChips label="Instrumentos" selected={picked} onToggle={(x) => setPicked(picked.includes(x) ? picked.filter(y => y !== x) : [...picked, x])}
+          options={['Acciones', 'ETF', 'Opciones', 'Futuros', 'CEDEAR', 'Bonos argentinos', 'ON', 'Treasuries', 'FCI', 'Cauciones', 'Cripto', 'Monedas'].map(l => ({ value: l, label: l, hint: `Qué es ${l}` }))}/>
+        <ChoiceChips label="Deshabilitado" selected={['NYSE']} onToggle={() => {}} disabled options={[{ value: 'NYSE', label: 'NYSE' }, { value: 'BYMA', label: 'BYMA' }]}/>
       </div>
       <h3>Interruptor</h3>
       <div className="dd-row">

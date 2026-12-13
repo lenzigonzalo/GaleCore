@@ -98,13 +98,25 @@ def test_the_session_starts_with_who_the_trader_is(galecore):
     assert "perfil" not in text and "30 a 45 días" not in text and "agentes" not in text   # WS-0058: no trading profile
 
 
+def test_what_the_trader_operates_is_one_line_and_does_not_cut(galecore):  # WS-0128
+    _, client = galecore
+    cards = {"instruments": ["opciones", "etf", "inventado"], "markets": ["nyse", "cboe"], "risk_limits": ["2 %"]}
+    space.sync(client, [{**PIECES[0], "content": json.dumps(cards)}])
+    client.login()
+    text = space.context(client)
+    assert "  opera: opciones, ETF · mercados: NYSE, Cboe (ordena y elige ejemplos; lo demás se responde igual)" in text
+    assert "2 %" not in text and "inventado" not in text
+    assert space.universe_line(None) == "" and space.universe_line({"content": "no es json"}) == ""
+    assert space.universe_line({"content": json.dumps({"instruments": []})}) == ""
+
+
 def test_the_context_never_downloads_the_whole_space(galecore):  # BF-0017
     fake, client = galecore
     space.sync(client, PIECES)
     client.login()
     fake.reads.clear()
     space.context(client)
-    assert None not in fake.reads and sorted(fake.reads) == ["convention", "memory", "skill"]
+    assert None not in fake.reads and sorted(fake.reads) == ["convention", "memory", "profile", "skill"]
 
 
 def test_the_traders_own_skills_are_named_for_the_chat(galecore):  # WS-0054: created in the monitor, private

@@ -18,5 +18,12 @@ namespace DataFeed.Application.Data.Tastytrade.SymbolSearch
         /// consume cualquiera, así que no puede tener cableado el universo de una estrategia.
         /// </summary>
         public string? InstrumentTypes { get; set; }
+
+        /// <summary>
+        /// La pieza `profile/perfil` del usuario logueado (WS-0128), la pone el controller: con instrumentos y
+        /// mercados marcados, lo suyo va primero. No viene de la consulta.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string? ProfileJson { get; set; }
     }
 }

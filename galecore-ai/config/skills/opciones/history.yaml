@@ -1,0 +1,29 @@
+# Qué cambió en cada versión de opciones (WS-0128). La más nueva primero.
+skill_id: opciones
+versions:
+  - version: "2.1.0"
+    date: 2026-12-13
+    changes: >
+      Corte de la instrucción de no ejercer en Tastytrade: 15:30 de Chicago por mesa o chat (16:30 sólo sin garantía),
+      con su artículo de ayuda como fuente; si no está claro el bróker, la skill pregunta en vez de asumir Tastytrade.
+    feedback: []
+    owner_decision: >-
+      Revisión del PR #89 que trajo el owner (13/12, «fijate si va»): la skill ponía 16:30 como plazo normal;
+      verificado contra el centro de ayuda de Tastytrade, el corte es 15:30 CT.
+  - version: "2.0.0"
+    date: 2026-12-09
+    changes: >
+      Pasa a ser lo del bróker (pedido del owner): fuera la mecánica general que el modelo ya sabe y BYMA; SKILL.md
+      corto que elige el archivo del bróker y tastytrade.md con niveles, buying power por estrategia, mínimos,
+      Portfolio Margin, PDT eliminado (04/06/2026), vencimiento, asignación y la forma de operar de tastylive, de la
+      guía de margen de mayo de 2026 y páginas oficiales.
+    feedback: []
+    owner_decision: >-
+      «capaz que lo que tendría que aportar la skill es lógica de tastytrade e ibkr o del cboe, porque info general ya
+      la debe tener el propio llm» (09/12); alcance elegido: Tastytrade e IBKR.
+  - version: "1.0.0"
+    date: 2026-12-08
+    changes: >
+      Primera versión: mecánica de opciones (contrato, estilo, vencimientos, ejercicio y asignación, pin, margen y
+      buying power, roleo, cuenta chica, BYMA) con fuentes oficiales, para acompañar al trader antes de entrar.
+    feedback: []

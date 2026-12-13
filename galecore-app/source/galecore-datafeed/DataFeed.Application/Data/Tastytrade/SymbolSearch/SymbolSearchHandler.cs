@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using DataFeed.Application.App.Profile;
 using DataFeed.Infrastructure.Providers.Tastytrade;
 using DataFeed.Infrastructure.Providers.Tastytrade.Models;
 using MediatR;
@@ -20,6 +21,9 @@ namespace DataFeed.Application.Data.Tastytrade.SymbolSearch
     /// **No mapea con AutoMapper** a diferencia de sus vecinos de Data/Tastytrade: la respuesta no
     /// es el espejo del modelo del proveedor sino una proyección de cuatro campos, y un Profile
     /// para eso es un archivo que hace peor lo que hace este Select.
+    ///
+    /// WS-0128: con el perfil del usuario logueado, lo de sus instrumentos y mercados va primero (orden estable,
+    /// sin sacar nada).
     /// </summary>
     public class SymbolSearchHandler : IRequestHandler<SymbolSearchRequest, SymbolSearchResponse>
     {
@@ -48,6 +52,7 @@ namespace DataFeed.Application.Data.Tastytrade.SymbolSearch
 
             var items = found?.Data?.Items ?? new List<SymbolSearchItem>();
             var allowed = ParseInstrumentTypes(request.InstrumentTypes);
+            var universe = TraderUniverse.Parse(request.ProfileJson);
 
             return new SymbolSearchResponse
             {
@@ -66,6 +71,7 @@ namespace DataFeed.Application.Data.Tastytrade.SymbolSearch
                         InstrumentType = i.InstrumentType,
                         ListedMarket = i.ListedMarket,
                     })
+                    .OrderBy(r => universe.Matches(r.InstrumentType, r.ListedMarket) ? 0 : 1)
                     .ToList(),
             };
         }
