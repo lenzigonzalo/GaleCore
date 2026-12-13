@@ -50,8 +50,11 @@ Por contrato. «Ancho» es la distancia entre strikes.
 ## Vencimiento
 - **Auto-ejercicio:** toda opción sobre acción o ETF que vence dentro del dinero por USD 0,01 o más se ejerce sola; la
   vendida dentro del dinero queda asignada.
-- **Instrucción de no ejercer:** el comprador tiene en general hasta las 16:30 de Chicago para darla. Por eso una
-  vendida dentro del dinero puede no asignarse y una fuera del dinero sí.
+- **Instrucción de no ejercer (DNE):** el cliente de Tastytrade la da llamando a la mesa (312-724-7075) o por chat
+  **antes de las 15:30 de Chicago** (18:30 en Argentina con el horario de invierno de EE. UU., 17:30 con el de verano).
+  Entre las 15:30 y las 16:30 la procesan «en la medida de lo posible», sin garantía; las 16:30 es el corte de la OCC
+  para los profesionales. Como del otro lado alguien puede no ejercer, una vendida dentro del dinero puede no asignarse
+  y una fuera del dinero sí.
 - **Riesgo después del cierre:** una vendida fuera del dinero al cierre puede terminar asignada por un movimiento
   posterior. La única forma de sacarse ese riesgo es cerrar las vendidas antes del vencimiento.
 - **Riesgo de pin en spreads:** si el subyacente cierra entre los strikes, la pata vendida se asigna y la comprada
@@ -90,5 +93,7 @@ Por contrato. «Ancho» es la distancia entre strikes.
   asignación.
 - tastytrade.com/learn: «trading-permissions», «margin-vs-cash-accounts», «intraday-margin» (PDT, déficits),
   «short-put», «short-put-vertical-spread» (auto-ejercicio, hora de no ejercer, riesgo después del cierre).
+- Centro de ayuda de Tastytrade: «Do Not Exercise Request (DNE)» (artículo 43000472843; corte de las 15:30 CT, mesa y
+  chat, 16:30 sin garantía).
 - tastylive.com: «how-to-use-options-strategies-amp-key-mechanics-takeaways», «managing-short-vertical-spreads»,
   «concepts-strategies/strangle».

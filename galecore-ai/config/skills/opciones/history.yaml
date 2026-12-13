@@ -1,6 +1,15 @@
 # Qué cambió en cada versión de opciones (WS-0128). La más nueva primero.
 skill_id: opciones
 versions:
+  - version: "2.1.0"
+    date: 2026-12-13
+    changes: >
+      Corte de la instrucción de no ejercer en Tastytrade: 15:30 de Chicago por mesa o chat (16:30 sólo sin garantía),
+      con su artículo de ayuda como fuente; si no está claro el bróker, la skill pregunta en vez de asumir Tastytrade.
+    feedback: []
+    owner_decision: >-
+      Revisión del PR #89 que trajo el owner (13/12, «fijate si va»): la skill ponía 16:30 como plazo normal;
+      verificado contra el centro de ayuda de Tastytrade, el corte es 15:30 CT.
   - version: "2.0.0"
     date: 2026-12-09
     changes: >

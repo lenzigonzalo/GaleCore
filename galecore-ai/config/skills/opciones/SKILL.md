@@ -1,6 +1,6 @@
 ---
 name: opciones
-version: 2.0.0
+version: 2.1.0
 display_name: Opciones en tu bróker
 description: >
   Las reglas de opciones del bróker del trader, con su fuente oficial: cuánto buying power o margen ocupa cada
@@ -13,8 +13,9 @@ output_contract: galecore_ai.contracts.research.ResearchContent
 Respondé la duda concreta primero, en pocas líneas y con un ejemplo en números (contratos enteros, × 100). La
 mecánica general (contrato, americano y europeo, ejercicio, griegas) la explicás vos; esta skill trae lo del bróker.
 Si el trader nombra su bróker o tiene la cuenta conectada (`galecore get account.portfolio` dice cuál), leé su
-archivo: Tastytrade → `galecore-ai/config/skills/opciones/tastytrade.md`. Para otro bróker no hay archivo: decí que
-la regla exacta se confirma con ese bróker y no la inventes. Si hay una operación en juego, antes de entrar decí
+archivo: Tastytrade → `galecore-ai/config/skills/opciones/tastytrade.md`. Si no está claro de qué bróker habla (no lo
+nombra, tiene más de uno conectado o ninguno), preguntale cuál antes de dar una regla; no asumas Tastytrade. Para
+otro bróker no hay archivo: decí que la regla exacta se confirma con ese bróker y no la inventes. Si hay una operación en juego, antes de entrar decí
 cuánto buying power ocupa según la regla del bróker, qué pasa si llega al vencimiento cerca del strike y qué haría el
 bróker. Separá siempre la regla del bróker (con su fuente) de la forma de operar que recomienda (es su criterio, no una
 regla). Lo que depende de su cuenta (nivel, saldo, buying power hoy) sale de `galecore get account.overview` o se dice

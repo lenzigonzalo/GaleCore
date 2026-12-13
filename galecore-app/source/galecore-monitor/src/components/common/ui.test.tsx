@@ -119,3 +119,9 @@ test('selección múltiple: cada tarjeta se marca y desmarca con su estado a la 
   expect(screen.getByRole('button', { name: 'ETF' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('button', { name: 'Opciones' })).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('tarjetas: la ayuda la lee el lector de pantalla como descripción', () => {
+  render(<ChoiceChips label="Mercados" selected={[]} onToggle={() => {}} options={[{ value: 'cboe', label: 'Cboe', hint: 'Opciones sobre índices y ETF' }, { value: 'cme', label: 'CME' }]}/>);
+  expect(screen.getByRole('button', { name: 'Cboe' })).toHaveAccessibleDescription('Opciones sobre índices y ETF');
+  expect(screen.getByRole('button', { name: 'CME' })).not.toHaveAttribute('aria-describedby');
+});

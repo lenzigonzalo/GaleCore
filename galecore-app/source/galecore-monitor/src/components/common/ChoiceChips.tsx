@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import './ui.css';
 
 /**
@@ -12,9 +12,11 @@ export interface Choice<T extends string> { value: T; label: string; hint?: stri
 export function ChoiceChips<T extends string>({ label, options, selected, onToggle, disabled }: {
   label: string; options: Choice<T>[]; selected: readonly T[]; onToggle: (value: T) => void; disabled?: boolean;
 }) {
+  const id = useId();
   return <div className="ui-choices" role="group" aria-label={label}>
     {options.map(o => <button key={o.value} type="button" aria-pressed={selected.includes(o.value)} disabled={disabled}
-      title={o.hint} aria-description={o.hint}
+      title={o.hint} aria-describedby={o.hint ? `${id}-${o.value}` : undefined}
       onClick={() => onToggle(o.value)}>{o.label}</button>)}
+    {options.filter(o => o.hint).map(o => <span key={o.value} id={`${id}-${o.value}`} hidden>{o.hint}</span>)}
   </div>;
 }
