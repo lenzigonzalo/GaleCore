@@ -605,6 +605,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       if(brokers)context+=brokers.instructions;
       // Sin esto Codex espera los comandos de a 1 s y cada espera es una vuelta entera del modelo (WS-0123).
       context+=CODEX_WAITS;
+      const added=[...(brokers?[{name:'instrucciones de los brókers conectados',size:Buffer.byteLength(brokers.instructions)}]:[]),{name:'cómo esperar los comandos (Codex)',size:Buffer.byteLength(CODEX_WAITS)}];
       // Codex no lee instrucciones de un archivo suelto: van como perfil (<CODEX_HOME>/<nombre>.config.toml, -p).
       const name='galecore-lab-'+chat.id, file=path.join(environment().CODEX_HOME||path.join(os.homedir(),'.codex'),name+'.config.toml');
       fs.writeFileSync(file,'developer_instructions = '+JSON.stringify(context)+'\n');
@@ -617,17 +618,19 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       // Si el archivo falta, Codex usa las suyas en vez de fallar el turno.
       const instructions=path.join(__dirname,'codex-instructions.md');
       const base=fs.existsSync(instructions)?['-c','model_instructions_file='+JSON.stringify(instructions)]:[];
+      if(base.length)added.push({name:'instrucciones base del Lab para Codex',size:fs.statSync(instructions).size});
       const args=['--no-daemon','exec','--json','--skip-git-repo-check','-p',name,...base,...modelFlags(chat),...(mode==='auto'?['--approve-for-me']:[]),...sandbox];
       // --approve-for-me ya usa el sandbox workspace-write y Codex rechaza los dos juntos (0.164): en Auto no va --sandbox.
       // `exec resume` no tiene --sandbox: ahí el sandbox del modo (p. ej. read-only) va como -c, antes de `resume`.
       const box=mode==='auto'?[]:chat.nativeId?['-c','sandbox_mode='+JSON.stringify(mode)]:['--sandbox',mode];
-      return {file,args:chat.nativeId?[...args,...box,'resume',chat.nativeId,'-']:[...args,...box,'-C',p.dir,'-']};
+      return {file,added,args:chat.nativeId?[...args,...box,'resume',chat.nativeId,'-']:[...args,...box,'-C',p.dir,'-']};
     }
     // Claude: con la configuración propia del Lab (CLAUDE_CONFIG_DIR, fuente `user`: sin los plugins ni hooks de la PC); los conectores de claude.ai se cargan y se niegan los apagados en Configuración (WS-0091); los permisos
     // (web después de GaleCore, sin tocar el código) salen de knowledge/.claude/settings.json. Sonnet/medium por defecto
     // (GALECORE_LAB_MODEL / GALECORE_LAB_EFFORT).
     const broker=claudeConnectors(local);
     if(broker)context+=broker.instructions;
+    const added=broker?.instructions?[{name:'instrucciones de los brókers conectados',size:Buffer.byteLength(broker.instructions)}]:[];
     const file=path.join(local,'contexts',chat.id+'.md');fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,context);
     // Un solo --settings: el del producto con las reglas del usuario (lab-permissions.js) y las de IOL si va.
     const settings=mergedSettings(kb,local);
@@ -638,7 +641,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     const args=['-p',...modelFlags(chat),'--input-format','stream-json','--output-format','stream-json','--verbose','--append-system-prompt-file',file,
       '--permission-prompt-tool','stdio','--permission-mode',mode,
       '--setting-sources','user,project,local','--settings',settingsFile];
-    return {file,args:chat.nativeId?[...args,'--resume',chat.nativeId]:args};
+    return {file,added,args:chat.nativeId?[...args,'--resume',chat.nativeId]:args};
   }
   function send(chat, words, options={}){
     const mode=permissionMode(chat.provider,options.mode);
@@ -673,9 +676,11 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     function finish(code,stderr=''){if(done)return;done=true;jobs.delete(chat.id);clearInterval(job.mark);touchChatMark();chat.permission=null;for(const t of chat.tasks||[])if(t.status==='running')t.status='ended';chat.state=chat.state==='cancelled'?'cancelled':code===0&&!chat.error?'idle':'failed';chat.activity='';if(code!==0&&!chat.error&&chat.state!=='cancelled')chat.error=engineFailure(chat.provider,stderr);try{const m=latestMapa(p.dir,started);if(m)chat.mapa=m;}catch{ /* sin mapa, el chat sigue */ }saveChat(chat);if(job.file)fs.rmSync(job.file,{force:true});for(const x of ['.settings.json'])fs.rmSync(path.join(local,'contexts',chat.id+x),{force:true});script('commit_knowledge.py',{cwd:p.dir}).then(out=>{if(!out)return;console.error('[lab] respaldo de knowledge/: '+out);chat.notice=[chat.notice,'Respaldo: '+out].filter(Boolean).join(' ');saveChat(chat);});   /* una falla de respaldo nunca queda callada (WS-0113) */try{onAgentRequest();}catch{ /* el aviso es best-effort */ }}
     Promise.all([script('session_context.py',{prompt:words,cwd:p.dir}),script('match_request.py',{prompt:words,cwd:p.dir})]).then(([facts,asked])=>{
       if(chat.state==='cancelled')return finish(1);
-      ask.context={facts,asked,fixed:{product:Buffer.byteLength(product),project:p.id,projectSize:Buffer.byteLength(here),...(resume?{resume:Buffer.byteLength(resume)}:{})}};saveChat(chat);  // lo mide el arnés de pruebas y lo ve el trader en «Qué recibió el modelo» (WS-0129); lo fijo va por nombre y tamaño
       const context=[resume,product,here,facts,asked].filter(Boolean).join('\n\n');
       const engine=engineArgs(chat,p,context,mode);job.file=engine.file;
+      // Lo mide el arnés de pruebas y lo ve el trader en «Qué recibió el modelo» (WS-0129): el pedido tal cual (menciones,
+      // aviso de reemplazo), los hechos y la capacidad; lo fijo y lo que suma el adaptador del motor, por nombre y tamaño.
+      ask.context={...(options.preface?{preface:options.preface}:{}),facts,asked,fixed:{product:Buffer.byteLength(product),project:p.id,projectSize:Buffer.byteLength(here),...(resume?{resume:Buffer.byteLength(resume)}:{}),...(engine.added?.length?{adapter:engine.added}:{})}};saveChat(chat);
       const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:{...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',GALECORE_CHAT_ID:chat.id||'',GALECORE_PROJECT_ID:p.id||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})},windowsHide:true,stdio:['pipe','pipe','pipe']});
       const decoder=new StringDecoder('utf8');let pending='';
       const claude=chat.provider!=='codex';
@@ -974,8 +979,9 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
         // Editar el último mensaje (WS-0067): el motor no rebobina; el Lab saca del transcript ese pedido y su respuesta y le avisa que el texto nuevo lo reemplaza.
         let prompt;if(b.replace===true){if(jobs.has(c.id))throw fail('La conversación está respondiendo.',409);const at=c.messages.map(m=>m.role).lastIndexOf('user');if(at<0)throw fail('No hay un mensaje para reemplazar.',409);const old=c.messages[at].text;c.messages.splice(at);saveChat(c);if(b.retry!==true)prompt='[Este mensaje reemplaza al pedido anterior ("'+old.replace(/\s+/g,' ').slice(0,300)+'"): ignorá ese pedido y tu respuesta; lo que ya hiciste en archivos sigue ahí.]\n\n'+text;}
         const mentions=mentionLine(b.mentions,root);if(mentions)prompt=mentions+'\n\n'+(prompt||text);
+        const preface=prompt?prompt.slice(0,prompt.length-text.length).trim():'';   // menciones y aviso de reemplazo, tal cual los recibe el motor
         const refs=refsOf(b.refs),block=refsBlock(refs);if(block)prompt=block+'\n\n'+(prompt||text);
-        json(res,202,send(c,words,{mode:b.mode,attachments:files,prompt:prompt||text,refs,refsText:block}));return true;}
+        json(res,202,send(c,words,{mode:b.mode,attachments:files,prompt:prompt||text,refs,refsText:block,preface}));return true;}
       if(req.method==='POST'&&parts[2]==='rename'){const title=String((await readBody(req)).title||'').trim();if(!title||title.length>100)throw fail('Indicá un nombre de hasta 100 caracteres.');c.title=title;c.titleLocked=true;saveChat(c);json(res,200,{id:c.id,title});return true;}
       // Mover la conversación a otro proyecto (WS-0107): el proyecto destino tiene que existir y la conversación no puede estar respondiendo.
       if(req.method==='POST'&&parts[2]==='move'){const to=String((await readBody(req)).project||'').trim();project(to);if(jobs.has(c.id))throw fail('La conversación está respondiendo. Detenela antes de moverla.',409);c.project=to;saveChat(c);json(res,200,{id:c.id,project:to});return true;}

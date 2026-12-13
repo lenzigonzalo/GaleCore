@@ -112,7 +112,7 @@ const money = (n: number) => fmtCurrency(n);
 function accountRefs(o: AccountOverview): ChatRef[] {
   const at = visto();
   const cuenta: ChatRef = { id: 'cuenta:tastytrade', kind: 'cuenta', label: 'Tastytrade', at,
-    summary: [`valor ${fmtAmount(o.netLiq)}`, `efectivo ${fmtAmount(o.cash)}`, o.dayPnl != null ? `hoy ${fmtAmount(o.dayPnl, 'USD', { signed: true })}` : '',
+    summary: ['cuenta real', `valor ${fmtAmount(o.netLiq)}`, `efectivo ${fmtAmount(o.cash)}`, o.dayPnl != null ? `hoy ${fmtAmount(o.dayPnl, 'USD', { signed: true })}` : '',
       o.maxRiskPct != null ? `riesgo máximo ${fmtPct(o.maxRiskPct).replace(/^\+/, '')}` : '', `${o.positions.length} posiciones`].filter(Boolean).join(' · '),
     tools: ['galecore get account.overview', 'galecore get account.spreads'] };
   const symbols = Array.from(new Set(o.positions.map(p => p.symbol)));

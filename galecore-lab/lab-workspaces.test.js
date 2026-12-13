@@ -694,6 +694,8 @@ test('GET /skills/platform lee las skills del catálogo en vivo y la mención de
  const prompt=sent.join('\n');
  assert.ok(prompt.includes(JSON.stringify('aplicá la skill «Demo skill» (leela en '+path.join(cfg,'skills','demo','SKILL.md')+' y seguila)').slice(1,-1)));   // el stdin va como JSON
  assert.ok(!prompt.includes('Nada')&&!prompt.includes('space show skill/demo'));
+ const ctx=(await route(service,'GET','/chats/'+chat.id)).value.messages[0].context;   // «Qué recibió el modelo» (WS-0129): la línea de la skill, tal cual
+ assert.match(ctx.preface,/aplicá la skill «Demo skill»/);assert.ok(!ctx.preface.includes('/demo'));
 });
 function boardService(execute){const base=fs.mkdtempSync(path.join(os.tmpdir(),'gc-lab-test-'));const kb=path.join(base,'knowledge'),local=path.join(base,'local');fs.mkdirSync(kb);fs.mkdirSync(local);return {base,service:createWorkspaces({root:base,kb,local,binaries:{codex:null,claude:null},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],execute})};}
 test('WS-0107: boards/library y boards/apply llaman al harness sin modelo y devuelven su JSON tal cual',async t=>{

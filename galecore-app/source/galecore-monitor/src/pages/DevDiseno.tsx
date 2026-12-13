@@ -142,6 +142,8 @@ export function DevDiseno() {
         <RefChip kind="instrumento" label="SPY" onOpen={() => setLog('Abrir SPY')}/>
         <RefChip kind="tablero" label="Gamma de SPY por vencimiento" onOpen={() => setLog('Abrir tablero')}/>
         <RefChip kind="estrategia" label="RPF · Disparo por prima real con un nombre bastante largo"/>
+        <RefChip kind="cartera" label="Tu cartera" hint="total 20.870,18 USD"/>
+        <RefChip kind="dato" label="Brecha CCL · Dólares" onRemove={() => setLog('Quitar dato')}/>
         {chips.map(c => <RefChip key={c} kind={c.startsWith('Cuenta') ? 'cuenta' : 'grafico'} label={c} onRemove={() => setChips(chips.filter(x => x !== c))}/>)}
       </div>
       <h3>Selector segmentado</h3>

@@ -465,7 +465,7 @@ export function pieceRef(project: string, name: string, boardTitle: string, p: B
   return { id: `dato:${project}/${name}/${p.id}`, kind: 'dato', label: `${p.title} · ${boardTitle}`, at: visto(),
     summary: [p.info?.what !== p.title ? p.info?.what : '', `fuente: GaleCore ${source}`, p.refresh === 'live' ? 'en vivo' : `se actualiza ${REFRESH_TEXT[p.refresh] ?? p.refresh}`, updated,
       p.info?.origin ? `de dónde sale: ${p.info.origin}` : '',
-      p.capability ? `cómo se calcula: lo dice el campo «returns» de ${p.capability} en galecore list` : 'cómo se calcula: el tablero no lo declara'].filter(Boolean).join(' · '),
+      p.capability ? `cómo se calcula: buscalo en el campo «returns» de ${p.capability} (galecore list); si no lo dice, GaleCore no lo declara` : 'cómo se calcula: el tablero no lo declara'].filter(Boolean).join(' · '),
     tools: p.capability ? [`galecore get ${source}`, 'galecore list'] : [] };
 }
 

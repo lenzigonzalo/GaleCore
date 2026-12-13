@@ -39,6 +39,18 @@ test('qué recibió el modelo: cada bloque de los hechos en su capa y lo fijo po
   expect(by['Siempre']).toContain('PRODUCT.md, 15 KB');
   expect(by['Siempre']).toContain('Proyecto personal');
   expect(by['Puede buscar']).toContain('carpeta del proyecto personal');
+  expect(layers[0].line).toBe('Tu cartera');   // la línea cerrada nombra lo que viajó, no el encabezado
+});
+
+test('qué recibió el modelo: el pedido tal cual, lo que suma el adaptador y el espacio fallido en el perfil', () => {
+  const layers = receivedLayers({ id: 'm', role: 'user', text: '/demo', at: '',
+    context: { preface: 'aplicá la skill «Demo»', facts: '[reloj] Ahora\n[espacio del trader] consulta fallida', asked: '',
+      fixed: { product: 2048, project: 'personal', adapter: [{ name: 'instrucciones de los brókers conectados', size: 3072 }] } } });
+  const by = Object.fromEntries(layers.map(l => [l.title, l.text]));
+  expect(by['Con tu pedido']).toBe('aplicá la skill «Demo»');
+  expect(by['Tu perfil']).toContain('consulta fallida');
+  expect(by['Del momento']).toBe('[reloj] Ahora');
+  expect(by['Siempre']).toContain('Instrucciones de los brókers conectados (3 KB)');
 });
 
 test('un dato de tablero dice fuente, si está en vivo, cuándo se leyó y dónde está cómo se calcula', () => {

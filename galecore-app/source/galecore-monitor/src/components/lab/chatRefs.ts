@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
+import type { RefKind } from '../common/RefChip';
 
 /**
  * Referencias del chat (WS-0107/0118, 08/12): lo que el trader eligió como contexto de una conversación. Una referencia
@@ -67,6 +68,10 @@ export const useChatRefs = create<State>((set, get) => ({
   }),
   reset: () => { set({ attached: {}, offered: {}, recent: [] }); save({}); },
 }));
+
+/** El tipo legible de la referencia, al ícono del chip (guía §6.1). */
+const KIND: Record<string, RefKind> = { 'posición': 'posicion', 'gráfico': 'grafico', documento: 'archivo' };
+export const refKind = (kind: string): RefKind => KIND[kind] ?? (kind as RefKind);
 
 const NONE: ChatRef[] = [];
 const RECENT = 8;
