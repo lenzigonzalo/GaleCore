@@ -239,7 +239,7 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
   // que se comparaba. No se pega solo a ningún chat: el trader lo suma con el «+» de la caja.
   const capas = CHART_LAYERS.filter(l => layers.on[l.id]).map(l => l.name);
   useOfferRefs(lab ? 'grafico:' + (active ?? '') : 'mercado', active ? [{ id: `grafico:${active}:${interval.id}`, kind: 'gráfico', label: `${active} · ${interval.label}`, at: visto(),
-    summary: [`velas de ${interval.label} de los últimos ${interval.fromDays} días`, ticker?.price ? `último ${ticker.price.toLocaleString('es-AR')}` : '',
+    summary: [`velas de ${interval.label} de los últimos ${interval.fromDays} días`,
       capas.length ? `capas a la vista: ${capas.join(', ')}` : '', compare.length ? `vencimientos comparados: ${compare.join(', ')}` : ''].filter(Boolean).join(' · '),
     tools: [`galecore get market_data.candles --symbol ${active} --param interval=${interval.id}`, `galecore get market_data.quote --symbol ${active}`, `galecore get compute.gex_analysis --symbol ${active}`] }] : []);
 

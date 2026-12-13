@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import apiClient from '../api/client';
-import { fmtCurrency, fmtPct, fmtPnl, etDateParts } from '../utils/formatters';
+import { fmtAmount, fmtCurrency, fmtPct, fmtPnl, etDateParts } from '../utils/formatters';
 import { AccountOverview, PositionLine, STRIKE_ALERT_KEY, StrikeAlertSettings, describeAccountError, fetchAccountOverview } from '../api/account';
 import { fetchSpace } from '../api/space';
 import { readStrikeSettings, saveStrikeSettings } from '../components/settings/StrikeAlertForm';
@@ -112,7 +112,7 @@ const money = (n: number) => fmtCurrency(n);
 function accountRefs(o: AccountOverview): ChatRef[] {
   const at = visto();
   const cuenta: ChatRef = { id: 'cuenta:tastytrade', kind: 'cuenta', label: 'Tastytrade', at,
-    summary: [`valor ${money(o.netLiq)}`, `efectivo ${money(o.cash)}`, o.dayPnl != null ? `hoy ${fmtPnl(o.dayPnl)}` : '',
+    summary: [`valor ${fmtAmount(o.netLiq)}`, `efectivo ${fmtAmount(o.cash)}`, o.dayPnl != null ? `hoy ${fmtAmount(o.dayPnl, 'USD', { signed: true })}` : '',
       o.maxRiskPct != null ? `riesgo máximo ${fmtPct(o.maxRiskPct).replace(/^\+/, '')}` : '', `${o.positions.length} posiciones`].filter(Boolean).join(' · '),
     tools: ['galecore get account.overview', 'galecore get account.spreads'] };
   const symbols = Array.from(new Set(o.positions.map(p => p.symbol)));
@@ -120,9 +120,9 @@ function accountRefs(o: AccountOverview): ChatRef[] {
     const rows = o.positions.filter(p => p.symbol === sym);
     const lines = rows.map(p => [STRUCTURE[p.structure] ?? p.structure, p.quantity !== 1 ? `×${p.quantity}` : '',
       [p.shortPutStrike, p.longPutStrike, p.shortCallStrike, p.longCallStrike].filter(v => v != null).join('/'),
-      p.expiration ? `vence ${p.expiration}` : '', p.pnl != null ? `resultado ${fmtPnl(p.pnl)}` : ''].filter(Boolean).join(' ')).join('; ');
+      p.expiration ? `vence ${p.expiration}` : '', p.pnl != null ? `resultado ${fmtAmount(p.pnl, 'USD', { signed: true })}` : ''].filter(Boolean).join(' ')).join('; ');
     return { id: 'posicion:tastytrade:' + sym, kind: 'posición', label: `${sym} · Tastytrade`, at,
-      summary: [rows[0].spot != null ? `${sym} ${money(rows[0].spot)}` : '', lines].filter(Boolean).join(' · '),
+      summary: [rows[0].spot != null ? `${sym} ${fmtAmount(rows[0].spot)}` : '', lines].filter(Boolean).join(' · '),
       tools: [`galecore get account.exposure --param underlying=${sym}`, `galecore get market_data.quote --symbol ${sym}`] };
   })];
 }

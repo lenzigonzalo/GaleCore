@@ -29,7 +29,7 @@ test('qué recibió el modelo: cada bloque de los hechos en su capa y lo fijo po
   const layers = receivedLayers({ id: 'm', role: 'user', text: 'hola', at: '',
     refs: [{ id: 'cartera:todas', kind: 'cartera', label: 'Tu cartera', tools: ['galecore get account.portfolio'] }], refsText: '[Referencias…]\n- Tu cartera',
     context: { facts: '[reloj] Ahora\r\n[mercado] SPY 700\r\n[mapa de GaleCore] Lo que sirve\r\n- market_data: quote\r\n[espacio] demo\r\n  nombre: Gonza', asked: '[capacidades] ninguna',
-      fixed: { product: 15360, project: 'Proyecto: personal, carpeta x.' } } });
+      fixed: { product: 15360, project: 'personal', projectSize: 1600 } } });
   const by = Object.fromEntries(layers.map(l => [l.title, l.text]));
   expect(Object.keys(by)).toEqual(['Referencias', 'Del momento', 'Tu perfil', 'Puede buscar', 'Siempre']);
   expect(by['Del momento']).toBe('[reloj] Ahora\n[mercado] SPY 700');
@@ -37,6 +37,8 @@ test('qué recibió el modelo: cada bloque de los hechos en su capa y lo fijo po
   expect(by['Puede buscar']).toContain('Tu cartera: galecore get account.portfolio');
   expect(by['Puede buscar']).toContain('- market_data: quote');
   expect(by['Siempre']).toContain('PRODUCT.md, 15 KB');
+  expect(by['Siempre']).toContain('Proyecto personal');
+  expect(by['Puede buscar']).toContain('carpeta del proyecto personal');
 });
 
 test('un dato de tablero dice fuente, si está en vivo, cuándo se leyó y dónde está cómo se calcula', () => {

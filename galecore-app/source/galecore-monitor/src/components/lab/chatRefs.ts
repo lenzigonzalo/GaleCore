@@ -60,8 +60,9 @@ export const useChatRefs = create<State>((set, get) => ({
     const gone = (s.offered[source] ?? []).filter(r => !refs.some(x => x.id === r.id));
     if (!gone.length) return { offered: { ...s.offered, [source]: refs }, recent: s.recent };
     const all = [...gone, ...s.recent.filter(r => !gone.some(g => g.id === r.id))];
-    // Los datos sueltos de un tablero llevan su propio tope: un tablero grande no tapa la cartera ni lo demás.
-    const recent = [...all.filter(r => r.kind !== 'dato').slice(0, RECENT), ...all.filter(r => r.kind === 'dato').slice(0, RECENT)];
+    // Datos de tablero y posiciones llevan su propio tope: un tablero grande o muchas posiciones no tapan lo demás.
+    const group = (r: ChatRef) => r.kind === 'dato' || r.kind === 'posición' ? r.kind : '';
+    const recent = ['', 'posición', 'dato'].flatMap(g => all.filter(r => group(r) === g).slice(0, RECENT));
     return { offered: { ...s.offered, [source]: refs }, recent };
   }),
   reset: () => { set({ attached: {}, offered: {}, recent: [] }); save({}); },
@@ -86,12 +87,10 @@ export function recentFor(recent: ChatRef[], offered: ChatRef[], attached: ChatR
 /** Una vista ofrece lo que muestra mientras está visible; al ocultarse o desmontarse, deja de ofrecerlo. */
 export function useOfferRefs(source: string, refs: ChatRef[], visible = true) {
   const sig = visible ? JSON.stringify(refs) : '';
-  useEffect(() => {
-    const { offer } = useChatRefs.getState();
-    offer(source, visible ? refs : NONE);
-    return () => offer(source, NONE);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, sig]);
+  // Un cambio de contenido (la hora, un número nuevo) reemplaza lo ofrecido sin pasar por vacío; sólo al ocultarse o
+  // desmontarse deja de ofrecerse (y pasa a «visto antes»).
+  useEffect(() => { useChatRefs.getState().offer(source, visible ? refs : NONE); }, [source, sig]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => useChatRefs.getState().offer(source, NONE), [source]);
 }
 
 /** Hora corta de lo visible (es-AR). */

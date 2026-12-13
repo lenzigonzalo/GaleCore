@@ -31,8 +31,10 @@ export function receivedLayers(m: ChatMessage): Layer[] {
     { key: 'refs', title: 'Referencias', text: m.refsText || '' },
     { key: 'now', title: 'Del momento', text: pick(t => t !== 'mapa de GaleCore' && t !== 'espacio') },
     { key: 'profile', title: 'Tu perfil', text: pick(t => t === 'espacio') },
-    { key: 'search', title: 'Puede buscar', text: [tools, pick(t => t === 'mapa de GaleCore'), m.context?.asked || ''].filter(Boolean).join('\n\n') },
-    { key: 'fixed', title: 'Siempre', text: fixed ? [`Núcleo del producto (PRODUCT.md, ${kb(fixed.product)})`, fixed.project,
+    { key: 'search', title: 'Puede buscar', text: [tools, pick(t => t === 'mapa de GaleCore'), m.context?.asked || '',
+      fixed ? `Los archivos de la carpeta del proyecto ${fixed.project} (los lee con sus herramientas).` : ''].filter(Boolean).join('\n\n') },
+    { key: 'fixed', title: 'Siempre', text: fixed ? [`Núcleo del producto (PRODUCT.md, ${kb(fixed.product)})`,
+      `Proyecto ${fixed.project}: carpeta, estrategias e instrucciones del Lab${fixed.projectSize ? ` (${kb(fixed.projectSize)})` : ''}`,
       fixed.resume ? `Final de la conversación anterior (${kb(fixed.resume)})` : ''].filter(Boolean).join('\n') : '' },
   ].filter(l => l.text.trim());
 }
