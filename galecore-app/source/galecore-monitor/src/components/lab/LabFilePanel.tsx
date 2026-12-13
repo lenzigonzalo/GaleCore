@@ -5,6 +5,7 @@ import { LabMarkdown } from './LabMarkdown';
 import { LabFilePreview, isHtmlFile, isImageFile } from './LabFilePreview';
 import { LabTable, isSheetFile } from './LabTable';
 import { LabBoard } from './LabBoard';
+import { useOfferRefs, visto } from './chatRefs';
 import type { MarketProps } from './LabWork';
 import './LabMapa.css';
 
@@ -20,6 +21,10 @@ export function LabFilePanel({ projectId, folder, path, board = false, onOpen, t
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState('');
   const url = '/workspaces/' + encodeURIComponent(projectId) + '/files?path=' + encodeURIComponent(path);
+  // Contexto del chat (WS-0129): el documento abierto viaja como ruta; el motor lo lee y, si se le pide, lo edita.
+  useOfferRefs('archivo:' + projectId + '/' + path, board || isImageFile(path) ? [] : [{ id: `documento:${projectId}/${path}`, kind: 'documento',
+    label: path.split('/').pop() || path, at: visto(), summary: `archivo del proyecto ${projectId}: ${path} (ruta dentro de la carpeta del proyecto)`,
+    tools: [`leer ${path}`] }]);
   useEffect(() => {
     let live = true; setText(null); setError('');
     if (isImageFile(path)) return () => { live = false; };

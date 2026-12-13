@@ -1,6 +1,7 @@
 import { useGexStore } from './useGexStore';
 import { useAccountStore } from './useAccountStore';
 import { useCurrentUserStore } from './useCurrentUserStore';
+import { useChatRefs } from '../components/lab/chatRefs';
 
 /**
  * Borra todo lo que pertenece a la persona logueada.
@@ -20,6 +21,8 @@ export function resetUserScopedStores() {
   useCurrentUserStore.getState().reset();
   useAccountStore.getState().reset();
   useGexStore.getState().resetSession();
+  // Referencias de las conversaciones (lo que se vio de su cartera).
+  useChatRefs.getState().reset();
   // Copia local de la watchlist de la cuenta (la fuente es la preferencia `watchlist`).
   try { localStorage.removeItem('galecore.watchlist'); } catch { /* sin almacenamiento */ }
 }

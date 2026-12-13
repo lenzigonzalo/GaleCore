@@ -694,6 +694,8 @@ test('GET /skills/platform lee las skills del catálogo en vivo y la mención de
  const prompt=sent.join('\n');
  assert.ok(prompt.includes(JSON.stringify('aplicá la skill «Demo skill» (leela en '+path.join(cfg,'skills','demo','SKILL.md')+' y seguila)').slice(1,-1)));   // el stdin va como JSON
  assert.ok(!prompt.includes('Nada')&&!prompt.includes('space show skill/demo'));
+ const ctx=(await route(service,'GET','/chats/'+chat.id)).value.messages[0].context;   // «Qué recibió el modelo» (WS-0129): la línea de la skill, tal cual
+ assert.match(ctx.preface,/aplicá la skill «Demo skill»/);assert.ok(!ctx.preface.includes('/demo'));
 });
 function boardService(execute){const base=fs.mkdtempSync(path.join(os.tmpdir(),'gc-lab-test-'));const kb=path.join(base,'knowledge'),local=path.join(base,'local');fs.mkdirSync(kb);fs.mkdirSync(local);return {base,service:createWorkspaces({root:base,kb,local,binaries:{codex:null,claude:null},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],execute})};}
 test('WS-0107: boards/library y boards/apply llaman al harness sin modelo y devuelven su JSON tal cual',async t=>{
@@ -719,4 +721,25 @@ test('WS-0107: boards/apply valida ops y nombre (400), error del harness (400) y
  assert.equal(await status('/workspaces/personal/boards/x/apply',{ops:[{op:'x'}]}),200);   // fallas parciales: tal cual
  out='Traceback...';
  assert.equal(await status('/workspaces/personal/boards/x/apply',{ops:[{op:'x'}]}),502);
+});
+test('referencias del chat: llegan al motor como bloque estructurado, se guardan en el mensaje y no cambian el texto (08/12)',async t=>{
+ const {EventEmitter}=require('events');const {base,kb,local}=setup(t);fs.mkdirSync(path.join(base,'galecore-ai'),{recursive:true});fs.writeFileSync(path.join(base,'galecore-ai','PRODUCT.md'),'núcleo');
+ const sent=[];const spawnProcess=()=>{const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.stdin={write(v){sent.push(String(v));},end(v){if(v)sent.push(String(v));}};proc.kill=()=>{};setImmediate(()=>proc.emit('close',0));return proc;};
+ const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude',codex:'codex'},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
+ const refs=[{id:'posicion:ibkr:SPY',kind:'posición',label:'SPY · IBKR',summary:'9,3 acciones · USD 6.718',tools:['galecore get account.exposure --param underlying=SPY'],at:'08/12 09:40'},{label:'sin id'},{id:'x'.repeat(500),label:'L',summary:'s'.repeat(5000)}];
+ for(const provider of ['claude','codex']){
+  sent.length=0;const chat=(await route(service,'POST','/chats',{project:'personal',provider})).value;
+  await route(service,'POST','/chats/'+chat.id+'/messages',{text:'¿Cómo viene?',refs});await new Promise(r=>setTimeout(r,100));
+  const prompt=sent.join('\n');
+  assert.match(prompt,/Referencias que eligió el trader/);
+  assert.match(prompt,/- SPY · IBKR \(posición\): 9,3 acciones · USD 6\.718 · visto 08\/12 09:40 · para ampliar: galecore get account\.exposure/);
+  assert.match(prompt,/no limitan la pregunta/);
+  const m=(await route(service,'GET','/chats/'+chat.id)).value.messages[0];
+  assert.equal(m.text,'¿Cómo viene?');                                    // lo escrito no cambia
+  assert.equal(m.refs.length,2);assert.equal(m.refs[0].label,'SPY · IBKR');assert.ok(m.refs[1].summary.length<=900);   // sin id no entra; lo largo se recorta
+  assert.match(m.refsText,/SPY · IBKR/);                                     // el trader puede ver qué recibió el modelo
+ }
+ sent.length=0;const plain=(await route(service,'POST','/chats',{project:'personal',provider:'codex'})).value;
+ await route(service,'POST','/chats/'+plain.id+'/messages',{text:'hola'});await new Promise(r=>setTimeout(r,100));
+ assert.ok(!sent.join('\n').includes('Referencias que eligió'));assert.equal((await route(service,'GET','/chats/'+plain.id)).value.messages[0].refs,undefined);
 });

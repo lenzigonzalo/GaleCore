@@ -5,6 +5,7 @@ import { Lab } from './Lab';
 import { seedChat } from '../components/lab/labSeed.testutil';
 jest.mock('../api/space', () => ({ fetchSpace: () => Promise.resolve({ items: [], shared: [] }), saveSpaceItem: () => Promise.resolve() }));
 import { labRequest } from '../api/lab';
+import { useChatRefs } from '../components/lab/chatRefs';
 jest.mock('../api/lab',()=>({labRequest:jest.fn(),fetchPlatformSkills:()=>Promise.resolve([])}));
 jest.mock('./LabShadow',()=>({LabShadow:({strategy,mode}:{strategy?:string|null;mode?:string})=> <div data-strategy={strategy} data-mode={mode}>Seguimiento del proyecto</div>}));
 beforeEach(() => { global.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver; });
@@ -127,3 +128,19 @@ test('oculto (sin active ni embedded) carga una vez y no consulta /workspaces ca
  }finally{jest.useRealTimers();}
 });
 
+
+test('contexto del chat: el «+» suma lo que muestran las vistas, viaja estructurado (no como texto), se quita, y otra vista no lo cambia solo',async()=>{
+ useChatRefs.getState().reset();
+ const ref={id:'posicion:ibkr:SPY',kind:'posición',label:'SPY · IBKR',summary:'cantidad 10 · valor USD 8.000,00',tools:['galecore get account.exposure --param underlying=SPY']};
+ useChatRefs.getState().offer('inicio',[ref]);
+ render(<Lab onMonitor={()=>{}}/>);await screen.findByRole('button',{name:'Personal'});openInBar('Estrategia SPY');await newChat();
+ fireEvent.click(await screen.findByRole('button',{name:/Contexto/}));
+ fireEvent.click(screen.getByRole('menuitem',{name:/SPY · IBKR/}));
+ const box=screen.getByLabelText('Contexto de la conversación');expect(within(box).getByText('SPY · IBKR')).toBeInTheDocument();
+ act(()=>{useChatRefs.getState().offer('inicio',[{...ref,id:'posicion:iol:SPY',label:'SPY · IOL'}]);});   // cambia lo que se ve en otra vista
+ expect(within(box).queryByText('SPY · IOL')).not.toBeInTheDocument();expect(within(box).getByText('SPY · IBKR')).toBeInTheDocument();
+ fireEvent.change(screen.getByRole('textbox',{name:'Mensaje al proyecto'}),{target:{value:'¿La reduzco?'}});
+ fireEvent.click(screen.getByRole('button',{name:'Enviar mensaje'}));
+ await waitFor(()=>expect(labRequest).toHaveBeenCalledWith('/chats/chat-1/messages',{text:'¿La reduzco?',refs:[ref],mode:'workspace-write',attachments:[]}));
+ expect(useChatRefs.getState().attached['spy/chat-1'].map(r=>r.id)).toEqual(['posicion:ibkr:SPY']);   // sigue con la conversación
+});

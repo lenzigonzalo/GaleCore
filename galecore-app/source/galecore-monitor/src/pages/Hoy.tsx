@@ -11,6 +11,7 @@ import { agoText } from '../components/shadow/ficha';
 import { Cartera, FichaPendiente, PuntoCartera, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
 import { Resumen } from './Resumen';
+import { ChatRef, useOfferRefs, visto } from '../components/lab/chatRefs';
 import './Resumen.css';
 import './Hoy.css';
 
@@ -107,6 +108,15 @@ function VigilandoLista({ items, onBack, onAgentes }: { items: Vigil[]; onBack: 
   </div>;
 }
 
+/** La cartera unificada como referencia del chat: sólo los números que da la API. */
+function refCartera(c: Cartera): ChatRef {
+  return { id: 'cartera:todas', kind: 'cartera', label: 'Tu cartera', at: visto(),
+    summary: [c.totalUsd != null ? `total ${fmtAmount(c.totalUsd)}` : 'sin total',
+      c.cashUsd != null ? `efectivo ${fmtAmount(c.cashUsd)}${c.cashPct != null ? ` (${Math.round(c.cashPct)} %)` : ''}` : '',
+      c.sinDatos.length ? `sin datos de ${c.sinDatos.join(', ')}` : ''].filter(Boolean).join(' · '),
+    tools: ['galecore get account.portfolio', 'galecore get account.portfolio_history', 'galecore get account.portfolio_changes'] };
+}
+
 export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void }) {
   const [detail, setDetail] = useState(false);
   const [vigilando, setVigilando] = useState(false);
@@ -127,6 +137,9 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
     fetchEvolucion().then(p => { if (active) setEvolucion(p); }).catch(() => { if (active) setEvolucion([]); });
     return () => { active = false; };
   }, []);
+
+  // Contexto del chat (WS-0129): la cartera tal como se ve, para sumarla con el «+» del chat.
+  useOfferRefs('inicio:cartera', cartera ? [refCartera(cartera)] : []);
 
   if (detail) return <div className="rs">
     <button className="btn hoy-back" onClick={() => setDetail(false)}><ChevronLeft size={16}/> Hoy</button>
