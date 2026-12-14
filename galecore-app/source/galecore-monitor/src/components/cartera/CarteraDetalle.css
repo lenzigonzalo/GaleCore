@@ -3,8 +3,8 @@
 .cd-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-3); }
 .cd-head h1 { margin:0; font:600 var(--font-page)/32px var(--font-sans); color:var(--text-1); }
 .cd-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:var(--space-4); align-items:start; }
-.cd-grid.single { grid-template-columns:minmax(0,1fr); }
 @container (max-width: 760px) { .cd-grid { grid-template-columns:minmax(0,1fr); } }
+.cd-col { display:flex; flex-direction:column; gap:var(--space-4); min-width:0; }
 .cd-card { background:var(--surface); border:1px solid var(--separator); border-radius:var(--radius-panel); padding:var(--space-4); min-width:0; }
 .cd-card h2 { display:flex; align-items:center; gap:var(--space-2); margin:0 0 var(--space-3); font:600 var(--font-section)/24px var(--font-sans); color:var(--text-1); }
 .cd-msg { margin:0; color:var(--text-2); font:400 var(--font-row)/22px var(--font-sans); }
@@ -49,7 +49,4 @@
 /* Posiciones. */
 .cd-asset { display:flex; flex-direction:column; min-width:0; }
 .cd-asset span { color:var(--text-2); font-size:var(--font-label); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:280px; }
-.cd-link { display:inline-flex; align-items:center; gap:2px; margin:0 0 var(--space-3); padding:0; border:0; background:none;
-  color:var(--interaction); font:500 var(--font-row)/22px var(--font-sans); cursor:pointer; }
-.cd-link:focus-visible { outline:2px solid var(--interaction); outline-offset:2px; border-radius:var(--radius-control); }
 .cd .pos { color:var(--positive); } .cd .neg { color:var(--negative); }

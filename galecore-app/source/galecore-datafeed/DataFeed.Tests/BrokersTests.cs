@@ -364,6 +364,29 @@ public class BrokersTests
     }
 
     [Fact]
+    public async Task Portafolio_fondo_en_dolares_de_la_cuenta_argentina_toma_la_moneda_del_instrumento()
+    {
+        var (service, _, iol) = NewRig();
+        await service.SetIolCredentialsAsync(User, "usuarioiol1", Password, default);
+        iol.ArPositions = new IolPositions
+        {
+            Account = "AR", Currency = "peso_Argentino",
+            Positions = new List<IolPosition>
+            {
+                new()
+                {
+                    Instrument = new IolInstrument { Symbol = "IOLDOLD", Type = "Fondo Común de Inversión", Currency = "dolar_Estadounidense" },
+                    Quantity = 5852.616m, MarketValue = new IolMarketValue { CurrentPrice = 1.095651m },
+                },
+                new() { Instrument = new IolInstrument { Symbol = "YPFD", Type = "ACCIONES" }, Quantity = 80m, MarketValue = new IolMarketValue { CurrentPrice = 6015m } },
+            },
+        };
+        var p = await service.GetIolPortfolioAsync(User, default);
+        Assert.Contains(p.Positions, x => x is { Symbol: "IOLDOLD", Currency: "USD", AccountCurrency: "ARS" });
+        Assert.Contains(p.Positions, x => x is { Symbol: "YPFD", Currency: "ARS", AccountCurrency: "ARS" }); // sin moneda propia, la de la cuenta
+    }
+
+    [Fact]
     public async Task Portafolio_bono_cotizado_por_100_valua_cantidad_x_precio_sobre_100()
     {
         var v = await IolPosicionAsync("TZX27", "TITULOS PUBLICOS", 1348361m, 373.26890232m, 425.15m, 699544.4874890248m);

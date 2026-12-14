@@ -105,10 +105,14 @@ namespace DataFeed.Application.App.Brokers
             return PortfolioHistory.Exposure(underlying, consolidated, deltas, price);
         }
 
-        /// <summary>Exposición de toda la cartera, una fila por subyacente (WS-0130). Deltas y precios sólo de lo que tiene opciones.</summary>
-        public async Task<PortfolioExposureResponse> ExposureAllAsync(Guid userId, CancellationToken ct)
+        /// <summary>
+        /// Exposición de toda la cartera, una fila por subyacente (WS-0130). Deltas y precios sólo de lo que tiene opciones.
+        /// Con <paramref name="broker"/>, sólo esa cuenta y en % de su valor (el detalle tiene la misma forma con cualquier filtro).
+        /// </summary>
+        public async Task<PortfolioExposureResponse> ExposureAllAsync(Guid userId, CancellationToken ct, string? broker = null)
         {
             var consolidated = await _brokers.GetConsolidatedAsync(userId, ct);
+            if (broker != null) consolidated = PortfolioConsolidator.OnlyBroker(consolidated, broker);
             var options = consolidated.Positions.Where(p => PortfolioHistory.IsOption(p) && p.Underlying != null).ToList();
             using var gate = new SemaphoreSlim(MaxParallelGreeks);
             async Task<(string Key, decimal? Value)> Read(string key, Func<string, CancellationToken, Task<decimal?>> read)

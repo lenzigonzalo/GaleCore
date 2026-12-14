@@ -101,7 +101,8 @@ Pedidos de un comando, sin skill:
 
 Sólo lectura: `galecore get account.overview` y `account.spreads` (Tastytrade); «¿cómo está mi cartera?» con todos los
 brokers en dólares, `account.portfolio` (IBKR es dato de cierre; un broker caído se dice). Todo número de ahí es
-«cuenta real», aparte de lo simulado y nunca sumado.
+«cuenta real», aparte de lo simulado y nunca sumado. El efectivo no es lo disponible para operar (`availableUsd`; IBKR
+no lo informa y se dice), y la cartera se separa por ámbito (exterior / local) y moneda (USD / ARS) en `byScopeCurrency`.
 Con las fotos diarias de cierre: `account.portfolio_changes` (operaciones **aproximadas**: cambió la cantidad, al precio de la foto), `account.idle_cash` (efectivo y hace cuántos días no se mueve), `account.portfolio_history` (total por día desde que hay fotos) y `account.exposure` (en vivo; sin `underlying`, toda la cartera por subyacente con bonos, fondos y efectivo aparte; con `underlying=SPY`, sólo ese).
 - **Sin topes:** se lee y se describe (valor, riesgo abierto, qué falta medir), sin chequear límites. Un tope que el
   trader escribió en su Memoria sí cuenta, diciendo de dónde viene. `capital --real --symbol --width --credit

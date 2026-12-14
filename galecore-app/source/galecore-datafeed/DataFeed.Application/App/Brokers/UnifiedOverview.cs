@@ -29,7 +29,7 @@ namespace DataFeed.Application.App.Brokers
             r.FxName = consolidated.Fx?.Name;
             r.Brokers = consolidated.Brokers.Where(b => b.Status != "excluded").Select(b => new OverviewBrokerDto
             {
-                Id = b.Id, Name = b.Name, Status = b.Status, ValueUsd = D(b.TotalUsd), IsClose = b.IsClose, ReportDate = b.ReportDate,
+                Id = b.Id, Name = b.Name, Status = b.Status, ValueUsd = D(b.TotalUsd), AvailableUsd = D(b.AvailableUsd), IsClose = b.IsClose, ReportDate = b.ReportDate,
                 Check = b.Check, BrokerTotalUsd = D(b.BrokerTotalUsd), CheckDiffUsd = D(b.CheckDiffUsd),
                 Message = b.Message ?? (b.Warnings.Count > 0 && b.Status == "partial" ? string.Join(" ", b.Warnings) : null),
             }).ToList();
@@ -39,20 +39,23 @@ namespace DataFeed.Application.App.Brokers
             var total = consolidated.Brokers.Where(b => InScope(b.Id) && b.TotalUsd != null).Sum(b => (double)b.TotalUsd!.Value);
             r.NetLiq = scope == BrokersService.Tastytrade && tastytrade != null ? tastytrade.NetLiq : Math.Round(total, 2);
             r.Cash = Math.Round(cash.Sum(c => (double)(c.AmountUsd ?? 0m)), 2);
+            var available = consolidated.Brokers.Where(b => InScope(b.Id) && b.AvailableUsd != null).ToList();
+            r.AvailableUsd = available.Count > 0 ? Math.Round(available.Sum(b => (double)b.AvailableUsd!.Value), 2) : null;
 
             // Las opciones de Tastytrade ya vienen armadas en spreads (Positions); sus acciones pasan a Holdings como las de
             // los otros brokers, para no mostrarlas dos veces.
             r.Positions = r.Positions.Where(p => p.Structure != "EQUITY").ToList();
             r.Holdings = rows.Where(p => !IsTastytradeOption(p)).Select(p => new HoldingLineDto
             {
-                Broker = p.Broker, Market = MarketOf(p.Broker, p.Type), Kind = KindOf(p.Broker, p.Type), Symbol = p.Symbol,
+                Broker = p.Broker, Market = MarketId(p.Scope, p.Broker, p.Type), Kind = KindOf(p.Broker, p.Type), Symbol = p.Symbol,
                 Description = p.Description, Quantity = D(p.Quantity), Currency = p.Currency ?? "USD", LastPrice = D(p.LastPrice),
                 MarketValue = D(p.MarketValue), MarketValueUsd = D(p.MarketValueUsd), Pnl = D(p.Pnl), PnlUsd = D(p.PnlUsd),
                 WeightPct = p.MarketValueUsd is { } v && r.NetLiq > 0 ? Math.Round((double)v / r.NetLiq * 100, 1) : null,
             }).OrderBy(h => h.Market == "us" ? 0 : 1).ThenByDescending(h => h.MarketValueUsd ?? double.MinValue).ToList();
             r.CashLines = cash.Select(c => new CashLineDto
             {
-                Broker = c.Broker, Market = c.Broker == BrokersService.Iol ? "ar" : "us", Currency = c.Currency,
+                Broker = c.Broker, Market = c.Scope == PortfolioConsolidator.Local ? "ar" : c.Scope == PortfolioConsolidator.Exterior ? "us"
+                    : c.Broker == BrokersService.Iol ? "ar" : "us", Currency = c.Currency,
                 Amount = D(c.Amount), AmountUsd = D(c.AmountUsd),
             }).ToList();
 
@@ -91,6 +94,10 @@ namespace DataFeed.Application.App.Brokers
 
         private static bool IsTastytradeOption(ConsolidatedPositionView p) =>
             p.Broker == BrokersService.Tastytrade && (p.Type ?? "").Contains("Option", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>El ámbito que fijó el consolidado (la cuenta de EE. UU. de IOL es exterior); sin él, por broker y tipo.</summary>
+        private static string MarketId(string scope, string broker, string? type) =>
+            scope == PortfolioConsolidator.Local ? "ar" : scope == PortfolioConsolidator.Exterior ? "us" : MarketOf(broker, type);
 
         /// <summary>IOL: los CEDEAR se mueven con su subyacente de EE. UU.; el resto es mercado argentino. IBKR y Tastytrade: EE. UU.</summary>
         public static string MarketOf(string broker, string? type) =>

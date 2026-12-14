@@ -613,6 +613,14 @@ public class PortfolioHistoryTests
         Assert.Equal(new[] { "TZX27", "AL30" }, r.OutsideDelta[0].Symbols);
         Assert.Equal(2100m, r.CashUsd);
         Assert.Equal("AL30", Assert.Single(r.Missing).Symbol);
+
+        // Filtrada por una cuenta: sólo lo de IOL, en % de su valor (el detalle tiene la misma forma con cualquier filtro).
+        var iol = PortfolioHistory.ExposureAll(PortfolioConsolidator.OnlyBroker(response, "iol"), new Dictionary<string, decimal?>(), new Dictionary<string, decimal?>());
+        Assert.Equal(5_000m, iol.PortfolioUsd);
+        var spyIol = Assert.Single(iol.Underlyings);
+        Assert.Equal(1000m, spyIol.ExposureUsd);
+        Assert.Equal(20m, spyIol.PctOfPortfolio);
+        Assert.Equal(100m, iol.CashUsd);
     }
 
     [Fact]
@@ -678,6 +686,31 @@ public class PortfolioHistoryTests
     }
 
     [Fact]
+    public void FromIol_fondo_en_dolares_de_la_cuenta_argentina_va_en_USD_y_cierra_con_IOL()
+    {
+        // IOL valúa la cuenta argentina en pesos y suma el FCI en dólares a su precio en dólares como si fueran pesos.
+        var iol = new IolPortfolioResponse
+        {
+            Positions =
+            {
+                new IolPositionView { Account = "AR", Symbol = "TZX27", Type = "TIT. PUBLICOS", MarketValue = 50_000m, Currency = "ARS", AccountCurrency = "ARS" },
+                new IolPositionView { Account = "AR", Symbol = "IOLDOLD", Type = "Fondo Común de Inversión", MarketValue = 6_412m, Currency = "USD", AccountCurrency = "ARS" },
+            },
+            MarketValueTotals = { new IolBalanceView { Account = "AR", Currency = "ARS", Total = 56_412m } },
+        };
+        var data = PortfolioConsolidator.FromIol(new BrokerView { Id = "iol", Name = "IOL" }, iol, new FxView { Rate = 1000m });
+        Assert.Equal(6_412m, data.Positions.Single(p => p.Symbol == "IOLDOLD").MarketValueUsd);
+        Assert.Equal(6_462m, data.Slice.TotalUsd);                          // 50 de pesos + 6.412 del fondo
+        Assert.Equal("ok", data.Slice.Check);
+        Assert.Equal(6_462m, data.Slice.BrokerTotalUsd);
+        Assert.Contains(data.Slice.Notes, n => n.StartsWith("IOLDOLD (IOL): cotiza en USD"));   // el cierre ya no es independiente: se dice
+        Assert.Empty(data.Slice.Warnings);
+        var corte = PortfolioConsolidator.ByScopeCurrency(data.Positions, data.Cash, data.Slice.TotalUsd);
+        Assert.Contains(corte, c => c is { Scope: "local", Currency: "USD", ValueUsd: 6_412m });
+        Assert.Contains(corte, c => c is { Scope: "local", Currency: "ARS", ValueUsd: 50m });
+    }
+
+    [Fact]
     public void FromTastytrade_e_IBKR_cierran_contra_net_liq_y_NAV()
     {
         var balances = new AccountBalancesResponse { AccountNumber = "5W1", CashBalance = 2638.89m, NetLiquidatingValue = 2638.89m };
@@ -693,5 +726,91 @@ public class PortfolioHistoryTests
         var ib = PortfolioConsolidator.FromIbkr(new BrokerView { Id = "ibkr", Name = "IBKR" }, ibkr, null);
         Assert.Equal("diff", ib.Slice.Check);
         Assert.Equal(-200m, ib.Slice.CheckDiffUsd);
+    }
+
+    // ── criterios ampliados (owner, 13/12): multipata, disponible, ámbito y moneda, frescura, SHADOW ──────────
+
+    [Fact]
+    public void ExposureAll_un_spread_suma_la_exposicion_neta_de_sus_patas()
+    {
+        const string shortPut = "SPY   261218P00500000", longPut = "SPY   261218P00490000";
+        var corta = Option("tastytrade", shortPut, 1);
+        corta.MarketValue = -corta.MarketValue;                             // Tastytrade: corto con cantidad positiva y valor negativo
+        corta.MarketValueUsd = corta.MarketValue;
+        var larga = Option("tastytrade", longPut, 1);
+        var asOf = new DateTime(2026, 12, 13, 15, 0, 0, DateTimeKind.Utc);
+        var response = PortfolioConsolidator.Combine(asOf, null, new[]
+        {
+            new SliceData(new BrokerSliceView { Id = "tastytrade", Status = "ok", TotalUsd = 10_000m }, new() { corta, larga }, new()),
+        });
+
+        var r = PortfolioHistory.ExposureAll(response, new Dictionary<string, decimal?> { [shortPut] = -0.30m, [longPut] = -0.20m },
+            new Dictionary<string, decimal?> { ["SPY"] = 500m });
+
+        var spy = Assert.Single(r.Underlyings);
+        Assert.Equal(5000m, spy.ExposureUsd);                               // (−0,30 × −1 + −0,20 × 1) × 100 × 500
+        Assert.Equal(2, spy.Rows.Count);
+        Assert.Equal(asOf, r.AsOf);
+        Assert.Equal(asOf, PortfolioHistory.Exposure("SPY", response, new Dictionary<string, decimal?> { [shortPut] = -0.30m, [longPut] = -0.20m },
+            500m).AsOf);
+    }
+
+    [Fact]
+    public void Consolidado_separa_disponible_de_cash_y_dice_que_broker_no_lo_informa()
+    {
+        var balances = new AccountBalancesResponse { AccountNumber = "5W1", CashBalance = 2638.89m, NetLiquidatingValue = 2638.89m, DerivativeBuyingPower = 2400m };
+        var tt = PortfolioConsolidator.FromTastytrade(new BrokerView { Id = "tastytrade", Name = "Tastytrade" }, balances, new AccountPositionsResponse(), null, DateTime.UtcNow);
+        var iol = PortfolioConsolidator.FromIol(new BrokerView { Id = "iol", Name = "IOL" }, new IolPortfolioResponse
+        {
+            Balances =
+            {
+                new IolBalanceView { Account = "AR", Currency = "ARS", Total = 200_000m, Available = 100_000m },
+                new IolBalanceView { Account = "AR", Currency = "USD", Total = 300m, Available = 50m },
+            },
+        }, new FxView { Rate = 1000m });
+        var ibkr = PortfolioConsolidator.FromIbkr(new BrokerView { Id = "ibkr", Name = "IBKR" }, new IbkrPortfolioResponse
+        {
+            Balances = { new IbkrBalanceView { Account = "U1", Currency = "USD", Total = 400m } },
+        }, null);
+
+        var r = PortfolioConsolidator.Combine(DateTime.UtcNow, null, new[] { tt, iol, ibkr });
+
+        Assert.Equal(2400m, tt.Slice.AvailableUsd);
+        Assert.Equal(150m, iol.Slice.AvailableUsd);                         // 100.000 ARS al MEP 1.000 + USD 50
+        Assert.Null(ibkr.Slice.AvailableUsd);                               // el Flex no lo trae: no se reemplaza por el cash
+        Assert.Equal(2550m, r.AvailableUsd);
+        Assert.Contains("Disponible para operar sin IBKR: no lo informa.", r.Notes);
+        Assert.Contains(PortfolioConsolidator.ShadowNote, r.Notes);
+    }
+
+    [Fact]
+    public void ByScopeCurrency_CEDEAR_es_exterior_en_pesos_y_la_cuenta_de_EEUU_de_IOL_es_exterior()
+    {
+        var iol = PortfolioConsolidator.FromIol(new BrokerView { Id = "iol", Name = "IOL" }, new IolPortfolioResponse
+        {
+            Positions =
+            {
+                new IolPositionView { Account = "AR", Symbol = "SPY", Type = "CEDEARS", Quantity = 10, MarketValue = 1_000_000m, Currency = "ARS" },
+                new IolPositionView { Account = "AR", Symbol = "YPFD", Type = "ACCIONES", Quantity = 10, MarketValue = 500_000m, Currency = "ARS" },
+                new IolPositionView { Account = "AR", Symbol = "AL30D", Type = "TIT. PUBLICOS", Quantity = 100, MarketValue = 70m, Currency = "MEP" },
+                new IolPositionView { Account = "US", Symbol = "AAPL", Type = "ACCIONES", Quantity = 1, MarketValue = 200m, Currency = "USD" },
+            },
+            Balances =
+            {
+                new IolBalanceView { Account = "AR", Currency = "ARS", Total = 30_000m },
+                new IolBalanceView { Account = "US", Currency = "USD", Total = 30m },
+            },
+        }, new FxView { Rate = 1000m });
+        var ibkr = PortfolioConsolidator.FromIbkr(new BrokerView { Id = "ibkr", Name = "IBKR" }, new IbkrPortfolioResponse
+        {
+            Positions = { new IbkrPositionView { Account = "U1", Symbol = "SPY", Type = "STK", Quantity = 1, MarketValue = 600m, Currency = "USD" } },
+        }, null);
+
+        var r = PortfolioConsolidator.Combine(DateTime.UtcNow, null, new[] { iol, ibkr });
+
+        Assert.Equal(new[] { ("exterior", "USD", 830m), ("exterior", "ARS", 1000m), ("local", "USD", 70m), ("local", "ARS", 530m) },
+            r.ByScopeCurrency.Select(v => (v.Scope, v.Currency, v.ValueUsd)));
+        Assert.Equal(r.TotalUsd, r.ByScopeCurrency.Sum(v => v.ValueUsd));
+        Assert.InRange(r.ByScopeCurrency.Sum(v => v.PctOfPortfolio!.Value), 99.8m, 100.2m);   // cada % redondeado a 1 decimal
     }
 }

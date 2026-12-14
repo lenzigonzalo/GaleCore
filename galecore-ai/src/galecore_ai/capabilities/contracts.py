@@ -450,11 +450,17 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         description="REAL portfolio across all the user's brokers (Tastytrade, IBKR, IOL; read-only), in USD: pesos at "
         "the MEP sell rate; each broker with its own status (one down does not hide the others); IBKR is close-of-day "
         "data (say so). check per broker: does GaleCore's total match the broker's own (net liq, NAV, IOL market "
-        "value)? diff = say it, with both totals",
+        "value)? diff = say it, with both totals. Cash is not what is available to trade: availableUsd (Tastytrade "
+        "derivative buying power, IOL t0) is null when the broker does not report it (IBKR): say so, never use cash "
+        "instead. byScopeCurrency splits the portfolio by scope (exterior = US and CEDEAR and IOL's US account; local = "
+        "Argentine market) and currency (USD/ARS, all valued in USD); each position in its instrument's currency (a USD fund "
+        "in IOL's Argentine account is USD). Only real broker accounts: SHADOW never mixes in",
         parameters=[],
-        returns="asOf, totalUsd, fx[rate, asOf], brokers[id, name, status, message, isClose, reportDate, totalUsd, "
-        "brokerTotalUsd, check(ok|diff|none), checkDiffUsd, warnings], positions[broker, account, symbol, description, type, quantity, averageCost, lastPrice, "
-        "marketValue, currency, marketValueUsd, pnl, pnlUsd], cash[broker, account, currency, amount, amountUsd], notes",
+        returns="asOf, totalUsd, availableUsd, fx[rate, asOf], brokers[id, name, status, message, asOf, isClose, "
+        "reportDate, totalUsd, availableUsd, brokerTotalUsd, check(ok|diff|none), checkDiffUsd, warnings], "
+        "positions[broker, account, symbol, description, type, quantity, averageCost, lastPrice, marketValue, currency, "
+        "marketValueUsd, pnl, pnlUsd, scope(exterior|local)], cash[broker, account, currency, amount, amountUsd, "
+        "available, scope], byScopeCurrency[scope, currency, valueUsd, pctOfPortfolio], notes",
     ),
     # WS-0120: fotos diarias de la cartera real (una por broker y día, al cierre de NY) y exposición por subyacente en vivo.
     CapabilityDefinition(
@@ -499,9 +505,9 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "WITH underlying: only that one. An option without delta is listed in missing and does not add",
         parameters=[CapabilityParameter(name="underlying", type="string", required=False,
                                         description="ticker, e.g. SPY; omit for the whole portfolio")],
-        returns="without underlying: portfolioUsd, cashUsd, cashPct, underlyings[underlying, exposureUsd, "
+        returns="without underlying: asOf, portfolioUsd, cashUsd, cashPct, underlyings[underlying, exposureUsd, "
         "pctOfPortfolio, rows[...]], outsideDelta[kind, valueUsd, pctOfPortfolio, symbols], missing, notes. "
-        "With underlying: underlying, totalUsd, portfolioUsd, pctOfPortfolio, rows[broker, account, symbol, type, "
+        "With underlying: asOf, underlying, totalUsd, portfolioUsd, pctOfPortfolio, rows[broker, account, symbol, type, "
         "quantity, method(value|delta), exposureUsd, delta, multiplier, underlyingPrice], missing[broker, symbol, "
         "reason], notes",
     ),

@@ -55,7 +55,17 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public decimal? CheckDiffUsd { get; set; }
 
+        /// <summary>
+        /// Disponible para operar, en USD (WS-0130): buying power de derivados de Tastytrade, saldo disponible a hoy (t0) de IOL.
+        /// Null si el broker no lo informa (el Flex de IBKR es de cierre y no lo trae): nunca se reemplaza por el efectivo.
+        /// </summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public decimal? AvailableUsd { get; set; }
+
         public List<string> Warnings { get; set; } = new();
+
+        /// <summary>Aclaraciones que no cambian el estado (a diferencia de <see cref="Warnings"/>); van a las notas de la respuesta.</summary>
+        [JsonIgnore] public List<string> Notes { get; set; } = new();
     }
 
     public sealed class ConsolidatedPositionView
@@ -74,6 +84,8 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? MarketValueUsd { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? Pnl { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PnlUsd { get; set; }
+        /// <summary>Ámbito: exterior (EE. UU., incluye CEDEAR por su subyacente) | local (mercado argentino). WS-0130.</summary>
+        public string Scope { get; set; } = "";
 
         // Sólo en opciones (WS-0120): con el subyacente, el multiplicador y el OCC se pide el delta a GaleCore.
         /// <summary>Subyacente de la opción (ej. SPY).</summary>
@@ -91,6 +103,19 @@ namespace DataFeed.Application.App.Brokers
         public string Currency { get; set; } = "";
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? Amount { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? AmountUsd { get; set; }
+        /// <summary>Disponible para operar de ese saldo (IOL t0), en su moneda.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? Available { get; set; }
+        /// <summary>Ámbito: exterior | local. El efectivo de la cuenta argentina de IOL es local; el de su cuenta de EE. UU. y el de los otros brokers, exterior.</summary>
+        public string Scope { get; set; } = "";
+    }
+
+    /// <summary>Una celda del corte por ámbito y moneda (WS-0130): cuánto hay de exterior/local en USD/ARS, en USD y %.</summary>
+    public sealed class ScopeCurrencyView
+    {
+        public string Scope { get; set; } = "";
+        public string Currency { get; set; } = "";
+        public decimal ValueUsd { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PctOfPortfolio { get; set; }
     }
 
     /// <summary>Respuesta de <c>GET /Data/Portfolio/Consolidated</c> (WS-0108): la cartera de todos los brokers en dólares.</summary>
@@ -108,6 +133,13 @@ namespace DataFeed.Application.App.Brokers
         public List<BrokerSliceView> Brokers { get; set; } = new();
         public List<ConsolidatedPositionView> Positions { get; set; } = new();
         public List<ConsolidatedCashView> Cash { get; set; } = new();
+
+        /// <summary>Suma del disponible de los brokers que lo informan (ver <see cref="BrokerSliceView.AvailableUsd"/>).</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public decimal? AvailableUsd { get; set; }
+
+        /// <summary>La cartera por ámbito (exterior/local) y moneda (USD/ARS), posiciones y efectivo.</summary>
+        public List<ScopeCurrencyView> ByScopeCurrency { get; set; } = new();
         public List<string> Notes { get; set; } = new();
     }
 
@@ -169,6 +201,7 @@ namespace DataFeed.Application.App.Brokers
                 (new ConsolidatedCashView { Broker = broker.Id, Account = balances.AccountNumber, Currency = "USD", Amount = balances.CashBalance }, null),
             };
             var data = Finish(slice, rows, cash, fx, "USD");
+            slice.AvailableUsd = Math.Round(balances.DerivativeBuyingPower, 2);
             SetCheck(slice, Math.Round(balances.NetLiquidatingValue, 2));
             return data;
         }
@@ -198,8 +231,12 @@ namespace DataFeed.Application.App.Brokers
                 Account = b.Account,
                 Currency = b.Currency,
                 Amount = b.Total,
+                Available = b.Available,
+                Scope = b.Account == "AR" ? Local : Exterior,
             }, (decimal?)null)).ToList();
             var data = Finish(slice, rows, cash, fx, "USD");
+            var available = portfolio.Balances.Select(b => ToUsd(b.Available, b.Currency, fx, null, "USD")).ToList();
+            if (available.Count > 0 && available.All(v => v != null)) slice.AvailableUsd = available.Sum(v => v!.Value);
             // IOL informa el valor de mercado de las posiciones por cuenta; el efectivo es el mismo dato que ya sumamos.
             // Sirve para ver si el valor que armamos posición por posición (con la escala de bonos y letras) cierra con el suyo.
             decimal? reported = null;
@@ -207,6 +244,15 @@ namespace DataFeed.Application.App.Brokers
             {
                 var parts = portfolio.MarketValueTotals.Select(t => ToUsd(t.Total, t.Currency, fx, null, "USD"))
                     .Concat(portfolio.Balances.Select(b => ToUsd(b.Total, b.Currency, fx, null, "USD"))).ToList();
+                // IOL suma en el total de la cuenta el valor de un instrumento en otra moneda como si fuera de la cuenta
+                // (el FCI en dólares, en pesos): ese valor sale en la moneda de la cuenta y entra en la del instrumento.
+                // Para esas posiciones el cierre deja de ser independiente (las dos cifras usan nuestro valor): se dice.
+                foreach (var p in portfolio.Positions.Where(p => p.AccountCurrency != null && p.Currency != null && p.Currency != p.AccountCurrency))
+                {
+                    parts.Add(ToUsd(-p.MarketValue, p.AccountCurrency, fx, null, "USD"));
+                    parts.Add(ToUsd(p.MarketValue, p.Currency, fx, null, "USD"));
+                    slice.Notes.Add($"{p.Symbol} (IOL): cotiza en {p.Currency} y IOL lo suma en su total en {p.AccountCurrency}; el cierre lo concilia por moneda.");
+                }
                 if (parts.All(v => v != null)) reported = parts.Sum(v => v!.Value);
             }
             SetCheck(slice, reported);
@@ -308,12 +354,16 @@ namespace DataFeed.Application.App.Brokers
 
             foreach (var (v, rate) in rows)
             {
+                // La cuenta de EE. UU. de IOL opera en el exterior; en la argentina, sólo el CEDEAR va con su subyacente de afuera.
+                v.Scope = v.Broker == BrokersService.Iol && v.Account == "US" ? Exterior
+                    : UnifiedOverview.MarketOf(v.Broker, v.Type) == "ar" ? Local : Exterior;
                 v.MarketValueUsd = ToUsd(v.MarketValue, v.Currency, fx, rate, baseCurrency);
                 v.PnlUsd = ToUsd(v.Pnl, v.Currency, fx, rate, baseCurrency);
                 if ((v.MarketValue != null && v.MarketValueUsd == null) || (v.Pnl != null && v.PnlUsd == null)) Missed(v.Currency);
             }
             foreach (var (v, rate) in cash)
             {
+                if (v.Scope == "") v.Scope = Exterior;
                 v.AmountUsd = ToUsd(v.Amount, v.Currency, fx, rate, baseCurrency);
                 if (v.Amount != null && v.AmountUsd == null) Missed(v.Currency);
             }
@@ -339,12 +389,59 @@ namespace DataFeed.Application.App.Brokers
             }
             var totals = list.Where(s => s.Slice.TotalUsd != null).Select(s => s.Slice.TotalUsd!.Value).ToList();
             if (totals.Count > 0) response.TotalUsd = Math.Round(totals.Sum(), 2);
+            var available = list.Where(s => s.Slice.AvailableUsd != null).Select(s => s.Slice.AvailableUsd!.Value).ToList();
+            if (available.Count > 0) response.AvailableUsd = Math.Round(available.Sum(), 2);
+            response.ByScopeCurrency = ByScopeCurrency(response.Positions, response.Cash, response.TotalUsd);
+
+            response.Notes.Add(ShadowNote);
+            response.Notes.AddRange(list.SelectMany(x => x.Slice.Notes));
+            var noAvailable = list.Where(s => s.Slice.TotalUsd != null && s.Slice.AvailableUsd == null).Select(s => s.Slice.Name).ToList();
+            if (noAvailable.Count > 0)
+                response.Notes.Add($"Disponible para operar sin {string.Join(" ni ", noAvailable)}: no lo informa{(noAvailable.Count > 1 ? "n" : "")}.");
 
             if (fx != null) response.Notes.Add("Pesos a dólares con el MEP (venta) de DolarAPI.");
             else if (response.Positions.Any(p => IsArs(p.Currency) && (p.MarketValue != null || p.Pnl != null))
                      || response.Cash.Any(c => IsArs(c.Currency) && c.Amount != null))
                 response.Notes.Add("Sin cotización MEP: los pesos no se pasan a dólares.");
             return response;
+        }
+
+        /// <summary>La cartera de una sola cuenta: sus posiciones, su efectivo y su total.</summary>
+        public static ConsolidatedPortfolioResponse OnlyBroker(ConsolidatedPortfolioResponse all, string broker)
+        {
+            var slice = all.Brokers.FirstOrDefault(b => b.Id == broker);
+            return new ConsolidatedPortfolioResponse
+            {
+                AsOf = all.AsOf, Fx = all.Fx, TotalUsd = slice?.TotalUsd, AvailableUsd = slice?.AvailableUsd,
+                Brokers = slice == null ? new() : new() { slice },
+                Positions = all.Positions.Where(p => p.Broker == broker).ToList(),
+                Cash = all.Cash.Where(c => c.Broker == broker).ToList(),
+                Notes = slice?.Notes.ToList() ?? new(),
+            };
+        }
+
+        public const string Exterior = "exterior";
+        public const string Local = "local";
+        public const string ShadowNote = "Sólo cuentas reales de los brokers: las estrategias SHADOW no entran.";
+
+        /// <summary>
+        /// Corte por ámbito y moneda: ARS es pesos; USD, MEP y CCL son dólares; otra moneda va con su código. Los valores ya en USD;
+        /// lo que no se pudo convertir no suma. Orden: exterior antes que local, USD antes que ARS.
+        /// </summary>
+        public static List<ScopeCurrencyView> ByScopeCurrency(IEnumerable<ConsolidatedPositionView> positions,
+            IEnumerable<ConsolidatedCashView> cash, decimal? totalUsd)
+        {
+            static string Cur(string? c) { var u = (c ?? "").Trim().ToUpperInvariant(); return u is "MEP" or "CCL" or "" ? "USD" : u; }
+            var parts = positions.Where(p => p.MarketValueUsd != null).Select(p => (Scope: p.Scope, Cur: Cur(p.Currency), Usd: p.MarketValueUsd!.Value))
+                .Concat(cash.Where(c => c.AmountUsd != null).Select(c => (Scope: c.Scope, Cur: Cur(c.Currency), Usd: c.AmountUsd!.Value)));
+            return parts.GroupBy(x => (x.Scope, x.Cur))
+                .Select(g => new ScopeCurrencyView
+                {
+                    Scope = g.Key.Scope, Currency = g.Key.Cur, ValueUsd = Math.Round(g.Sum(x => x.Usd), 2),
+                    PctOfPortfolio = totalUsd is > 0 ? Math.Round(g.Sum(x => x.Usd) / totalUsd.Value * 100m, 1) : null,
+                })
+                .OrderBy(v => v.Scope == Exterior ? 0 : 1).ThenBy(v => v.Currency == "USD" ? 0 : v.Currency == "ARS" ? 1 : 2).ThenBy(v => v.Currency)
+                .ToList();
         }
 
         private static bool IsArs(string? currency) => string.Equals(currency?.Trim(), "ARS", StringComparison.OrdinalIgnoreCase);

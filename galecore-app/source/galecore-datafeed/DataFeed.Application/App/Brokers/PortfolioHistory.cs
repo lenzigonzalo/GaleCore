@@ -134,6 +134,8 @@ namespace DataFeed.Application.App.Brokers
     /// <summary>Respuesta de <c>GET /Data/Portfolio/Exposure?underlying=</c>: lo expuesto a un subyacente, en vivo.</summary>
     public sealed class ExposureResponse
     {
+        /// <summary>Hora de la cartera con la que se calculó (D-0022); la frescura de cada broker está en el consolidado.</summary>
+        public DateTime AsOf { get; set; }
         public string Underlying { get; set; } = "";
         public decimal TotalUsd { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PortfolioUsd { get; set; }
@@ -164,6 +166,8 @@ namespace DataFeed.Application.App.Brokers
     /// <summary>Respuesta de <c>GET /Data/Portfolio/Exposure</c> sin subyacente: toda la cartera, una fila por subyacente.</summary>
     public sealed class PortfolioExposureResponse
     {
+        /// <summary>Hora de la cartera con la que se calculó (D-0022); la frescura de cada broker está en el consolidado.</summary>
+        public DateTime AsOf { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PortfolioUsd { get; set; }
         public decimal CashUsd { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? CashPct { get; set; }
@@ -419,7 +423,7 @@ namespace DataFeed.Application.App.Brokers
         {
             var portfolio = consolidated.TotalUsd;
             decimal? Pct(decimal v) => portfolio is > 0 ? Math.Round(v / portfolio.Value * 100m, 2) : null;
-            var response = new PortfolioExposureResponse { PortfolioUsd = portfolio };
+            var response = new PortfolioExposureResponse { AsOf = consolidated.AsOf, PortfolioUsd = portfolio };
 
             foreach (var p in consolidated.Positions.Where(p => IsOption(p) && p.Underlying == null))
                 response.Missing.Add(new ExposureMissingView { Broker = p.Broker, Symbol = p.Symbol, Reason = "Opción sin subyacente." });
@@ -457,7 +461,7 @@ namespace DataFeed.Application.App.Brokers
         public static ExposureResponse Exposure(string underlying, ConsolidatedPortfolioResponse consolidated,
             IReadOnlyDictionary<string, decimal?> deltas, decimal? underlyingPrice)
         {
-            var response = new ExposureResponse { Underlying = underlying, PortfolioUsd = consolidated.TotalUsd };
+            var response = new ExposureResponse { AsOf = consolidated.AsOf, Underlying = underlying, PortfolioUsd = consolidated.TotalUsd };
             foreach (var p in consolidated.Positions)
             {
                 if (IsOption(p))
