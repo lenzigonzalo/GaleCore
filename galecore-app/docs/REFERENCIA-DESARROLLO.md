@@ -711,7 +711,9 @@ Las estrategias son ciudadanos de primera, no parte del núcleo. Hoy hay dos: **
   dispara el build solo. **Vercel compila con `CI=true`, que convierte los warnings de ESLint en
   errores**, así que un import muerto que `npm start` ignora tumba el deploy — y el fallo es
   silencioso desde afuera, porque Vercel sigue sirviendo el último build que sí pasó: el síntoma no
-  es un error, es que los cambios no aparecen. Correr `CI=true npm run build` antes de pushear.
+  es un error, es que los cambios no aparecen. Antes de pushear, `python dev/galecore_dev.py build` (mismo
+  `CI=true`, contra GaleCore Dev y con el bundle verificado). Un `npm run build` suelto en local corta en el
+  `prebuild` si la URL de Supabase es la de producción (BF-0035): el build de producción sólo corre en Vercel o en el CI.
 
 - Estructura de archivos:
   src/

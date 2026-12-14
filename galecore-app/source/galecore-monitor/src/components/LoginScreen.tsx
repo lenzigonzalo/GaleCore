@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { loginWithUsername, supabaseConfigured } from '../auth/supabase';
+import { loginWithUsername, productionBlockedHere, supabaseConfigured } from '../auth/supabase';
 
 interface Props {
   onAuthenticated: () => void;
@@ -75,7 +75,9 @@ export function LoginScreen({ onAuthenticated }: Props) {
             className="text-xs py-2 px-3 rounded mb-4"
             style={{ backgroundColor: 'rgba(239,68,68,0.12)', color: 'var(--red-gc)' }}
           >
-            Falta configurar REACT_APP_SUPABASE_URL y REACT_APP_SUPABASE_ANON_KEY.
+            {productionBlockedHere
+              ? 'Este build apunta a la Supabase de producción fuera de galecore.vercel.app: armalo con galecore_dev.py build.'
+              : 'Falta configurar REACT_APP_SUPABASE_URL y REACT_APP_SUPABASE_ANON_KEY.'}
           </div>
         )}
 

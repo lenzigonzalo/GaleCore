@@ -1,5 +1,7 @@
 import base64
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import galecore_dev as dev
@@ -72,3 +74,49 @@ class RuntimePersistenceFlagTests(unittest.TestCase):
 
     def test_no_owner_username_no_key(self):
         self.assertNotIn("Runtime__OwnerUsername", dev.api_env(dict(self.BASE)))
+
+
+class MonitorBuildTests(unittest.TestCase):
+    """BF-0035: el build local del monitor sale contra GaleCore Dev y su bundle se verifica."""
+    CONFIG = {"project_ref": dev.DEV_PROJECT_REF, "supabase_url": "https://" + dev.DEV_PROJECT_REF + ".supabase.co",
+              "anon_key": "anon-dev"}
+
+    def bundle(self, body: str) -> Path:
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        tmp = Path(tmp_dir.name)
+        (tmp / "static" / "js").mkdir(parents=True)
+        (tmp / "static" / "js" / "main.abc.js").write_text(body, encoding="utf-8")
+        return tmp
+
+    def test_build_passes_dev_env_and_checks_the_bundle(self):
+        with (
+            patch.object(dev, "load_env", return_value=self.CONFIG),
+            patch.object(dev, "sh", return_value=0) as run,
+            patch.object(dev, "check_bundle") as check,
+        ):
+            self.assertEqual(dev.cmd_build(None), 0)
+        env = run.call_args.kwargs["env"]
+        self.assertEqual(run.call_args.args[0], ["npm", "run", "build"])
+        self.assertEqual(env["REACT_APP_SUPABASE_URL"], self.CONFIG["supabase_url"])
+        self.assertEqual(env["REACT_APP_SUPABASE_ANON_KEY"], "anon-dev")
+        self.assertEqual(env["REACT_APP_API_BASE_URL"], dev.API_URL)
+        self.assertEqual(env["CI"], "true")
+        check.assert_called_once_with(dev.MONITOR / "build")
+
+    def test_bundle_with_dev_ref_passes(self):
+        dev.check_bundle(self.bundle(f'url:"https://{dev.DEV_PROJECT_REF}.supabase.co"'))
+
+    def test_production_ref_alone_is_the_front_guard_and_passes(self):
+        body = f'url:"https://{dev.DEV_PROJECT_REF}.supabase.co";e.includes("{dev.PRODUCTION_PROJECT_REF}")'
+        dev.check_bundle(self.bundle(body))
+
+    def test_bundle_with_production_ref_is_rejected(self):
+        body = f"https://{dev.DEV_PROJECT_REF}.supabase.co https://{dev.PRODUCTION_PROJECT_REF}.supabase.co"
+        with self.assertRaises(SystemExit) as e:
+            dev.check_bundle(self.bundle(body))
+        self.assertIn("PRODUCCIÓN", str(e.exception))
+
+    def test_bundle_without_dev_ref_is_rejected(self):
+        with self.assertRaises(SystemExit):
+            dev.check_bundle(self.bundle("sin supabase"))

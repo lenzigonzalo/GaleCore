@@ -45,6 +45,7 @@ namespace DataFeed
             {
                 options.AddPolicy("ReactAppPolicy", policy =>
                 {
+                    // Los 3 de Vercel = PRODUCTION_HOSTS de galecore-monitor/src/auth/supabase.ts (BF-0035): se cambian juntos.
                     string[] origins = { "http://localhost:3039", "https://localhost:3039",
                                          "http://localhost:5173", "https://localhost:5173",
                                          "https://galecore-monitor.vercel.app",

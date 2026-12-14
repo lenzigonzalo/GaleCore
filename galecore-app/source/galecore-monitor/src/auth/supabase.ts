@@ -11,7 +11,23 @@ import { createClient, Session } from '@supabase/supabase-js';
  * (duran una hora). Esa es la razón de usarla en vez de pegarle a /auth/v1/token con fetch: sin
  * renovación automática, el tablero se quedaría sin datos a la hora de haber entrado.
  */
-const url = process.env.REACT_APP_SUPABASE_URL || '';
+const PRODUCTION_PROJECT_REF = 'vsbnukptdvsyhujgtook';
+
+// Los mismos orígenes que acepta el CORS de la API de producción (DataFeed.Api/Program.cs).
+const PRODUCTION_HOSTS = ['galecore.vercel.app', 'galecore-monitor.vercel.app', 'gale-core-monitor.vercel.app'];
+
+/**
+ * BF-0035: la Supabase de producción sólo se usa desde los hosts de producción. Un build servido en
+ * cualquier otro lado (localhost, la red local, un túnel), lo haya armado quien lo haya armado (el
+ * prebuild sólo cubre `npm run build`), queda sin configurar.
+ */
+export function blocksProductionOutsideVercel(supabaseUrl: string, hostname: string): boolean {
+  return supabaseUrl.includes(PRODUCTION_PROJECT_REF) && !PRODUCTION_HOSTS.includes(hostname.toLowerCase());
+}
+
+const configuredUrl = process.env.REACT_APP_SUPABASE_URL || '';
+export const productionBlockedHere = blocksProductionOutsideVercel(configuredUrl, window.location.hostname);
+const url = productionBlockedHere ? '' : configuredUrl;
 const anonKey = process.env.REACT_APP_SUPABASE_ANON_KEY || '';
 
 export const supabaseConfigured = Boolean(url && anonKey);

@@ -43,7 +43,7 @@ generado en `dev/.local/` queda fuera de git.
 ```bash
 python dev/galecore_dev.py test                                          # dotnet test con la base galecore_test de Dev
 dotnet test source/galecore-datafeed/DataFeed.Tests/DataFeed.Tests.csproj  # incluye los tests que congelan cada JSON de reglas
-cd source/galecore-monitor && CI=true npm run build                       # el build de CI trata los warnings como errores
+python dev/galecore_dev.py build                                         # build del monitor como el CI (warnings = errores), contra Dev y verificado
 ```
 
 ## Reglas de trabajo que no se saltean
