@@ -350,7 +350,7 @@ test('el detalle de Agentes conserva el acceso a las corridas sin el enlace a co
   expect(screen.queryByLabelText('Token de la rutina')).not.toBeInTheDocument();
 });
 
-test('la ayuda explica qué es un agente, cómo crearlo y un solo paso de primera vez, sin claves ni variables', async () => {
+test('la ayuda explica qué es un agente, cómo crearlo y los tres pasos de primera vez, sin claves ni variables', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   render(<Agentes />);
   fireEvent.click(await screen.findByRole('button', { name: 'Ayuda' }));
@@ -358,7 +358,8 @@ test('la ayuda explica qué es un agente, cómo crearlo y un solo paso de primer
   expect(screen.getByRole('heading', { name: 'Cómo crear uno' })).toBeInTheDocument();
   expect(screen.getByText(/creame un agente que de lunes a viernes a las 9 me resuma el mercado/)).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Primera vez' })).toBeInTheDocument();
-  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  expect(screen.getByText(/pegalo en el chat/)).toBeInTheDocument();
   const link = screen.getByRole('link', { name: /Abrir claude.ai/ });
   expect(link).toHaveAttribute('href', 'https://claude.ai/code');
   expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));

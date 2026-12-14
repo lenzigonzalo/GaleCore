@@ -677,12 +677,15 @@ function Help() {
       <p>Hace una tarea tuya a su hora, por ejemplo un resumen del mercado de lunes a viernes a las 19:15. Corre en claude.ai con tu cuenta, sin tu PC prendida, y deja el resultado acá, en Corridas.</p>
     </div>
     <div className="agents-help-block"><h2>Cómo crear uno</h2>
-      <p>Pedíselo al chat del Lab, por ejemplo «creame un agente que de lunes a viernes a las 9 me resuma el mercado», o tocá Nuevo agente y completá nombre, qué hace y cuándo. Con el Lab abierto, en menos de un minuto aparece acá.</p>
+      <p>Pedíselo al chat, por ejemplo «creame un agente que de lunes a viernes a las 9 me resuma el mercado», o tocá Nuevo agente y completá nombre, qué hace y cuándo. En menos de un minuto aparece acá.</p>
     </div>
     <details className="agents-help-block">
       <summary><h2>Primera vez</h2></summary>
+      <p>Los agentes corren en tu cuenta de claude.ai, así que la primera vez hay que conectarla. Se hace una sola vez.</p>
       <ol className="agents-help-substeps">
         <li>En claude.ai/code, en la configuración del entorno (el selector junto al cuadro de texto), permití {API_HOST ? <>el dominio <code>{API_HOST}</code></> : 'el dominio de la API'} en los dominios permitidos.{API_HOST && <CopyButton text={API_HOST} label={`Copiar ${API_HOST}`} />} <a className="agents-primary agents-help-link" href="https://claude.ai/code" target="_blank" rel="noopener noreferrer"><ExternalLink size={14} />Abrir claude.ai</a></li>
+        <li>Copiá el link de ese entorno y pegalo en el chat: «este es el entorno de mis agentes: …».</li>
+        <li>Claude tiene que estar conectado en Configuración › Proveedores de IA: con él se crean y se editan las rutinas.</li>
       </ol>
     </details>
   </section>;
