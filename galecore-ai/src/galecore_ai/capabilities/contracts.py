@@ -491,9 +491,11 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         capability_id="account.portfolio_history",
         semantic_class=SemanticClass.PURE_QUERY,
         description="REAL portfolio total in USD per day and per broker (read-only), from the daily close snapshots; "
-        "only since snapshots started. A day with complete=false is missing a broker (down), so its total is lower",
+        "only since snapshots started. A day with complete=false is missing a broker (down), so its total is lower. "
+        "A day with comparable=false is a valuation correction (breakNote): the jump from the day before is not return, "
+        "deposit or gain, and no change is measured across it",
         parameters=[CapabilityParameter(name="days", type="integer", required=False, description="window, default 90")],
-        returns="from, points[date, totalUsd, complete, brokers[broker, status, totalUsd]], note",
+        returns="from, points[date, totalUsd, complete, comparable, breakNote, brokers[broker, status, totalUsd]], note",
     ),
     CapabilityDefinition(
         capability_id="account.exposure",

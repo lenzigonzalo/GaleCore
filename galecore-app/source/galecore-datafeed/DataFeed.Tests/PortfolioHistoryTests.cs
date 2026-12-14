@@ -275,6 +275,34 @@ public class PortfolioHistoryTests
         Assert.Null(h.Points[1].Brokers.Single(b => b.Broker == "iol").TotalUsd);
     }
 
+    /// <summary>Foto de antes de WS-0130: el payload no trae «valuation».</summary>
+    private static SnapshotRecord SinValuacion(SnapshotRecord row)
+    {
+        var json = Newtonsoft.Json.Linq.JObject.Parse(row.Payload);
+        json.Remove("valuation");
+        return row with { Payload = json.ToString(Newtonsoft.Json.Formatting.None) };
+    }
+
+    [Fact]
+    public void History_corte_de_valuacion_de_IOL_no_es_rendimiento_ni_movimiento()
+    {
+        // Mismas tenencias y cero movimientos; sólo cambia cómo se valúa el fondo en dólares (antes en pesos/MEP, ahora en USD).
+        var antes = new[] { SinValuacion(Snap(D1, "iol", "ok", new() { Pos("iol", "IOLDOLD", 5852.616m, 1.095651m, "ARS", usdPerUnit: 0.0009m) })) };
+        var despues = new[] { Snap(D2, "iol", "ok", new() { Pos("iol", "IOLDOLD", 5852.616m, 1.095651m) }) };
+        var sigue = new[] { Snap(D3, "iol", "ok", new() { Pos("iol", "IOLDOLD", 5852.616m, 1.096m) }) };
+
+        var h = PortfolioHistory.History(antes.Concat(despues).Concat(sigue).ToList());
+
+        Assert.True(h.Points[1].TotalUsd > h.Points[0].TotalUsd);                 // el saldo corregido sube
+        Assert.True(h.Points[0].Comparable);
+        Assert.False(h.Points[1].Comparable);                                       // el salto se marca, no se compara
+        Assert.Contains("Corrección de valuación de IOL", h.Points[1].BreakNote);
+        Assert.True(h.Points[2].Comparable);                                        // después del corte se compara normal
+        Assert.Null(h.Points[2].BreakNote);
+        Assert.Empty(PortfolioHistory.Changes(D1, antes, D2, despues).Changes);    // ni operación ni movimiento
+        Assert.Equal(2, PortfolioHistory.ParsePayload(despues[0]).Valuation);
+    }
+
     [Fact]
     public void History_sin_fotos_lo_dice()
     {

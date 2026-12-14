@@ -13,6 +13,8 @@ namespace DataFeed.Application.App.Brokers
         public FxView? Fx { get; set; }
         public List<ConsolidatedPositionView> Positions { get; set; } = new();
         public List<ConsolidatedCashView> Cash { get; set; } = new();
+        /// <summary>Cómo se valuó el broker en esta foto (ver <see cref="PortfolioHistory.ValuationOf"/>); las fotos viejas no lo traen = 1.</summary>
+        public int? Valuation { get; set; }
     }
 
     /// <summary>Una fila de <c>portfolio_snapshots</c> (usuario, día de NY y broker) con su payload en JSON.</summary>
@@ -94,6 +96,9 @@ namespace DataFeed.Application.App.Brokers
     public sealed class HistoryPointView
     {
         public string Date { get; set; } = "";
+        /// <summary>false si algún broker cambió cómo se valúa desde su foto anterior: el salto no es rendimiento ni movimiento.</summary>
+        public bool Comparable { get; set; } = true;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? BreakNote { get; set; }
         /// <summary>Suma de los brokers con dato ese día.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? TotalUsd { get; set; }
         /// <summary>false si algún broker de la foto no tuvo dato (caído o inválido): el total es de menos brokers.</summary>
@@ -202,6 +207,18 @@ namespace DataFeed.Application.App.Brokers
 
         public static string Format(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
+        /// <summary>
+        /// Versión de la valuación de cada broker. Se sube cuando cambia cómo se calcula el total, no las tenencias: el historial
+        /// marca ese día como no comparable en vez de mostrar el salto como rendimiento (fotos viejas sin el campo = 1).
+        /// IOL 2: fondos en dólares valuados en USD (WS-0130, 14/12).
+        /// </summary>
+        public static int ValuationOf(string brokerId) => brokerId == "iol" ? 2 : 1;
+
+        private static readonly Dictionary<(string Broker, int Valuation), string> ValuationNotes = new()
+        {
+            [("iol", 2)] = "Corrección de valuación de IOL: los fondos en dólares se valúan en dólares.",
+        };
+
         // ── qué guardar ───────────────────────────────────────────────────────────────────────────────────────
 
         /// <summary>
@@ -213,7 +230,7 @@ namespace DataFeed.Application.App.Brokers
             var rows = new List<SnapshotRecord>();
             foreach (var b in consolidated.Brokers.Where(b => IsSaved(b.Status)))
             {
-                var payload = new SnapshotPayload { Fx = consolidated.Fx };
+                var payload = new SnapshotPayload { Fx = consolidated.Fx, Valuation = ValuationOf(b.Id) };
                 if (HasData(b.Status))
                 {
                     payload.TotalUsd = b.TotalUsd;
@@ -378,12 +395,24 @@ namespace DataFeed.Application.App.Brokers
         /// <summary>Total en USD por día (suma de los brokers con dato) y por broker, desde que se guardan las fotos.</summary>
         public static PortfolioHistoryResponse History(IReadOnlyList<SnapshotRecord> window)
         {
-            var response = new PortfolioHistoryResponse { Note = "Desde que se guardan las fotos diarias (cierre de Nueva York); un día con algún broker sin dato sale con complete=false." };
+            var response = new PortfolioHistoryResponse { Note = "Desde que se guardan las fotos diarias (cierre de Nueva York); un día con algún broker sin dato sale con complete=false. "
+                + "comparable=false: ese día un broker cambió cómo se valúa (breakNote dice cuál); la diferencia con el día anterior no es rendimiento ni depósito y no se mide cruzando ese día." };
+            var lastValuation = new Dictionary<string, int>();
             foreach (var day in window.GroupBy(r => r.Date).OrderBy(g => g.Key))
             {
                 var point = new HistoryPointView { Date = Format(day.Key), Complete = day.All(r => HasData(r.Status)) };
+                var notes = new List<string>();
                 foreach (var r in day.OrderBy(r => r.BrokerId, StringComparer.Ordinal))
-                    point.Brokers.Add(new HistoryBrokerView { Broker = r.BrokerId, Status = r.Status, TotalUsd = HasData(r.Status) ? ParsePayload(r).TotalUsd : null });
+                {
+                    var payload = HasData(r.Status) ? ParsePayload(r) : null;
+                    point.Brokers.Add(new HistoryBrokerView { Broker = r.BrokerId, Status = r.Status, TotalUsd = payload?.TotalUsd });
+                    if (payload == null) continue;
+                    var valuation = payload.Valuation ?? 1;
+                    if (lastValuation.TryGetValue(r.BrokerId, out var before) && before != valuation)
+                        notes.Add(ValuationNotes.GetValueOrDefault((r.BrokerId, valuation)) ?? $"Cambió la valuación de {r.BrokerId}.");
+                    lastValuation[r.BrokerId] = valuation;
+                }
+                if (notes.Count > 0) { point.Comparable = false; point.BreakNote = string.Join(" ", notes); }
                 var totals = point.Brokers.Where(b => b.TotalUsd != null).Select(b => b.TotalUsd!.Value).ToList();
                 if (totals.Count > 0) point.TotalUsd = Math.Round(totals.Sum(), 2);
                 response.Points.Add(point);

@@ -20,10 +20,14 @@ import './Hoy.css';
 /** La serie diaria de la cartera unificada con el mismo gráfico que la cartera por dentro (verde si sube, rojo si baja). */
 function Evolucion({ puntos }: { puntos: PuntoCartera[] }) {
   // Sólo las fotos completas: un día con un broker caído suma menos y dibujaría una caída que no existió.
-  const ok = puntos.filter(p => p.complete);
-  if (ok.length < 2) return <p className="hoy-evo-empty">El gráfico aparece con dos días de fotos completas de todos los brokers.</p>;
+  // Un corte de valuación (p. ej. IOL pasó a valuar en USD) no es rendimiento: se dibuja sólo desde el último corte.
+  const corte = puntos.map(p => !p.comparable).lastIndexOf(true);
+  const desde = corte >= 0 ? puntos[corte] : null;
+  const ok = puntos.slice(Math.max(corte, 0)).filter(p => p.complete);
+  const aviso = desde && <p className="hoy-evo-empty">Desde el {desde.date.slice(8, 10)}/{desde.date.slice(5, 7)}: {desde.breakNote ?? 'cambió cómo se valúa un broker.'}</p>;
+  if (ok.length < 2) return <>{aviso}<p className="hoy-evo-empty">El gráfico aparece con dos días de fotos completas de todos los brokers.</p></>;
   const points = ok.map(p => ({ time: p.date, value: p.totalUsd }));
-  return <NetLiqChart points={points} up={ok[ok.length - 1].totalUsd >= ok[0].totalUsd} label="Valor de la cartera por día"/>;
+  return <>{aviso}<NetLiqChart points={points} up={ok[ok.length - 1].totalUsd >= ok[0].totalUsd} label="Valor de la cartera por día"/></>;
 }
 
 function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title: string) => void; onAskChat: (project: string | null, text: string) => void }) {
