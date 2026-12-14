@@ -16,6 +16,8 @@ Uso, desde la raíz del repo GaleCore:
     python dev/galecore_dev.py set-demo-password  # la contraseña del usuario de prueba (se tipea, no se muestra)
     python dev/galecore_dev.py api                # API en :7001 contra GaleCore Dev (primer plano)
     python dev/galecore_dev.py monitor            # monitor en :3039 contra GaleCore Dev y su Lab (primer plano)
+    python dev/galecore_dev.py build              # build del monitor contra GaleCore Dev, verificado (único camino
+        # para un build local o una demo: el prebuild del monitor corta si apunta a producción, BF-0035)
     python dev/galecore_dev.py lab                # Lab de Dev en :8781 contra :7001; datos en ~/GaleCore-datos/dev
     python dev/galecore_dev.py deploy [--switch-on]   # login del usuario de prueba + deploy de la spec de prueba
     python dev/galecore_dev.py deploy --spec <name> --approval <knowledge/strategies/<name>/<version>.approval.json>
@@ -228,19 +230,39 @@ def cmd_api(_: argparse.Namespace) -> int:
     return sh(run, cwd=API_CSPROJ.parent, env=api_env(env), check=False)
 
 
-def cmd_monitor(_: argparse.Namespace) -> int:
-    env = load_env()
-    run_env = {
+def monitor_env(env: dict) -> dict:
+    return {
         **os.environ,
-        "PORT": str(MONITOR_PORT),
-        "BROWSER": "none",
         "REACT_APP_API_BASE_URL": API_URL,
         "REACT_APP_SIGNALR_HUB_URL": API_URL + "/hubs/marketdata",
         "REACT_APP_SUPABASE_URL": env["supabase_url"],
         "REACT_APP_SUPABASE_ANON_KEY": env["anon_key"],
         "REACT_APP_LAB_URL": LAB_URL,
     }
+
+
+def cmd_monitor(_: argparse.Namespace) -> int:
+    run_env = {**monitor_env(load_env()), "PORT": str(MONITOR_PORT), "BROWSER": "none"}
     return sh(["npm", "start"], cwd=MONITOR, env=run_env, check=False)
+
+
+def check_bundle(build_dir: Path) -> None:
+    """El bundle va contra GaleCore Dev y no menciona el proyecto de producción (BF-0035)."""
+    js = "".join(f.read_text(encoding="utf-8", errors="replace") for f in (build_dir / "static" / "js").glob("*.js"))
+    # La URL, no el ref suelto: el ref solo está en el bundle a propósito (guarda de supabase.ts).
+    if f"{PRODUCTION_PROJECT_REF}.supabase.co" in js:
+        sys.exit(f"el bundle de {build_dir} apunta a {PRODUCTION_PROJECT_REF}.supabase.co (PRODUCCIÓN): no se usa")
+    if DEV_PROJECT_REF not in js:
+        sys.exit(f"el bundle de {build_dir} no apunta a GaleCore Dev ({DEV_PROJECT_REF}): no se usa")
+
+
+def cmd_build(_: argparse.Namespace) -> int:
+    # Único camino para un build local o una demo del monitor: el prebuild corta si la URL es la de producción,
+    # y acá se verifica el bundle resultante. CI=true: warnings = errores, como en el CI y en Vercel.
+    sh(["npm", "run", "build"], cwd=MONITOR, env={**monitor_env(load_env()), "CI": "true"})
+    check_bundle(MONITOR / "build")
+    print(f"bundle verificado contra GaleCore Dev: {MONITOR / 'build'}")
+    return 0
 
 
 def cmd_lab(_: argparse.Namespace) -> int:
@@ -377,6 +399,7 @@ def main() -> int:
         ("set-demo-password", cmd_set_demo_password),
         ("api", cmd_api),
         ("monitor", cmd_monitor),
+        ("build", cmd_build),
         ("lab", cmd_lab),
         ("test", cmd_test),
     ]:

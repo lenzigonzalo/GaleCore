@@ -60,6 +60,8 @@ jobs:
           cache: npm
           cache-dependency-path: galecore-app/source/galecore-monitor/package-lock.json
       - run: npm ci
+      - name: Tests de la guarda del build (BF-0035)
+        run: node --test scripts/
       - run: npm run build
         env:
           CI: "true"
