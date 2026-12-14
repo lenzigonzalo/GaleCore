@@ -20,12 +20,39 @@ const task = {
   last_run: { at: '2026-10-14T13:00:00Z', result: 'Sin novedades', failed: false, model: 'modelo publicado', invoked_by: 'scheduler' },
 };
 const item: SpaceItem = { key: task.id, title: 'Mi vigilancia de SPY', kind: 'agent', content: JSON.stringify(task), format: 'json', visibility: 'private', version: 1, owner: 'trader', isOwn: true, updatedAt: '2026-10-14T13:01:00Z' };
+const section = (name: string) => screen.getByRole('heading', { name }).closest('section') as HTMLElement;
 beforeEach(() => {
   jest.clearAllMocks();
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [item], shared: [] });
   (saveSpaceItem as jest.Mock).mockResolvedValue(undefined);
   (applyLabAgents as jest.Mock).mockResolvedValue({ status: 'accepted' });
   (labRequest as jest.Mock).mockResolvedValue({ projects: [] });
+});
+
+test('el diagrama distingue lo configurado de lo que registra la corrida elegida', async () => {
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
+  const flow = section('Conexiones');
+  const node = (text: string) => within(flow).getByText(text).closest('li') as HTMLElement;
+  expect(node('Programado')).toHaveClass('run');
+  expect(within(node('Mi vigilancia de SPY')).getByText('modelo publicado')).toBeInTheDocument();
+  expect(node('Informe o vigilancia')).toHaveClass('config');
+  expect(within(flow).getByText('La corrida no registra qué usó')).toBeInTheDocument();
+  expect(within(node('Historial de corridas')).getByText('Dejó informe')).toBeInTheDocument();
+  fireEvent.change(within(flow).getByRole('combobox'), { target: { value: '' } });
+  expect(flow.querySelectorAll('li.run')).toHaveLength(0);
+  expect(within(flow).queryByText('La corrida no registra qué usó')).not.toBeInTheDocument();
+});
+
+test('sin origen publicado, el disparador de la corrida queda sin datos', async () => {
+  const content = { ...task, last_run: { at: '2026-10-14T13:00:00Z', result: 'ERROR', failed: true } };
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify(content) }], shared: [] });
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
+  const flow = section('Conexiones');
+  expect(within(flow).getByText('La corrida no dice quién la disparó')).toBeInTheDocument();
+  expect(within(flow).getByText('Programado').closest('li')).toHaveClass('config');
+  expect(within(flow).getByText('Sin informe')).toBeInTheDocument();
 });
 
 test('abre la tarea, muestra el único resultado publicado y vuelve al listado', async () => {
@@ -36,7 +63,7 @@ test('abre la tarea, muestra el único resultado publicado y vuelve al listado',
   expect(screen.getByText(task.findings)).not.toBeVisible();
   expect(screen.getByText(/8 corridas registradas/)).toHaveTextContent('historial anterior todavía no se publicó');
   expect(screen.queryByText('Al día')).not.toBeInTheDocument();
-  expect(screen.getByText('Días hábiles, 10:00')).toBeInTheDocument();
+  expect(within(section('Cuándo corre')).getByText('Días hábiles, 10:00')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Agentes' }));
   expect(screen.getByRole('button', { name: 'Nuevo agente' })).toBeInTheDocument();
 });
@@ -120,7 +147,7 @@ test('agrupa por fecha y deja los errores técnicos dentro de cada corrida plega
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify({ ...task, history, history_total: 3 }) }], shared: [] });
   render(<Agentes />);
   fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
-  expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(2);
+  expect(within(section('Corridas')).getAllByRole('heading', { level: 3 })).toHaveLength(2);
   expect(screen.getByText('Análisis incompleto')).toBeVisible();
   expect(screen.getByText('output refused: Malformed reference')).not.toBeVisible();
   expect(screen.getByText('Informe de las 14')).not.toBeVisible();
@@ -273,7 +300,7 @@ test('el detalle de un agente en la nube muestra sus corridas del back, con resu
   expect(api.fetchRuns).toHaveBeenCalledWith('resumen-diario');
   expect(screen.getByText('SPY **sube**')).not.toBeVisible();
   expect(screen.getByRole('link', { name: /Ver la sesión/ })).toHaveAttribute('href', 'https://claude.ai/code/session_1');
-  expect(screen.getByText('Manual')).toBeInTheDocument();
+  expect(within(section('Corridas')).getByText('Manual')).toBeInTheDocument();
 });
 
 test('una corrida pedida que no reportó se ve como «No reportó»', async () => {

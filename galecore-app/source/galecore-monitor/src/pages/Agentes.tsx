@@ -8,6 +8,7 @@ import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/sp
 import { applyLabAgents } from '../api/lab';
 import { AgentRun, apiMessage, fetchRuns } from '../api/agents';
 import { useAgentProjects } from './agentProjects';
+import { AgentFlow, FlowConfig, FlowRun } from './AgentFlow';
 
 /**
  * Agentes (GC-0009): lo que corre solo con las instrucciones del trader — si está prendido, si su último
@@ -233,6 +234,32 @@ function DeliveryFields({ value, onChange }: { value: string[]; onChange: (v: st
 
 const toolLabel = (rule: string) => rule.replace(/^Bash\(python -B -m galecore_ai\.adapters\.cli /, '').replace(/:\*\)$/, '').replace(/^Bash\(python -B /, 'script ');
 
+const DELIVERY_LABELS: Record<string, string> = { historial: 'Historial de corridas', biblioteca: 'Biblioteca del chat' };
+
+/** La ruta configurada de un agente, sólo con lo que publica (WS-0133, etapa 2). */
+function flowConfig(a: Agent, title: string, skills: SkillOption[]): FlowConfig {
+  const uses: FlowConfig['uses'] = (a.skills ?? []).map(k => ({ label: skills.find(o => o.key === k)?.title ?? humanize(k), kind: 'Skill' as const }));
+  if (a.skill_scripts) uses.push({ label: humanize(a.skill_scripts.skill), kind: 'Método' });
+  (a.tools ?? a.tools_available ?? []).filter(r => r !== 'Read').forEach(r => uses.push({ label: toolLabel(r), kind: 'Herramienta' }));
+  if (!uses.length && WHAT[a.capability]) uses.push({ label: WHAT[a.capability], kind: 'Capacidad' });
+  return {
+    trigger: scheduleText(a.schedule), agent: title, uses,
+    model: a.model_editable ? a.model || `Automático · ${a.model_default || 'según la tarea'}` : a.model ?? null,
+    delivery: (a.delivery ?? ['historial']).map(k => ({ key: k, label: DELIVERY_LABELS[k] ?? humanize(k) })),
+  };
+}
+
+const failedRun = (run: LastRun) => run.failed || ['FAILED', 'ERROR', 'INCOMPLETE'].includes(run.result);
+
+/** Las corridas publicadas, recientes primero; sólo el último resultado si la PC todavía no publica el historial. */
+function runRows(a: Agent): LastRun[] {
+  // Old publishers only expose last_run. Never attach the prior good report to an incomplete attempt.
+  return a.history ?? (a.last_run ? [{ ...a.last_run, findings: failedRun(a.last_run) ? null : a.findings }] : []);
+}
+
+const flowRun = (run: LastRun): FlowRun => ({ at: run.at, invoked_by: run.invoked_by, model: run.model, failed: failedRun(run),
+  has_report: !!run.findings, cost: costText(run.cost_usd), duration_s: run.duration_s });
+
 /** Las herramientas de lectura de la skill: se pueden quitar, nunca sumar. */
 function ToolFields({ available, value, onChange }: { available: string[]; value: string[]; onChange: (v: string[]) => void }) {
   const rules = available.filter(r => r !== 'Read');
@@ -324,8 +351,7 @@ function AgentProject({ a, item, catalog, onOpenProject }: {
 }
 
 function RunHistory({ a }: { a: Agent }) {
-  // Old publishers only expose last_run. Never attach the prior good report to an incomplete attempt.
-  const rows = a.history ?? (a.last_run ? [{ ...a.last_run, findings: a.last_run.failed || ['INCOMPLETE', 'FAILED', 'ERROR'].includes(a.last_run.result) ? null : a.findings }] : []);
+  const rows = runRows(a);
   const groups = new Map<string, LastRun[]>();
   rows.forEach(run => {
     const date = new Date(run.at);
@@ -333,7 +359,7 @@ function RunHistory({ a }: { a: Agent }) {
     const day = long.charAt(0).toUpperCase() + long.slice(1);
     groups.set(day, [...(groups.get(day) || []), run]);
   });
-  return <section className="agents-history"><h2>Corridas</h2>
+  return <section className="agents-history agents-panel"><h2>Corridas</h2>
     {!rows.length && <p className="agents-empty">Esta tarea todavía no corrió.</p>}
     {Array.from(groups, ([day, runs]) => <section className="agents-day" key={day}><h3>{day}</h3>{runs.map((run, i) => <details className="agents-run-group" key={run.at + i}>
       <summary><span className="agents-run-time">{Number.isNaN(new Date(run.at).getTime()) ? '' : hhmm(new Date(run.at))}</span><span className={`agents-run-copy ${resultTone(run)}`}><strong>{resultLabel(run)}</strong></span>{run.model && <span className="agents-run-model">{run.model}</span>}<ChevronDown size={17} /></summary>
@@ -389,8 +415,8 @@ function AgentSettings({ a, busy, onSave }: { a: Agent; busy: boolean; onSave: (
   </section>;
 }
 
-function AgentDetail({ a, title, publishedAt, onRequest, onSave, busy, actionError, project, onBack }: {
-  a: Agent; title: string; publishedAt: string; onRequest: (s: 'active' | 'paused') => void; onSave: (settings: AgentSettingsChange) => Promise<boolean>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
+function AgentDetail({ a, title, skills, publishedAt, onRequest, onSave, busy, actionError, project, onBack }: {
+  a: Agent; title: string; skills: SkillOption[]; publishedAt: string; onRequest: (s: 'active' | 'paused') => void; onSave: (settings: AgentSettingsChange) => Promise<boolean>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
 }) {
   const purpose = agentPurpose(a);
   return <>
@@ -400,10 +426,12 @@ function AgentDetail({ a, title, publishedAt, onRequest, onSave, busy, actionErr
     {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {silent(a) && <p className="agents-notice">Sin noticias de tu PC desde {when(publishedAt)}. El resultado guardado es anterior a la corrida esperada.</p>}
-    <div className="agents-overview agents-settings">
+    <div className="agents-overview agents-settings agents-panel">
       <AgentSettings a={a} busy={busy} onSave={onSave} />
       {project}
-    </div><RunHistory a={a} />
+    </div>
+    <section className="agents-panel"><h2>Conexiones</h2><AgentFlow config={flowConfig(a, title, skills)} runs={runRows(a).map(flowRun)} when={when} /></section>
+    <RunHistory a={a} />
   </>;
 }
 
@@ -512,7 +540,7 @@ function CloudResult({ runs, titles }: { runs: AgentRun[]; titles: Record<string
 }
 
 function CloudRuns({ runs, error }: { runs: AgentRun[] | null; error: string | null }) {
-  return <section className="agents-history"><h2>Corridas</h2>
+  return <section className="agents-history agents-panel"><h2>Corridas</h2>
     {error && <p className="agents-error" role="alert">{error}</p>}
     {runs && !runs.length && <p className="agents-empty">Este agente todavía no corrió.</p>}
     {(runs ?? []).map(run => {
@@ -607,10 +635,13 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, actionE
     {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {notice && <p className={notice.error ? 'agents-error' : 'agents-notice'} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-    <div className="agents-overview agents-settings">
+    <div className="agents-overview agents-settings agents-panel">
       <CloudSettings a={a} skills={skills} busy={busy} onSave={settings => onChange({ settings })} />
       {project}
     </div>
+    <section className="agents-panel"><h2>Conexiones</h2><AgentFlow key={runs ? 'runs' : 'config'} config={flowConfig(a, title, skills)} when={when}
+      runs={(runs ?? []).filter(r => ['ok', 'error', 'no_report'].includes(r.status)).map(r => ({ at: r.finished_at ?? r.created_at, invoked_by: r.origin, failed: r.status !== 'ok',
+        has_report: !!r.summary, cost: costText(r.cost_usd) }))} /></section>
     <CloudRuns runs={runs} error={runsError} />
     {!!a.skills?.length && runs && <CloudResult runs={runs} titles={Object.fromEntries(skills.map(o => [o.key, o.title]))} />}
     {confirming && <ConfirmDelete title={title} onConfirm={onDelete} onClose={() => setConfirming(false)} />}
@@ -762,7 +793,7 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
     {error && <div className="agents-error" role="alert">{error}<button className="agents-text-button" onClick={load}>Reintentar</button></div>}
     {current && isCloud(current.a) ? <CloudDetail key={current.item.key} a={current.a} item={current.item} skills={skills} title={taskTitle(current.a, current.item.title)}
       busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onChange={change => request(current.item, current.a, change)} onDelete={() => remove(current.item, current.a)} onBack={() => setSelected(null)} />
-      : current ? <AgentDetail key={current.item.key} a={current.a} title={taskTitle(current.a, current.item.title)}
+      : current ? <AgentDetail key={current.item.key} a={current.a} skills={skills} title={taskTitle(current.a, current.item.title)}
       publishedAt={current.item.updatedAt} busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onRequest={status => request(current.item, current.a, { status })} onSave={settings => request(current.item, current.a, { settings })} onBack={() => setSelected(null)} /> : <>
       <div className="agents-list-heading"><h1>Agentes</h1>
         <div className="agents-actions"><button className="agents-text-button" aria-expanded={help} onClick={() => setHelp(h => !h)}><HelpCircle size={16} />Ayuda</button>
@@ -779,7 +810,7 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
             return <><button className="agents-name" onClick={() => setSelected(item.key)}>{taskTitle(a, item.title)}</button>
               {linked && <div className="agents-linked-label">{linked.label}</div>}</>;
           } },
-          { key: 'purpose', header: 'Propósito', render: ({ a }) => agentPurpose(a, skills) ?? (isCloud(a) ? 'Rutina programada' : 'Ver instrucciones') },
+          { key: 'purpose', header: 'Propósito', render: ({ a }) => { const p = agentPurpose(a, skills) ?? (isCloud(a) ? 'Rutina programada' : 'Ver instrucciones'); return <span className="agents-one-line" title={p}>{p}</span>; } },
           { key: 'schedule', header: 'Cuándo corre', render: ({ a }) => scheduleText(a.schedule) },
           { key: 'activity', header: 'Actividad', render: ({ a }) => <AgentActivity a={a} /> },
           { key: 'run', header: 'Última corrida', render: ({ a }) => <LastRunSummary a={a} /> },
