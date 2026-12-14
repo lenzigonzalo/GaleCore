@@ -111,4 +111,23 @@ public class UnifiedOverviewTests
     [InlineData("otro", "all")]
     public void Scope_desconocido_es_todos(string? broker, string expected) =>
         Assert.Equal(expected, UnifiedOverview.NormalizeScope(broker));
+
+    [Fact]
+    public void Disponible_por_filtro_y_la_cuenta_de_EEUU_de_IOL_es_exterior()
+    {
+        var c = Consolidated();
+        c.Brokers[0].AvailableUsd = 250m;                                  // Tastytrade
+        c.Brokers[2].AvailableUsd = 80m;                                   // IOL; IBKR no lo informa
+        c.Positions.Add(new ConsolidatedPositionView { Broker = "iol", Account = "US", Symbol = "AAPL", Type = "ACCIONES", Currency = "USD", MarketValueUsd = 40m, Scope = PortfolioConsolidator.Exterior });
+        c.Cash.Add(new ConsolidatedCashView { Broker = "iol", Account = "US", Currency = "USD", Amount = 10m, AmountUsd = 10m, Scope = PortfolioConsolidator.Exterior });
+
+        var all = UnifiedOverview.Build("all", Tasty(), c);
+        Assert.Equal(330, all.AvailableUsd);
+        Assert.Null(all.Brokers.Single(b => b.Id == "ibkr").AvailableUsd);
+        Assert.Equal("us", all.Holdings.Single(h => h.Broker == "iol" && h.Symbol == "AAPL").Market);
+        Assert.Equal("us", all.CashLines.Single(l => l.Broker == "iol" && l.Currency == "USD").Market);
+
+        Assert.Null(UnifiedOverview.Build("ibkr", null, c).AvailableUsd);
+        Assert.Equal(80, UnifiedOverview.Build("iol", null, c).AvailableUsd);
+    }
 }

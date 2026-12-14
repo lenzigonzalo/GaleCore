@@ -279,3 +279,10 @@ export function fmtQuote(n: number | null | undefined, decimals = 2, signed = fa
   if (n == null || !Number.isFinite(n)) return '—';
   return `${signOf(n, signed)}${esAR(n, decimals)}`;
 }
+
+/** Peso sobre un total, sin signo salvo el negativo: `38,4 %`, `−0,5 %`; `<0,1 %` cuando redondear escondería algo chico. */
+export function fmtShare(n: number | null | undefined, decimals = 1): string {
+  if (n == null || !Number.isFinite(n)) return '—';
+  if (n !== 0 && Math.abs(n) < 10 ** -decimals) return `${n < 0 ? '−' : ''}<${esAR(10 ** -decimals, decimals)} %`;
+  return `${signOf(n, false)}${esAR(n, decimals)} %`;
+}

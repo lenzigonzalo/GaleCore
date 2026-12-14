@@ -11,7 +11,7 @@ jest.mock('../api/lab', () => ({ __esModule: true, decideFicha: jest.fn() }));
 jest.mock('../api/vigilando', () => ({ __esModule: true, useVigilando: () => ({ items: [], reload: jest.fn() }) }));
 jest.mock('../api/marketdata', () => ({ __esModule: true, fetchMarketDataBatch: jest.fn() }));
 jest.mock('../api/hoy', () => ({ __esModule: true, ...jest.requireActual('../api/hoy'), fetchCartera: jest.fn(), fetchEvolucion: jest.fn() }));
-jest.mock('./Resumen', () => ({ __esModule: true, Resumen: () => null }));
+jest.mock('../components/cartera/CarteraDetalle', () => ({ __esModule: true, CarteraDetalle: () => null }));
 
 const ficha = (id: string) => ({ id, estado: 'requiere_decision', decision: '¿Cubrimos ' + id + '?', actualizada: '2026-12-05T10:00:00Z', alternativas: [] });
 const agent = { kind: 'agent', key: 'cartera', title: 'cartera', content: JSON.stringify({ name: 'Cartera', fichas: [ficha('a'), ficha('b')] }), format: 'json', visibility: 'private', version: 1, updatedAt: '', owner: '', isOwn: true };

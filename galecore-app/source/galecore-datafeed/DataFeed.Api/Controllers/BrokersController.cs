@@ -210,15 +210,22 @@ namespace DataFeed.Controllers
             return Ok(await _insights.HistoryAsync(userId, days, ct));
         }
 
-        /// <summary>Exposición en vivo a un subyacente (ej. SPY): acciones/ETF/CEDEAR por valor y opciones por delta, en USD y % de la cartera.</summary>
+        /// <summary>Exposición en vivo. Sin underlying: toda la cartera (una fila por subyacente; bonos, letras y fondos aparte; efectivo). Con underlying (ej. SPY): sólo ese. Acciones/ETF/CEDEAR por valor y opciones por delta, en USD y % de la cartera.</summary>
         [Tags("Data.Account")]
         [HttpGet("/Data/Portfolio/Exposure")]
-        public async Task<IActionResult> Exposure([FromQuery] string? underlying, CancellationToken ct)
+        public async Task<IActionResult> Exposure([FromQuery] string? underlying, [FromQuery] string? broker, CancellationToken ct)
         {
             if (_currentUser.UserId is not { } userId) return Unauthorized();
             var symbol = underlying?.Trim().ToUpperInvariant();
-            if (string.IsNullOrEmpty(symbol) || symbol.Length > 12 || !symbol.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '/'))
-                return BadRequest(new { error = "underlying es obligatorio (ej. SPY)." });
+            // broker (tastytrade|ibkr|iol): sólo esa cuenta, sin subyacente (WS-0130: el detalle filtrado tiene la misma forma).
+            var only = string.IsNullOrWhiteSpace(broker) || broker.Trim().Equals("all", StringComparison.OrdinalIgnoreCase) ? null : broker.Trim().ToLowerInvariant();
+            if (only != null && only is not (BrokersService.Tastytrade or BrokersService.Ibkr or BrokersService.Iol))
+                return BadRequest(new { error = "broker inválido (tastytrade, ibkr o iol)." });
+            if (only != null && !string.IsNullOrEmpty(symbol))
+                return BadRequest(new { error = "broker va sin underlying: con underlying la exposición es de toda la cartera." });
+            if (string.IsNullOrEmpty(symbol)) return Ok(await _insights.ExposureAllAsync(userId, ct, only));
+            if (symbol.Length > 12 || !symbol.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '/'))
+                return BadRequest(new { error = "underlying inválido (ej. SPY)." });
             return Ok(await _insights.ExposureAsync(userId, symbol, ct));
         }
 

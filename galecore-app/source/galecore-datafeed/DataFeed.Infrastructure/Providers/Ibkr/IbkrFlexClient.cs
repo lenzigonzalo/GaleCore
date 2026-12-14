@@ -42,6 +42,9 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
         private readonly TimeSpan[] _waits;
         private readonly Func<DateTime> _now;
         private readonly ConcurrentDictionary<Guid, Cached> _cache = new();
+        // Un pedido a IBKR por usuario a la vez (WS-0130): dos vistas que piden a la vez esperan y comparten el mismo reporte,
+        // en vez de disparar dos SendRequest seguidos que IBKR rechaza con 1018.
+        private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
 
         /// <param name="waits">Esperas entre reintentos de GetStatement (los tests pasan ceros).</param>
         public IbkrFlexClient(IHttpClientFactory http, ILogger<IbkrFlexClient>? logger = null, TimeSpan[]? waits = null, Func<DateTime>? now = null)
@@ -56,13 +59,24 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
 
         public async Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, bool useCache, CancellationToken ct)
         {
-            if (useCache && _cache.TryGetValue(userId, out var hit) && hit.QueryId == credentials.QueryId && _now() - hit.At < CacheTtl)
-                return hit.Report;
+            bool Fresh(out IbkrFlexReport? report)
+            {
+                report = useCache && _cache.TryGetValue(userId, out var hit) && hit.QueryId == credentials.QueryId && _now() - hit.At < CacheTtl ? hit.Report : null;
+                return report != null;
+            }
+            if (Fresh(out var cached)) return cached!;
 
-            var (reference, getUrl) = await SendRequestAsync(credentials, ct);
-            var report = await GetStatementAsync(credentials, reference, getUrl, ct);
-            _cache[userId] = new Cached(credentials.QueryId, _now(), report);
-            return report;
+            var gate = _gates.GetOrAdd(userId, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(ct);
+            try
+            {
+                if (Fresh(out cached)) return cached!;   // lo trajo el pedido que estaba delante
+                var (reference, getUrl) = await SendRequestAsync(credentials, ct);
+                var report = await GetStatementAsync(credentials, reference, getUrl, ct);
+                _cache[userId] = new Cached(credentials.QueryId, _now(), report);
+                return report;
+            }
+            finally { gate.Release(); }
         }
 
         private async Task<(string Reference, string Url)> SendRequestAsync(IbkrCredentials c, CancellationToken ct)
@@ -111,6 +125,7 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
             "1012" => new IbkrCredentialInvalidException("El token de Flex de IBKR venció; generá uno nuevo en el portal."),
             "1015" => new IbkrCredentialInvalidException("IBKR no reconoce el token de Flex. Revisalo en Configuración › Conexiones › Brokers."),
             "1014" => new IbkrCredentialInvalidException("IBKR no encontró esa Query ID. Revisala en Configuración › Conexiones › Brokers."),
+            "1018" => new UpstreamSourceException(Source, "IBKR limita las consultas seguidas; probá en un minuto."),
             "1013" => new IbkrCredentialInvalidException("El token de Flex de IBKR tiene restricción de IP y este servidor no está permitido; quitala en el portal."),
             _ => new UpstreamSourceException(Source, string.IsNullOrWhiteSpace(s.Message)
                 ? "devolvió una respuesta que no se entiende."

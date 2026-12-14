@@ -364,6 +364,29 @@ public class BrokersTests
     }
 
     [Fact]
+    public async Task Portafolio_fondo_en_dolares_de_la_cuenta_argentina_toma_la_moneda_del_instrumento()
+    {
+        var (service, _, iol) = NewRig();
+        await service.SetIolCredentialsAsync(User, "usuarioiol1", Password, default);
+        iol.ArPositions = new IolPositions
+        {
+            Account = "AR", Currency = "peso_Argentino",
+            Positions = new List<IolPosition>
+            {
+                new()
+                {
+                    Instrument = new IolInstrument { Symbol = "IOLDOLD", Type = "Fondo Común de Inversión", Currency = "dolar_Estadounidense" },
+                    Quantity = 5852.616m, MarketValue = new IolMarketValue { CurrentPrice = 1.095651m },
+                },
+                new() { Instrument = new IolInstrument { Symbol = "YPFD", Type = "ACCIONES" }, Quantity = 80m, MarketValue = new IolMarketValue { CurrentPrice = 6015m } },
+            },
+        };
+        var p = await service.GetIolPortfolioAsync(User, default);
+        Assert.Contains(p.Positions, x => x is { Symbol: "IOLDOLD", Currency: "USD", AccountCurrency: "ARS" });
+        Assert.Contains(p.Positions, x => x is { Symbol: "YPFD", Currency: "ARS", AccountCurrency: "ARS" }); // sin moneda propia, la de la cuenta
+    }
+
+    [Fact]
     public async Task Portafolio_bono_cotizado_por_100_valua_cantidad_x_precio_sobre_100()
     {
         var v = await IolPosicionAsync("TZX27", "TITULOS PUBLICOS", 1348361m, 373.26890232m, 425.15m, 699544.4874890248m);
@@ -738,6 +761,25 @@ public class BrokersTests
         var (client, _, _, _) = NewFlexClient(IbkrFlexFixture.Fail("1019", "Statement generation in progress"));
         var ex = await Assert.ThrowsAsync<UpstreamSourceException>(() => client.GetReportAsync(User, FlexCreds, false, default));
         Assert.Contains("todavía está generando el reporte", ex.Message);
+    }
+
+    [Fact]
+    public async Task Cliente_Ibkr_dos_pedidos_a_la_vez_hacen_una_sola_consulta()
+    {
+        var (client, handler, _, _) = NewFlexClient(IbkrFlexFixture.Report);
+        var reports = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => client.GetReportAsync(User, FlexCreds, true, default))));
+        Assert.All(reports, r => Assert.Single(r.Statements));
+        Assert.Single(handler.Calls, c => c.Url.Contains("SendRequest"));
+    }
+
+    [Fact]
+    public async Task Cliente_Ibkr_limite_de_pedidos_1018_en_SendRequest_se_dice_en_castellano()
+    {
+        var handler = new ScriptedHandler { Respond = _ => (HttpStatusCode.OK, IbkrFlexFixture.Fail("1018", "Too many requests have been made from this token.")) };
+        var client = new IbkrFlexClient(new Factory(handler), null, Array.Empty<TimeSpan>());
+        var ex = await Assert.ThrowsAsync<UpstreamSourceException>(() => client.GetReportAsync(User, FlexCreds, false, default));
+        Assert.Contains("limita las consultas", ex.Message);
+        Assert.DoesNotContain("Too many", ex.Message);
     }
 
     [Theory]

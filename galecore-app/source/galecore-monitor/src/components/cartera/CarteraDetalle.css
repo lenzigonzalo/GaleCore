@@ -1,0 +1,52 @@
+/* Detalle de la cartera (WS-0130): cifras arriba, exposición y cuentas lado a lado, posiciones a todo el ancho. */
+.cd { container-type:inline-size; display:flex; flex-direction:column; gap:var(--space-4); }
+.cd-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-3); }
+.cd-head h1 { margin:0; font:600 var(--font-page)/32px var(--font-sans); color:var(--text-1); }
+.cd-grid { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:var(--space-4); align-items:start; }
+@container (max-width: 760px) { .cd-grid { grid-template-columns:minmax(0,1fr); } }
+.cd-col { display:flex; flex-direction:column; gap:var(--space-4); min-width:0; }
+.cd-card { background:var(--surface); border:1px solid var(--separator); border-radius:var(--radius-panel); padding:var(--space-4); min-width:0; }
+.cd-card h2 { display:flex; align-items:center; gap:var(--space-2); margin:0 0 var(--space-3); font:600 var(--font-section)/24px var(--font-sans); color:var(--text-1); }
+.cd-msg { margin:0; color:var(--text-2); font:400 var(--font-row)/22px var(--font-sans); }
+.cd-fx { margin:var(--space-3) 0 0; color:var(--text-2); font:400 var(--font-label)/20px var(--font-sans); }
+
+/* Cuentas: nombre, valor y estado en una fila; el cierre contra el broker sólo aparece si no cierra. */
+.cd-accounts { list-style:none; margin:0; padding:0; }
+.cd-account { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px var(--space-3); padding:var(--space-2) 0; border-top:1px solid var(--separator); }
+.cd-account:first-child { border-top:0; padding-top:0; }
+.cd-account-name { font:500 var(--font-row)/22px var(--font-sans); color:var(--text-1); }
+.cd-account-value { font:600 var(--font-row)/22px var(--font-mono); font-variant-numeric:tabular-nums; text-align:right; color:var(--text-1); }
+.cd-account-state { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:var(--space-1) var(--space-4); }
+.cd-account-check { grid-column:1 / -1; margin:0; color:var(--text-2); font:400 var(--font-label)/20px var(--font-sans); }
+
+/* Exposición: barra horizontal por subyacente (tamaño relativo al mayor), valor y peso alineados a la derecha. */
+.cd-exp { list-style:none; margin:0; padding:0; }
+.cd-exp-out { margin-top:var(--space-2); padding-top:var(--space-2); border-top:1px solid var(--separator); }
+.cd-exp-row { display:grid; grid-template-columns:72px minmax(48px,1fr) 128px 64px; align-items:center; gap:var(--space-3); width:100%;
+  padding:6px var(--space-1); margin:0 calc(-1 * var(--space-1)); border:0; border-radius:var(--radius-control); background:none;
+  color:var(--text-1); font:400 var(--font-row)/22px var(--font-sans); text-align:left; cursor:pointer; }
+.cd-exp-row:hover { background:var(--hover); }
+.cd-exp-row:focus-visible { outline:2px solid var(--interaction); outline-offset:2px; }
+.cd-exp-row.static { cursor:default; }
+.cd-exp-row.static:hover { background:none; }
+.cd-exp-name { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cd-exp-value, .cd-exp-pct { font-family:var(--font-mono); font-variant-numeric:tabular-nums; text-align:right; white-space:nowrap; }
+.cd-exp-pct { color:var(--text-2); }
+.cd-bar { height:10px; border-radius:var(--radius-control); background:var(--hover); overflow:hidden; }
+.cd-bar i { display:block; height:100%; border-radius:var(--radius-control); background:var(--series-1); }
+.cd-bar i.out { background:var(--text-3); }
+.cd-bar i.neg { background:var(--negative); }
+.cd-exp-rows { list-style:none; margin:0 0 var(--space-2); padding:0 0 0 84px; }
+.cd-exp-rows li { display:flex; justify-content:space-between; gap:var(--space-3); padding:2px var(--space-1) 2px 0; color:var(--text-2); font:400 var(--font-label)/20px var(--font-sans); }
+.cd-exp-rows .cd-exp-value { padding-right:76px; }
+.cd-missing { margin:var(--space-3) 0 0; }
+@container (max-width: 520px) {
+  .cd-exp-row { grid-template-columns:64px minmax(32px,1fr) auto; }
+  .cd-exp-pct { display:none; }
+  .cd-exp-rows { padding-left:0; } .cd-exp-rows .cd-exp-value { padding-right:0; }
+}
+
+/* Posiciones. */
+.cd-asset { display:flex; flex-direction:column; min-width:0; }
+.cd-asset span { color:var(--text-2); font-size:var(--font-label); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:280px; }
+.cd .pos { color:var(--positive); } .cd .neg { color:var(--negative); }
