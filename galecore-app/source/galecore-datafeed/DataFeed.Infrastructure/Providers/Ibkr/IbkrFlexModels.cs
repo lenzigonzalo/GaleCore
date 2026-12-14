@@ -45,6 +45,8 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
         public decimal? Nav { get; set; }
         public List<IbkrPosition> Positions { get; set; } = new();
         public List<IbkrCash> Cash { get; set; } = new();
+        /// <summary>Secciones que trae la consulta Flex del usuario (la arma él en IBKR) y cuántas filas tiene cada una.</summary>
+        public Dictionary<string, int> Sections { get; set; } = new();
     }
 
     public sealed class IbkrFlexReport
@@ -87,6 +89,7 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
                     ToDate = NormalizeDate(Str(st, "toDate")),
                     WhenGenerated = ParseDateTime(Str(st, "whenGenerated")),
                     BaseCurrency = st.Descendants("AccountInformation").Select(a => Str(a, "currency")).FirstOrDefault(c => c != null),
+                    Sections = st.Elements().GroupBy(e => e.Name.LocalName).ToDictionary(g => g.Key, g => g.Sum(e => Math.Max(e.Elements().Count(), e.HasAttributes ? 1 : 0))),
                 };
                 foreach (var p in st.Descendants("OpenPosition"))
                 {

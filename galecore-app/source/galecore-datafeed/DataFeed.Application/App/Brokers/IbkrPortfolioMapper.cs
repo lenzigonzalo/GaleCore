@@ -46,6 +46,10 @@ namespace DataFeed.Application.App.Brokers
         public DateTime? AsOf { get; set; }
         /// <summary>Fecha de cierre que cubre el reporte (yyyy-MM-dd).</summary>
         public string? ReportDate { get; set; }
+        /// <summary>Desde qué fecha cubre el reporte (el período lo fija la consulta Flex del usuario).</summary>
+        public string? FromDate { get; set; }
+        /// <summary>Secciones de la consulta Flex y sus filas (p. ej. Trades, CashTransactions): dice qué se puede leer.</summary>
+        public Dictionary<string, int> Sections { get; set; } = new();
         public string Source { get; set; } = "IBKR Flex";
         public List<IbkrPositionView> Positions { get; set; } = new();
         public List<IbkrBalanceView> Balances { get; set; } = new();
@@ -61,6 +65,8 @@ namespace DataFeed.Application.App.Brokers
             {
                 AsOf = report.Statements.Max(s => s.WhenGenerated),
                 ReportDate = report.Statements.Select(s => s.ToDate).Where(d => d != null).OrderByDescending(d => d).FirstOrDefault(),
+                FromDate = report.Statements.Select(s => s.FromDate).Where(d => d != null).OrderBy(d => d).FirstOrDefault(),
+                Sections = report.Statements.SelectMany(s => s.Sections).GroupBy(kv => kv.Key).ToDictionary(g => g.Key, g => g.Sum(kv => kv.Value)),
             };
             foreach (var s in report.Statements)
             {
