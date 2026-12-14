@@ -118,6 +118,10 @@ function Toggle({ a, onRequest, busy }: { a: Agent; onRequest: (status: 'active'
       </span>
     );
   }
+  // Un agente en la nube sin rutina no corre aunque su estado diga activo: se muestra así y se vuelve a pedir.
+  if (a.runs_on === 'cloud' && !a.trigger_id && !a.request) return <span className="agents-uncreated">
+    <span>Sin crear</span><button type="button" className="agents-text-button" disabled={busy} onClick={() => onRequest('active')}>Reintentar</button>
+  </span>;
   const on = a.status === 'active';
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={on ? 'Pausar tarea' : 'Activar tarea'}

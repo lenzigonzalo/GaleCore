@@ -288,3 +288,5 @@
   .agents-flow-steps { grid-template-columns: minmax(0, 1fr); }
   .agents-flow-arrow { transform: rotate(90deg); margin: 0 auto; }
 }
+.agents-uncreated { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); color: var(--warning); font-size: var(--font-label); }
+.agents-page .agents-uncreated .agents-text-button { font-size: var(--font-label); color: var(--text-1); }

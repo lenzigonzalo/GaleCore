@@ -265,6 +265,19 @@ function openCloud(content: object = cloud) {
   return screen.findByRole('button', { name: 'Resumen diario' }).then(b => fireEvent.click(b));
 }
 
+test('un agente en la nube sin rutina no figura activo: dice «Sin crear» y Reintentar vuelve a pedirlo', async () => {
+  const { trigger_id: _t, routine_url: _u, ...uncreated } = cloud;
+  await openCloud({ ...uncreated, request_error: 'RemoteTrigger create rechazado' });
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.getByText('Sin crear')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+  const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+  expect(saved.status).toBe('active');
+  expect(saved.request.status).toBe('active');
+  expect(saved.request_error).toBeUndefined();
+});
+
 test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nube con su pedido de alta', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   render(<Agentes />);
