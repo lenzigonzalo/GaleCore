@@ -338,6 +338,22 @@ def _get(data: object, path: str) -> tuple[object, list[str] | None]:
     return cur, None
 
 
+def _down(data: object, path: str | None) -> bool:
+    """True when a block on the path came marked as down (``ok: false``, as in the Argentina board when INDEC does
+    not answer): its data says nothing about the shape, so the piece is kept and shows the outage when it is drawn."""
+    cur = data
+    for part in (path or "").split("."):
+        if isinstance(cur, dict) and cur.get("ok") is False:
+            return True
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list) and part.isdigit() and int(part) < len(cur):
+            cur = cur[int(part)]
+        else:
+            return False
+    return False
+
+
 def _need_path(data: object, path: str, what: str) -> object:
     value, keys = _get(data, path)
     if value is _MISSING:
@@ -460,13 +476,15 @@ def _prepare(piece: dict, ask: Ask, kb: KnowledgeBase, project_id: str, name: st
         stored.pop("layout", None)
 
     stored["params"], stored["request"], data, route = _ask_source(capability, raw, ask, today)
-    _check_paths(stored, data)
+    if not any(_down(data, p) for p in [stored.get("rows"), *(f.get("path") for f in stored.get("fields") or [])]):
+        _check_paths(stored, data)
     if stored.get("sources"):
         sources = []
         for src in stored["sources"]:
             _known(src["capability"], kb, project_id, name, f"{title} · {src['name']}")
             params, request, answer, _ = _ask_source(src["capability"], src.get("params") or {}, ask, today, src["name"])
-            _need_list(answer, src["rows"], f"rows de {src['name']}")
+            if not _down(answer, src["rows"]):
+                _need_list(answer, src["rows"], f"rows de {src['name']}")
             sources.append({**src, "params": params, "request": request})
         stored["sources"] = sources
     stored["info"] = _info(what or stored["title"], route, refresh)   # the library says it in Spanish; else the title

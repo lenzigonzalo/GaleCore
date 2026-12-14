@@ -41,7 +41,8 @@ test('carteraDe: suma los montos de la API y marca los brokers sin datos', () =>
 
 test('resumenVigilando: cuenta y último pase', () => {
   const v = (o: Partial<Vigil>) => ({ id: 'x', kind: 'rule', lastAt: null, health: 'none', ...o }) as Vigil;
-  const r = resumenVigilando([v({ kind: 'rule', lastAt: '2026-12-05T10:00:00Z', health: 'ok' }), v({ kind: 'agent', lastAt: '2026-12-05T12:00:00Z', health: 'failed' }), v({ kind: 'agent' })]);
-  expect(r).toEqual({ reglas: 1, agentes: 2, ultimo: { at: '2026-12-05T12:00:00Z', ok: false } });
+  const r = resumenVigilando([v({ kind: 'rule', status: 'active', lastAt: '2026-12-05T10:00:00Z', health: 'ok' }), v({ kind: 'agent', status: 'active', lastAt: '2026-12-05T12:00:00Z', health: 'failed' }), v({ kind: 'agent', status: 'active' }),
+    v({ kind: 'agent', status: 'paused', lastAt: '2026-12-06T12:00:00Z' }), v({ kind: 'rule', status: 'expired' })]);
+  expect(r).toEqual({ reglas: 1, agentes: 2, inactivas: 2, ultimo: { at: '2026-12-05T12:00:00Z', ok: false } });
   expect(resumenVigilando([]).ultimo).toBeNull();
 });

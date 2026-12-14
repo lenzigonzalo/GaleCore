@@ -60,7 +60,7 @@ test('un solo gráfico de precio con capas; Métricas conserva símbolo y scope 
   expect(screen.queryByRole('button',{name:'Gamma'})).not.toBeInTheDocument();
   expect(screen.queryByText('GEX Global')).not.toBeInTheDocument();   // owner 06/11: van en Métricas
   fireEvent.click(screen.getByRole('button',{name:'Toda la cadena'}));
-  expect(screen.getByText('100.00')).toBeInTheDocument();
+  expect(screen.getByText('100,00')).toBeInTheDocument();
   expect(screen.queryByRole('button',{name:'Volatilidad'})).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button',{name:'Métricas'}));
   expect(screen.queryByTestId('chart')).not.toBeInTheDocument();
@@ -134,11 +134,11 @@ test('Precio sigue disponible con barrido OFF y no inicia un barrido', () => {
 test('la variación y el volumen del día salen de la API; sin ellos no se inventan y el error se conserva', async () => {
   useMarketStore.setState({tickers:{SPY:{symbol:'SPY',price:100,prevClose:0,loading:{},error:{price:'Proveedor no disponible'}} as any}});
   render(<Gex {...props}/>);
-  expect(screen.queryByText('+0.28%')).not.toBeInTheDocument();
+  expect(screen.queryByText('+0,28 %')).not.toBeInTheDocument();
   expect(screen.getByText('Proveedor no disponible')).toBeInTheDocument();
-  expect(await screen.findByText('+0.28%')).toBeInTheDocument();
+  expect(await screen.findByText('+0,28 %')).toBeInTheDocument();
   expect(screen.getByText('43,3 M')).toBeInTheDocument();
-  expect(screen.getByTitle(/Máx\. 772\.87 · Mín\. 764\.43 · Cierre anterior 769\.60/)).toBeInTheDocument();
+  expect(screen.getByTitle(/Máx\. 772,87 · Mín\. 764,43 · Cierre anterior 769,60/)).toBeInTheDocument();
 });
 
 test('el indicador controlado cambia la vista con el mismo simbolo', () => {

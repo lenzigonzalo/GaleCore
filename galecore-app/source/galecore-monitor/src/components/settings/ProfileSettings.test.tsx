@@ -18,7 +18,7 @@ const view = (changed = jest.fn()) => render(<ProfileSettings items={items} onCh
 
 beforeEach(() => { (saveSpaceItem as jest.Mock).mockReset().mockResolvedValue(undefined); (deleteSpaceItem as jest.Mock).mockReset().mockResolvedValue(undefined); });
 
-test('muestra sólo nombre, intereses y memoria', () => {
+test('muestra nombre, qué opera, intereses y memoria', () => {
   view();
   expect(screen.getByLabelText('¿Cómo querés que te llame?')).toHaveValue('Gonza');
   expect(screen.getByLabelText('Qué te interesa')).toHaveValue('opciones sobre SPY');
@@ -57,4 +57,28 @@ test('el nombre y los intereses se guardan al salir del campo', async () => {
   fireEvent.change(screen.getByLabelText('¿Cómo querés que te llame?'), { target: { value: '' } });
   fireEvent.blur(screen.getByLabelText('¿Cómo querés que te llame?'));
   await waitFor(() => expect(deleteSpaceItem).toHaveBeenCalledWith('convention', 'como-te-llamo'));
+});
+
+test('marcar un instrumento guarda en el perfil sin perder lo que ya tenía', async () => {
+  const changed = jest.fn(); view(changed);
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones' }));
+  expect(screen.getByRole('button', { name: 'Opciones' })).toHaveAttribute('aria-pressed', 'true');
+  await waitFor(() => expect(changed).toHaveBeenCalled());
+  expect(saveSpaceItem).toHaveBeenCalledWith('profile', 'perfil', expect.objectContaining({ format: 'json' }));
+  const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+  expect(saved).toEqual({ version: 12, instruments: ['opciones'], markets: [] });
+});
+
+test('si no se guarda, la tarjeta vuelve a como estaba y se dice qué falló', async () => {
+  (saveSpaceItem as jest.Mock).mockRejectedValueOnce(new Error('x'));
+  view();
+  fireEvent.click(screen.getByRole('button', { name: 'BYMA' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se guardó el cambio en mercados.');
+  expect(screen.getByRole('button', { name: 'BYMA' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('cada tarjeta dice qué es al pasar el mouse', () => {
+  view();
+  expect(screen.getByRole('button', { name: 'Cauciones' })).toHaveAttribute('title', expect.stringContaining('Préstamos de corto plazo'));
+  expect(screen.getByRole('button', { name: 'Treasuries' })).toHaveAttribute('title', expect.stringContaining('Tesoro de EE. UU.'));
 });

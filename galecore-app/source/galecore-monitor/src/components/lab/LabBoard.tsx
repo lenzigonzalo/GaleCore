@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChatRef, useOfferRefs, visto } from './chatRefs';
 import { createPortal } from 'react-dom';
 import { GridLayout, verticalCompactor } from 'react-grid-layout';
 import type { Layout } from 'react-grid-layout';
@@ -23,7 +24,7 @@ import './LabBoard.css';
 interface BoardField { path: string; label?: string; unit?: string | null; format?: string | null; unit_from?: string; label_from?: string;
   delta?: { path: string; unit?: string | null; unit_from?: string } }
 export interface Rect { x: number; y: number; w: number; h: number }
-interface BoardPiece {
+export interface BoardPiece {
   layout?: Rect; info?: { what?: string; origin?: string; refresh?: string };
   id: string; title: string; shape: string; refresh: string; capability?: string; params?: Record<string, unknown>;
   fields?: BoardField[]; rows?: string; group?: { rows: string; label?: string }; sort?: { by: string; abs?: boolean; desc?: boolean }; limit?: number; series?: { x: string; y: string };
@@ -169,6 +170,25 @@ function drawWhy(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
   if (e instanceof TypeError || !text) return 'el dato llegó sin los campos que esta pieza usa';
   return { 'rows no es una lista': 'el dato no trae la lista que esta pieza usa', 'sin velas': 'el dato llegó sin velas', 'sin puntos': 'el dato llegó sin puntos para graficar', 'sin campos': 'la pieza no tiene campos para mostrar', 'faltan campos': 'la pieza no tiene campos para mostrar', 'sin gráfico': 'la pieza no tiene gráfico', 'forma desconocida': 'el monitor no conoce esta forma de pieza' }[text] || text;
+}
+
+/** Si un bloque en el camino de la pieza vino caído (`ok: false`, como la balanza cuando INDEC no responde), el porqué
+ *  en palabras del trader: «INDEC no responde (respondió 521)». Así no se dibuja una pieza vacía ni un error de receta. */
+export function downWhy(piece: BoardPiece, data: unknown): string {
+  const body = Array.isArray(data) && piece.shape === 'vega' ? data[0] : data;
+  for (const path of [piece.rows, ...(piece.fields || []).map(f => f.path)]) {
+    let cur: unknown = body;
+    for (const part of (path || '').split('.')) {
+      const o = cur as { ok?: unknown; error?: unknown } | null;
+      if (o && typeof o === 'object' && o.ok === false) {
+        const m = /^([\w.-]+):\s*(.+)$/.exec(String(o.error || ''));
+        return m ? `${m[1].toUpperCase()} no responde (${m[2]})` : 'la fuente no responde' + (o.error ? ` (${o.error})` : '');
+      }
+      cur = getPath(cur, part);
+      if (cur === undefined) break;
+    }
+  }
+  return '';
 }
 
 /** Por qué no llegó el dato: lo que dice la respuesta de GaleCore, o que no hubo respuesta. */
@@ -411,14 +431,15 @@ export function dataTime(data: unknown): string {
 function Card({ piece, state, now, sizeLabel, onRetry, onRemove }: { piece: BoardPiece; state?: PieceState; now: number; sizeLabel?: string; onRetry: () => void; /** Tablero editable: quitar la pieza (× y confirmar). */ onRemove?: () => void }) {
   const interval = INTERVALS[piece.refresh];
   const [confirm, setConfirm] = useState(false);
-  const failed = state?.status === 'error';
+  const down = state?.data !== undefined ? downWhy(piece, state.data) : '';
+  const failed = state?.status === 'error' || !!down;
   const [tip, setTip] = useState<ReturnType<typeof box> | null>(null);
   // Fecha del dato de una línea: la más nueva, venga el orden que venga.
   const lastX = piece.shape === 'line' && state?.data !== undefined ? (() => { try { const xs = rowsOf(piece, state.data).map(r => String(getPath(r, piece.series!.x) ?? '')).filter(Boolean).sort(); return xs[xs.length - 1] || ''; } catch { return ''; } })() : '';
   let status: React.ReactNode = null;
   if (piece.refresh === 'live') status = <span className="lb-live"><i/>en vivo</span>;
-  else if (state?.data !== undefined && state.status !== 'loading' && dataTime(state.data) && !(piece.refresh === '1d' && lastX)) status = 'al ' + dataTime(state.data);
-  else if (state?.at && state.status !== 'loading') status = piece.refresh === '1d' && lastX ? 'cierre ' + fmtBoardValue(lastX, undefined, 'date') : ago(state.at, now);   // sin fecha del dato, cuándo se trajo: nunca la de hoy como cierre
+  else if (state?.data !== undefined && state.status !== 'loading' && !down && dataTime(state.data) && !(piece.refresh === '1d' && lastX)) status = 'al ' + dataTime(state.data);
+  else if (state?.at && state.status !== 'loading' && !down) status = piece.refresh === '1d' && lastX ? 'cierre ' + fmtBoardValue(lastX, undefined, 'date') : ago(state.at, now);   // sin fecha del dato, cuándo se trajo: nunca la de hoy como cierre
   return <section className={'lb-piece' + (failed ? ' err' : '') + (sizeLabel ? ' sizing' : '')} aria-label={piece.title}>
     <header><h3>{piece.title}</h3><span className="lb-status" data-testid="lb-status" onMouseEnter={e => setTip(box(e.currentTarget))} onMouseLeave={() => setTip(null)}>{status}</span>
       {onRemove && (confirm
@@ -426,10 +447,26 @@ function Card({ piece, state, now, sizeLabel, onRetry, onRemove }: { piece: Boar
         : <button type="button" className="lb-rm" aria-label={'Quitar ' + piece.title} title="Quitar del tablero" onClick={() => setConfirm(true)}><X size={14}/></button>)}</header>
     {!state || (state.status === 'loading' && state.data === undefined) ? <p className="lb-wait" role="status">Cargando…</p>
       : state.data === undefined ? <Failure text="No llegó el dato de GaleCore" why={state.why} retryAt={interval ? state.attempt + interval : undefined} onRetry={onRetry}/>
+      : down ? <Failure text="La fuente no respondió" why={down} retryAt={interval ? state.attempt + interval : undefined} onRetry={onRetry}/>
       : <Boundary reset={state.data} fallback={why => <Failure text="No se pudo dibujar esta pieza" why={why} hint="Pedile al chat que la corrija." onRetry={onRetry}/>}><MemoBody piece={piece} data={state.data}/></Boundary>}
     {sizeLabel && <span className="lb-szl">{sizeLabel}</span>}
     {tip && status && <Detail piece={piece} state={state} anchor={tip}/>}
   </section>;
+}
+
+/** Un dato del tablero como contexto del chat (WS-0129): de dónde sale, si está en vivo, cuándo se actualizó y dónde se lee
+ *  cómo se calcula (el `returns` de la capacidad en `galecore list`). Lo que la receta no declara se dice, no se inventa. */
+export function pieceRef(project: string, name: string, boardTitle: string, p: BoardPiece, st?: PieceState): ChatRef {
+  const params = { ...(p.params || {}), ...(p.request.query || {}) };
+  const args = Object.entries(params).filter(([, v]) => v != null && v !== '').map(([k, v]) => k.toLowerCase() === 'symbol' ? `--symbol ${v}` : `--param ${k}=${v}`).join(' ');
+  const source = p.capability ? `${p.capability}${args ? ' ' + args : ''}` : p.request.path;
+  const shown = st?.status === 'ok' && st.data !== undefined ? dataTime(st.data) : '';
+  const updated = st?.status === 'ok' && st.at ? `${shown ? 'dato al ' + shown : 'la fuente no da su hora'}, leído ${visto(new Date(st.at))}` : st?.status === 'error' ? `no se pudo leer${st.why ? ': ' + st.why : ''}` : 'todavía sin leer';
+  return { id: `dato:${project}/${name}/${p.id}`, kind: 'dato', label: `${p.title} · ${boardTitle}`, at: visto(),
+    summary: [p.info?.what !== p.title ? p.info?.what : '', `fuente: GaleCore ${source}`, p.refresh === 'live' ? 'en vivo' : `se actualiza ${REFRESH_TEXT[p.refresh] ?? p.refresh}`, updated,
+      p.info?.origin ? `de dónde sale: ${p.info.origin}` : '',
+      p.capability ? `cómo se calcula: buscalo en el campo «returns» de ${p.capability} (galecore list); si no lo dice, GaleCore no lo declara` : 'cómo se calcula: el tablero no lo declara'].filter(Boolean).join(' · '),
+    tools: p.capability ? [`galecore get ${source}`, 'galecore list'] : [] };
 }
 
 /** Tablero vivo: dibuja la receta `text` (el contenido de un `.board.json`). */
@@ -448,6 +485,11 @@ export function LabBoard({ text, project, name, market, chats, onOpenChat, onRel
   const cache = useRef(new Map<string, { promise?: Promise<unknown>; at: number; data?: unknown }>());
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { if (board?.title) onTitle?.(board.title); }, [board?.title, onTitle]);
+  // Contexto del chat (chatRefs, WS-0107/0118): el tablero ofrece qué muestra y cómo leerlo entero.
+  useOfferRefs('tablero:' + (project ?? '') + '/' + (name ?? ''), board && project && name ? [{ id: `tablero:${project}/${name}`, kind: 'tablero', label: board.title || name, at: visto(),
+    summary: [board.about?.length ? `sobre ${board.about.join(', ')}` : '', `piezas: ${pieces.map(p => p.title).join(', ')}`].filter(Boolean).join(' · '),
+    tools: [`board show ${name} --project ${project}`] },
+    ...pieces.map(p => pieceRef(project, name, board.title || name, p, states[p.id]))] : []);
 
   const setState = useCallback((id: string, sig: string, next: PieceState) => {
     if (!live.current || sigs.current[id] !== sig) return;

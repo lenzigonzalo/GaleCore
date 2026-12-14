@@ -36,7 +36,7 @@ function needsRestPrice(symbol: string) {
   return !ticker?.isStreaming || !ticker.lastTradeReceivedAt || Date.now() - ticker.lastTradeReceivedAt.getTime() > 30000;
 }
 
-function applyMarketData(d: { symbol: string; open: number; prevClose?: number; volume: number; last: number; bid: number; ask: number }) {
+export function applyMarketData(d: { symbol: string; open: number; prevClose?: number; volume: number; last: number; bid: number; ask: number }) {
   const store = useMarketStore.getState();
   store.setOpen(d.symbol, d.open, d.prevClose, d.volume);
   if (Number.isFinite(d.last) && d.last > 0) store.setError(d.symbol, 'price', undefined);

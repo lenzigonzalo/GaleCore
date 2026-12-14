@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import apiClient from '../../api/client';
 import { useMarketStore } from '../../store/useMarketStore';
 import { applyBoard, fetchBoardLibrary } from '../../api/lab';
-import { dataTime, LabBoard, getPath, layoutOf, minSize, resolveQuery } from './LabBoard';
+import { dataTime, downWhy, LabBoard, getPath, layoutOf, minSize, resolveQuery } from './LabBoard';
+import type { BoardPiece } from './LabBoard';
 import { QQQ_BOARD } from './labBoardFixture.testutil';
 
 jest.mock('../../api/client', () => ({ __esModule: true, default: { get: jest.fn() } }));
@@ -323,4 +324,11 @@ test('una receta con una ruta que no es de GaleCore no pide nada y lo dice', asy
   const vix = screen.getByRole('region', { name: 'VIX diario' });
   expect(await within(vix).findByText('La pieza pide un dato que no es de GaleCore.')).toBeInTheDocument();
   expect(get.mock.calls.some(c => String(c[0]).startsWith('http'))).toBe(false);
+});
+
+test('downWhy: un bloque caído (INDEC 521) se nombra; uno que respondió no', () => {
+  const data = { blocks: { balanza: { ok: false, error: 'indec: respondió 521', data: null }, tasas: { ok: true, data: [{ last: 30 }] } } };
+  const piece = (path: string) => ({ id: 'x', title: 'x', shape: 'numbers', fields: [{ path }], request: { path: '/App/Macro/Argentina' }, refresh: '15m' }) as unknown as BoardPiece;
+  expect(downWhy(piece('blocks.balanza.data.0.last'), data)).toBe('INDEC no responde (respondió 521)');
+  expect(downWhy(piece('blocks.tasas.data.0.last'), data)).toBe('');
 });

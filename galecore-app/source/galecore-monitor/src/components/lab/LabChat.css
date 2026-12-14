@@ -1,0 +1,21 @@
+/* Contexto de la conversación (chatRefs, WS-0129): etiquetas con su tipo, «+» con lo que muestran las vistas y, en cada
+   mensaje, lo que viajó y lo que recibió el modelo por capa. Tamaños y sombras de la guía (index.css). */
+.lab-refs { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 8px 0; }
+.lab-ref-add { position:relative; }
+.lab-ref-add > button { display:inline-flex; align-items:center; gap:4px; height:28px; padding:0 8px; background:none; border:1px dashed var(--border-light); border-radius:6px; color:var(--text-secondary); font:inherit; font-size:var(--font-label); cursor:pointer; }
+.lab-ref-add > button:hover { color:var(--text-primary); border-color:var(--accent); }
+.lab-ref-menu { position:absolute; bottom:calc(100% + 6px); left:0; z-index:30; min-width:320px; max-width:460px; max-height:340px; overflow:auto; margin:0; padding:4px; list-style:none; background:var(--bg-elevated); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow-float); }
+.lab-ref-menu button { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:2px 8px; width:100%; padding:8px 10px; background:none; border:0; border-radius:6px; color:var(--text-primary); font:inherit; font-size:var(--font-row); text-align:left; cursor:pointer; }
+.lab-ref-menu button:hover, .lab-ref-menu button:focus-visible { background:var(--bg-hover); outline:none; }
+.lab-ref-menu svg { color:var(--text-muted); }
+.lab-ref-menu span { grid-column:1 / -1; font-size:var(--font-label); color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lab-ref-menu-head { padding:6px 10px 2px; font-size:var(--font-label); color:var(--text-muted); }
+.lab-msg-refs { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:6px; }
+.lab-msg-refs-see { background:none; border:0; padding:0; color:var(--text-secondary); font:inherit; font-size:var(--font-label); text-decoration:underline; text-underline-offset:2px; cursor:pointer; }
+.lab-msg-refs-see:hover { color:var(--text-primary); }
+.lab-received { flex-basis:100%; margin:4px 0 0; padding:4px; list-style:none; background:var(--bg-primary); border:1px solid var(--border); border-radius:6px; }
+.lab-received button { display:grid; grid-template-columns:14px 120px minmax(0,1fr); align-items:center; gap:6px; width:100%; padding:6px; background:none; border:0; border-radius:4px; color:var(--text-primary); font:inherit; font-size:var(--font-label); text-align:left; cursor:pointer; }
+.lab-received button:hover { background:var(--bg-hover); }
+.lab-received button span { color:var(--text-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lab-received pre { margin:2px 6px 8px 26px; max-height:280px; overflow:auto; white-space:pre-wrap; font-family:var(--font-code); font-size:var(--font-label); line-height:1.5; color:var(--text-secondary); }
+.lab-received-empty { flex-basis:100%; margin:4px 0 0; font-size:var(--font-label); color:var(--text-secondary); }

@@ -29,7 +29,7 @@ export function StatusBar({ connectionStatus, lastUpdate }: {
     {isAuthUnverified() && <span className="gc-status-warning" title="La autenticación todavía no pudo validarse.">Sin validar</span>}
     <span className={'gc-connection ' + (connected ? 'connected' : '')} title={session + ' · ' + (symbol || 'Cotizaciones') + ': ' + (available ? (recent ? 'datos recibidos ' : 'última lectura ') + fmtTime(ticker!.lastUpdate!) : 'sin datos disponibles') + (lastUpdate ? ' · Cuenta ' + fmtTime(lastUpdate) : '')}><i/>{connected ? 'Online' : connectionStatus === 'connecting' ? 'Conectando' : 'Offline'}</span>
     <div className="gc-clock-box">
-      <div className="gc-clock" title="Hora de Argentina (UTC−3)"><time dateTime={now.toISOString()}>{now.toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time><span>ARG</span></div>
+      <div className="gc-clock" title="Hora de Argentina (UTC−3)"><span className="gc-date">{now.toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '').replace(/\./g, '')}</span><time dateTime={now.toISOString()}>{now.toLocaleTimeString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</time><span>ARG</span></div>
       <div className="gc-session-line" title={'Rueda regular de NYSE: abre ' + argHm(cd.opensAt) + ' y cierra ' + argHm(cd.closesAt) + ' (hora de Argentina). No contempla feriados.'}>{cd.open ? 'cierra' : 'abre'} en {rem}</div>
     </div>
   </div>;

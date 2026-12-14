@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import apiClient from '../api/client';
-import { fmtCurrency, fmtPct, fmtPnl, etDateParts } from '../utils/formatters';
+import { fmtAmount, fmtCurrency, fmtPct, fmtPnl, etDateParts } from '../utils/formatters';
 import { AccountOverview, PositionLine, STRIKE_ALERT_KEY, StrikeAlertSettings, describeAccountError, fetchAccountOverview } from '../api/account';
 import { fetchSpace } from '../api/space';
 import { readStrikeSettings, saveStrikeSettings } from '../components/settings/StrikeAlertForm';
@@ -9,6 +9,7 @@ import { NetLiqChart } from '../components/account/NetLiqChart';
 import type { Tab } from '../components/layout/TabNav';
 import './Resumen.css';
 import { setVisibleInterval } from '../utils/visibleInterval';
+import { ChatRef, useOfferRefs, visto } from '../components/lab/chatRefs';
 
 /** Cuenta del operador y calendario real de GaleCore. */
 
@@ -96,6 +97,8 @@ export function Resumen(_: { onNavigate: (tab: Tab) => void }) {
     const stop = setVisibleInterval(load, 60_000);
     return () => { active = false; stop(); };
   }, []);
+  // Contexto del chat (WS-0129): la cuenta y cada posición tal como se ven.
+  useOfferRefs('inicio:cuenta', overview ? accountRefs(overview) : []);
   return <div className="rs">
     {error && !overview && <p className="rs-alert urgent" role="alert">{error}</p>}
     {!overview && !error && <p className="rs-empty">Leyendo la cuenta…</p>}
@@ -104,6 +107,25 @@ export function Resumen(_: { onNavigate: (tab: Tab) => void }) {
 }
 
 const money = (n: number) => fmtCurrency(n);
+
+/** La cuenta de Tastytrade y sus posiciones (agrupadas por símbolo, como en la tabla) como referencias del chat. */
+function accountRefs(o: AccountOverview): ChatRef[] {
+  const at = visto();
+  const cuenta: ChatRef = { id: 'cuenta:tastytrade', kind: 'cuenta', label: 'Tastytrade', at,
+    summary: ['cuenta real', `valor ${fmtAmount(o.netLiq)}`, `efectivo ${fmtAmount(o.cash)}`, o.dayPnl != null ? `hoy ${fmtAmount(o.dayPnl, 'USD', { signed: true })}` : '',
+      o.maxRiskPct != null ? `riesgo máximo ${fmtPct(o.maxRiskPct).replace(/^\+/, '')}` : '', `${o.positions.length} posiciones`].filter(Boolean).join(' · '),
+    tools: ['galecore get account.overview', 'galecore get account.spreads'] };
+  const symbols = Array.from(new Set(o.positions.map(p => p.symbol)));
+  return [cuenta, ...symbols.map(sym => {
+    const rows = o.positions.filter(p => p.symbol === sym);
+    const lines = rows.map(p => [STRUCTURE[p.structure] ?? p.structure, p.quantity !== 1 ? `×${p.quantity}` : '',
+      [p.shortPutStrike, p.longPutStrike, p.shortCallStrike, p.longCallStrike].filter(v => v != null).join('/'),
+      p.expiration ? `vence ${p.expiration}` : '', p.pnl != null ? `resultado ${fmtAmount(p.pnl, 'USD', { signed: true })}` : ''].filter(Boolean).join(' ')).join('; ');
+    return { id: 'posicion:tastytrade:' + sym, kind: 'posición', label: `${sym} · Tastytrade`, at,
+      summary: [rows[0].spot != null ? `${sym} ${fmtAmount(rows[0].spot)}` : '', lines].filter(Boolean).join(' · '),
+      tools: [`galecore get account.exposure --param underlying=${sym}`, `galecore get market_data.quote --symbol ${sym}`] };
+  })];
+}
 const signed = (n: number, d = 2) => `${n >= 0 ? '+' : '−'}$${Math.abs(n).toFixed(d)}`;
 const tone = (n: number | null | undefined) => n == null ? undefined : n >= 0 ? 'pos' : 'neg';
 const STRUCTURE: Record<string, string> = { PUT_CS: 'Put spread', CALL_CS: 'Call spread', IC: 'Iron condor', EQUITY: 'Acciones' };

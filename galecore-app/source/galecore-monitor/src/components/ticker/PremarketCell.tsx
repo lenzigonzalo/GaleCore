@@ -1,6 +1,6 @@
 import React from 'react';
 import { PremarketQuote } from '../../api/marketdata';
-import { fmtPct } from '../../utils/formatters';
+import { fmtChangePct } from '../../utils/formatters';
 
 const reasons: Record<string, string> = {
   missing_extended_hours: 'Sin operación premarket',
@@ -22,6 +22,6 @@ export function PremarketCell({ quote, error }: { quote?: PremarketQuote; loadin
     : error ? 'No se pudo consultar premarket' : reasons[quote?.reason || ''] || 'Premarket no computado';
   return <td className="numeric tabular-nums watchlist-premarket" style={{ color }}
     title={detail} aria-label={detail}>
-    {available ? quote!.changePercent === 0 ? '-' : fmtPct(quote!.changePercent!) : hasPrice ? '-' : ''}
+    {available ? quote!.changePercent === 0 ? '-' : fmtChangePct(quote!.changePercent!) : hasPrice ? '-' : ''}
   </td>;
 }

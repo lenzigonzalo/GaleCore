@@ -10,3 +10,5 @@
 @media(max-width:600px) { .gc-inline-status { gap:8px; } .gc-clock time { font-size:16px; } .workspace-account-tools { gap:8px; } }
 .gc-clock-box { display:flex; flex-direction:column; align-items:flex-end; line-height:1.1; }
 .gc-session-line { font-size:11px; color:var(--text-secondary); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.gc-clock .gc-date { font-size:14px; color:var(--text-secondary); margin-right:3px; }
+@media(max-width:600px) { .gc-clock .gc-date { display:none; } }

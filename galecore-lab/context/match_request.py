@@ -20,6 +20,9 @@ SKILLS = _ROOT / "galecore-ai" / "config"
 DESIGN = {"capability": "strategy_design", "skill": "skills/strategy-design/SKILL.md", "score": MIN_SCORE}
 # «Tablero» sin el catálogo seguro («tablero de dólares en Argentina») es el tablero vivo; el .html lo nombra (WS-0107).
 BOARD = {"capability": "tablero", "skill": "skills/tablero/SKILL.md", "score": MIN_SCORE}
+# Una pregunta de opciones que el catálogo no cruza claro («¿qué pasa si mi put vence dentro del dinero?») va a la
+# skill opciones, no a la lista para elegir, que no la trae (BF-0034).
+OPTIONS = {"capability": "opciones", "skill": "skills/opciones/SKILL.md", "score": MIN_SCORE}
 # Un pedido sobre el tablero (armar, cambiar, o «tablero de …» de entrada), no una mención al pasar («gracias por el
 # tablero») ni una negación («no quiero un tablero», «tablero no»). Se mira frase por frase: «No quiero un informe.
 # Armá un tablero» sí es un pedido de tablero.
@@ -45,7 +48,25 @@ except ValueError:
 prompt = event.get("prompt", "")
 if not prompt.strip():
     sys.exit(0)
+# WS-0128: una definición de opciones («cómo funciona el ejercicio de una opción») no usa mercado, pero sí el método
+# de la skill opciones (fuentes, cuenta chica); sólo su «Cómo responder», sin catálogo ni precarga. Las palabras
+# propias de opciones alcanzan solas; las que también son de otra cosa (margen bruto, spread de un bono, ejercicio
+# fiscal) sólo cuentan de a dos.
+OPTIONS_SURE = re.compile(r"\b(puts?|calls?(?! cent)|strike|buying power|rolear|roleo|iron condor)\b", re.I)
+OPTIONS_MAYBE = re.compile(r"\b(opci[oó]n|opciones|ejercicio|asignaci[oó]n|vencimiento|poder de compra|margen|"
+                           r"spread|prima)\b", re.I)
+
+
+def about_options(text):
+    return bool(OPTIONS_SURE.search(text)) or len({m.lower() for m in OPTIONS_MAYBE.findall(text)}) >= 2
+
+
 if es_concepto(prompt, event.get("cwd")):  # una explicación no usa mercado ni vigilancia (WS-0050)
+    if about_options(prompt):
+        found = re.search(r"(?ms)^## +Cómo responder *\n(.*?)(?=^## |\Z)",
+                          (SKILLS / "skills" / "opciones" / "SKILL.md").read_text(encoding="utf-8"))
+        if found:
+            print("[capacidad para este pedido] opciones.\n[cómo responder]\n" + found.group(1).strip())
     sys.exit(0)
 in_project = "strategies" in Path(event.get("cwd") or ".").parts
 METHOD = SKILLS / "skills" / "strategy-design" / "method.md"  # sólo en turnos de idea o estrategia (WS-0050)
@@ -147,6 +168,8 @@ else:
         top = found["matches"][0]
     elif board_intent(prompt) and not re.search(r"\bhtml\b", prompt, re.I):
         top = BOARD
+    elif about_options(prompt) and not in_project:  # en un proyecto de estrategia sigue mandando el diseño
+        top = OPTIONS
     elif found.get("ambiguous"):  # dos o tres parecidas (batería 17/10): la lista corta, sin forzar diseño
         print("[capacidades] Puede ser una de estas; elegí por el sentido del pedido "
               "(`catalog --match` trae su flujo; no busques archivos de skills):")

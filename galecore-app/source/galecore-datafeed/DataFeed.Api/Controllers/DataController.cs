@@ -1,6 +1,11 @@
 ﻿using MediatR;
 using Microsoft.AspNetCore.Mvc;
+using System;
+using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using DataFeed.Application.Data.Tastytrade.MarketDataByType;
 using DataFeed.Application.Data.Tastytrade.OptionChains;
 using DataFeed.Application.Data.Tastytrade.MarketDataCandle;
@@ -143,7 +148,17 @@ namespace DataFeed.Controllers
         /// </summary>
         [Tags("Data.Api")]
         [HttpGet("Tastytrade/Symbols/Search")]
-        public async Task<IActionResult> SymbolSearchAsync([FromQuery] SymbolSearchRequest request) => await Handle(request);
+        public async Task<IActionResult> SymbolSearchAsync([FromQuery] SymbolSearchRequest request,
+            [FromServices] IServiceProvider services, CancellationToken ct)
+        {
+            // WS-0128: con usuario logueado, lo que opera (su perfil) va primero; con la clave de API, como siempre.
+            if (services.GetService<DataFeed.Infrastructure.Providers.Tastytrade.ICurrentUser>()?.UserId is { } userId
+                && services.GetService<DataFeed.Repositories.GaleCoreDbContext>() is { } db)
+                request.ProfileJson = await db.TraderSpaceItems.AsNoTracking()
+                    .Where(i => i.OwnerId == userId && i.Kind == "profile" && i.Key == "perfil")
+                    .Select(i => i.Content).FirstOrDefaultAsync(ct);
+            return await Handle(request);
+        }
 
         [Tags("Data.Api")]
         [HttpGet("Tastytrade/Market-metrics/VolatilityData")]
