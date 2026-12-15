@@ -16,13 +16,15 @@ Todos los comandos son `python -m galecore_ai.adapters.cli agent …`.
 3. Antes de crearlo, mostrá el contrato, un renglón cada uno, y pedí el ok; con el ok, creálo: qué mira · cómo («agente con modelo: cada corrida tiene costo») · cada cuánto · dónde avisa («en el monitor: Agentes, Vigilando y el gráfico de <símbolo>») · hasta cuándo («hasta que lo pauses») · para qué (la estrategia o el estudio).
 4. `agent new --name "<nombre>" --what "<qué hace>" --when '{"frequency":"daily","time":"08:00","timezone":"America/New_York"}'` (`frequency`: `daily`, `weekdays` o `days` con `"days":["mon","wed"]`; cada 1 h en rueda es `{"frequency":"market_hours","minutes":60,"timezone":"America/New_York"}`). Si el agente mira un símbolo, sumá `--about NVDA` (uno por símbolo) y, si es para una estrategia o un estudio, `--purpose-kind strategy|study --purpose-name "<nombre>"`: así aparece en su gráfico y en «Vigilando».
    Si quiere que el agente use una skill (con código o sólo markdown), ofrecé las de su espacio (`space list --kind skill` o el contexto) y sumá `--skill <clave>` por cada una, de 1 a 5 (el flag se repite). El agente baja la carpeta completa y sigue su `SKILL.md`; los cálculos los corre con `skill run`. Las corridas y los avisos quedan guardados solos. Si la skill no existe, primero se crea con la skill capability-builder («Skill con código»).
-5. Decí en una línea: «en menos de un minuto aparece en Agentes». No la apliques vos: el Lab lo hace solo. Si `agent env` dice que falta configurar el entorno, pedí en una línea el link del entorno de claude.ai (claude.ai/code, configuración del entorno) y seguí.
+5. Decí en una línea: «ya está en Agentes; aprobalo ahí (botón Aprobar) y el Lab crea la rutina». No la apliques vos: el Lab lo hace solo, después de su aprobación. La aprobación es sólo del trader: nunca escribas `approved_at` ni toques el pedido de un agente para aprobarlo. Pausar desde el chat (`agent pause`) no necesita aprobación. Si `agent env` dice que falta configurar el entorno, pedí en una línea el link del entorno de claude.ai (claude.ai/code, configuración del entorno) y seguí.
 
 **Entorno (una sola vez por usuario).** Si el trader pega el link de su entorno de claude.ai (o un id `env_…`), guardalo con `agent env --set "<link>"` y confirmá en una línea.
 
 ## Entrada 2: aplicar pendientes (sólo el Lab, sin chat)
 
-Por cada elemento de `agent pending`:
+El Lab te pasa sólo los pedidos que el trader aprobó, y una herramienta de permisos deja pasar sólo esos. Si `RemoteTrigger` rechaza un pedido por falta de aprobación, no lo reintentes: pasalo con `agent applied <clave> --error "<el mensaje>"`.
+
+Por cada agente que te pasó el Lab:
 
 1. `agent body <clave>` devuelve `{action, trigger_id?, body?}`. Si falla, el error ya dice qué falta: pasalo con `agent applied <clave> --error "<el mensaje>"` y seguí con el siguiente.
 2. Llamá a `RemoteTrigger` con esa acción y ese cuerpo tal cual, sin cambiarlo: `create`, `update` (con `trigger_id`) o `run` (con `trigger_id`). Pausar es `enabled: false` en el cuerpo.

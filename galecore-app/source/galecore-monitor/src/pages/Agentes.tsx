@@ -38,7 +38,37 @@ interface ScheduleSpec { frequency: string; time?: string; days?: string[]; minu
 interface NewCloudAgentData { name: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }
 
 interface AgentSettingsChange { skills?: string[]; objective?: string; model?: string | null; schedule?: ScheduleSpec; schedule_spec?: ScheduleSpec; tools?: string[] | null; delivery?: string[] }
-interface AgentRequest { status?: 'active' | 'paused'; settings?: AgentSettingsChange; create?: { id: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }; run?: boolean; delete?: boolean; at?: string }
+interface AgentRequest { status?: 'active' | 'paused'; settings?: AgentSettingsChange; create?: { id: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }; run?: boolean; delete?: boolean; at?: string; approved_at?: string }
+
+/**
+ * WS-0133: Claude Code pide la aprobación de una persona para crear, cambiar o ejecutar una rutina de claude.ai.
+ * Un clic en esta página es esa aprobación (`approved_at` = `at` del pedido); pausar no la necesita. Lo pedido desde
+ * el chat o por el sistema espera el clic en «Aprobar». Misma regla que `agent_cloud.approved` en galecore-ai.
+ */
+function awaitingApproval(a: Agent): boolean {
+  const r = a.request;
+  if (a.runs_on !== 'cloud' || !r || !(r.create || r.settings || r.status || r.run || r.delete)) return false;
+  if (r.at && r.approved_at === r.at) return false;
+  return !(r.status === 'paused' && !r.create && !r.settings && !r.run && !r.delete);
+}
+
+/** Qué hace en claude.ai el pedido que espera aprobación, en una frase. */
+function approvalText(r: AgentRequest): string {
+  if (r.create) return 'crear su rutina en claude.ai';
+  if (r.delete) return 'pausar su rutina y sacarlo de la lista';
+  if (r.settings && !Object.keys(r.settings).length) return 'reescribir su rutina con la clave nueva de agentes';
+  if (r.settings) return 'aplicar los cambios a su rutina';
+  if (r.status === 'active') return 'activar su rutina';
+  return 'ejecutar su rutina';
+}
+
+/** WS-0133: un pedido que no salió de un clic tuyo; aprobarlo lo deja para que el Lab lo aplique tal cual. */
+function ApprovalNeeded({ a, busy, onApprove, long }: { a: Agent; busy: boolean; onApprove: () => void; long?: boolean }) {
+  return <span className="agents-uncreated" role="status">
+    <span>{long && a.request ? `Espera tu aprobación para ${approvalText(a.request)}. Corre con tu cuenta de claude.ai.` : 'Espera tu aprobación'}</span>
+    <button type="button" className="agents-text-button" disabled={busy} onClick={onApprove}>Aprobar</button>
+  </span>;
+}
 
 // BF-0023: sin recarga periódica. La pestaña carga al abrir y, después de un pedido, a los 20 s y a los 90 s.
 const APPLY_RELOAD_MS = [20_000, 90_000];
@@ -608,8 +638,8 @@ function ConfirmDelete({ title, onConfirm, onClose }: { title: string; onConfirm
   </div></div>;
 }
 
-function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, actionError, project, onBack }: {
-  a: Agent; item: SpaceItem; title: string; skills: SkillOption[]; onChange: (r: AgentRequest) => Promise<boolean>; onDelete: () => Promise<void>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
+function CloudDetail({ a, item, title, skills, onChange, onDelete, onApprove, busy, actionError, project, onBack }: {
+  a: Agent; item: SpaceItem; title: string; skills: SkillOption[]; onChange: (r: AgentRequest) => Promise<boolean>; onDelete: () => Promise<void>; onApprove: () => Promise<void>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [runs, setRuns] = useState<AgentRun[] | null>(null);
@@ -634,7 +664,8 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, actionE
     <div className="agents-breadcrumb"><button onClick={onBack}><ArrowLeft size={15} />Agentes</button><span>/</span><span>{title}</span></div>
     <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}<AgentActivity a={a} /></div>
       <div className="agents-actions"><button className="agents-primary" onClick={run} disabled={!ready || starting || busy}><Play size={14} />Ejecutar</button><Toggle a={a} busy={busy} onRequest={status => { void onChange({ status }); }} />{!a.request?.delete && <button className="agents-text-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={14} />Borrar</button>}</div></header>
-    {a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && Object.keys(a.request).some(k => k !== 'status' && k !== 'at') && <p className="agents-notice" role="status">{a.request.create ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
+    {awaitingApproval(a) ? <p><ApprovalNeeded a={a} busy={busy} long onApprove={() => { void onApprove(); }} /></p>
+      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request &&Object.keys(a.request).some(k => k !== 'status' && k !== 'at') && <p className="agents-notice" role="status">{a.request.create ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
     {actionError && <p className="agents-error" role="alert">{actionError}</p>}
     {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
@@ -744,7 +775,7 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
         id: c.name, runs_on: 'cloud', capability: 'routine', status: 'pending', objective: c.objective, schedule_spec: c.schedule_spec,
         schedule: specText(c.schedule_spec), model: 'claude-sonnet-5', trigger_id: null, routine_url: null, created_at: at,
         ...(c.skills ? { skills: c.skills } : {}),
-        request: { create: { id: c.name, objective: c.objective, schedule_spec: c.schedule_spec, ...(c.skills ? { skills: c.skills } : {}) }, at },
+        request: { create: { id: c.name, objective: c.objective, schedule_spec: c.schedule_spec, ...(c.skills ? { skills: c.skills } : {}) }, at, approved_at: at },
       };
       await saveSpaceItem('agent', slug(c.name), { title: c.name, format: 'json', visibility: 'private', content: JSON.stringify(content) });
       notifyLab();
@@ -761,11 +792,13 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
     setActionErrors(errors => ({ ...errors, [item.key]: undefined }));
     try {
       const { request_error: _drop, ...rest } = a;
-      let content: Record<string, unknown> = { ...rest, request: { ...change, at: new Date().toISOString() } };
+      // WS-0133: este clic es la aprobación del pedido (ver `awaitingApproval`).
+      const at = new Date().toISOString();
+      let content: Record<string, unknown> = { ...rest, request: { ...change, at, approved_at: at } };
       if (isCloud(a) && change.status && !change.settings && !change.run && !change.create && !change.delete) {
         // WS-0106: el estado vale al instante (la rutina lo consulta antes de correr) y el pedido queda para que el Lab
         // apague o prenda la rutina en claude.ai: en pausa no arranca ni consume.
-        content = { ...rest, status: change.status, request: { ...(rest.request ?? {}), status: change.status, at: new Date().toISOString() } };
+        content = { ...rest, status: change.status, request: { ...(rest.request ?? {}), status: change.status, at, approved_at: at } };
       }
       await saveSpaceItem('agent', item.key, {
         title: item.title, format: 'json', visibility: item.visibility,
@@ -784,6 +817,29 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
     }
   };
 
+  // WS-0133: aprueba los pedidos tal cual (no los cambia) y avisa al Lab una sola vez.
+  const approve = async (targets: { item: SpaceItem; a: Agent }[]) => {
+    let saved = 0;
+    for (const { item, a } of targets) {
+      setBusy(item.key);
+      setActionErrors(errors => ({ ...errors, [item.key]: undefined }));
+      const at = a.request?.at ?? new Date().toISOString();
+      try {
+        await saveSpaceItem('agent', item.key, {
+          title: item.title, format: 'json', visibility: item.visibility,
+          content: JSON.stringify({ ...a, request: { ...a.request, at, approved_at: at } }),
+        });
+        saved += 1;
+      } catch {
+        setActionErrors(errors => ({ ...errors, [item.key]: 'No se pudo aprobar el pedido. Probá de nuevo.' }));
+      }
+    }
+    setBusy(null);
+    if (saved) notifyLab();
+    await load();
+  };
+  const waiting = agents.filter(({ a }) => awaitingApproval(a));
+
   const remove = async (item: SpaceItem, a: Agent) => {
     if (a.trigger_id) { await request(item, a, { delete: true }); return; }
     setBusy(item.key);
@@ -799,11 +855,12 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
   return <div className="agents-page">
     {error && <div className="agents-error" role="alert">{error}<button className="agents-text-button" onClick={load}>Reintentar</button></div>}
     {current && isCloud(current.a) ? <CloudDetail key={current.item.key} a={current.a} item={current.item} skills={skills} title={taskTitle(current.a, current.item.title)}
-      busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onChange={change => request(current.item, current.a, change)} onDelete={() => remove(current.item, current.a)} onBack={() => setSelected(null)} />
+      onApprove={() => approve([current])} busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onChange={change => request(current.item, current.a, change)} onDelete={() => remove(current.item, current.a)} onBack={() => setSelected(null)} />
       : current ? <AgentDetail key={current.item.key} a={current.a} skills={skills} title={taskTitle(current.a, current.item.title)}
       publishedAt={current.item.updatedAt} busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onRequest={status => request(current.item, current.a, { status })} onSave={settings => request(current.item, current.a, { settings })} onBack={() => setSelected(null)} /> : <>
       <div className="agents-list-heading"><h1>Agentes</h1>
         <div className="agents-actions"><button className="agents-text-button" aria-expanded={help} onClick={() => setHelp(h => !h)}><HelpCircle size={16} />Ayuda</button>
+          {waiting.length > 1 && <button className="agents-text-button" disabled={!!busy} onClick={() => { void approve(waiting); }}>Aprobar todos ({waiting.length})</button>}
           <button className="agents-text-button agents-new" onClick={() => setCreating(true)}><Plus size={16} />Nuevo agente</button>
           </div></div>
       {help && <Help />}
@@ -823,6 +880,7 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
           { key: 'run', header: 'Última corrida', render: ({ a }) => <LastRunSummary a={a} /> },
           { key: 'status', header: 'Habilitación', render: ({ item, a }) => <>
             <Toggle a={a} busy={busy === item.key} onRequest={status => request(item, a, { status })} />
+            {awaitingApproval(a) && <ApprovalNeeded a={a} busy={busy === item.key} onApprove={() => { void approve([{ item, a }]); }} />}
             {actionErrors[item.key] && <p className="agents-error" role="alert">{actionErrors[item.key]}</p>}
             {a.request_error && <AgentRequestError message={a.request_error} />}
           </> },

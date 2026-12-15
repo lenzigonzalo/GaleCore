@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Agentes } from './Agentes';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import * as agentsApi from '../api/agents';
@@ -297,7 +297,50 @@ test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nu
   expect(piece.schedule_spec).toEqual({ frequency: 'daily', time: '08:00', timezone: 'America/New_York' });
   expect(piece.request.create).toEqual({ id: 'Resumen diario', objective: 'Resumí SPY y VIX', schedule_spec: piece.schedule_spec });
   expect(typeof piece.request.at).toBe('string');
+  expect(piece.request.approved_at).toBe(piece.request.at);   // WS-0133: el clic en Crear es la aprobación
   expect(applyLabAgents).toHaveBeenCalledTimes(1);   // BF-0023: el Lab ya no sondea; se le avisa del pedido
+});
+
+test('WS-0133: cada clic sobre un agente en la nube deja su pedido aprobado', async () => {
+  await openCloud();
+  await screen.findByText('Completada');
+  fireEvent.click(screen.getByRole('button', { name: 'Ejecutar' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(1));
+  const run = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content).request;
+  expect(run.approved_at).toBe(run.at);
+});
+
+test('WS-0133: lo pedido desde el chat espera tu aprobación; Aprobar lo aprueba tal cual y avisa al Lab', async () => {
+  const at = '2026-12-15T13:00:00Z';
+  const fromChat = { ...cloud, status: 'pending', trigger_id: null, request: { create: { id: 'Resumen diario' }, at } };
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...cloudItem, content: JSON.stringify(fromChat) }], shared: [] });
+  render(<Agentes />);
+  expect(await screen.findByText('Espera tu aprobación')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Aprobar todos/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(1));
+  const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+  expect(saved.request).toEqual({ create: { id: 'Resumen diario' }, at, approved_at: at });
+  expect(applyLabAgents).toHaveBeenCalledTimes(1);
+});
+
+test('WS-0133: el detalle dice qué se aprueba; una pausa del chat no espera nada; varios se aprueban juntos', async () => {
+  const at = '2026-12-15T13:00:00Z';
+  await openCloud({ ...cloud, request: { settings: {}, at } });
+  expect(screen.getByText('Espera tu aprobación para reescribir su rutina con la clave nueva de agentes. Corre con tu cuenta de claude.ai.')).toBeInTheDocument();
+  cleanup();
+  await openCloud({ ...cloud, status: 'paused', request: { status: 'paused', at } });
+  expect(screen.queryByText(/Espera tu aprobación/)).not.toBeInTheDocument();
+  cleanup();
+  (saveSpaceItem as jest.Mock).mockClear();
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [
+    { ...cloudItem, content: JSON.stringify({ ...cloud, request: { settings: {}, at } }) },
+    { ...cloudItem, key: 'otro', title: 'Otro', content: JSON.stringify({ ...cloud, id: 'Otro', request: { status: 'active', at } }) },
+  ], shared: [] });
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Aprobar todos (2)' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(2));
+  expect((saveSpaceItem as jest.Mock).mock.calls.map(c => JSON.parse(c[2].content).request.approved_at)).toEqual([at, at]);
 });
 
 test('un agente que se está creando se ve como «Creando…»', async () => {
@@ -354,6 +397,7 @@ test('pausar un agente en la nube escribe el status directo y deja el pedido par
   const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
   expect(saved.status).toBe('paused');
   expect(saved.request.status).toBe('paused');
+  expect(saved.request.approved_at).toBe(saved.request.at);    // WS-0133: el clic aprueba
 });
 
 test('el detalle de Agentes conserva el acceso a las corridas sin el enlace a configurar la rutina', async () => {
@@ -430,7 +474,7 @@ test('borrar un agente sin rutina borra la pieza directo y con delete pedido mue
 });
 
 test('con el borrado pedido se avisa y no se ofrece Borrar', async () => {
-  await openCloud({ ...cloud, request: { delete: true, at: '2026-11-09T13:00:00Z' } });
+  await openCloud({ ...cloud, request: { delete: true, at: '2026-11-09T13:00:00Z', approved_at: '2026-11-09T13:00:00Z' } });
   expect(screen.getByRole('status')).toHaveTextContent('Borrando… (se aplica con el Lab abierto)');
   expect(screen.queryByRole('button', { name: 'Borrar' })).toBeNull();
 });

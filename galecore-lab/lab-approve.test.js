@@ -1,0 +1,73 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { PassThrough } = require('stream');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { decide, serve } = require('./lab-approve');
+
+const RT = (input) => ({ tool_name: 'RemoteTrigger', input });
+const fresh = () => ({ created: 0, connectorUpdates: 0 });
+const ITEMS = [
+  { key: 'nuevo', approved: true, clicked: true, trigger_id: null, routine_name: 'GaleCore - Nuevo' },
+  { key: 'editado', approved: true, clicked: true, trigger_id: 'trig_ok' },
+  { key: 'pausa-chat', approved: true, clicked: false, trigger_id: 'trig_pausa' },
+  { key: 'sin-aprobar', approved: false, clicked: false, trigger_id: 'trig_no' },
+];
+
+test('leer rutinas siempre pasa; otra herramienta, nunca', () => {
+  assert.equal(decide(ITEMS, RT({ action: 'list' }), fresh()).behavior, 'allow');
+  assert.equal(decide(ITEMS, RT({ action: 'get', trigger_id: 'x' }), fresh()).behavior, 'allow');
+  assert.equal(decide(ITEMS, { tool_name: 'Bash', input: { command: 'rm -rf /' } }, fresh()).behavior, 'deny');
+  assert.equal(decide(ITEMS, undefined, fresh()).behavior, 'deny');
+});
+
+test('crear sólo la rutina aprobada con su nombre', () => {
+  assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), fresh()).behavior, 'allow');
+  assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Otro' } }), fresh()).behavior, 'deny');
+});
+
+test('cambiar o ejecutar sólo una rutina con clic; una pausa sin clic sólo deshabilita', () => {
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_ok', body: { cron_expression: '0 9 * * *' } }), fresh()).behavior, 'allow');
+  assert.equal(decide(ITEMS, RT({ action: 'run', trigger_id: 'trig_ok' }), fresh()).behavior, 'allow');
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_pausa', body: { enabled: false } }), fresh()).behavior, 'allow');
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_pausa', body: { enabled: true } }), fresh()).behavior, 'deny');
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_pausa', body: { enabled: false, name: 'x' } }), fresh()).behavior, 'deny');
+  assert.equal(decide(ITEMS, RT({ action: 'run', trigger_id: 'trig_pausa' }), fresh()).behavior, 'deny');
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_no', body: { enabled: false } }), fresh()).behavior, 'deny');
+  assert.equal(decide(ITEMS, RT({ action: 'delete', trigger_id: 'trig_ok' }), fresh()).behavior, 'deny');
+});
+
+test('después de crear, un solo update de conectores sobre una rutina desconocida; nada de la rutina en sí', () => {
+  const state = fresh();
+  const connectors = RT({ action: 'update', trigger_id: 'trig_recien', body: { mcp_connections: [] } });
+  assert.equal(decide(ITEMS, connectors, state).behavior, 'deny');                        // sin crear antes, no
+  decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state);
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: { enabled: true } }), state).behavior, 'deny');
+  assert.equal(decide(ITEMS, connectors, state).behavior, 'allow');
+  assert.equal(decide(ITEMS, connectors, state).behavior, 'deny');                        // uno por rutina creada
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_no', body: { mcp_connections: [] } }), fresh()).behavior, 'deny');
+});
+
+test('habla MCP por stdio y lee los aprobados del archivo', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-approve-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'aprobados.json');
+  fs.writeFileSync(file, JSON.stringify(ITEMS));
+  const input = new PassThrough(), output = new PassThrough();
+  const lines = [];
+  output.on('data', c => lines.push(...String(c).trim().split('\n').map(l => JSON.parse(l))));
+  const rl = serve(file, input, output);
+  t.after(() => rl.close());
+  input.write('﻿' + JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) + '\n');
+  input.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'aprobar', arguments: RT({ action: 'run', trigger_id: 'trig_ok' }) } }) + '\n');
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'aprobar', arguments: RT({ action: 'run', trigger_id: 'trig_no' }) } }) + '\n');
+  for (let i = 0; i < 20 && lines.length < 4; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual(lines.map(l => l.id), [1, 2, 3, 4]);
+  assert.equal(lines[0].result.protocolVersion, '2025-06-18');
+  assert.equal(lines[1].result.tools[0].name, 'aprobar');
+  assert.equal(JSON.parse(lines[2].result.content[0].text).behavior, 'allow');
+  assert.match(JSON.parse(lines[3].result.content[0].text).message, /se aprueba en la pestaña Agentes/);
+});

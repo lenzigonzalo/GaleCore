@@ -256,12 +256,28 @@ def _find(client: SpaceClient, key: str) -> tuple[dict, dict]:
     raise AgentCloudError(f"No hay un agente en la nube «{key}» en tu espacio.")
 
 
+def approved(req: dict) -> bool:
+    """WS-0133: Claude Code asks a person before it creates, changes or runs a routine. The trader's click in the
+    monitor is that approval (`approved_at` equal to the request's `at`); a request that only pauses needs none (it
+    stops the routine, never starts or changes what it does)."""
+    if req.get("at") and req.get("approved_at") == req.get("at"):
+        return True
+    return req.get("status") == "paused" and not any(_asked(req, k) for k in REQUEST_KEYS if k != "status")
+
+
 def pending(client: SpaceClient) -> list[dict]:
-    """The cloud pieces with a request nobody applied yet."""
-    return [{"key": item["key"], "name": c.get("id"), "requests": [k for k in REQUEST_KEYS if _asked(c["request"], k)],
-             "at": c["request"].get("at")}
-            for item, c in space._agent_items(client, cloud=True)
-            if isinstance(c.get("request"), dict) and any(_asked(c["request"], k) for k in REQUEST_KEYS)]
+    """The cloud pieces with a request nobody applied yet; the Lab applies only the approved ones."""
+    out = []
+    for item, c in space._agent_items(client, cloud=True):
+        req = c.get("request")
+        if not isinstance(req, dict) or not any(_asked(req, k) for k in REQUEST_KEYS):
+            continue
+        out.append({"key": item["key"], "name": c.get("id"), "requests": [k for k in REQUEST_KEYS if _asked(req, k)],
+                    "at": req.get("at"), "approved": approved(req),
+                    "clicked": bool(req.get("at")) and req.get("approved_at") == req.get("at"),
+                    "trigger_id": c.get("trigger_id"),
+                    "routine_name": f"GaleCore - {effective(c).get('id')}"})
+    return out
 
 
 def set_status(client: SpaceClient, key: str, status: str, now: datetime | None = None) -> dict:
@@ -331,7 +347,9 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
             if v:
                 piece[k] = v
         if req.get("run") and any(_asked(req, k) for k in ("create", "settings", "status")):
-            piece["request"] = {"run": True, "at": req.get("at")}     # the run was asked too: the next pass runs it
+            # the run was asked too: the next pass runs it, with the same approval
+            piece["request"] = {"run": True, "at": req.get("at"),
+                                **({"approved_at": req["approved_at"]} if req.get("approved_at") else {})}
     out = space.sync(client, [{"kind": "agent", "key": key, "title": item["title"], "format": "json",
                                "visibility": item.get("visibility", "private"),
                                "content": json.dumps(piece, ensure_ascii=False)}], seen)

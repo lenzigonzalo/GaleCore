@@ -6,10 +6,13 @@
  * Todo lo externo (comandos, proceso, reloj) se inyecta para probarlo sin tocar claude.ai.
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
 
 const CLI = 'python -m galecore_ai.adapters.cli agent';
+const APPROVE = path.join(__dirname, 'lab-approve.js');
+const APPROVE_SERVER = 'galecore_aprobar';
 
 // La skill va junto a este archivo: en la PC es galecore-lab/, en el VPS /srv/galecore/lab (no cuelga de root).
 const SKILL = path.join(__dirname, 'skills', 'agentes-nube', 'SKILL.md');
@@ -64,14 +67,24 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
     try {
       if (fromMonitor) await local().catch(() => {});
       if (!binary) return 'busy';
-      const items = await pending();
+      // WS-0133: sólo lo aprobado (clic en Agentes o una pausa); lo demás espera la aprobación, sin error.
+      const items = (await pending()).filter(i => i.approved);
       if (!items.length) return 'idle';
       // Cualquier falla (skill que no se lee, proceso que no arranca) termina en giveUp: el monitor la muestra.
-      let out = '', err = '';
+      let out = '', err = '', dir = null;
       const outcome = await new Promise(resolve => {
-        let text;
-        try { text = prompt(items); } catch { resolve('failed'); return; }
-        const proc = spawnProcess(binary, ['-p', text, '--model', 'haiku', '--output-format', 'json', '--allowedTools', 'RemoteTrigger', `Bash(${CLI}:*)`, `PowerShell(${CLI}:*)`],
+        let text, mcp;
+        try {
+          text = prompt(items);
+          // La herramienta de permisos (lab-approve.js) deja pasar sólo lo que coincide con estos pedidos.
+          dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-agents-'));
+          const approvals = path.join(dir, 'aprobados.json');
+          fs.writeFileSync(approvals, JSON.stringify(items));
+          mcp = path.join(dir, 'mcp.json');
+          fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { [APPROVE_SERVER]: { command: process.execPath, args: [APPROVE, approvals] } } }));
+        } catch { resolve('failed'); return; }
+        const proc = spawnProcess(binary, ['-p', text, '--model', 'haiku', '--output-format', 'json', '--mcp-config', mcp,
+          '--permission-prompt-tool', `mcp__${APPROVE_SERVER}__aprobar`, '--allowedTools', 'RemoteTrigger', `Bash(${CLI}:*)`, `PowerShell(${CLI}:*)`],
           { cwd: root, env: environment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
         // Con tope (256 KB / 4 KB) para no crecer sin límite.
         if (proc.stdout) proc.stdout.on('data', c => { if (out.length < 256 * 1024) out += c; });
@@ -80,6 +93,7 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
         proc.on('error', () => { clearTimeout(stop); resolve('failed'); });
         proc.on('close', code => { clearTimeout(stop); resolve(code === 0 ? 'done' : 'failed'); });
       });
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
       await giveUp(items, out || err ? cause(out || err) : '');
       return outcome;
     } finally {
