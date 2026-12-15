@@ -325,6 +325,15 @@ namespace DataFeed
                         var quotes = await scope.ServiceProvider.GetRequiredService<IMediator>()
                             .Send(new DataFeed.Application.Data.Argentina.ArgentinaDolaresRequest(), ct);
                         return quotes.Data.FirstOrDefault(q => q.Casa == "bolsa");
+                    },
+                    // Operaciones y rendimiento (WS-0130 tramo B): transacciones desde una fecha e historia del valor de la cuenta.
+                    tastytradeActivity: async (from, ct) =>
+                    {
+                        using var scope = sp.CreateScope();
+                        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+                        var transactions = await mediator.Send(new DataFeed.Application.Data.Tastytrade.AccountTransactions.AccountTransactionsRequest { StartDate = from }, ct);
+                        var balances = await mediator.Send(new DataFeed.Application.Data.Tastytrade.AccountBalances.AccountBalancesRequest { WithHistory = true }, ct);
+                        return (transactions, balances.NetLiqHistory);
                     });
             });
 

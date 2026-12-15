@@ -19,6 +19,15 @@ namespace DataFeed.Infrastructure.Providers.Iol
         /// <summary>Posiciones del país (<c>AR</c> | <c>US</c>), sin <c>valuation_currency</c>.</summary>
         Task<IolPositions> GetPositionsAsync(Guid userId, IolCredentials credentials, string country, CancellationToken ct);
 
+        /// <summary>Operaciones de trading (todas las cuentas y estados) entre dos fechas, ambas incluidas.</summary>
+        Task<List<IolOperation>> GetOperationsAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct);
+
+        /// <summary>Movimientos de cuenta (depósitos, retiros, dividendos, patas de las operaciones…) entre dos fechas.</summary>
+        Task<List<IolActivity>> GetActivitiesAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct);
+
+        /// <summary>Valor de la cuenta del país por día; <paramref name="to"/> tiene que ser anterior a hoy (IOL no da el día en curso).</summary>
+        Task<IolPortfolioHistory> GetPortfolioHistoryAsync(Guid userId, IolCredentials credentials, string country, DateOnly from, DateOnly to, CancellationToken ct);
+
         /// <summary>Olvida el token del usuario (al cambiar o borrar su credencial).</summary>
         void Forget(Guid userId);
     }
@@ -73,6 +82,18 @@ namespace DataFeed.Infrastructure.Providers.Iol
 
         public Task<IolPositions> GetPositionsAsync(Guid userId, IolCredentials credentials, string country, CancellationToken ct) =>
             GetAsync<IolPositions>(userId, credentials, $"/broker/accounts/{country}/positions", ct);
+
+        public Task<List<IolOperation>> GetOperationsAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) =>
+            GetAsync<List<IolOperation>>(userId, credentials,
+                $"/broker/accounts/activities/operations?start_date={from:yyyy-MM-dd}&end_date={to:yyyy-MM-dd}&country=all&state=all", ct);
+
+        public Task<List<IolActivity>> GetActivitiesAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) =>
+            GetAsync<List<IolActivity>>(userId, credentials,
+                $"/broker/accounts/activities?start_date={from:yyyy-MM-dd}&end_date={to:yyyy-MM-dd}&movement_type=all&state=all&country=all&currency=all", ct);
+
+        public Task<IolPortfolioHistory> GetPortfolioHistoryAsync(Guid userId, IolCredentials credentials, string country, DateOnly from, DateOnly to, CancellationToken ct) =>
+            GetAsync<IolPortfolioHistory>(userId, credentials,
+                $"/broker/accounts/{country}/portfolio/history?start_date={from:yyyy-MM-dd}&end_date={to:yyyy-MM-dd}", ct);
 
         // ── lecturas ──────────────────────────────────────────────────────────────────────────────────────────
 

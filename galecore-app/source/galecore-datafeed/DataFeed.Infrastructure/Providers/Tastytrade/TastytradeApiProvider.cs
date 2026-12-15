@@ -197,6 +197,30 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
             return points.OrderBy(p => p.Item1).ToList();
         }
 
+        /// <summary>
+        /// GET /accounts/{n}/transactions desde <paramref name="startDate"/> (WS-0130 tramo B): operaciones, depósitos, retiros,
+        /// intereses y ajustes, de a 250 por página. Tope de 20 páginas (5.000 filas) para no quedar en un bucle.
+        /// </summary>
+        public async Task<List<AccountTransactionModel>> GetTransactionsAsync(string accountNumber, DateOnly startDate,
+            CancellationToken cancellationToken, TastytradeCredential? credential = null)
+        {
+            _client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            _client.DefaultRequestHeaders.UserAgent.ParseAdd("PostmanRuntime/7.36.0");
+            var options = new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString };
+            var all = new List<AccountTransactionModel>();
+            for (var page = 0; page < 20; page++)
+            {
+                var path = $"/accounts/{accountNumber}/transactions?per-page=250&page-offset={page}&start-date={startDate:yyyy-MM-dd}";
+                var request = credential == null ? await _auth.CreateOAuthApiRequestAsync(path) : await _auth.CreateOAuthApiRequestAsync(path, credential);
+                var response = await _client.SendAsync(request, cancellationToken);
+                await EnsureAccountSuccessAsync(response);
+                var body = JsonSerializer.Deserialize<AccountTransactionsPage>(await response.Content.ReadAsStringAsync(cancellationToken), options);
+                all.AddRange(body?.Data?.Items ?? new());
+                if (page + 1 >= (body?.Pagination?.TotalPages ?? 1)) break;
+            }
+            return all;
+        }
+
         /// <param name="credential">Ver <see cref="GetAccountBalancesAsync"/>: null = credencial de sistema.</param>
         public async Task<AccountPositionsModel?> GetAccountPositionsAsync(string accountNumber, CancellationToken cancellationToken, TastytradeCredential? credential = null)
         {

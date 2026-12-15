@@ -87,6 +87,24 @@ public class BrokersTests
         public Task<IolPositions> GetPositionsAsync(Guid userId, IolCredentials credentials, string country, CancellationToken ct) =>
             ReadFails != null ? Task.FromException<IolPositions>(ReadFails) : Task.FromResult(country == "AR" ? ArPositions : UsPositions);
 
+        public List<IolOperation> Operations { get; set; } = new();
+        public List<IolActivity> Activities { get; set; } = new();
+        public Dictionary<string, IolPortfolioHistory> Histories { get; set; } = new();
+        public List<(DateOnly From, DateOnly To)> HistoryRanges { get; } = new();
+
+        public Task<List<IolOperation>> GetOperationsAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) =>
+            ReadFails != null ? Task.FromException<List<IolOperation>>(ReadFails) : Task.FromResult(Operations);
+
+        public Task<List<IolActivity>> GetActivitiesAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) =>
+            ReadFails != null ? Task.FromException<List<IolActivity>>(ReadFails) : Task.FromResult(Activities);
+
+        public Task<IolPortfolioHistory> GetPortfolioHistoryAsync(Guid userId, IolCredentials credentials, string country, DateOnly from, DateOnly to, CancellationToken ct)
+        {
+            HistoryRanges.Add((from, to));
+            return ReadFails != null ? Task.FromException<IolPortfolioHistory>(ReadFails)
+                : Task.FromResult(Histories.TryGetValue(country, out var h) ? h : new IolPortfolioHistory { Account = country, Status = "complete" });
+        }
+
         public void Forget(Guid userId) => Forgets++;
     }
 
@@ -104,6 +122,15 @@ public class BrokersTests
         }
 
         public void Forget(Guid userId) => Forgets++;
+
+        public List<(DateOnly From, DateOnly To)> Ranges { get; } = new();
+        public IbkrFlexReport? RangeReport { get; set; }
+
+        public Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, DateOnly from, DateOnly to, bool useCache, CancellationToken ct)
+        {
+            Ranges.Add((from, to));
+            return Fails != null ? Task.FromException<IbkrFlexReport>(Fails) : Task.FromResult(RangeReport ?? Report);
+        }
     }
 
     private static (BrokersService Service, FakeStore Store, FakeIol Iol) NewRig(bool withStore = true, Func<CancellationToken, Task>? probe = null)
@@ -735,6 +762,51 @@ public class BrokersTests
     private static readonly IbkrCredentials FlexCreds = new(FlexToken, FlexQuery);
 
     [Fact]
+    public async Task Cliente_Ibkr_si_el_host_de_GetStatement_no_conecta_baja_el_reporte_del_host_del_pedido()
+    {
+        var handler = new ScriptedHandler
+        {
+            Respond = r => r.Url.Contains("SendRequest") ? (HttpStatusCode.OK, IbkrFlexFixture.SendOk)
+                : r.Url.Contains("gdcdyn") ? throw new HttpRequestException("No such host is known. (gdcdyn.interactivebrokers.com:443)")
+                : (HttpStatusCode.OK, IbkrFlexFixture.Report),
+        };
+        var client = new IbkrFlexClient(new Factory(handler), null, Array.Empty<TimeSpan>());
+
+        var report = await client.GetReportAsync(User, FlexCreds, false, default);
+
+        Assert.Single(report.Statements);
+        Assert.Equal(3, handler.Calls.Count);
+        Assert.StartsWith(IbkrFlexClient.DefaultGetStatementUrl + "?q=1234567890", handler.Calls[2].Url);
+    }
+
+    [Fact]
+    public async Task Cliente_Ibkr_sin_conexion_dice_que_no_pudo_conectar_sin_la_url()
+    {
+        var handler = new ScriptedHandler { Throw = new HttpRequestException("No such host (https://x/?t=" + FlexToken + ")") };
+        var client = new IbkrFlexClient(new Factory(handler), null, Array.Empty<TimeSpan>());
+        var ex = await Assert.ThrowsAsync<UpstreamSourceException>(() => client.GetReportAsync(User, FlexCreds, false, default));
+        Assert.Equal("IBKR: no se pudo conectar.", ex.Message);
+    }
+
+    [Fact]
+    public async Task Cliente_Ibkr_con_rango_pide_fd_y_td_y_lo_guarda_aparte_del_reporte_del_dia()
+    {
+        var (client, handler, _, _) = NewFlexClient(PortfolioActivityTests.FlexRange());
+        var ranged = await client.GetReportAsync(User, FlexCreds, new DateOnly(2026, 1, 2), new DateOnly(2026, 1, 6), true, default);
+        Assert.EndsWith("&v=3&fd=20260102&td=20260106", handler.Calls[0].Url);
+        Assert.Equal(2, ranged.Statements.Single().Trades.Count);
+
+        await client.GetReportAsync(User, FlexCreds, new DateOnly(2026, 1, 2), new DateOnly(2026, 1, 6), true, default);
+        Assert.Equal(2, handler.Calls.Count);                       // el mismo rango sale del cache
+        await client.GetReportAsync(User, FlexCreds, true, default);
+        Assert.Equal(4, handler.Calls.Count);                       // el reporte del día es otro pedido
+        Assert.DoesNotContain("&fd=", handler.Calls[2].Url);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            client.GetReportAsync(User, FlexCreds, new DateOnly(2025, 1, 1), new DateOnly(2026, 1, 6), true, default));
+    }
+
+    [Fact]
     public async Task Cliente_Ibkr_pide_SendRequest_y_GetStatement_con_User_Agent()
     {
         var (client, handler, _, _) = NewFlexClient(IbkrFlexFixture.Report);
@@ -937,6 +1009,65 @@ public class BrokersTests
         Assert.Equal("missing", (await service.ListAsync(User, default)).Single(b => b.Id == "ibkr").Status);
     }
 
+    // ── operaciones y rendimiento (WS-0130 tramo B) ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Actividad_un_broker_caido_no_tapa_a_los_otros_y_lee_hasta_ayer()
+    {
+        // 15/12/2026 a las 18:00 de NY: se lee hasta el 14/12.
+        var now = new DateTime(2026, 12, 15, 23, 0, 0, DateTimeKind.Utc);
+        var tx = new List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel>
+        {
+            new() { Id = 1, TransactionType = "Money Movement", TransactionSubType = "Deposit", NetValue = 100m, NetValueEffect = "Credit",
+                ExecutedAt = new DateTime(2026, 12, 14, 15, 0, 0, DateTimeKind.Utc) },
+        };
+        var history = new List<NetLiqPoint>
+        {
+            new(new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), 1000m),
+            new(new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc), 1110m),
+        };
+        DateOnly? askedFrom = null;
+        var rig = new ConsolidatedRig(Mep(1500m), () => TastyData(), from => { askedFrom = from; return (tx, history); }, now);
+        await rig.ConnectAllAsync();
+        rig.Iol.ReadFails = new UpstreamSourceException("IOL", "sin respuesta.");
+        rig.Ibkr.RangeReport = IbkrFlexParser.ParseReport(IbkrFlexParser.Load(PortfolioActivityTests.FlexRange()));
+
+        var r = await rig.Service.GetActivityAsync(User, UnifiedOverview.All, default);
+
+        Assert.Equal("2026-12-14", r.To);
+        var range = Assert.Single(rig.Ibkr.Ranges);
+        Assert.Equal(new DateOnly(2026, 12, 14), range.To);
+        Assert.True(range.To.DayNumber - range.From.DayNumber < IbkrFlexClient.MaxRangeDays);
+        Assert.Equal(range.From, askedFrom);
+
+        Assert.Equal("error", r.Brokers.Single(b => b.Id == BrokersService.Iol).Status);
+        Assert.Contains(r.Warnings, w => w.Contains("no respondió"));
+        Assert.Equal("ok", r.Brokers.Single(b => b.Id == BrokersService.Ibkr).Status);
+        Assert.True(r.Brokers.Single(b => b.Id == BrokersService.Ibkr).Check!.Ok);
+        var tasty = r.Brokers.Single(b => b.Id == BrokersService.Tastytrade);
+        Assert.Equal(10m, tasty.Periods.Single(p => p.Id == "day").GainUsd);   // 1110 − 1000 − 100 depositados
+        // El total suma lo que respondió; las operaciones de los dos brokers, de la más nueva a la más vieja.
+        Assert.Equal(1110m + 1545m, r.Series[^1].ValueUsd);
+        Assert.Equal("1", r.Operations[0].Id);
+        Assert.Contains(r.Operations, g => g.Broker == BrokersService.Ibkr && g.Id == "O1");
+    }
+
+    [Fact]
+    public async Task Actividad_con_filtro_sólo_lee_ese_broker()
+    {
+        var rig = new ConsolidatedRig(Mep(1500m), () => TastyData(), _ => throw new InvalidOperationException("no se pide"),
+            new DateTime(2026, 12, 15, 23, 0, 0, DateTimeKind.Utc));
+        await rig.ConnectAllAsync();
+        rig.Ibkr.RangeReport = IbkrFlexParser.ParseReport(IbkrFlexParser.Load(PortfolioActivityTests.FlexRange()));
+
+        var r = await rig.Service.GetActivityAsync(User, BrokersService.Ibkr, default);
+
+        Assert.Equal(BrokersService.Ibkr, Assert.Single(r.Brokers).Id);
+        Assert.Empty(rig.Iol.HistoryRanges);
+        Assert.Empty(r.Warnings);
+        Assert.All(r.Operations, g => Assert.Equal(BrokersService.Ibkr, g.Broker));
+    }
+
     // ── cartera consolidada ───────────────────────────────────────────────────────────────────────────────────
 
     private static DolarQuote Mep(decimal venta) => new("bolsa", "Bolsa", venta - 10m, venta, "2026-11-23T15:00:00.000Z", null);
@@ -958,11 +1089,15 @@ public class BrokersTests
         public FakeIbkr Ibkr { get; } = new();
         public BrokersService Service { get; }
 
-        public ConsolidatedRig(DolarQuote? mep, Func<(AccountBalancesResponse, AccountPositionsResponse)>? tasty)
+        public ConsolidatedRig(DolarQuote? mep, Func<(AccountBalancesResponse, AccountPositionsResponse)>? tasty,
+            Func<DateOnly, (List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel>, List<NetLiqPoint>?)>? tastyActivity = null,
+            DateTime? now = null)
         {
             Service = new BrokersService(Store, new FakeProtector(), Iol, Ibkr, null, NullLogger<BrokersService>.Instance,
+                now: now == null ? null : () => now.Value,
                 tastytradePortfolio: tasty == null ? null : _ => Task.FromResult(tasty()),
-                mep: _ => Task.FromResult(mep));
+                mep: _ => Task.FromResult(mep),
+                tastytradeActivity: tastyActivity == null ? null : (from, _) => Task.FromResult(tastyActivity(from)));
         }
 
         public async Task ConnectAllAsync()
@@ -1073,6 +1208,12 @@ public class BrokersTests
             country == _failCountry ? Task.FromException<IolBalances>(new UpstreamSourceException("IOL", "sin respuesta.")) : _inner.GetBalancesAsync(userId, credentials, country, ct);
         public Task<IolPositions> GetPositionsAsync(Guid userId, IolCredentials credentials, string country, CancellationToken ct) =>
             country == _failCountry ? Task.FromException<IolPositions>(new UpstreamSourceException("IOL", "sin respuesta.")) : _inner.GetPositionsAsync(userId, credentials, country, ct);
+        public Task<List<IolOperation>> GetOperationsAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) =>
+            _inner.GetOperationsAsync(userId, credentials, from, to, ct);
+        public Task<List<IolActivity>> GetActivitiesAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) =>
+            _inner.GetActivitiesAsync(userId, credentials, from, to, ct);
+        public Task<IolPortfolioHistory> GetPortfolioHistoryAsync(Guid userId, IolCredentials credentials, string country, DateOnly from, DateOnly to, CancellationToken ct) =>
+            country == _failCountry ? Task.FromException<IolPortfolioHistory>(new UpstreamSourceException("IOL", "sin respuesta.")) : _inner.GetPortfolioHistoryAsync(userId, credentials, country, from, to, ct);
         public void Forget(Guid userId) => _inner.Forget(userId);
     }
 
