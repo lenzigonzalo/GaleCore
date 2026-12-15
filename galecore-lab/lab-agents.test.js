@@ -6,7 +6,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { createAgents } = require('./lab-agents');
 
-function setup(t, { pending = [{ key: 'resumen-diario' }], exit = 0, skill = true } = {}) {
+function setup(t, { pending = [{ key: 'resumen-diario' }], exit = 0, skill = true, stdout = '', stderr = '' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-lab-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const skillFile = path.join(root, 'SKILL.md');
@@ -18,9 +18,13 @@ function setup(t, { pending = [{ key: 'resumen-diario' }], exit = 0, skill = tru
   };
   const procs = [];
   const spawnProcess = (bin, args, opts) => {
-    const proc = Object.assign(new EventEmitter(), { killed: false, kill() { this.killed = true; } });
+    const proc = Object.assign(new EventEmitter(), { killed: false, kill() { this.killed = true; }, stdout: new EventEmitter(), stderr: new EventEmitter() });
     calls.spawn.push({ bin, args, opts }); procs.push(proc);
-    if (exit !== null) setImmediate(() => proc.emit('close', exit));
+    if (exit !== null) setImmediate(() => {
+      if (stdout) proc.stdout.emit('data', stdout);
+      if (stderr) proc.stderr.emit('data', stderr);
+      proc.emit('close', exit);
+    });
     return proc;
   };
   const agents = createAgents({ root, environment: () => ({ X: '1' }), binary: 'claude', execute, spawnProcess, timeoutMs: 50, skillFile, localAgents: false });
@@ -43,7 +47,7 @@ test('con pendientes lanza Claude sin chat con la skill y sólo RemoteTrigger y 
   assert.match(args[1], /SKILL agentes-nube/);
   assert.match(args[1], /resumen-diario/);
   assert.equal(args[1][0] !== '-', true, 'el argumento que sigue a -p no debe empezar con -');
-  assert.deepEqual(args.slice(2), ['--model', 'haiku', '--allowedTools', 'RemoteTrigger', 'Bash(python -m galecore_ai.adapters.cli agent:*)', 'PowerShell(python -m galecore_ai.adapters.cli agent:*)']);
+  assert.deepEqual(args.slice(2), ['--model', 'haiku', '--output-format', 'json', '--allowedTools','RemoteTrigger', 'Bash(python -m galecore_ai.adapters.cli agent:*)', 'PowerShell(python -m galecore_ai.adapters.cli agent:*)']);
 });
 
 test('lo que sigue pendiente con el mismo pedido queda con error; si el pedido cambió, no se toca', async t => {
@@ -58,6 +62,17 @@ test('lo que sigue pendiente con el mismo pedido queda con error; si el pedido c
   const failed = setup(t, { pending: [{ key: 'a', at: 'T1' }], exit: 1 });
   assert.equal(await failed.agents.applyOnce(), 'failed');
   assert.equal(failed.calls.cli.filter(c => / agent applied /.test(c)).length, 1);
+});
+
+test('WS-0133: el error guarda la causa real (respuesta de Claude y permisos negados), no sólo el mensaje genérico', async t => {
+  const stdout = JSON.stringify({ result: 'RemoteTrigger update rechazado:\n requiere aprobación', permission_denials: [{ tool_name: 'RemoteTrigger' }, { tool_name: 'RemoteTrigger' }] });
+  const json = setup(t, { pending: [{ key: 'a', at: 'T1' }], stdout, stderr: 'Warning: no stdin data received' });
+  assert.equal(await json.agents.applyOnce(), 'done');
+  const error = json.calls.cli.find(c => / agent applied /.test(c));
+  assert.match(error, /El Lab no pudo aplicar el pedido.*Detalle: RemoteTrigger update rechazado: requiere aprobación · permisos negados: RemoteTrigger$/);
+  const raw = setup(t, { pending: [{ key: 'a', at: 'T1' }], exit: 1, stderr: 'Not logged in' });
+  assert.equal(await raw.agents.applyOnce(), 'failed');
+  assert.match(raw.calls.cli.find(c => / agent applied /.test(c)), /Detalle: Not logged in$/);
 });
 
 test('si la skill no se puede leer no lanza nada y el pedido queda con error (nunca en silencio)', async t => {

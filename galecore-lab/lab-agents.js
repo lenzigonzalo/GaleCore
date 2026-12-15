@@ -32,11 +32,22 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
   const local = () => localAgents ? new Promise(resolve => execute('python', ['-B', '-m', 'galecore_ai.adapters.cli', 'space', 'agents', '--side', side],
     { cwd: root, env: environment(), windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, () => resolve())) : Promise.resolve();
   const NOT_APPLIED = 'El Lab no pudo aplicar el pedido; revisá el login de Claude en el Lab y volvé a pedirlo.';
+  // WS-0133: la causa real sale de la salida JSON de Claude (texto final y permisos negados), no se adivina.
+  const cause = out => {
+    try {
+      const j = JSON.parse(out);
+      const denied = [...new Set((j.permission_denials || []).map(d => d.tool_name).filter(Boolean))];
+      const parts = [String(j.result || '').trim().replace(/\s+/g, ' ').slice(0, 300)];
+      if (denied.length) parts.push(`permisos negados: ${denied.join(', ')}`);
+      return parts.filter(Boolean).join(' · ');
+    } catch { return String(out || '').trim().replace(/\s+/g, ' ').slice(-300); }
+  };
   // Lo que sigue pendiente con el mismo pedido (`at`) después del intento no se relanza: queda con error.
-  async function giveUp(before) {
+  async function giveUp(before, detail) {
+    const error = detail ? `${NOT_APPLIED} Detalle: ${detail}` : NOT_APPLIED;
     for (const item of await pending()) {
       const was = before.find(b => b.key === item.key);
-      if (was && was.at === item.at) await run(['applied', item.key, '--error', NOT_APPLIED]);
+      if (was && was.at === item.at) await run(['applied', item.key, '--error', error]);
     }
   }
   const prompt = items => {
@@ -56,16 +67,20 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
       const items = await pending();
       if (!items.length) return 'idle';
       // Cualquier falla (skill que no se lee, proceso que no arranca) termina en giveUp: el monitor la muestra.
+      let out = '', err = '';
       const outcome = await new Promise(resolve => {
         let text;
         try { text = prompt(items); } catch { resolve('failed'); return; }
-        const proc = spawnProcess(binary, ['-p', text, '--model', 'haiku', '--allowedTools', 'RemoteTrigger', `Bash(${CLI}:*)`, `PowerShell(${CLI}:*)`],
-          { cwd: root, env: environment(), windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'] });
+        const proc = spawnProcess(binary, ['-p', text, '--model', 'haiku', '--output-format', 'json', '--allowedTools', 'RemoteTrigger', `Bash(${CLI}:*)`, `PowerShell(${CLI}:*)`],
+          { cwd: root, env: environment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        // Con tope (256 KB / 4 KB) para no crecer sin límite.
+        if (proc.stdout) proc.stdout.on('data', c => { if (out.length < 256 * 1024) out += c; });
+        if (proc.stderr) proc.stderr.on('data', c => { err = (err + c).slice(-4096); });
         const stop = setTimeout(() => { try { proc.kill(); } catch { /* ya terminó */ } resolve('failed'); }, timeoutMs);
         proc.on('error', () => { clearTimeout(stop); resolve('failed'); });
         proc.on('close', code => { clearTimeout(stop); resolve(code === 0 ? 'done' : 'failed'); });
       });
-      await giveUp(items);
+      await giveUp(items, out || err ? cause(out || err) : '');
       return outcome;
     } finally {
       running = false;
