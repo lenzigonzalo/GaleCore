@@ -99,7 +99,7 @@ def build(*, catalog: Catalog, registry, status_store, kb: KnowledgeBase | None)
                    "permission": c.permission, "source": c.source} for c in hc.connectors]
     return {"capabilities": caps, "sources": sources, "connectors": connectors,
             "connectors_observed_at": hc.observed_at,
-            "note": "Las corridas programadas no ven conectores del host: sólo GaleCore y los scripts del flujo."}
+            "note": "Las corridas programadas del host local no ven conectores del host: sólo GaleCore y los scripts del flujo."}
 
 
 def _n(x) -> str:
