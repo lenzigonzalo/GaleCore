@@ -199,8 +199,10 @@ def test_delete_pauses_the_routine_and_then_removes_the_piece(galecore, lab):  #
     assert ac.pending(client)[0]["requests"] == ["delete"]
     with pytest.raises(ac.AgentCloudError):                              # never created: nothing to pause
         ac.body(client, "resumen-diario", NOV)
-    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1", error="falló")
-    assert piece_of(fake)["request_error"] == "falló" and ("agent", "resumen-diario") in fake.rows
+    # BF-0036: borrar no falla para el trader: con error al apagar la rutina, la pieza igual sale (la API frena la rutina).
+    assert ac.applied(client, "resumen-diario", error="falló")["deleted"] is True
+    assert ("agent", "resumen-diario") not in fake.rows
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
     client.put("agent", "resumen-diario", title="Resumen diario", fmt="json",
                content=json.dumps({**piece_of(fake), "trigger_id": "trig_1", "request": {"delete": True, "at": _now()}}))
     assert ac.body(client, "resumen-diario", NOV) == {"action": "update", "trigger_id": "trig_1", "body": {"enabled": False}}
@@ -694,11 +696,15 @@ def test_a_failed_edit_or_run_or_delete_remembers_what_it_asked(galecore, lab): 
     ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
     ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
     settings = {"objective": "Otra cosa"}
-    for ask, kept in (({"settings": settings}, {"settings": settings}), ({"run": True}, {"run": True}), ({"delete": True}, {"delete": True})):
+    for ask, kept in (({"settings": settings}, {"settings": settings}), ({"run": True}, {"run": True})):
         client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
             {**piece_of(fake), "request": {**ask, "at": _now()}}))
         ac.applied(client, "resumen-diario", error="falló")
         assert piece_of(fake)["failed_request"] == kept
+    # Un borrado no queda fallado (BF-0036): la pieza sale igual y la API frena la rutina.
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**piece_of(fake), "request": {"delete": True, "at": _now()}}))
+    assert ac.applied(client, "resumen-diario", error="falló")["deleted"] is True
 
 
 def test_run_on_a_lost_routine_fails_to_recreate_and_repeating_the_whole_request_recreates_then_runs(galecore, lab):  # noqa: F811

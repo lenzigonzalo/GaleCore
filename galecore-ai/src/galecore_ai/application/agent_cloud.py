@@ -371,7 +371,9 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
         if out["deferred"]:
             raise AgentCloudError("El agente cambió mientras se aplicaba; se vuelve a intentar en la próxima pasada.")
         return {"agent": key, "moved": True, "trigger_id": piece.get("trigger_id")}
-    if req.get("delete") and (not error or routine_missing):
+    if req.get("delete"):
+        # BF-0036: borrar no falla para el trader. Si apagar la rutina no anduvo, la API ya le dice «paused» a un agente
+        # que no existe, así que no corre; queda apagarla o borrarla en claude.ai.
         client.delete("agent", key)
         return {"agent": key, "deleted": True}
     if routine_missing:

@@ -939,10 +939,17 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
   const waiting = agents.filter(({ a }) => awaitingApproval(a));
 
   const remove = async (item: SpaceItem, a: Agent) => {
-    if (a.trigger_id) { await request(item, a, { delete: true }); return; }
     setBusy(item.key);
     try {
-      await deleteSpaceItem('agent', item.key);
+      if (a.trigger_id) {
+        // BF-0036: sale de la lista al instante (cancelled) y la API ya frena su rutina; el Lab la apaga en claude.ai y
+        // después borra la pieza.
+        const { request_error: _e, request_error_at: _t, failed_request: _f, ...rest } = a;
+        const at = new Date().toISOString();
+        await saveSpaceItem('agent', item.key, { title: item.title, format: 'json', visibility: item.visibility,
+          content: JSON.stringify({ ...rest, status: 'cancelled', request: { delete: true, at, approved_at: at } }) });
+        notifyLab();
+      } else await deleteSpaceItem('agent', item.key);
       setSelected(null);
       await load();
     } catch {

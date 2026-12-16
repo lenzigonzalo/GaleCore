@@ -491,8 +491,13 @@ test('borrar un agente con rutina pide confirmación y escribe request.delete', 
   expect(saveSpaceItem).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Borrar' }));
   await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(1));
-  expect(JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content).request).toMatchObject({ delete: true });
+  const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+  expect(saved.request).toMatchObject({ delete: true });
+  expect(saved.request.approved_at).toBe(saved.request.at);
+  expect(saved.status).toBe('cancelled');                // BF-0036: sale de la lista al instante
+  expect(applyLabAgents).toHaveBeenCalledTimes(1);
   expect(deleteSpaceItem).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Ejecutar' })).not.toBeInTheDocument());   // volvió a la lista
 });
 
 test('borrar un agente sin rutina borra la pieza directo y con delete pedido muestra Borrando', async () => {
