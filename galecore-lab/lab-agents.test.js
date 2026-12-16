@@ -114,9 +114,9 @@ test('WS-0133: borrar el agente olvida el create anterior (otro con la misma cla
     pass += 1;
     return realSpawn(entry);
   };
+  // Cada pasada deja el pedido siguiente (otro `at`): el Lab encadena las tres solo (BF-0036).
   await agents.applyOnce();
-  await agents.applyOnce();
-  await agents.applyOnce();
+  for (let i = 0; i < 100 && (agents.isBusy() || passes.length < 3); i++) await new Promise(r => setTimeout(r, 10));
   assert.equal(passes.length, 3);
   assert.equal(passes[2][0].created_before, undefined);
 });
@@ -242,4 +242,57 @@ test('WS-0119: sólo un botón del monitor aplica los agentes locales (sin model
   const conMotor = createAgents({ root, environment: () => ({}), binary: 'claude', execute, side: 'pc' });
   assert.equal(await conMotor.applyOnce({ fromMonitor: true }), 'idle');       // el error local no frena lo de la nube: sigue con `agent pending`
   assert.deepEqual(calls.map(c => c.args), ['-B -m galecore_ai.adapters.cli space agents --side pc', '-B -m galecore_ai.adapters.cli agent pending']);
+});
+
+test('BF-0036: lo aprobado que deja una pasada (rutina borrada en claude.ai) se aplica enseguida, con tope', async t => {
+  // Cada «agent pending» devuelve un pedido aprobado con otro `at`: como si cada pasada dejara uno nuevo.
+  let n = 0;
+  const { agents, calls } = setup(t, { pending: c => {
+    if (!/ agent pending$/.test(c.cli[c.cli.length - 1])) return [];
+    n += 1;
+    return [{ key: 'a', at: `T${n}`, approved: true, clicked: true, trigger_id: null }];
+  } });
+  await agents.applyOnce();
+  for (let i = 0; i < 50 && agents.isBusy(); i++) await new Promise(r => setTimeout(r, 10));
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+  for (let i = 0; i < 50 && agents.isBusy(); i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(calls.spawn.length, 3);                                    // la pasada original y dos seguidas, no más
+  assert.equal(calls.cli.filter(c => / agent applied /.test(c)).length, 0);  // lo nuevo no se marca con error
+});
+
+test('BF-0036: sin nada nuevo al terminar, no hay pasada extra', async t => {
+  const { agents, calls } = setup(t, { pending: [{ key: 'a', at: 'T1', approved: true, clicked: true }] });
+  await agents.applyOnce();
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+  assert.equal(calls.spawn.length, 1);
+});
+
+test('BF-0036: ejecutar con la rutina borrada: se recrea y se ejecuta en el mismo clic, sin error', async t => {
+  // Lo que devuelve cada «agent pending», pasada por pasada (antes y después de cada una).
+  const states = [
+    [{ key: 'a', at: 'T1', approved: true, clicked: true, trigger_id: 'trig_1', requests: ['run'] }],
+    [{ key: 'a', at: 'T2', approved: true, clicked: true, trigger_id: null, recreate: true, requests: ['settings', 'run'] }],
+    [{ key: 'a', at: 'T3', approved: true, clicked: true, trigger_id: 'trig_2', requests: ['run'] }],
+    [],
+  ];
+  let reads = 0;
+  const seen = [];
+  const { agents, calls } = setup(t, { pending: c => {
+    if (!/ agent pending$/.test(c.cli[c.cli.length - 1])) return [];
+    const i = [0, 1, 1, 2, 2, 3][reads] ?? 3;
+    reads += 1;
+    return states[i];
+  } });
+  const realSpawn = calls.spawn.push.bind(calls.spawn);
+  calls.spawn.push = entry => {
+    const server = JSON.parse(fs.readFileSync(entry.args[entry.args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.galecore_aprobar;
+    seen.push({ items: JSON.parse(fs.readFileSync(server.args[1], 'utf8')), prompt: entry.args[1] });
+    return realSpawn(entry);
+  };
+  await agents.applyOnce();
+  for (let i = 0; i < 100 && (agents.isBusy() || seen.length < 3); i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(seen.length, 3);
+  assert.match(seen[1].prompt, /Rutina borrada en claude\.ai \(mirá la lista antes de crearla de nuevo\): a\./);
+  assert.equal(seen[2].items[0].trigger_id, 'trig_2');                                // la pasada 3 ejecuta la nueva
+  assert.equal(calls.cli.filter(c => / agent applied /.test(c)).length, 0);           // nada quedó como error
 });

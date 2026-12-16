@@ -90,3 +90,11 @@ test('habla MCP por stdio y lee los aprobados del archivo', async t => {
   assert.equal(JSON.parse(lines[2].result.content[0].text).behavior, 'allow');
   assert.match(JSON.parse(lines[3].result.content[0].text).message, /se aprueba en la pestaña Agentes/);
 });
+
+test('BF-0036: una rutina dada por borrada se recrea sólo después de mirar la lista', () => {
+  const lost = [{ key: 'nuevo', approved: true, clicked: true, trigger_id: null, recreate: true, routine_name: 'GaleCore - Nuevo' }];
+  const state = fresh();
+  assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');
+  decide(lost, RT({ action: 'list' }), state);
+  assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
+});
