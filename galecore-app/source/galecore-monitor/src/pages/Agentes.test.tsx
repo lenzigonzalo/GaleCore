@@ -1,12 +1,12 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Agentes } from './Agentes';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import * as agentsApi from '../api/agents';
-import { applyLabAgents } from '../api/lab';
+import { applyLabAgents, labRequest } from '../api/lab';
 
-jest.mock('../api/space', () => ({ fetchSpace: jest.fn(), saveSpaceItem: jest.fn(), deleteSpaceItem: jest.fn() }));
-jest.mock('../api/lab', () => ({ applyLabAgents: jest.fn() }));
+jest.mock('../api/space', () => ({ fetchSpace: jest.fn(), saveSpaceItem: jest.fn(), deleteSpaceItem: jest.fn(), clearSpaceCache: jest.fn() }));
+jest.mock('../api/lab', () => ({ applyLabAgents: jest.fn(), labRequest: jest.fn() }));
 jest.mock('../api/agents', () => ({
   ...jest.requireActual('../api/agents'),
   fetchRuns: jest.fn(),
@@ -20,11 +20,39 @@ const task = {
   last_run: { at: '2026-10-14T13:00:00Z', result: 'Sin novedades', failed: false, model: 'modelo publicado', invoked_by: 'scheduler' },
 };
 const item: SpaceItem = { key: task.id, title: 'Mi vigilancia de SPY', kind: 'agent', content: JSON.stringify(task), format: 'json', visibility: 'private', version: 1, owner: 'trader', isOwn: true, updatedAt: '2026-10-14T13:01:00Z' };
+const section = (name: string) => screen.getByRole('heading', { name }).closest('section') as HTMLElement;
 beforeEach(() => {
   jest.clearAllMocks();
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [item], shared: [] });
   (saveSpaceItem as jest.Mock).mockResolvedValue(undefined);
   (applyLabAgents as jest.Mock).mockResolvedValue({ status: 'accepted' });
+  (labRequest as jest.Mock).mockResolvedValue({ projects: [] });
+});
+
+test('el diagrama distingue lo configurado de lo que registra la corrida elegida', async () => {
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
+  const flow = section('Conexiones');
+  const node = (text: string) => within(flow).getByText(text).closest('li') as HTMLElement;
+  expect(node('Programado')).toHaveClass('run');
+  expect(within(node('Mi vigilancia de SPY')).getByText('modelo publicado')).toBeInTheDocument();
+  expect(node('Informe o vigilancia')).toHaveClass('config');
+  expect(within(flow).getByText('La corrida no registra qué usó')).toBeInTheDocument();
+  expect(within(node('Historial de corridas')).getByText('Dejó informe')).toBeInTheDocument();
+  fireEvent.change(within(flow).getByRole('combobox'), { target: { value: '' } });
+  expect(flow.querySelectorAll('li.run')).toHaveLength(0);
+  expect(within(flow).queryByText('La corrida no registra qué usó')).not.toBeInTheDocument();
+});
+
+test('sin origen publicado, el disparador de la corrida queda sin datos', async () => {
+  const content = { ...task, last_run: { at: '2026-10-14T13:00:00Z', result: 'ERROR', failed: true } };
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify(content) }], shared: [] });
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
+  const flow = section('Conexiones');
+  expect(within(flow).getByText('La corrida no dice quién la disparó')).toBeInTheDocument();
+  expect(within(flow).getByText('Programado').closest('li')).toHaveClass('config');
+  expect(within(flow).getByText('Sin informe')).toBeInTheDocument();
 });
 
 test('abre la tarea, muestra el único resultado publicado y vuelve al listado', async () => {
@@ -35,7 +63,7 @@ test('abre la tarea, muestra el único resultado publicado y vuelve al listado',
   expect(screen.getByText(task.findings)).not.toBeVisible();
   expect(screen.getByText(/8 corridas registradas/)).toHaveTextContent('historial anterior todavía no se publicó');
   expect(screen.queryByText('Al día')).not.toBeInTheDocument();
-  expect(screen.getByText('Días hábiles, 10:00')).toBeInTheDocument();
+  expect(within(section('Cuándo corre')).getByText('Días hábiles, 10:00')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Agentes' }));
   expect(screen.getByRole('button', { name: 'Nuevo agente' })).toBeInTheDocument();
 });
@@ -50,8 +78,27 @@ test('pausar conserva la tarea y escribe un pedido sin fingir que ya se aplicó'
   expect([kind, key]).toEqual(['agent', item.key]);
   expect(JSON.parse(body.content)).toMatchObject({ ...task, request: { status: 'paused' } });
   expect(applyLabAgents).not.toHaveBeenCalled();   // BF-0023: una tarea local no la aplica el Lab
-  expect(await screen.findByText('Pausando…')).toBeInTheDocument();
+  expect(await screen.findByText('Activo · Pausa pendiente')).toBeInTheDocument();
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+});
+
+test('una pausa fallida queda junto al control y conserva la última corrida', async () => {
+  (saveSpaceItem as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: item.title }));
+  fireEvent.click(screen.getByRole('switch', { name: 'Pausar tarea' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo pausar el agente');
+  expect(screen.getByRole('switch', { name: 'Pausar tarea' })).toBeChecked();
+  expect(screen.getByText('Completada')).toBeVisible();
+});
+
+test('la lista conserva el resultado de un agente pausado y separa la actividad', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify({ ...task, status: 'paused' }) }] });
+  render(<Agentes />);
+  const table = await screen.findByRole('table', { name: 'Agentes' });
+  expect(within(table).getByText('Sin actividad')).toBeVisible();
+  expect(within(table).getByText('Completada')).toBeVisible();
+  expect(within(table).getByRole('switch', { name: 'Activar tarea' })).not.toBeChecked();
 });
 
 test('el supervisor de SHADOW no aparece entre tus tareas', async () => {
@@ -63,7 +110,11 @@ test('el supervisor de SHADOW no aparece entre tus tareas', async () => {
 });
 
 test('muestra el vacío y permite reintentar una lectura fallida', async () => {
-  (fetchSpace as jest.Mock).mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ items: [], shared: [] });
+  let fail = true;
+  (fetchSpace as jest.Mock).mockImplementation(kind => {
+    if (kind === 'agent' && fail) { fail = false; return Promise.reject(new Error('offline')); }
+    return Promise.resolve({ items: [], shared: [] });
+  });
   render(<Agentes />);
   expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo leer');
   fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
@@ -96,7 +147,7 @@ test('agrupa por fecha y deja los errores técnicos dentro de cada corrida plega
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...item, content: JSON.stringify({ ...task, history, history_total: 3 }) }], shared: [] });
   render(<Agentes />);
   fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
-  expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(2);
+  expect(within(section('Corridas')).getAllByRole('heading', { level: 3 })).toHaveLength(2);
   expect(screen.getByText('Análisis incompleto')).toBeVisible();
   expect(screen.getByText('output refused: Malformed reference')).not.toBeVisible();
   expect(screen.getByText('Informe de las 14')).not.toBeVisible();
@@ -116,7 +167,7 @@ test('edita instrucciones y modelo mediante un pedido pendiente, sin cambiar fre
   expect(saved.request.settings).toEqual({ objective: 'Observar QQQ y avisar', model: 'haiku' });
   expect(saved.schedule).toBe(task.schedule);
   expect(saved.status).toBe('active');
-  expect(await screen.findByText('Guardando cambios…')).toBeInTheDocument();
+  expect(await screen.findByText('Activo · Cambios pendientes')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Editar' })).toBeDisabled();
 });
 
@@ -214,6 +265,28 @@ function openCloud(content: object = cloud) {
   return screen.findByRole('button', { name: 'Resumen diario' }).then(b => fireEvent.click(b));
 }
 
+test('un agente en la nube sin rutina no figura activo: dice «Sin crear» y Reintentar vuelve a pedirlo', async () => {
+  const { trigger_id: _t, routine_url: _u, ...uncreated } = cloud;
+  await openCloud({ ...uncreated, request_error: 'RemoteTrigger create rechazado' });
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.getByText('Sin crear')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+  const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+  expect(saved.status).toBe('active');
+  expect(saved.request.status).toBe('active');
+  expect(saved.request_error).toBeUndefined();
+});
+
+test('WS-0133: después de Reintentar, sin rutina todavía, dice «Creando…» y no «Activo»', async () => {
+  const { trigger_id: _t, routine_url: _u, ...uncreated } = cloud;
+  const at = '2026-12-16T13:00:00Z';
+  await openCloud({ ...uncreated, status: 'active', request: { status: 'active', at, approved_at: at } });
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.getByText('Creando…')).toBeInTheDocument();
+  expect(screen.getByText(/Creando la rutina\. Se aplica cuando el Lab esté abierto/)).toBeInTheDocument();
+});
+
 test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nube con su pedido de alta', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   render(<Agentes />);
@@ -233,7 +306,51 @@ test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nu
   expect(piece.schedule_spec).toEqual({ frequency: 'daily', time: '08:00', timezone: 'America/New_York' });
   expect(piece.request.create).toEqual({ id: 'Resumen diario', objective: 'Resumí SPY y VIX', schedule_spec: piece.schedule_spec });
   expect(typeof piece.request.at).toBe('string');
+  expect(piece.request.approved_at).toBe(piece.request.at);   // WS-0133: el clic en Crear es la aprobación
   expect(applyLabAgents).toHaveBeenCalledTimes(1);   // BF-0023: el Lab ya no sondea; se le avisa del pedido
+});
+
+test('WS-0133: cada clic sobre un agente en la nube deja su pedido aprobado', async () => {
+  await openCloud();
+  await screen.findByText('Completada');
+  fireEvent.click(screen.getByRole('button', { name: 'Ejecutar' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(1));
+  const run = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content).request;
+  expect(run.approved_at).toBe(run.at);
+});
+
+test('WS-0133: lo pedido desde el chat espera tu aprobación; Aprobar lo aprueba tal cual y avisa al Lab', async () => {
+  const at = '2026-12-15T13:00:00Z';
+  const fromChat = { ...cloud, status: 'pending', trigger_id: null, request: { create: { id: 'Resumen diario' }, at }, request_error: 'viejo' };
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...cloudItem, content: JSON.stringify(fromChat) }], shared: [] });
+  render(<Agentes />);
+  expect(await screen.findByText('Espera tu aprobación')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Aprobar todos/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(1));
+  const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+  expect(saved.request).toEqual({ create: { id: 'Resumen diario' }, at, approved_at: at });
+  expect(saved.request_error).toBeUndefined();
+  expect(applyLabAgents).toHaveBeenCalledTimes(1);
+});
+
+test('WS-0133: el detalle dice qué se aprueba; una pausa del chat no espera nada; varios se aprueban juntos', async () => {
+  const at = '2026-12-15T13:00:00Z';
+  await openCloud({ ...cloud, request: { settings: {}, at } });
+  expect(screen.getByText('Espera tu aprobación para reescribir su rutina con la clave nueva de agentes. Corre con tu cuenta de claude.ai.')).toBeInTheDocument();
+  cleanup();
+  await openCloud({ ...cloud, status: 'paused', request: { status: 'paused', at } });
+  expect(screen.queryByText(/Espera tu aprobación/)).not.toBeInTheDocument();
+  cleanup();
+  (saveSpaceItem as jest.Mock).mockClear();
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [
+    { ...cloudItem, content: JSON.stringify({ ...cloud, request: { settings: {}, at } }) },
+    { ...cloudItem, key: 'otro', title: 'Otro', content: JSON.stringify({ ...cloud, id: 'Otro', request: { status: 'active', at } }) },
+  ], shared: [] });
+  render(<Agentes />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Aprobar todos (2)' }));
+  await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(2));
+  expect((saveSpaceItem as jest.Mock).mock.calls.map(c => JSON.parse(c[2].content).request.approved_at)).toEqual([at, at]);
 });
 
 test('un agente que se está creando se ve como «Creando…»', async () => {
@@ -249,7 +366,7 @@ test('el detalle de un agente en la nube muestra sus corridas del back, con resu
   expect(api.fetchRuns).toHaveBeenCalledWith('resumen-diario');
   expect(screen.getByText('SPY **sube**')).not.toBeVisible();
   expect(screen.getByRole('link', { name: /Ver la sesión/ })).toHaveAttribute('href', 'https://claude.ai/code/session_1');
-  expect(screen.getByText('Manual')).toBeInTheDocument();
+  expect(within(section('Corridas')).getByText('Manual')).toBeInTheDocument();
 });
 
 test('una corrida pedida que no reportó se ve como «No reportó»', async () => {
@@ -290,16 +407,23 @@ test('pausar un agente en la nube escribe el status directo y deja el pedido par
   const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
   expect(saved.status).toBe('paused');
   expect(saved.request.status).toBe('paused');
+  expect(saved.request.approved_at).toBe(saved.request.at);    // WS-0133: el clic aprueba
 });
 
-test('el detalle muestra el link a la rutina y ya no ofrece token de disparo', async () => {
+test('WS-0133: un pedido de estado aprobado no muestra «Cambios enviados»', async () => {
+  const at = '2026-12-15T13:00:00Z';
+  await openCloud({ ...cloud, status: 'paused', request: { status: 'paused', at, approved_at: at } });
+  expect(screen.queryByText(/Cambios enviados/)).not.toBeInTheDocument();
+});
+
+test('el detalle de Agentes conserva el acceso a las corridas sin el enlace a configurar la rutina', async () => {
   await openCloud();
-  expect(screen.getByRole('link', { name: 'Abrir la rutina en claude.ai' })).toHaveAttribute('href', cloud.routine_url);
+  expect(screen.queryByRole('link', { name: 'Abrir la rutina en claude.ai' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Ejecutar sin PC/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Token de la rutina')).not.toBeInTheDocument();
 });
 
-test('la ayuda explica qué es un agente, cómo crearlo y un solo paso de primera vez, sin claves ni variables', async () => {
+test('la ayuda explica qué es un agente, cómo crearlo y los tres pasos de primera vez, sin claves ni variables', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   render(<Agentes />);
   fireEvent.click(await screen.findByRole('button', { name: 'Ayuda' }));
@@ -307,7 +431,8 @@ test('la ayuda explica qué es un agente, cómo crearlo y un solo paso de primer
   expect(screen.getByRole('heading', { name: 'Cómo crear uno' })).toBeInTheDocument();
   expect(screen.getByText(/creame un agente que de lunes a viernes a las 9 me resuma el mercado/)).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Primera vez' })).toBeInTheDocument();
-  expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  expect(screen.getAllByRole('listitem')).toHaveLength(3);
+  expect(screen.getByText(/pegalo en el chat/)).toBeInTheDocument();
   const link = screen.getByRole('link', { name: /Abrir claude.ai/ });
   expect(link).toHaveAttribute('href', 'https://claude.ai/code');
   expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
@@ -365,7 +490,7 @@ test('borrar un agente sin rutina borra la pieza directo y con delete pedido mue
 });
 
 test('con el borrado pedido se avisa y no se ofrece Borrar', async () => {
-  await openCloud({ ...cloud, request: { delete: true, at: '2026-11-09T13:00:00Z' } });
+  await openCloud({ ...cloud, request: { delete: true, at: '2026-11-09T13:00:00Z', approved_at: '2026-11-09T13:00:00Z' } });
   expect(screen.getByRole('status')).toHaveTextContent('Borrando… (se aplica con el Lab abierto)');
   expect(screen.queryByRole('button', { name: 'Borrar' })).toBeNull();
 });
@@ -504,11 +629,45 @@ test('las tareas de la PC no ofrecen «Cada 1 h en rueda»; los agentes en la nu
   expect(within(screen.getByRole('combobox', { name: 'Frecuencia' })).getByRole('option', { name: 'Cada 1 h en rueda' })).toBeInTheDocument();
 });
 
-test('pide del espacio sólo agentes y skills, nunca todo (WS-0106)', async () => {
+test('pide agentes, skills y preferencias por tipo, sin descargar todo el espacio', async () => {
   render(<Agentes />);
   await screen.findByRole('button', { name: /Mi vigilancia de SPY/ });
   const kinds = (fetchSpace as jest.Mock).mock.calls.map(c => c[0]).sort();
-  expect(kinds).toEqual(['agent', 'skill']);
+  expect(kinds).toEqual(['agent', 'preference', 'skill']);
+});
+
+test('vincula y abre un proyecto sin cambiar el agente ni pedir una corrida', async () => {
+  Object.defineProperty(window, 'crypto', { configurable: true, value: { subtle: { digest: jest.fn().mockResolvedValue(new Uint8Array(32).buffer) } } });
+  (labRequest as jest.Mock).mockResolvedValue({ projects: [{ id: 'mercado', label: 'Proyecto de mercado' }] });
+  const onOpenProject = jest.fn();
+  render(<Agentes onOpenProject={onOpenProject} />);
+  fireEvent.click(await screen.findByRole('button', { name: item.title }));
+  const schedule = screen.getByRole('heading', { name: 'Cuándo corre' });
+  const runs = screen.getByRole('heading', { name: 'Corridas' });
+  expect(schedule.compareDocumentPosition(runs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(await screen.findByRole('button', { name: 'Vincular proyecto' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Proyecto vinculado' }), { target: { value: 'mercado' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto' }));
+  const link = await screen.findByRole('button', { name: 'Proyecto de mercado' });
+  expect(saveSpaceItem).toHaveBeenCalledWith('preference', expect.stringMatching(/^agent-project-/), expect.objectContaining({
+    content: JSON.stringify({ agentKey: item.key, projectId: 'mercado' }), visibility: 'private',
+  }));
+  fireEvent.click(link);
+  expect(onOpenProject).toHaveBeenCalledWith('mercado');
+  expect(applyLabAgents).not.toHaveBeenCalled();
+});
+
+test('un vínculo guardado a un proyecto inaccesible no ofrece abrirlo y se puede quitar', async () => {
+  const link: SpaceItem = { ...item, kind: 'preference', key: 'agent-project-existing', content: JSON.stringify({ agentKey: item.key, projectId: 'archivado' }) };
+  (fetchSpace as jest.Mock).mockImplementation(kind => Promise.resolve({ items: kind === 'preference' ? [link] : [item] }));
+  render(<Agentes onOpenProject={jest.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: item.title }));
+  expect(await screen.findByText('Proyecto no disponible')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Cambiar proyecto' }));
+  fireEvent.change(screen.getByRole('combobox', { name: 'Proyecto vinculado' }), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar proyecto' }));
+  expect(await screen.findByText('Sin proyecto vinculado')).toBeVisible();
+  expect(deleteSpaceItem).toHaveBeenCalledWith('preference', link.key);
 });
 
 test('muestra el error de una capacidad que ya no existe', async () => {

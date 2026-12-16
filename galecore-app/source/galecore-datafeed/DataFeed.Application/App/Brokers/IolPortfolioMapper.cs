@@ -14,8 +14,11 @@ namespace DataFeed.Application.App.Brokers
         public decimal? AverageCost { get; set; }
         public decimal? LastPrice { get; set; }
         public decimal? MarketValue { get; set; }
-        /// <summary>ARS | USD (| MEP | CCL).</summary>
+        /// <summary>ARS | USD (| MEP | CCL): la del instrumento (un FCI en dólares de la cuenta argentina es USD).</summary>
         public string? Currency { get; set; }
+        /// <summary>Moneda en que IOL valúa la cuenta y suma su total; si difiere de <see cref="Currency"/>, IOL suma el valor
+        /// del instrumento como si estuviera en esta moneda (el FCI en dólares entra en pesos a su precio en dólares).</summary>
+        public string? AccountCurrency { get; set; }
         public decimal? Pnl { get; set; }
         public decimal? PnlPct { get; set; }
     }
@@ -37,6 +40,8 @@ namespace DataFeed.Application.App.Brokers
         public string Source { get; set; } = "IOL";
         public List<IolPositionView> Positions { get; set; } = new();
         public List<IolBalanceView> Balances { get; set; } = new();
+        /// <summary>Valor de mercado de las posiciones que informa IOL por cuenta (total_market_value), para cerrar contra el broker.</summary>
+        public List<IolBalanceView> MarketValueTotals { get; set; } = new();
         /// <summary>Avisos de la consulta, p. ej. una cuenta de IOL que no respondió y quedó afuera.</summary>
         public List<string> Warnings { get; set; } = new();
     }
@@ -70,6 +75,8 @@ namespace DataFeed.Application.App.Brokers
         private static void AddPositions(IolPortfolioResponse response, string country, IolPositions? data)
         {
             if (data == null) return;
+            if (data.TotalMarketValue is { } tmv)
+                response.MarketValueTotals.Add(new IolBalanceView { Account = country, Currency = NormalizeCurrency(data.Currency) ?? "", Total = tmv });
             foreach (var p in data.Positions ?? new List<IolPosition>())
             {
                 var price = p.MarketValue?.CurrentPrice;
@@ -88,8 +95,10 @@ namespace DataFeed.Application.App.Brokers
                     AverageCost = p.CostBasis?.AverageEntryPrice,
                     LastPrice = price,
                     MarketValue = value,
-                    // Moneda de valuación de la cuenta; si no vino, la del instrumento.
-                    Currency = NormalizeCurrency(data.Currency) ?? NormalizeCurrency(p.Instrument?.Currency),
+                    // La del instrumento: la cuenta argentina valúa en pesos, pero un FCI en dólares cotiza en dólares
+                    // (IOLDOLD a ~1,10 es USD, no ARS). Si el instrumento no la trae, la de la cuenta.
+                    Currency = NormalizeCurrency(p.Instrument?.Currency) ?? NormalizeCurrency(data.Currency),
+                    AccountCurrency = NormalizeCurrency(data.Currency),
                     Pnl = p.ProfitLoss?.UnrealizedPl,
                     PnlPct = p.ProfitLoss?.UnrealizedPlPercent,
                 });

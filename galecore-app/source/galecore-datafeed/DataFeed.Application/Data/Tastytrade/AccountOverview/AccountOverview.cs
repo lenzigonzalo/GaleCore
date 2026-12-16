@@ -98,6 +98,8 @@ namespace DataFeed.Application.Data.Tastytrade.AccountOverview
         /// <summary>"all" o el id del broker filtrado.</summary>
         public string Scope { get; set; } = "tastytrade";
         public List<OverviewBrokerDto> Brokers { get; set; } = new();
+        /// <summary>Disponible para operar de los brokers del filtro que lo informan, en USD (WS-0130); null si ninguno.</summary>
+        public double? AvailableUsd { get; set; }
         /// <summary>Cotización con que los pesos pasan a dólares (MEP venta); null si no se leyó.</summary>
         public double? FxRate { get; set; }
         public string? FxName { get; set; }
@@ -119,6 +121,13 @@ namespace DataFeed.Application.Data.Tastytrade.AccountOverview
         /// <summary>Dato de cierre (IBKR), con su fecha.</summary>
         public bool IsClose { get; set; }
         public string? ReportDate { get; set; }
+        /// <summary>Disponible para operar en USD; null si el broker no lo informa (IBKR).</summary>
+        public double? AvailableUsd { get; set; }
+        /// <summary>Cierre contra el broker (WS-0130): ok | diff | none; null sin datos.</summary>
+        public string? Check { get; set; }
+        /// <summary>Total que informa el broker y diferencia con el de GaleCore, en USD.</summary>
+        public double? BrokerTotalUsd { get; set; }
+        public double? CheckDiffUsd { get; set; }
     }
 
     public class MarketTotalDto

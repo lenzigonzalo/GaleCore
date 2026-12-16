@@ -1,6 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { Resumen, Calendario } from './Resumen';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { OpcionesTastytrade, Calendario } from './Resumen';
 import { useAccountStore } from '../store/useAccountStore';
 import { useMarketStore } from '../store/useMarketStore';
 import { clearAccountOverviewCache } from '../api/account';
@@ -24,18 +24,16 @@ const overview = {
   missing: [],
 };
 
-test('Inicio muestra lo que calcula la API: cuenta, riesgo, exposición y lo que pide atención', async () => {
+test('las opciones de Tastytrade como tarjeta: capital, griegas, atención y spreads con su detalle', async () => {
   const api = require('../api/client').default;
   api.get.mockImplementation((url: string) => Promise.resolve({ data: url.includes('Overview') ? overview : { data: [] } }));
-  render(<Resumen onNavigate={() => {}} />);
-  expect(await screen.findByText('$2,526')).toBeInTheDocument();
-  expect(screen.getByText('+$6.50')).toBeInTheDocument();
-  expect(screen.getByText('+$307.02')).toBeInTheDocument();
+  render(<OpcionesTastytrade />);
+  expect(await screen.findByRole('region', { name: 'Opciones' })).toBeInTheDocument();
   expect(screen.getByText('$2,000')).toBeInTheDocument();
   expect(screen.getAllByText(/\$1,860/)[0]).toHaveClass('neg');
   expect(screen.getByText('riesgo $1,860')).toBeInTheDocument();
   expect(screen.getByText('6.2 SPY')).toBeInTheDocument();
-  expect(screen.getByText('Si SPY sube $1, la cartera gana +$6.23')).toBeInTheDocument();
+  expect(screen.getByText('Si SPY sube $1, la cuenta gana +$6.23')).toBeInTheDocument();
   expect(screen.getByText('Put spread')).toBeInTheDocument();
   expect(screen.getByRole('img', { name: 'Strikes 710 / 730, precio 770.00' })).toBeInTheDocument();
   expect(screen.getByText('20/11 · 36 d')).toBeInTheDocument();
@@ -44,20 +42,25 @@ test('Inicio muestra lo que calcula la API: cuenta, riesgo, exposición y lo que
   expect(screen.getByText(/llegó a la toma de ganancia/)).toBeInTheDocument();
   expect(screen.getByText('Hoy: precios mayoristas de EE. UU. (PPI)')).toBeInTheDocument();
   expect(screen.queryByText(/SHADOW|Concentración/)).not.toBeInTheDocument();
-  // Lo que era Cartera: al tocar la posición se abre su detalle, con los números de la API.
+  // Al tocar la posición se abre su detalle, con los números de la API.
   fireEvent.click(screen.getByRole('button', { expanded: false }));
   expect(screen.getByText('Crédito cobrado')).toBeInTheDocument();
   expect(screen.getByText('93 %')).toBeInTheDocument();
   expect(screen.getByText('40.0 pts')).toBeInTheDocument();
 });
 
-test('sin cuenta vinculada lo dice en vez de mostrar una cuenta vacía', async () => {
+test('sin opciones abiertas no muestra la tarjeta; si la cuenta falla, lo dice', async () => {
   const api = require('../api/client').default;
+  api.get.mockImplementation((url: string) => Promise.resolve({ data: url.includes('Overview') ? { ...overview, positions: [{ ...overview.positions[0], structure: 'EQUITY' }] } : { data: [] } }));
+  const { unmount } = render(<OpcionesTastytrade />);
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith(expect.stringContaining('Overview'), expect.anything()));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Opciones' })).not.toBeInTheDocument());
+  unmount();
+  clearAccountOverviewCache();
   api.get.mockImplementation((url: string) => url.includes('Overview')
     ? Promise.reject({ response: { data: { code: 'broker_account_not_linked' } } }) : Promise.resolve({ data: { data: [] } }));
-  render(<Resumen onNavigate={() => {}} />);
+  render(<OpcionesTastytrade />);
   expect(await screen.findByRole('alert')).toHaveTextContent(/No tenés una cuenta de bróker configurada/);
-  expect(screen.queryByText('$0')).not.toBeInTheDocument();
 });
 
  test('macro muestra calendario semanal y eventos de GaleCore', async () => {

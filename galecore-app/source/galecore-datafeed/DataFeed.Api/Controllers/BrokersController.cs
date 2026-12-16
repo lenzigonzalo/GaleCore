@@ -210,16 +210,43 @@ namespace DataFeed.Controllers
             return Ok(await _insights.HistoryAsync(userId, days, ct));
         }
 
-        /// <summary>Exposición en vivo a un subyacente (ej. SPY): acciones/ETF/CEDEAR por valor y opciones por delta, en USD y % de la cartera.</summary>
+        /// <summary>Exposición en vivo. Sin underlying: toda la cartera (una fila por subyacente; bonos, letras y fondos aparte; efectivo). Con underlying (ej. SPY): sólo ese. Acciones/ETF/CEDEAR por valor y opciones por delta, en USD y % de la cartera.</summary>
         [Tags("Data.Account")]
         [HttpGet("/Data/Portfolio/Exposure")]
-        public async Task<IActionResult> Exposure([FromQuery] string? underlying, CancellationToken ct)
+        public async Task<IActionResult> Exposure([FromQuery] string? underlying, [FromQuery] string? broker, CancellationToken ct)
         {
             if (_currentUser.UserId is not { } userId) return Unauthorized();
             var symbol = underlying?.Trim().ToUpperInvariant();
-            if (string.IsNullOrEmpty(symbol) || symbol.Length > 12 || !symbol.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '/'))
-                return BadRequest(new { error = "underlying es obligatorio (ej. SPY)." });
+            // broker (tastytrade|ibkr|iol): sólo esa cuenta, sin subyacente (WS-0130: el detalle filtrado tiene la misma forma).
+            var only = string.IsNullOrWhiteSpace(broker) || broker.Trim().Equals("all", StringComparison.OrdinalIgnoreCase) ? null : broker.Trim().ToLowerInvariant();
+            if (only != null && only is not (BrokersService.Tastytrade or BrokersService.Ibkr or BrokersService.Iol))
+                return BadRequest(new { error = "broker inválido (tastytrade, ibkr o iol)." });
+            if (only != null && !string.IsNullOrEmpty(symbol))
+                return BadRequest(new { error = "broker va sin underlying: con underlying la exposición es de toda la cartera." });
+            if (string.IsNullOrEmpty(symbol)) return Ok(await _insights.ExposureAllAsync(userId, ct, only));
+            if (symbol.Length > 12 || !symbol.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '/'))
+                return BadRequest(new { error = "underlying inválido (ej. SPY)." });
             return Ok(await _insights.ExposureAsync(userId, symbol, ct));
+        }
+
+        /// <summary>
+        /// Operaciones reales (con el id del broker), depósitos y retiros, valor diario y rendimiento Hoy/Semana/Mes/Año
+        /// descontando los flujos (WS-0130 tramo B). broker: all (default), tastytrade, ibkr o iol. period (opcional: day,
+        /// week, month o year): la serie y las operaciones sólo de ese período. Nunca 502: cada broker informa su estado
+        /// dentro de la respuesta.
+        /// </summary>
+        [Tags("Data.Account")]
+        [HttpGet("/Data/Portfolio/Activity")]
+        public async Task<IActionResult> Activity([FromQuery] string? broker, [FromQuery] string? period, CancellationToken ct)
+        {
+            if (_currentUser.UserId is not { } userId) return Unauthorized();
+            var scope = string.IsNullOrWhiteSpace(broker) ? UnifiedOverview.All : broker.Trim().ToLowerInvariant();
+            if (scope is not (UnifiedOverview.All or BrokersService.Tastytrade or BrokersService.Ibkr or BrokersService.Iol))
+                return BadRequest(new { error = "broker inválido (all, tastytrade, ibkr o iol)." });
+            var only = string.IsNullOrWhiteSpace(period) ? null : period.Trim().ToLowerInvariant();
+            if (only != null && !PortfolioActivity.PeriodIds.Any(p => p.Id == only))
+                return BadRequest(new { error = "period inválido (day, week, month o year)." });
+            return Ok(await _service.GetActivityAsync(userId, scope, ct, only));
         }
 
         private static bool TryDate(string? raw, out DateOnly? date)

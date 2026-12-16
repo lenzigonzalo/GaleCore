@@ -67,15 +67,19 @@ namespace DataFeed.Application.App.Brokers
         private readonly Func<DateTime> _now;
         private readonly Func<CancellationToken, Task<(AccountBalancesResponse Balances, AccountPositionsResponse Positions)>>? _tastytradePortfolio;
         private readonly Func<CancellationToken, Task<DolarQuote?>>? _mep;
+        private readonly Func<DateOnly, CancellationToken, Task<(List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel> Transactions, List<NetLiqPoint>? History)>>? _tastytradeActivity;
 
         /// <param name="tastytradeProbe">Lee los balances de Tastytrade del usuario actual (el mismo handler de Data/Tastytrade/Account/Balances).</param>
         /// <param name="tastytradePortfolio">Balances y posiciones de Tastytrade del usuario actual (cartera consolidada).</param>
         /// <param name="mep">Cotización MEP (casa «bolsa» de DolarAPI) para pasar pesos a dólares; null si no hay.</param>
+        /// <param name="tastytradeActivity">Transacciones desde una fecha e historia del valor de la cuenta de Tastytrade del usuario actual (WS-0130 tramo B).</param>
         public BrokersService(IBrokerStore? store, ITokenProtector protector, IIolClient iol, IIbkrFlexClient ibkr,
             Func<CancellationToken, Task>? tastytradeProbe, ILogger<BrokersService> logger, Func<DateTime>? now = null,
             Func<CancellationToken, Task<(AccountBalancesResponse Balances, AccountPositionsResponse Positions)>>? tastytradePortfolio = null,
-            Func<CancellationToken, Task<DolarQuote?>>? mep = null)
+            Func<CancellationToken, Task<DolarQuote?>>? mep = null,
+            Func<DateOnly, CancellationToken, Task<(List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel> Transactions, List<NetLiqPoint>? History)>>? tastytradeActivity = null)
         {
+            _tastytradeActivity = tastytradeActivity;
             _tastytradePortfolio = tastytradePortfolio;
             _mep = mep;
             _store = store;
@@ -480,6 +484,130 @@ namespace DataFeed.Application.App.Brokers
                 return new Fetch(broker, "error", "No respondió.", null);
             }
         }
+
+        // ── operaciones y rendimiento (WS-0130 tramo B) ───────────────────────────────────────────────────────
+
+        private sealed record ActivityFetch(BrokerView Broker, string Status, string? Message, BrokerActivityData? Data);
+
+        /// <summary>
+        /// Operaciones, depósitos/retiros, valor diario y rendimiento de los brokers del filtro (<paramref name="scope"/>: all o
+        /// el id de uno). Se lee hasta ayer (IOL e IBKR dan cierres) y desde lo que pidan los cuatro períodos. Como la cartera
+        /// consolidada, un broker caído nunca tapa a los otros: sale con su estado y el total avisa que no lo incluye.
+        /// </summary>
+        public async Task<PortfolioActivityResponse> GetActivityAsync(Guid userId, string scope, CancellationToken ct, string? period = null)
+        {
+            var nowUtc = DateTime.SpecifyKind(_now(), DateTimeKind.Utc);
+            var today = DateOnly.FromDateTime(DataFeed.Application.App.Shared.CascadeUtils.TodayEt(new DateTimeOffset(nowUtc)));
+            var to = today.AddDays(-1);
+            var from = PortfolioActivity.RangeStart(to);
+            var brokers = (await ListAsync(userId, ct)).Where(b => scope == UnifiedOverview.All || b.Id == scope).ToList();
+            var mepTask = FetchMepAsync(ct);
+            var fetches = await Task.WhenAll(brokers.Select(b => FetchActivityAsync(userId, b, from, to, mepTask, ct)));
+
+            var response = new PortfolioActivityResponse
+            {
+                AsOf = nowUtc,
+                Scope = scope,
+                From = from.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                To = to.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+            };
+            var ok = new List<BrokerActivityData>();
+            foreach (var f in fetches)
+            {
+                var view = new BrokerActivityView { Id = f.Broker.Id, Name = f.Broker.Name, Status = f.Status, Message = f.Message };
+                if (f.Data is { } d)
+                {
+                    view.Series = d.Series;
+                    view.Periods = PortfolioActivity.Periods(d.Series, d.Operations, today);
+                    view.Check = d.Check;
+                    view.Warnings = d.Warnings;
+                    if (d.Series.Count == 0) view.Status = "partial";
+                    ok.Add(d);
+                }
+                else if (f.Status is "error" or "invalid")
+                    response.Warnings.Add($"{f.Broker.Name} no respondió: el total no lo incluye.");
+                response.Brokers.Add(view);
+            }
+            response.Series = PortfolioActivity.Combine(ok.Select(d => (IReadOnlyList<ValuePointView>)d.Series).ToList());
+            var allOps = ok.SelectMany(d => d.Operations).ToList();
+            response.Periods = PortfolioActivity.Periods(response.Series, allOps, today);
+            response.Operations = PortfolioActivity.Group(allOps);
+            if (period != null) PortfolioActivity.KeepPeriod(response, period);
+            return response;
+        }
+
+        private async Task<ActivityFetch> FetchActivityAsync(Guid userId, BrokerView broker, DateOnly from, DateOnly to,
+            Task<FxView?> mepTask, CancellationToken ct)
+        {
+            if (!broker.Include) return new ActivityFetch(broker, "excluded", null, null);
+            if (broker.Status != "connected")
+                return broker.Status switch
+                {
+                    "missing" => new ActivityFetch(broker, "missing", MissingMessage, null),
+                    "invalid" => new ActivityFetch(broker, "invalid", InvalidMessage, null),
+                    _ => new ActivityFetch(broker, "soon", $"{broker.Name} todavía no se puede conectar.", null),
+                };
+            try
+            {
+                switch (broker.Id)
+                {
+                    case Tastytrade:
+                        if (_tastytradeActivity == null) return new ActivityFetch(broker, "error", "No disponible en este servidor.", null);
+                        var (transactions, history) = await _tastytradeActivity(from, ct);
+                        return new ActivityFetch(broker, "ok", null,
+                            PortfolioActivity.FromTastytrade(transactions, history?.Select(h => (h.Time, h.Close)).ToList(), from, to));
+                    case Ibkr:
+                        var ibkrCredentials = await LoadIbkrCredentialsAsync(userId, ct) ?? throw new BrokerAccountNotLinkedException();
+                        var report = await _ibkr.GetReportAsync(userId, ibkrCredentials, from, to, true, ct);
+                        if (report.Statements.Count != 1)
+                            return new ActivityFetch(broker, "error", report.Statements.Count == 0
+                                ? "El reporte Flex no trae ninguna cuenta." : "El reporte Flex trae más de una cuenta; todavía no se suman.", null);
+                        return new ActivityFetch(broker, "ok", null, PortfolioActivity.FromIbkr(report.Statements[0], from));
+                    case Iol:
+                        return new ActivityFetch(broker, "ok", null, await FetchIolActivityAsync(userId, from, to, mepTask, ct));
+                    default:
+                        return new ActivityFetch(broker, "soon", $"{broker.Name} todavía no se puede conectar.", null);
+                }
+            }
+            catch (BrokerAccountNotLinkedException) { return new ActivityFetch(broker, "missing", MissingMessage, null); }
+            catch (Exception ex) when (ex is IolCredentialInvalidException or IbkrCredentialInvalidException or BrokerCredentialInvalidException)
+            {
+                return new ActivityFetch(broker, "invalid", InvalidMessage, null);
+            }
+            catch (UpstreamSourceException ex) { return new ActivityFetch(broker, "error", ex.Message, null); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // Sólo el tipo: nunca el mensaje, que podría arrastrar datos de la credencial.
+                _logger.LogWarning("Brokers: {Id} no respondió en la actividad ({Type}).", broker.Id, ex.GetType().Name);
+                return new ActivityFetch(broker, "error", "No respondió.", null);
+            }
+        }
+
+        private async Task<BrokerActivityData> FetchIolActivityAsync(Guid userId, DateOnly from, DateOnly to, Task<FxView?> mepTask, CancellationToken ct)
+        {
+            var credentials = await LoadIolCredentialsAsync(userId, ct) ?? throw new BrokerAccountNotLinkedException();
+            var operations = await _iol.GetOperationsAsync(userId, credentials, from, to, ct);
+            var activities = await _iol.GetActivitiesAsync(userId, credentials, from, to, ct);
+            var histories = new List<IolPortfolioHistory>();
+            var warnings = new List<string>();
+            foreach (var country in new[] { "AR", "US" })
+            {
+                try
+                {
+                    var h = await _iol.GetPortfolioHistoryAsync(userId, credentials, country, from, to, ct);
+                    // Con datos reales (15/12) un pedido vino vacío y «partial» y al repetirlo, completo: se repite una vez.
+                    if (h.History.Count == 0 && h.Status == "partial")
+                        h = await _iol.GetPortfolioHistoryAsync(userId, credentials, country, from, to, ct);
+                    histories.Add(h);
+                }
+                catch (UpstreamSourceException ex) { warnings.Add($"IOL: la historia de la cuenta {country} no respondió ({ex.Message})."); }
+            }
+            var mep = (await mepTask)?.Rate;
+            var data = PortfolioActivity.FromIol(operations, activities, histories, mep, from);
+            data.Warnings.InsertRange(0, warnings);
+            return data;
+        }
+
 
         // ── cartera de IBKR ───────────────────────────────────────────────────────────────────────────────────
 

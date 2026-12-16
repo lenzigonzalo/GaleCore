@@ -153,3 +153,8 @@
 .rs-chart { height:230px; min-width:0; }
 .rs-chart-empty { display:flex; align-items:center; justify-content:center; color:var(--text-secondary); font-size:15px; }
 @media(max-width:900px) { .rs-card.rs-hero { grid-template-columns:1fr; } }
+
+/* Opciones de Tastytrade como tarjeta del detalle de la cartera (WS-0130): capital y griegas en una fila. */
+.rs-tiles.rs-tiles-5 { grid-template-columns:repeat(5,minmax(0,1fr)); margin-bottom:14px; }
+@container (max-width:980px) { .rs-tiles.rs-tiles-5 { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:700px) { .rs-tiles.rs-tiles-5 { grid-template-columns:1fr 1fr; } }

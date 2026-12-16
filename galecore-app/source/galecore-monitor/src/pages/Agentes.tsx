@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, Save, ArrowLeft, Bot, Check, ChevronDown, ChevronRight, Clock3, Copy, ExternalLink, HelpCircle, Play, Plus, Trash2, X } from 'lucide-react';
-import '../components/shadow/PerformancePanel.css';
 import './Agentes.css';
+import { DataTable } from '../components/common/DataTable';
+import { Status } from '../components/common/Status';
 import { Markdown } from '../components/settings/Markdown';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import { applyLabAgents } from '../api/lab';
 import { AgentRun, apiMessage, fetchRuns } from '../api/agents';
+import { useAgentProjects } from './agentProjects';
+import { AgentFlow, FlowConfig, FlowRun } from './AgentFlow';
 
 /**
  * Agentes (GC-0009): lo que corre solo con las instrucciones del trader — si está prendido, si su último
@@ -23,7 +26,7 @@ interface LastRun {
 interface Agent {
   id: string; capability: string; status: 'active' | 'paused' | 'cancelled' | 'pending'; schedule: string;
   skills?: string[]; runs_on?: string; trigger_id?: string | null; routine_url?: string | null;   // WS-0079: agente en la nube (rutina de claude.ai)
-  strategy?: string | null; objective: string; state: string; state_detail?: string;
+  strategy?: string | null; objective: string; state: string; state_detail?: string; created_at?: string;
   next_expected_at?: string | null; last_run?: LastRun | null; runs: number; findings?: string | null;
   result_ref?: string | null; request?: AgentRequest; request_error?: string; capability_error?: string;
   history?: LastRun[]; history_total?: number; model?: string | null; model_default?: string; editable?: boolean; model_editable?: boolean;
@@ -35,7 +38,37 @@ interface ScheduleSpec { frequency: string; time?: string; days?: string[]; minu
 interface NewCloudAgentData { name: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }
 
 interface AgentSettingsChange { skills?: string[]; objective?: string; model?: string | null; schedule?: ScheduleSpec; schedule_spec?: ScheduleSpec; tools?: string[] | null; delivery?: string[] }
-interface AgentRequest { status?: 'active' | 'paused'; settings?: AgentSettingsChange; create?: { id: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }; run?: boolean; delete?: boolean; at?: string }
+interface AgentRequest { status?: 'active' | 'paused'; settings?: AgentSettingsChange; create?: { id: string; objective: string; schedule_spec: ScheduleSpec; skills?: string[] }; run?: boolean; delete?: boolean; at?: string; approved_at?: string }
+
+/**
+ * WS-0133: Claude Code pide la aprobación de una persona para crear, cambiar o ejecutar una rutina de claude.ai.
+ * Un clic en esta página es esa aprobación (`approved_at` = `at` del pedido); pausar no la necesita. Lo pedido desde
+ * el chat o por el sistema espera el clic en «Aprobar». Misma regla que `agent_cloud.approved` en galecore-ai.
+ */
+function awaitingApproval(a: Agent): boolean {
+  const r = a.request;
+  if (a.runs_on !== 'cloud' || !r || !(r.create || r.settings || r.status || r.run || r.delete)) return false;
+  if (r.at && r.approved_at === r.at) return false;
+  return !(r.status === 'paused' && !r.create && !r.settings && !r.run && !r.delete);
+}
+
+/** Qué hace en claude.ai el pedido que espera aprobación, en una frase. */
+function approvalText(r: AgentRequest): string {
+  if (r.create) return 'crear su rutina en claude.ai';
+  if (r.delete) return 'pausar su rutina y sacarlo de la lista';
+  if (r.settings && !Object.keys(r.settings).length) return 'reescribir su rutina con la clave nueva de agentes';
+  if (r.settings) return 'aplicar los cambios a su rutina';
+  if (r.status === 'active') return 'activar su rutina';
+  return 'ejecutar su rutina';
+}
+
+/** WS-0133: un pedido que no salió de un clic tuyo; aprobarlo lo deja para que el Lab lo aplique tal cual. */
+function ApprovalNeeded({ a, busy, onApprove, long }: { a: Agent; busy: boolean; onApprove: () => void; long?: boolean }) {
+  return <span className="agents-uncreated" role="status">
+    <span>{long && a.request ? `Espera tu aprobación para ${approvalText(a.request)}. Corre con tu cuenta de claude.ai.` : 'Espera tu aprobación'}</span>
+    <button type="button" className="agents-text-button" disabled={busy} onClick={onApprove}>Aprobar</button>
+  </span>;
+}
 
 // BF-0023: sin recarga periódica. La pestaña carga al abrir y, después de un pedido, a los 20 s y a los 90 s.
 const APPLY_RELOAD_MS = [20_000, 90_000];
@@ -107,20 +140,25 @@ function Toggle({ a, onRequest, busy }: { a: Agent; onRequest: (status: 'active'
   if (a.capability === 'supervisor') return <span style={muted}>Siempre activo</span>;
   // WS-0106: en la nube el estado se escribe directo (sin pedido); un pedido viejo de estado no muestra «Pausando…».
   const pending = a.runs_on !== 'cloud' && a.request && a.request.status !== a.status ? a.request.status : null;
-  if (a.request?.create) return <span style={{ ...muted, color: 'var(--text-secondary)' }}>Creando…</span>;
+  // WS-0133: en la nube, sin rutina y con un pedido en curso (crear o Reintentar), se está creando; nunca «Activo».
+  if (a.request?.create || (a.runs_on === 'cloud' && !a.trigger_id && a.request && !a.request.delete)) return <span style={{ ...muted, color: 'var(--text-secondary)' }}>Creando…</span>;
   if (pending || a.request?.settings) {
     return (
       <span style={{ ...muted, color: 'var(--text-secondary)' }}>
-        {a.request?.settings ? 'Guardando cambios…' : pending === 'active' ? 'Activando…' : 'Pausando…'}
+        {a.status === 'active' ? 'Activo' : 'En pausa'} · {a.request?.settings ? 'Cambios pendientes' : pending === 'active' ? 'Activación pendiente' : 'Pausa pendiente'}
       </span>
     );
   }
+  // Un agente en la nube sin rutina no corre aunque su estado diga activo: se muestra así y se vuelve a pedir.
+  if (a.runs_on === 'cloud' && !a.trigger_id && !a.request) return <span className="agents-uncreated">
+    <span>Sin crear</span><button type="button" className="agents-text-button" disabled={busy} onClick={() => onRequest('active')}>Reintentar</button>
+  </span>;
   const on = a.status === 'active';
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={on ? 'Pausar tarea' : 'Activar tarea'}
       className="agents-toggle" disabled={busy}
       onClick={() => onRequest(on ? 'paused' : 'active')}>
-      <span>{on ? 'Activa' : 'En pausa'}</span><i aria-hidden="true"><span /></i>
+      <span>{on ? 'Activo' : 'En pausa'}</span><i aria-hidden="true"><span /></i>
     </button>
   );
 }
@@ -231,6 +269,32 @@ function DeliveryFields({ value, onChange }: { value: string[]; onChange: (v: st
 
 const toolLabel = (rule: string) => rule.replace(/^Bash\(python -B -m galecore_ai\.adapters\.cli /, '').replace(/:\*\)$/, '').replace(/^Bash\(python -B /, 'script ');
 
+const DELIVERY_LABELS: Record<string, string> = { historial: 'Historial de corridas', biblioteca: 'Biblioteca del chat' };
+
+/** La ruta configurada de un agente, sólo con lo que publica (WS-0133, etapa 2). */
+function flowConfig(a: Agent, title: string, skills: SkillOption[]): FlowConfig {
+  const uses: FlowConfig['uses'] = (a.skills ?? []).map(k => ({ label: skills.find(o => o.key === k)?.title ?? humanize(k), kind: 'Skill' as const }));
+  if (a.skill_scripts) uses.push({ label: humanize(a.skill_scripts.skill), kind: 'Método' });
+  (a.tools ?? a.tools_available ?? []).filter(r => r !== 'Read').forEach(r => uses.push({ label: toolLabel(r), kind: 'Herramienta' }));
+  if (!uses.length && WHAT[a.capability]) uses.push({ label: WHAT[a.capability], kind: 'Capacidad' });
+  return {
+    trigger: scheduleText(a.schedule), agent: title, uses,
+    model: a.model_editable ? a.model || `Automático · ${a.model_default || 'según la tarea'}` : a.model ?? null,
+    delivery: (a.delivery ?? ['historial']).map(k => ({ key: k, label: DELIVERY_LABELS[k] ?? humanize(k) })),
+  };
+}
+
+const failedRun = (run: LastRun) => run.failed || ['FAILED', 'ERROR', 'INCOMPLETE'].includes(run.result);
+
+/** Las corridas publicadas, recientes primero; sólo el último resultado si la PC todavía no publica el historial. */
+function runRows(a: Agent): LastRun[] {
+  // Old publishers only expose last_run. Never attach the prior good report to an incomplete attempt.
+  return a.history ?? (a.last_run ? [{ ...a.last_run, findings: failedRun(a.last_run) ? null : a.findings }] : []);
+}
+
+const flowRun = (run: LastRun): FlowRun => ({ at: run.at, invoked_by: run.invoked_by, model: run.model, failed: failedRun(run),
+  has_report: !!run.findings, cost: costText(run.cost_usd), duration_s: run.duration_s });
+
 /** Las herramientas de lectura de la skill: se pueden quitar, nunca sumar. */
 function ToolFields({ available, value, onChange }: { available: string[]; value: string[]; onChange: (v: string[]) => void }) {
   const rules = available.filter(r => r !== 'Read');
@@ -246,6 +310,12 @@ function taskTitle(a: Agent, title: string): string {
   return WHAT[a.capability] ? `${WHAT[a.capability]}${a.strategy ? ' · ' + a.strategy.split('_')[0].toUpperCase() : ''}` : humanize(a.id);
 }
 
+function agentPurpose(a: Agent, skills: SkillOption[] = []) {
+  const opening = a.objective?.trim().split(/\r?\n|(?<=[.!?])\s/, 1)[0];
+  if (opening && opening.length <= 112 && !/^(?:[-*#>`]|\d+\.)|[`*_]/.test(opening)) return opening;
+  return WHAT[a.capability] ?? skills.find(skill => a.skills?.includes(skill.key))?.title;
+}
+
 function resultLabel(run: LastRun): string {
   if (run.failed || run.result === 'FAILED' || run.result === 'ERROR') return 'No se completó';
   if (run.result === 'INCOMPLETE') return 'Análisis incompleto';
@@ -258,9 +328,65 @@ function resultTone(run: LastRun): string {
   return label === 'Completada' ? '' : label === 'Requiere atención' ? 'agents-warn' : 'agents-failed';
 }
 
+function AgentActivity({ a }: { a: Agent }) {
+  if (a.request?.run && !a.request_error) return <Status tone="info">Ejecución pedida</Status>;
+  if (silent(a) || a.state === 'MISSED') return <Status tone="warning">Corrida sin confirmar</Status>;
+  if (a.state === 'RUNNING') return <Status tone="running">En ejecución</Status>;
+  if (a.status === 'paused' || ['CURRENT', 'NOT_DUE_YET', 'FAILED'].includes(a.state)) return <Status tone="off">Sin actividad</Status>;
+  if (a.state === 'DUE_NOW') return <Status tone="info">Esperando inicio</Status>;
+  return <Status tone="off">Sin datos</Status>;
+}
+
+function LastRunSummary({ a }: { a: Agent }) {
+  const run = a.last_run;
+  if (!run) return <span className="agents-secondary">{isCloud(a) ? 'Ver historial' : a.runs === 0 ? 'Todavía no corrió' : 'Sin datos'}</span>;
+  const label = resultLabel(run);
+  return <div className="agents-run-summary">
+    <Status tone={label === 'Completada' ? 'ok' : label === 'No se completó' ? 'error' : 'warning'}>{label}</Status>
+    <time dateTime={run.at}>{when(run.at)}</time>
+  </div>;
+}
+
+function AgentProject({ a, item, catalog, onOpenProject }: {
+  a: Agent; item: SpaceItem; catalog: ReturnType<typeof useAgentProjects>; onOpenProject?: (id: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  const id = catalog.matchedLink(item.key, a.created_at)?.projectId ?? '';
+  const project = catalog.projects.find(p => p.id === id);
+  const save = async () => {
+    if (draft === null || saving) return;
+    setSaving(true);
+    setError(false);
+    try { await catalog.save(item, a.created_at, draft); setDraft(null); }
+    catch { setError(true); }
+    finally { setSaving(false); }
+  };
+  return <section>
+    <div className="agents-section-heading"><h2>Proyecto</h2>{item.isOwn && draft === null && !catalog.error && !catalog.loading && (id || catalog.projects.length > 0) &&
+      <button className="agents-text-button" onClick={() => setDraft(id)}>{id ? 'Cambiar proyecto' : 'Vincular proyecto'}</button>}
+    </div>
+    {project && !catalog.error && onOpenProject
+      ? <button className="agents-name agents-project-link" onClick={() => onOpenProject(project.id)}>{project.label}<ChevronRight size={15} /></button>
+      : <p>{catalog.loading ? 'Consultando proyectos…' : project?.label ?? (id ? 'Proyecto no disponible' : catalog.error ? 'Vínculo no verificado' : 'Sin proyecto vinculado')}</p>}
+    {a.strategy && <p>Estrategia: {humanize(a.strategy)}</p>}
+    {catalog.error && <p className="agents-error" role="alert">{catalog.error} <button className="agents-text-button" onClick={() => void catalog.load()}>Reintentar proyectos</button></p>}
+    {draft !== null && <div className="agents-edit-form">
+      <label htmlFor="agent-project">Proyecto vinculado</label>
+      <select id="agent-project" value={draft} onChange={e => setDraft(e.target.value)} disabled={saving}>
+        <option value="">Sin proyecto</option>
+        {id && !project && <option value={id} disabled>Proyecto no disponible</option>}
+        {catalog.projects.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+      </select>
+      {error && <p className="agents-error" role="alert">No se pudo guardar el vínculo. Probá de nuevo.</p>}
+      <div className="agents-edit-actions"><button className="agents-primary" disabled={saving || draft === id} onClick={() => void save()}>Guardar proyecto</button><button className="agents-text-button" disabled={saving} onClick={() => { setDraft(null); setError(false); }}>Cancelar</button></div>
+    </div>}
+  </section>;
+}
+
 function RunHistory({ a }: { a: Agent }) {
-  // Old publishers only expose last_run. Never attach the prior good report to an incomplete attempt.
-  const rows = a.history ?? (a.last_run ? [{ ...a.last_run, findings: a.last_run.failed || ['INCOMPLETE', 'FAILED', 'ERROR'].includes(a.last_run.result) ? null : a.findings }] : []);
+  const rows = runRows(a);
   const groups = new Map<string, LastRun[]>();
   rows.forEach(run => {
     const date = new Date(run.at);
@@ -268,7 +394,7 @@ function RunHistory({ a }: { a: Agent }) {
     const day = long.charAt(0).toUpperCase() + long.slice(1);
     groups.set(day, [...(groups.get(day) || []), run]);
   });
-  return <section className="agents-history"><h2>Corridas</h2>
+  return <section className="agents-history agents-panel"><h2>Corridas</h2>
     {!rows.length && <p className="agents-empty">Esta tarea todavía no corrió.</p>}
     {Array.from(groups, ([day, runs]) => <section className="agents-day" key={day}><h3>{day}</h3>{runs.map((run, i) => <details className="agents-run-group" key={run.at + i}>
       <summary><span className="agents-run-time">{Number.isNaN(new Date(run.at).getTime()) ? '' : hhmm(new Date(run.at))}</span><span className={`agents-run-copy ${resultTone(run)}`}><strong>{resultLabel(run)}</strong></span>{run.model && <span className="agents-run-model">{run.model}</span>}<ChevronDown size={17} /></summary>
@@ -279,7 +405,7 @@ function RunHistory({ a }: { a: Agent }) {
         <div className="agents-run-meta"><span>{run.invoked_by === 'scheduler' || run.invoked_by === 'vps' ? 'Automática' : run.invoked_by ? 'Manual' : 'Origen no informado'}</span>{run.duration_s != null && <span>{Math.round(run.duration_s)} s</span>}{costText(run.cost_usd) && <span>{costText(run.cost_usd)}</span>}</div>
       </div>
     </details>)}</section>)}
-    <p className="agents-history-note">{a.history_total ?? a.runs} corridas registradas.{a.history && (a.history_total ?? a.runs) > rows.length ? ` Mostrando las últimas ${rows.length}.` : ''}{!a.history && a.runs > 1 ? ' El historial anterior todavía no se publicó desde tu PC.' : ''}</p>
+    <p className="agents-history-note">{a.history_total ?? a.runs} {(a.history_total ?? a.runs) === 1 ? 'corrida registrada.' : 'corridas registradas.'}{a.history && (a.history_total ?? a.runs) > rows.length ? ` Mostrando las últimas ${rows.length}.` : ''}{!a.history && a.runs > 1 ? ' El historial anterior todavía no se publicó desde tu PC.' : ''}</p>
   </section>;
 }
 
@@ -306,36 +432,41 @@ function AgentSettings({ a, busy, onSave }: { a: Agent; busy: boolean; onSave: (
     if (!Object.keys(change).length) { setEditing(false); return; }
     void onSave(change).then(saved => { if (saved) setEditing(false); });
   };
-  return <section><div className="agents-section-heading"><h2>Instrucciones y modelo</h2>{!editing && a.editable && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+  return <section><div className="agents-section-heading"><h2>Cuándo corre</h2>{!editing && a.editable && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+    <p><Clock3 size={18} />{scheduleText(a.schedule)}</p>
+    {a.status === 'active' && !silent(a) && a.next_expected_at && <small>Próxima corrida: {when(a.next_expected_at)}</small>}
     {editing ? <form className="agents-edit-form" onSubmit={submit}>
-      <label htmlFor="agent-objective">Qué debe hacer</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       {scheduleEditable && <ScheduleFields value={schedule} onChange={setSchedule} />}
+      <label htmlFor="agent-objective">Qué debe hacer</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       {a.tools_available && a.tools_available.length > 1 && <ToolFields available={a.tools_available} value={tools} onChange={setTools} />}
       {a.delivery && <DeliveryFields value={delivery} onChange={setDelivery} />}
       {a.model_editable && <><label htmlFor="agent-model">Modelo</label><select id="agent-model" value={model} onChange={e => setModel(e.target.value)}><option value="">Automático ({a.model_default || 'según la tarea'})</option><option value="haiku">Haiku</option><option value="sonnet">Sonnet</option><option value="opus">Opus</option></select><small>Los cambios se aplican en las próximas corridas.</small></>}
       <div className="agents-edit-actions"><button className="agents-primary" type="submit" disabled={!objective.trim() || (schedule.frequency === 'days' && !(schedule.days?.length)) || busy || pending}><Save size={14} />Guardar cambios</button><button className="agents-text-button" type="button" onClick={() => setEditing(false)}>Cancelar</button></div>
-    </form> : <><p className="agents-objective">{a.objective || 'Sin instrucciones publicadas.'}</p><p><Bot size={18} />{a.model_editable ? a.model || `Automático · ${a.model_default || 'según la tarea'}` : a.capability === 'supervisor' || a.model_editable === false ? 'Ejecución por código' : a.last_run?.model || 'Modelo no publicado'}</p>
+    </form> : <details className="agents-instructions"><summary>Instrucciones y modelo</summary><p className="agents-objective">{a.objective || 'Sin instrucciones publicadas.'}</p><p><Bot size={18} />{a.model_editable ? a.model || `Automático · ${a.model_default || 'según la tarea'}` : a.capability === 'supervisor' || a.model_editable === false ? 'Ejecución por código' : a.last_run?.model || 'Modelo no publicado'}</p>
       {a.tools_available && <p className="agents-secondary">Herramientas: {(a.tools ?? a.tools_available).filter(r => r !== 'Read').map(toolLabel).join(', ') || 'ninguna'}</p>}
       {a.skill_scripts && <div className="agents-secondary"><p>Método: {humanize(a.skill_scripts.skill)}</p>{a.skill_scripts.scripts.map(sc => <p key={sc.script}>{sc.script} · {sc.last_run ? `${sc.last_run.ok ? 'OK' : 'Falló'} · ${when(sc.last_run.at)}${sc.last_run.ok ? '' : sc.last_run.error ? ` · ${sc.last_run.error.split('\n').pop()?.slice(0, 120)}` : ''}` : 'Sin corridas'}</p>)}</div>}
-      {a.delivery?.includes('biblioteca') && <p className="agents-secondary">Deja un informe en el proyecto Biblioteca del chat.</p>}</>}
+      {a.delivery?.includes('biblioteca') && <p className="agents-secondary">Deja un informe en el proyecto Biblioteca del chat.</p>}</details>}
     {!a.editable && a.capability !== 'supervisor' && <small>La edición estará disponible cuando tu PC publique la configuración de esta tarea.</small>}
   </section>;
 }
 
-function AgentDetail({ a, title, publishedAt, onRequest, onSave, busy, onBack }: {
-  a: Agent; title: string; publishedAt: string; onRequest: (s: 'active' | 'paused') => void; onSave: (settings: AgentSettingsChange) => Promise<boolean>; busy: boolean; onBack: () => void;
+function AgentDetail({ a, title, skills, publishedAt, onRequest, onSave, busy, actionError, project, onBack }: {
+  a: Agent; title: string; skills: SkillOption[]; publishedAt: string; onRequest: (s: 'active' | 'paused') => void; onSave: (settings: AgentSettingsChange) => Promise<boolean>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
 }) {
+  const purpose = agentPurpose(a);
   return <>
     <div className="agents-breadcrumb"><button onClick={onBack}><ArrowLeft size={15} />Agentes</button><span>/</span><span>{title}</span></div>
-    <header className="agents-detail-heading"><div><h1>{title}</h1><p>{a.strategy ? humanize(a.strategy) : WHAT[a.capability] || humanize(a.id)}</p></div><Toggle a={a} busy={busy} onRequest={onRequest} /></header>
+    <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}<AgentActivity a={a} /></div><div><Toggle a={a} busy={busy} onRequest={onRequest} />{actionError && <p className="agents-error" role="alert">{actionError}</p>}</div></header>
     {a.request && <p className="agents-notice" role="status">{a.request.settings ? 'Cambios enviados.' : 'Pedido enviado.'} Tu PC los aplicará en hasta 5 minutos; tiene que estar encendida.</p>}
-    {a.request_error && <p className="agents-error" role="alert">No se pudo aplicar: {a.request_error}</p>}
+    {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {silent(a) && <p className="agents-notice">Sin noticias de tu PC desde {when(publishedAt)}. El resultado guardado es anterior a la corrida esperada.</p>}
-    <div className="agents-detail-grid"><RunHistory a={a} /><aside className="agents-settings">
-      <section className="agents-schedule"><h2>Cuándo corre</h2><p><Clock3 size={18} />{scheduleText(a.schedule)}</p>{a.status === 'active' && !silent(a) && a.next_expected_at && <small>Próxima corrida: {when(a.next_expected_at)}</small>}</section>
+    <div className="agents-overview agents-settings agents-panel">
       <AgentSettings a={a} busy={busy} onSave={onSave} />
-    </aside></div>
+      {project}
+    </div>
+    <section className="agents-panel"><h2>Conexiones</h2><AgentFlow config={flowConfig(a, title, skills)} runs={runRows(a).map(flowRun)} when={when} /></section>
+    <RunHistory a={a} />
   </>;
 }
 
@@ -444,7 +575,7 @@ function CloudResult({ runs, titles }: { runs: AgentRun[]; titles: Record<string
 }
 
 function CloudRuns({ runs, error }: { runs: AgentRun[] | null; error: string | null }) {
-  return <section className="agents-history"><h2>Corridas</h2>
+  return <section className="agents-history agents-panel"><h2>Corridas</h2>
     {error && <p className="agents-error" role="alert">{error}</p>}
     {runs && !runs.length && <p className="agents-empty">Este agente todavía no corrió.</p>}
     {(runs ?? []).map(run => {
@@ -455,7 +586,7 @@ function CloudRuns({ runs, error }: { runs: AgentRun[] | null; error: string | n
         <div className="agents-result">
           {run.summary ? <Markdown text={run.summary} fontSize={15} /> : <p className="agents-secondary">{run.status === 'no_report' ? 'La corrida no reportó su resultado.' : run.status === 'requested' ? 'Esperando el reporte de la corrida.' : 'Sin resumen.'}</p>}
           {run.session_url && <p><a href={run.session_url} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Ver la sesión en claude.ai</a></p>}
-          <div className="agents-run-meta"><span>{run.origin === 'schedule' ? 'Programada' : 'Manual'}</span>{run.reason_code && <span>{run.reason_code}</span>}</div>
+          <div className="agents-run-meta"><span>{run.origin === 'schedule' ? 'Programada' : 'Manual'}</span>{costText(run.cost_usd) && <span>{costText(run.cost_usd)}</span>}{run.reason_code && <span>{run.reason_code}</span>}</div>
         </div>
       </details>;
     })}
@@ -478,18 +609,23 @@ function CloudSettings({ a, skills, busy, onSave }: { a: Agent; skills: SkillOpt
     if (!Object.keys(change).length) { setEditing(false); return; }
     void onSave(change).then(saved => { if (saved) setEditing(false); });
   };
-  return <section><div className="agents-section-heading"><h2>Instrucciones y horario</h2>{!editing && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+  return <section><div className="agents-section-heading"><h2>Cuándo corre</h2>{!editing && <button className="agents-text-button" onClick={edit} disabled={busy || pending}><Pencil size={14} />Editar</button>}</div>
+    <p><Clock3 size={18} />{scheduleText(a.schedule)}</p>
     {editing ? <form className="agents-edit-form" onSubmit={submit}>
-      <label htmlFor="agent-objective">Qué hace</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       <ScheduleFields value={schedule} onChange={setSchedule} market />
+      <label htmlFor="agent-objective">Qué hace</label><textarea id="agent-objective" value={objective} onChange={e => setObjective(e.target.value)} rows={7} maxLength={12000} required />
       <SkillFields value={picked} options={skills} onChange={setPicked} />
       <div className="agents-edit-actions"><button className="agents-primary" type="submit" disabled={!objective.trim() || (schedule.frequency === 'days' && !(schedule.days?.length)) || busy || pending}><Save size={14} />Guardar cambios</button><button className="agents-text-button" type="button" onClick={() => setEditing(false)}>Cancelar</button></div>
-    </form> : <p className="agents-objective">{a.objective || 'Sin instrucciones.'}</p>}
+    </form> : <details className="agents-instructions"><summary>Instrucciones</summary><p className="agents-objective">{a.objective || 'Sin instrucciones.'}</p></details>}
   </section>;
 }
 
-function RoutineLink({ a }: { a: Agent }) {
-  return a.routine_url ? <section><p><ExternalLink size={16} /><a href={a.routine_url} target="_blank" rel="noreferrer">Abrir la rutina en claude.ai</a></p></section> : null;
+function AgentRequestError({ message }: { message: string }) {
+  if (!/\b(?:HTTP\s+)?(?:502|503|504)\b/i.test(message)) return <p className="agents-error" role="alert">No se pudo aplicar el cambio: {message}</p>;
+  return <div>
+    <p className="agents-error" role="alert">El servicio del agente no respondió. Probá de nuevo en unos minutos.</p>
+    <details className="agents-technical"><summary>Detalle del error</summary><p>{message}</p></details>
+  </div>;
 }
 
 function ConfirmDelete({ title, onConfirm, onClose }: { title: string; onConfirm: () => Promise<void>; onClose: () => void }) {
@@ -503,8 +639,8 @@ function ConfirmDelete({ title, onConfirm, onClose }: { title: string; onConfirm
   </div></div>;
 }
 
-function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, onBack }: {
-  a: Agent; item: SpaceItem; title: string; skills: SkillOption[]; onChange: (r: AgentRequest) => Promise<boolean>; onDelete: () => Promise<void>; busy: boolean; onBack: () => void;
+function CloudDetail({ a, item, title, skills, onChange, onDelete, onApprove, busy, actionError, project, onBack }: {
+  a: Agent; item: SpaceItem; title: string; skills: SkillOption[]; onChange: (r: AgentRequest) => Promise<boolean>; onDelete: () => Promise<void>; onApprove: () => Promise<void>; busy: boolean; actionError?: string; project: React.ReactNode; onBack: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [runs, setRuns] = useState<AgentRun[] | null>(null);
@@ -524,18 +660,26 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, busy, onBack 
     } finally { setStarting(false); }
   };
   const ready = !!a.trigger_id && a.status !== 'pending';
+  const purpose = agentPurpose(a, skills);
   return <>
     <div className="agents-breadcrumb"><button onClick={onBack}><ArrowLeft size={15} />Agentes</button><span>/</span><span>{title}</span></div>
-    <header className="agents-detail-heading"><div><h1>{title}</h1><p>{scheduleText(a.schedule)}</p>{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}</div>
+    <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}<AgentActivity a={a} /></div>
       <div className="agents-actions"><button className="agents-primary" onClick={run} disabled={!ready || starting || busy}><Play size={14} />Ejecutar</button><Toggle a={a} busy={busy} onRequest={status => { void onChange({ status }); }} />{!a.request?.delete && <button className="agents-text-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={14} />Borrar</button>}</div></header>
-    {a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && Object.keys(a.request).some(k => k !== 'status' && k !== 'at') && <p className="agents-notice" role="status">{a.request.create ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
-    {a.request_error && <p className="agents-error" role="alert">No se pudo aplicar: {a.request_error}</p>}
+    {awaitingApproval(a) ? <p><ApprovalNeeded a={a} busy={busy} long onApprove={() => { void onApprove(); }} /></p>
+      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && (!a.trigger_id || Object.keys(a.request).some(k => !['status', 'at', 'approved_at'].includes(k))) && <p className="agents-notice" role="status">{a.request.create || !a.trigger_id ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
+    {actionError && <p className="agents-error" role="alert">{actionError}</p>}
+    {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {notice && <p className={notice.error ? 'agents-error' : 'agents-notice'} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
-    <div className="agents-detail-grid"><div>{!!a.skills?.length && runs && <CloudResult runs={runs} titles={Object.fromEntries(skills.map(o => [o.key, o.title]))} />}<CloudRuns runs={runs} error={runsError} /></div><aside className="agents-settings">
+    <div className="agents-overview agents-settings agents-panel">
       <CloudSettings a={a} skills={skills} busy={busy} onSave={settings => onChange({ settings })} />
-      <RoutineLink a={a} />
-    </aside></div>
+      {project}
+    </div>
+    <section className="agents-panel"><h2>Conexiones</h2><AgentFlow key={runs ? 'runs' : 'config'} config={flowConfig(a, title, skills)} when={when}
+      runs={(runs ?? []).filter(r => ['ok', 'error', 'no_report'].includes(r.status)).map(r => ({ at: r.finished_at ?? r.created_at, invoked_by: r.origin, failed: r.status !== 'ok',
+        has_report: !!r.summary, cost: costText(r.cost_usd) }))} /></section>
+    <CloudRuns runs={runs} error={runsError} />
+    {!!a.skills?.length && runs && <CloudResult runs={runs} titles={Object.fromEntries(skills.map(o => [o.key, o.title]))} />}
     {confirming && <ConfirmDelete title={title} onConfirm={onDelete} onClose={() => setConfirming(false)} />}
   </>;
 }
@@ -569,25 +713,30 @@ function Help() {
       <p>Hace una tarea tuya a su hora, por ejemplo un resumen del mercado de lunes a viernes a las 19:15. Corre en claude.ai con tu cuenta, sin tu PC prendida, y deja el resultado acá, en Corridas.</p>
     </div>
     <div className="agents-help-block"><h2>Cómo crear uno</h2>
-      <p>Pedíselo al chat del Lab, por ejemplo «creame un agente que de lunes a viernes a las 9 me resuma el mercado», o tocá Nuevo agente y completá nombre, qué hace y cuándo. Con el Lab abierto, en menos de un minuto aparece acá.</p>
+      <p>Pedíselo al chat, por ejemplo «creame un agente que de lunes a viernes a las 9 me resuma el mercado», o tocá Nuevo agente y completá nombre, qué hace y cuándo. En menos de un minuto aparece acá.</p>
     </div>
     <details className="agents-help-block">
       <summary><h2>Primera vez</h2></summary>
+      <p>Los agentes corren en tu cuenta de claude.ai, así que la primera vez hay que conectarla. Se hace una sola vez.</p>
       <ol className="agents-help-substeps">
         <li>En claude.ai/code, en la configuración del entorno (el selector junto al cuadro de texto), permití {API_HOST ? <>el dominio <code>{API_HOST}</code></> : 'el dominio de la API'} en los dominios permitidos.{API_HOST && <CopyButton text={API_HOST} label={`Copiar ${API_HOST}`} />} <a className="agents-primary agents-help-link" href="https://claude.ai/code" target="_blank" rel="noopener noreferrer"><ExternalLink size={14} />Abrir claude.ai</a></li>
+        <li>Copiá el link de ese entorno y pegalo en el chat: «este es el entorno de mis agentes: …».</li>
+        <li>Claude tiene que estar conectado en Configuración › Proveedores de IA: con él se crean y se editan las rutinas.</li>
       </ol>
     </details>
   </section>;
 }
 
-export function Agentes() {
+export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => void }) {
   const [items, setItems] = useState<SpaceItem[] | null>(null);
   const [skills, setSkills] = useState<SkillOption[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [actionErrors, setActionErrors] = useState<Record<string, string | undefined>>({});
   const [creating, setCreating] = useState(false);
   const [help, setHelp] = useState(false);
+  const projectCatalog = useAgentProjects();
 
   const load = useCallback(async () => {
     try {
@@ -608,6 +757,7 @@ export function Agentes() {
     .filter((x): x is { item: SpaceItem; a: Agent } => !!x.a && !!x.a.id && x.a.status !== 'cancelled' && x.a.capability !== 'supervisor')
     .sort((x, y) => (x.a.status === y.a.status ? x.a.id.localeCompare(y.a.id) : x.a.status === 'active' ? -1 : 1));
   const current = agents.find((x) => x.item.key === selected);
+  const project = current && <AgentProject key={current.item.key} a={current.a} item={current.item} catalog={projectCatalog} onOpenProject={onOpenProject} />;
 
   // BF-0023: avisa al Lab (best-effort, sólo piezas de la nube) y recarga a los 20 s y a los 90 s para mostrar lo aplicado.
   const reloadTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -626,7 +776,7 @@ export function Agentes() {
         id: c.name, runs_on: 'cloud', capability: 'routine', status: 'pending', objective: c.objective, schedule_spec: c.schedule_spec,
         schedule: specText(c.schedule_spec), model: 'claude-sonnet-5', trigger_id: null, routine_url: null, created_at: at,
         ...(c.skills ? { skills: c.skills } : {}),
-        request: { create: { id: c.name, objective: c.objective, schedule_spec: c.schedule_spec, ...(c.skills ? { skills: c.skills } : {}) }, at },
+        request: { create: { id: c.name, objective: c.objective, schedule_spec: c.schedule_spec, ...(c.skills ? { skills: c.skills } : {}) }, at, approved_at: at },
       };
       await saveSpaceItem('agent', slug(c.name), { title: c.name, format: 'json', visibility: 'private', content: JSON.stringify(content) });
       notifyLab();
@@ -640,13 +790,16 @@ export function Agentes() {
 
   const request = async (item: SpaceItem, a: Agent, change: AgentRequest) => {
     setBusy(item.key);
+    setActionErrors(errors => ({ ...errors, [item.key]: undefined }));
     try {
       const { request_error: _drop, ...rest } = a;
-      let content: Record<string, unknown> = { ...rest, request: { ...change, at: new Date().toISOString() } };
+      // WS-0133: este clic es la aprobación del pedido (ver `awaitingApproval`).
+      const at = new Date().toISOString();
+      let content: Record<string, unknown> = { ...rest, request: { ...change, at, approved_at: at } };
       if (isCloud(a) && change.status && !change.settings && !change.run && !change.create && !change.delete) {
         // WS-0106: el estado vale al instante (la rutina lo consulta antes de correr) y el pedido queda para que el Lab
         // apague o prenda la rutina en claude.ai: en pausa no arranca ni consume.
-        content = { ...rest, status: change.status, request: { ...(rest.request ?? {}), status: change.status, at: new Date().toISOString() } };
+        content = { ...rest, status: change.status, request: { ...(rest.request ?? {}), status: change.status, at, approved_at: at } };
       }
       await saveSpaceItem('agent', item.key, {
         title: item.title, format: 'json', visibility: item.visibility,
@@ -656,12 +809,38 @@ export function Agentes() {
       await load();
       return true;
     } catch {
-      setError('No se pudo guardar el pedido. Probá de nuevo.');
+      const action = change.status === 'paused' ? 'pausar el agente' : change.status === 'active' ? 'activar el agente'
+        : change.settings ? 'guardar los cambios' : 'guardar el pedido';
+      setActionErrors(errors => ({ ...errors, [item.key]: `No se pudo ${action}. Probá de nuevo.` }));
       return false;
     } finally {
       setBusy(null);
     }
   };
+
+  // WS-0133: aprueba los pedidos tal cual (no los cambia) y avisa al Lab una sola vez.
+  const approve = async (targets: { item: SpaceItem; a: Agent }[]) => {
+    let saved = 0;
+    for (const { item, a } of targets) {
+      setBusy(item.key);
+      setActionErrors(errors => ({ ...errors, [item.key]: undefined }));
+      const at = a.request?.at ?? new Date().toISOString();
+      const { request_error: _drop, ...rest } = a;
+      try {
+        await saveSpaceItem('agent', item.key, {
+          title: item.title, format: 'json', visibility: item.visibility,
+          content: JSON.stringify({ ...rest, request: { ...a.request, at, approved_at: at } }),
+        });
+        saved += 1;
+      } catch {
+        setActionErrors(errors => ({ ...errors, [item.key]: 'No se pudo aprobar el pedido. Probá de nuevo.' }));
+      }
+    }
+    setBusy(null);
+    if (saved) notifyLab();
+    await load();
+  };
+  const waiting = agents.filter(({ a }) => awaitingApproval(a));
 
   const remove = async (item: SpaceItem, a: Agent) => {
     if (a.trigger_id) { await request(item, a, { delete: true }); return; }
@@ -678,27 +857,36 @@ export function Agentes() {
   return <div className="agents-page">
     {error && <div className="agents-error" role="alert">{error}<button className="agents-text-button" onClick={load}>Reintentar</button></div>}
     {current && isCloud(current.a) ? <CloudDetail key={current.item.key} a={current.a} item={current.item} skills={skills} title={taskTitle(current.a, current.item.title)}
-      busy={busy === current.item.key} onChange={change => request(current.item, current.a, change)} onDelete={() => remove(current.item, current.a)} onBack={() => setSelected(null)} />
-      : current ? <AgentDetail key={current.item.key} a={current.a} title={taskTitle(current.a, current.item.title)}
-      publishedAt={current.item.updatedAt} busy={busy === current.item.key} onRequest={status => request(current.item, current.a, { status })} onSave={settings => request(current.item, current.a, { settings })} onBack={() => setSelected(null)} /> : <>
-      <div className="strategy-list-heading"><h1 className="strategy-list-title">Agentes</h1>
+      onApprove={() => approve([current])} busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onChange={change => request(current.item, current.a, change)} onDelete={() => remove(current.item, current.a)} onBack={() => setSelected(null)} />
+      : current ? <AgentDetail key={current.item.key} a={current.a} skills={skills} title={taskTitle(current.a, current.item.title)}
+      publishedAt={current.item.updatedAt} busy={busy === current.item.key} actionError={actionErrors[current.item.key]} project={project} onRequest={status => request(current.item, current.a, { status })} onSave={settings => request(current.item, current.a, { settings })} onBack={() => setSelected(null)} /> : <>
+      <div className="agents-list-heading"><h1>Agentes</h1>
         <div className="agents-actions"><button className="agents-text-button" aria-expanded={help} onClick={() => setHelp(h => !h)}><HelpCircle size={16} />Ayuda</button>
+          {waiting.length > 1 && <button className="agents-text-button" disabled={!!busy} onClick={() => { void approve(waiting); }}>Aprobar todos ({waiting.length})</button>}
           <button className="agents-text-button agents-new" onClick={() => setCreating(true)}><Plus size={16} />Nuevo agente</button>
           </div></div>
       {help && <Help />}
       <>
         {items === null && !error && <p className="agents-empty" role="status">Cargando agentes…</p>}
         {items !== null && agents.length === 0 && <div className="agents-empty-state"><h2>Todavía no tenés agentes</h2><p>Un agente hace una tarea tuya a su hora, sin que tengas nada abierto.</p><button className="agents-text-button" onClick={() => setCreating(true)}>Nuevo agente <ChevronRight size={15} /></button></div>}
-        {agents.length > 0 && <div className="performance-table strategy-list agents-table"><table>
-          <thead><tr><th>Agente</th><th>Qué hace</th><th>Cuándo</th><th>Última corrida</th><th>Estado</th></tr></thead>
-          <tbody>{agents.map(({ item, a }) => <tr className="strategy-row" key={item.key} onClick={() => setSelected(item.key)}>
-            <td className="strategy-name"><button onClick={e => { e.stopPropagation(); setSelected(item.key); }}>{taskTitle(a, item.title)}</button></td>
-            <td title={a.objective || undefined}><span className="agents-clip agents-what">{a.objective || WHAT[a.capability] || ''}</span></td>
-            <td title={scheduleText(a.schedule)}><span className="agents-clip">{scheduleText(a.schedule)}</span></td>
-            <td className={a.last_run?.failed ? 'agents-failed' : undefined}>{isCloud(a) ? (a.request?.create ? 'Creando…' : '—') : silent(a) ? 'Sin noticias de tu PC' : a.last_run ? `${when(a.last_run.at)}${a.last_run.failed ? ' · no se completó' : ''}` : 'Todavía no corrió'}{a.request_error && <span className="agents-failed"> · no se aplicó el cambio</span>}</td>
-            <td onClick={e => e.stopPropagation()}><Toggle a={a} busy={busy === item.key} onRequest={status => request(item, a, { status })} /></td>
-          </tr>)}</tbody>
-        </table></div>}
+        {agents.length > 0 && <div className="agents-table"><DataTable label="Agentes" rows={agents} rowKey={({ item }) => item.key} columns={[
+          { key: 'name', header: 'Agente', render: ({ item, a }) => {
+            const id = projectCatalog.matchedLink(item.key, a.created_at)?.projectId;
+            const linked = projectCatalog.projects.find(p => p.id === id);
+            return <><button className="agents-name" onClick={() => setSelected(item.key)}>{taskTitle(a, item.title)}</button>
+              {linked && <div className="agents-linked-label">{linked.label}</div>}</>;
+          } },
+          { key: 'purpose', header: 'Propósito', render: ({ a }) => { const p = agentPurpose(a, skills) ?? (isCloud(a) ? 'Rutina programada' : 'Ver instrucciones'); return <span className="agents-one-line" title={p}>{p}</span>; } },
+          { key: 'schedule', header: 'Cuándo corre', render: ({ a }) => scheduleText(a.schedule) },
+          { key: 'activity', header: 'Actividad', render: ({ a }) => <AgentActivity a={a} /> },
+          { key: 'run', header: 'Última corrida', render: ({ a }) => <LastRunSummary a={a} /> },
+          { key: 'status', header: 'Habilitación', render: ({ item, a }) => <>
+            <Toggle a={a} busy={busy === item.key} onRequest={status => request(item, a, { status })} />
+            {awaitingApproval(a) && <ApprovalNeeded a={a} busy={busy === item.key} onApprove={() => { void approve([{ item, a }]); }} />}
+            {actionErrors[item.key] && <p className="agents-error" role="alert">{actionErrors[item.key]}</p>}
+            {a.request_error && <AgentRequestError message={a.request_error} />}
+          </> },
+        ]} /></div>}
       </>
     </>}
     {creating && <NewCloudAgent existing={(items ?? []).map(i => i.key)} skills={skills} onCreate={create} onClose={() => setCreating(false)} />}

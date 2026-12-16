@@ -1,12 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import apiClient from '../api/client';
 import { fmtAmount, fmtCurrency, fmtPct, fmtPnl, etDateParts } from '../utils/formatters';
 import { AccountOverview, PositionLine, STRIKE_ALERT_KEY, StrikeAlertSettings, describeAccountError, fetchAccountOverview } from '../api/account';
 import { fetchSpace } from '../api/space';
 import { readStrikeSettings, saveStrikeSettings } from '../components/settings/StrikeAlertForm';
-import { NetLiqChart } from '../components/account/NetLiqChart';
-import type { Tab } from '../components/layout/TabNav';
 import './Resumen.css';
 import { setVisibleInterval } from '../utils/visibleInterval';
 import { ChatRef, useOfferRefs, visto } from '../components/lab/chatRefs';
@@ -78,7 +76,12 @@ export function Calendario({ page = false }: { page?: boolean }) {
   </section>;
 }
 
-export function Resumen(_: { onNavigate: (tab: Tab) => void }) {
+/**
+ * Las opciones de Tastytrade como una tarjeta más del detalle de la cartera (WS-0130: todas las pestañas tienen la misma
+ * forma). Capital que usan, griegas, lo que pide atención y los spreads con sus strikes y el aviso por posición. Sin
+ * opciones abiertas no se muestra; las acciones de Tastytrade van en Posiciones con las de los otros brokers.
+ */
+export function OpcionesTastytrade() {
   const [overview, setOverview] = useState<AccountOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [strike, setStrike] = useState<StrikeAlertSettings | null>(null);
@@ -99,11 +102,9 @@ export function Resumen(_: { onNavigate: (tab: Tab) => void }) {
   }, []);
   // Contexto del chat (WS-0129): la cuenta y cada posición tal como se ven.
   useOfferRefs('inicio:cuenta', overview ? accountRefs(overview) : []);
-  return <div className="rs">
-    {error && !overview && <p className="rs-alert urgent" role="alert">{error}</p>}
-    {!overview && !error && <p className="rs-empty">Leyendo la cuenta…</p>}
-    {overview && <Overview o={overview} strike={strike} onStrike={setStrike} />}
-  </div>;
+  if (error && !overview) return <section className="rs-card" aria-label="Opciones"><h2>Opciones · Tastytrade</h2><p className="rs-alert urgent" role="alert">{error}</p></section>;
+  if (!overview || !overview.positions.some(p => p.structure !== 'EQUITY')) return null;
+  return <Opciones o={overview} strike={strike} onStrike={setStrike}/>;
 }
 
 const money = (n: number) => fmtCurrency(n);
@@ -130,85 +131,43 @@ const signed = (n: number, d = 2) => `${n >= 0 ? '+' : '−'}$${Math.abs(n).toFi
 const tone = (n: number | null | undefined) => n == null ? undefined : n >= 0 ? 'pos' : 'neg';
 const STRUCTURE: Record<string, string> = { PUT_CS: 'Put spread', CALL_CS: 'Call spread', IC: 'Iron condor', EQUITY: 'Acciones' };
 
-/**
- * Inicio como el encabezado de Tastytrade o IBKR: una franja con los números de la cuenta, debajo lo que pide atención
- * y la tabla de posiciones a todo el ancho.
- */
-function Overview({ o, strike, onStrike }: { o: AccountOverview; strike: StrikeAlertSettings | null; onStrike: (s: StrikeAlertSettings) => void }) {
+function Opciones({ o, strike, onStrike }: { o: AccountOverview; strike: StrikeAlertSettings | null; onStrike: (s: StrikeAlertSettings) => void }) {
   const over = o.maxRiskPct != null && o.maxRiskLimitPct != null && o.maxRiskPct > o.maxRiskLimitPct;
   const e = o.exposure;
-  const periods = o.periods ?? [{ label: 'Hoy', pnl: o.dayPnl, pct: o.dayPnlPct }];
-  const [period, setPeriod] = useState('Hoy');
-  // El gráfico sólo recorta la serie de la API al período elegido y le suma el valor de ahora.
-  const chartPoints = useMemo(() => {
-    const now = { time: o.asOf, value: o.netLiq };
-    if (period === 'Hoy') return [...(o.intraday ?? []), now];
-    const d = new Date(o.asOf);
-    const from = period === 'Semana' ? new Date(d.getTime() - 7 * 864e5)
-      : period === 'Mes' ? new Date(d.getFullYear(), d.getMonth() - 1, d.getDate()) : new Date(d.getFullYear(), 0, 1);
-    return [...(o.history ?? []).filter(p => new Date(p.time) >= from), now];
-  }, [o, period]);
-  return <>
-    <section className="rs-card rs-hero" aria-label="Valor de la cuenta">
-      <div className="rs-hero-side">
-        <div className="rs-hero-value"><span>Valor de la cuenta</span><strong>{money(o.netLiq)}</strong></div>
-        <div className="rs-periods" role="tablist" aria-label="Resultado por período">
-          {periods.map(p => <button key={p.label} role="tab" aria-selected={period === p.label} onClick={() => setPeriod(p.label)}
-            title={p.label === 'Hoy' ? undefined : 'Diferencia del valor de la cuenta: incluye depósitos y retiros'}>
-            <span>{p.label}</span><strong className={tone(p.pnl)}>{p.pnl == null ? '—' : fmtPnl(p.pnl)}</strong>
-            <em className={tone(p.pct)}>{p.pct == null ? '' : fmtPct(p.pct)}</em></button>)}
-        </div>
-      </div>
-      <NetLiqChart points={chartPoints} up={(periods.find(p => p.label === period)?.pnl ?? 0) >= 0} label={`Valor de la cuenta, ${period.toLowerCase()}`} intraday={period === 'Hoy'} />
-    </section>
-    <div className="rs-cards">
-      <section className="rs-card" aria-label="Capital">
-        <h2>Capital</h2>
-        <div className="rs-tiles">
-          <Tile label="Poder de compra" value={money(o.buyingPower)} concept="Lo que queda para abrir posiciones" />
-          <Tile label="Margen usado" value={o.marginUsed == null ? '—' : money(o.marginUsed)}
-            concept={o.marginUsedPct == null ? 'Lo que el bróker retiene como garantía' : `${o.marginUsedPct.toFixed(0)} % de la cuenta retenido como garantía`}
-            bar={o.marginUsedPct ?? undefined} />
-          <Tile label="Riesgo máximo" value={money(o.maxRisk)} tone={over ? 'neg' : undefined}
-            concept={o.maxRiskPct == null ? 'Lo máximo que pueden perder los spreads' : `${o.maxRiskPct.toFixed(0)} % de la cuenta${o.maxRiskLimitPct != null ? ` · límite ${o.maxRiskLimitPct} %` : ''}`}
-            bar={o.maxRiskPct ?? undefined} limit={o.maxRiskLimitPct ?? undefined} />
-        </div>
-      </section>
-      <section className="rs-card" aria-label="Griegas de la cartera">
-        <h2>Griegas de la cartera</h2>
-        <div className="rs-tiles">
-          <Tile label="Delta" value={e.spyEquivalentShares == null ? '—' : `${e.spyEquivalentShares.toFixed(1)} SPY`} tone={tone(e.spyEquivalentShares)}
-            concept={e.spyEquivalentShares == null ? 'Cuánto se mueve con el mercado' : `Si SPY sube $1, la cartera ${e.spyEquivalentShares >= 0 ? 'gana' : 'pierde'} ${signed(Math.abs(e.spyEquivalentShares))}`} />
-          <Tile label="Theta" value={e.theta == null ? '—' : `${signed(e.theta)}/día`} tone={tone(e.theta)}
-            concept="Lo que se cobra por cada día que pasa" />
-          <Tile label="Vega" value={e.vega == null ? '—' : signed(e.vega)} tone={tone(e.vega)}
-            concept="Si la volatilidad sube 1 punto" />
-        </div>
-      </section>
+  const spreads = o.positions.filter(p => p.structure !== 'EQUITY');
+  return <section className="rs-card rs-lines" aria-label="Opciones">
+    <h2>Opciones · Tastytrade</h2>
+    <div className="rs-tiles rs-tiles-5">
+      <Tile label="Margen usado" value={o.marginUsed == null ? '—' : money(o.marginUsed)}
+        concept={o.marginUsedPct == null ? 'Lo que el bróker retiene como garantía' : `${o.marginUsedPct.toFixed(0)} % de la cuenta retenido como garantía`}
+        bar={o.marginUsedPct ?? undefined} />
+      <Tile label="Riesgo máximo" value={money(o.maxRisk)} tone={over ? 'neg' : undefined}
+        concept={o.maxRiskPct == null ? 'Lo máximo que pueden perder los spreads' : `${o.maxRiskPct.toFixed(0)} % de la cuenta${o.maxRiskLimitPct != null ? ` · límite ${o.maxRiskLimitPct} %` : ''}`}
+        bar={o.maxRiskPct ?? undefined} limit={o.maxRiskLimitPct ?? undefined} />
+      <Tile label="Delta" value={e.spyEquivalentShares == null ? '—' : `${e.spyEquivalentShares.toFixed(1)} SPY`} tone={tone(e.spyEquivalentShares)}
+        concept={e.spyEquivalentShares == null ? 'Cuánto se mueve con el mercado' : `Si SPY sube $1, la cuenta ${e.spyEquivalentShares >= 0 ? 'gana' : 'pierde'} ${signed(Math.abs(e.spyEquivalentShares))}`} />
+      <Tile label="Theta" value={e.theta == null ? '—' : `${signed(e.theta)}/día`} tone={tone(e.theta)}
+        concept="Lo que se cobra por cada día que pasa" />
+      <Tile label="Vega" value={e.vega == null ? '—' : signed(e.vega)} tone={tone(e.vega)}
+        concept="Si la volatilidad sube 1 punto" />
     </div>
-    {o.attention.length > 0 && <section className="rs-card rs-attention-card" aria-label="Atención">
-      <h2>Qué pide atención</h2>
+    {o.attention.length > 0 && <div className="rs-attention-card" aria-label="Atención">
       {o.attention.map(a => <div className="rs-attention" key={a.title}>
         <span className={'rs-tag ' + a.kind}>{ATTENTION_LABEL[a.kind]}</span>{a.title}</div>)}
-    </section>}
-    <section className="rs-card rs-lines" aria-label="Posiciones">
-      <h2>Posiciones</h2>
-      {o.positions.length === 0 ? <p className="rs-empty">Sin posiciones abiertas.</p> : <>
-        <div className="rs-line rs-line-head"><span>Posición</span><span>Strikes</span><span>Vence</span><span>Resultado</span><span>Delta</span><span>Theta</span><span>Objetivo</span><span>Aviso strike</span></div>
-        {Array.from(new Set(o.positions.map(p => p.symbol))).map(sym => {
-          const rows = o.positions.filter(p => p.symbol === sym);
-          const pnl = rows.every(r => r.pnl != null) ? rows.reduce((a, r) => a + (r.pnl ?? 0), 0) : null;
-          const risk = o.exposure.byUnderlying.find(u => u.symbol === sym)?.maxRisk;
-          return <div key={sym} className="rs-group" role="group" aria-label={`Posiciones en ${sym}`}>
-            <div className="rs-group-head"><b>{sym}</b>{rows[0].spot != null && <span>{money(rows[0].spot)}</span>}
-              {pnl != null && <span className={tone(pnl)}>{fmtPnl(pnl)}</span>}
-              {risk != null && risk > 0 && <span>riesgo {money(risk)}</span>}</div>
-            {rows.map(p => <PositionLineRow key={p.id} p={p} strike={strike} onStrike={onStrike} />)}
-          </div>;
-        })}
-      </>}
-    </section>
-  </>;
+    </div>}
+    <div className="rs-line rs-line-head"><span>Posición</span><span>Strikes</span><span>Vence</span><span>Resultado</span><span>Delta</span><span>Theta</span><span>Objetivo</span><span>Aviso strike</span></div>
+    {Array.from(new Set(spreads.map(p => p.symbol))).map(sym => {
+      const rows = spreads.filter(p => p.symbol === sym);
+      const pnl = rows.every(r => r.pnl != null) ? rows.reduce((a, r) => a + (r.pnl ?? 0), 0) : null;
+      const risk = o.exposure.byUnderlying.find(u => u.symbol === sym)?.maxRisk;
+      return <div key={sym} className="rs-group" role="group" aria-label={`Posiciones en ${sym}`}>
+        <div className="rs-group-head"><b>{sym}</b>{rows[0].spot != null && <span>{money(rows[0].spot)}</span>}
+          {pnl != null && <span className={tone(pnl)}>{fmtPnl(pnl)}</span>}
+          {risk != null && risk > 0 && <span>riesgo {money(risk)}</span>}</div>
+        {rows.map(p => <PositionLineRow key={p.id} p={p} strike={strike} onStrike={onStrike} />)}
+      </div>;
+    })}
+  </section>;
 }
 
 /** Un número grande con su concepto escrito al lado (owner 15/10: «números grandes y conceptos visibles»). */

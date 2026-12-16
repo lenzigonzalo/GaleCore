@@ -101,8 +101,12 @@ Pedidos de un comando, sin skill:
 
 Sólo lectura: `galecore get account.overview` y `account.spreads` (Tastytrade); «¿cómo está mi cartera?» con todos los
 brokers en dólares, `account.portfolio` (IBKR es dato de cierre; un broker caído se dice). Todo número de ahí es
-«cuenta real», aparte de lo simulado y nunca sumado.
-Con las fotos diarias de cierre: `account.portfolio_changes` (operaciones **aproximadas**: cambió la cantidad, al precio de la foto), `account.idle_cash` (efectivo y hace cuántos días no se mueve), `account.portfolio_history` (total por día desde que hay fotos) y `account.exposure underlying=SPY` (acción + CEDEAR + opciones por delta, en vivo).
+«cuenta real», aparte de lo simulado y nunca sumado. El efectivo no es lo disponible para operar (`availableUsd`; IBKR
+no lo informa y se dice), y la cartera se separa por ámbito (exterior / local) y moneda (USD / ARS) en `byScopeCurrency`.
+Con las fotos diarias de cierre: `account.portfolio_changes` (operaciones **aproximadas**: cambió la cantidad, al precio de la foto), `account.idle_cash` (efectivo y hace cuántos días no se mueve), `account.portfolio_history` (total por día desde que hay fotos; un día `comparable=false` es una corrección de valuación: el salto no es rendimiento ni depósito y no se mide variación cruzándolo) y `account.exposure` (en vivo; sin `underlying`, toda la cartera por subyacente con bonos, fondos y efectivo aparte; con `underlying=SPY`, sólo ese).
+Operaciones reales y rendimiento de un período: `account.activity` con `period=day|week|month|year` y, si hace falta,
+`broker` (lo que informa cada broker, con su id y agrupado por orden; ganancia y % sin depósitos ni retiros, que se
+dan aparte; el % de IBKR se controla contra el suyo). Para «¿qué operé?» va ésta, no `account.portfolio_changes`.
 - **Sin topes:** se lee y se describe (valor, riesgo abierto, qué falta medir), sin chequear límites. Un tope que el
   trader escribió en su Memoria sí cuenta, diciendo de dónde viene. `capital --real --symbol --width --credit
   [--contracts]` da la pérdida máxima de un candidato y su peso; lo que se opera en Tastytrade no pasa por GaleCore.

@@ -108,6 +108,16 @@ if [[ -f "$LAB_DIR/deploy/galecore-lab@.service" ]]; then
   fi
 fi
 
+# WS-0133: Claude Code (el motor del chat y de los agentes en la nube) se actualiza con cada deploy, no solo: un
+# cambio de versión llega cuando alguien está mirando producción. Si npm falla, sigue la versión instalada.
+echo "==> Actualizando Claude Code"
+before="$(claude --version 2>/dev/null || echo 'sin instalar')"
+if timeout 300 npm install -g --no-fund --no-audit @anthropic-ai/claude-code@latest >/dev/null 2>&1; then
+  echo "    Claude Code: $before -> $(claude --version 2>/dev/null || echo '?')"
+else
+  echo "    AVISO: no se pudo actualizar Claude Code; sigue $before" >&2
+fi
+
 echo "==> Reiniciando instancias"
 for instance in "${INSTANCES[@]}"; do
   if systemctl is-enabled --quiet "galecore-lab@${instance}.service"; then

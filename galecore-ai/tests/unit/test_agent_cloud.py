@@ -116,7 +116,8 @@ def test_new_then_body_then_applied_registers_the_routine(galecore, lab):  # noq
     assert "08:00" in p["schedule"]
     assert p["request"]["create"]["id"] == "Resumen diario"
     assert ac.pending(client) == [{"key": "resumen-diario", "name": "Resumen diario", "requests": ["create"],
-                                  "at": "2026-11-09T00:00:00+00:00"}]
+                                  "at": "2026-11-09T00:00:00+00:00", "approved": False, "clicked": False, "trigger_id": None,
+                                  "routine_name": "GaleCore - Resumen diario"}]
     with pytest.raises(ac.AgentCloudError, match="Falta configurar el entorno de los agentes en la nube"):
         ac.body(client, "resumen-diario")
     configured(lab)
@@ -234,6 +235,52 @@ def test_run_without_a_routine_and_failed_application(galecore, lab):  # noqa: F
     o = piece_of(fake, "otro")
     assert o["status"] == "pending" and "request" not in o and o["request_error"] == "la API de rutinas rechazó el cuerpo"
     assert [(p["key"], p["requests"]) for p in ac.pending(client)] == [("resumen-diario", ["run"])]
+
+
+def test_ws0133_approved_is_the_monitor_click_or_a_pause_only(galecore):  # noqa: F811
+    at = "2026-12-15T12:00:00+00:00"
+    assert ac.approved({"create": {"id": "x"}, "at": at, "approved_at": at})
+    assert not ac.approved({"create": {"id": "x"}, "at": at})                          # from the chat: waits
+    assert not ac.approved({"settings": {}, "at": "2026-12-15T13:00:00+00:00", "approved_at": at})   # a newer request
+    assert not ac.approved({"approved_at": None})
+    assert ac.approved({"status": "paused", "at": at})                                   # pausing needs no click
+    assert not ac.approved({"status": "active", "at": at})
+    assert not ac.approved({"status": "paused", "run": True, "at": at})
+    assert not ac.approved({"status": "paused", "delete": True, "at": at})
+    fake, client = galecore
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    assert ac.pending(client)[0]["approved"] is False
+    p = piece_of(fake)
+    client.put("agent", "resumen-diario", title="Resumen diario", fmt="json",
+               content=json.dumps({**p, "request": {**p["request"], "approved_at": p["request"]["at"]}}))
+    assert ac.pending(client)[0]["approved"] is True and ac.pending(client)[0]["clicked"] is True
+    ac.set_status(client, "resumen-diario", "paused")      # from the chat: approved without a click, only to pause
+    assert ac.pending(client)[0]["clicked"] is False
+
+
+def test_ws0133_a_pause_from_the_chat_only_disables_the_routine(galecore, lab):  # noqa: F811
+    _, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+    ac.set_status(client, "resumen-diario", "paused")
+    item = ac.pending(client)[0]
+    assert item["approved"] is True and item["clicked"] is False
+    # lo único que lab-approve.js deja pasar sin clic
+    assert ac.body(client, "resumen-diario", NOV) == {"action": "update", "trigger_id": "trig_1", "body": {"enabled": False}}
+
+
+def test_ws0133_a_run_kept_for_the_next_pass_keeps_its_approval(galecore, lab):  # noqa: F811
+    fake, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+    at = _now()
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**piece_of(fake), "request": {"settings": {}, "run": True, "at": at, "approved_at": at}}))
+    ac.applied(client, "resumen-diario")
+    assert piece_of(fake)["request"] == {"run": True, "at": at, "approved_at": at}
+    assert ac.pending(client)[0]["approved"] is True
 
 
 def test_a_piece_that_moved_while_applying_is_left_for_the_next_pass(galecore, monkeypatch):  # noqa: F811
