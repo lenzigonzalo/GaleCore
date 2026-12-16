@@ -60,7 +60,9 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
   }
   const prompt = items => {
     const skill = fs.readFileSync(skillFile, 'utf8');
-    return 'Seguí esta skill para aplicar los agentes en la nube pendientes.\n\n' + skill + '\n\nAplicá ahora la entrada 2 (aplicar pendientes) a estos agentes, uno por uno: ' + items.map(i => i.key).join(', ') + '.';
+    const retry = items.filter(i => i.created_before).map(i => i.key);
+    return 'Seguí esta skill para aplicar los agentes en la nube pendientes.\n\n' + skill + '\n\nAplicá ahora la entrada 2 (aplicar pendientes) a estos agentes, uno por uno: ' + items.map(i => i.key).join(', ') + '.'
+      + (retry.length ? '\nCreate anterior sin confirmar (buscá su rutina por nombre antes de crear): ' + retry.join(', ') + '.' : '');
   };
   // 'idle' (nada para aplicar), 'busy' (ya hay una aplicación o no hay motor Claude), 'done' o 'failed' (el proceso salió con error o se pasó de tiempo).
   // `fromMonitor`: sólo un botón de la página Agentes (POST /agents/apply) aplica los agentes locales; el fin de turno
@@ -73,8 +75,10 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
       if (fromMonitor) await local().catch(() => {});
       if (!binary) return 'busy';
       // WS-0133: sólo lo aprobado (clic en Agentes o una pausa); lo demás espera la aprobación, sin error.
-      const items = (await pending()).filter(i => i.approved)
-        .map(i => created.has(i.key) && !i.trigger_id ? { ...i, created_before: true } : i);
+      const approved = (await pending()).filter(i => i.approved);
+      // Un agente que se borra deja de tener «create anterior»: si se crea otro con la misma clave, se crea de cero.
+      for (const i of approved) if ((i.requests || []).includes('delete')) created.delete(i.key);
+      const items = approved.map(i => created.has(i.key) && !i.trigger_id ? { ...i, created_before: true } : i);
       if (!items.length) return 'idle';
       // Cualquier falla (skill que no se lee, proceso que no arranca) termina en giveUp: el monitor la muestra.
       let out = '', err = '', dir = null, createdFile = null;
