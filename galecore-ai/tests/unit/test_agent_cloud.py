@@ -117,7 +117,7 @@ def test_new_then_body_then_applied_registers_the_routine(galecore, lab):  # noq
     assert p["request"]["create"]["id"] == "Resumen diario"
     assert ac.pending(client) == [{"key": "resumen-diario", "name": "Resumen diario", "requests": ["create"],
                                   "at": "2026-11-09T00:00:00+00:00", "approved": False, "clicked": False, "trigger_id": None,
-                                  "routine_name": "GaleCore - Resumen diario"}]
+                                  "recreate": False, "routine_name": "GaleCore - Resumen diario"}]
     with pytest.raises(ac.AgentCloudError, match="Falta configurar el entorno de los agentes en la nube"):
         ac.body(client, "resumen-diario")
     configured(lab)
@@ -215,10 +215,12 @@ def test_a_run_asked_with_a_change_is_kept_for_the_next_pass(galecore, lab):  # 
     at = _now()
     client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
         {**piece_of(fake), "request": {"status": "paused", "run": True, "at": at}}))
-    ac.applied(client, "resumen-diario")
+    later = datetime(2026, 12, 16, 13, 0, tzinfo=UTC)
+    ac.applied(client, "resumen-diario", now=later)
     ac._save_config({**ac._config(), "agent_key": "gca_old"})
     p = piece_of(fake)
-    assert p["status"] == "paused" and p["request"] == {"run": True, "at": at}
+    # BF-0036: the run left for the next pass gets its own `at` (the Lab runs it at once); not clicked, not approved
+    assert p["status"] == "paused" and p["request"] == {"run": True, "at": later.isoformat()}
     assert ac.body(client, "resumen-diario") == {"action": "run", "trigger_id": "trig_1"}
 
 
@@ -278,8 +280,9 @@ def test_ws0133_a_run_kept_for_the_next_pass_keeps_its_approval(galecore, lab): 
     at = _now()
     client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
         {**piece_of(fake), "request": {"settings": {}, "run": True, "at": at, "approved_at": at}}))
-    ac.applied(client, "resumen-diario")
-    assert piece_of(fake)["request"] == {"run": True, "at": at, "approved_at": at}
+    later = datetime(2026, 12, 16, 13, 0, tzinfo=UTC)
+    ac.applied(client, "resumen-diario", now=later)
+    assert piece_of(fake)["request"] == {"run": True, "at": later.isoformat(), "approved_at": later.isoformat()}
     assert ac.pending(client)[0]["approved"] is True
 
 
@@ -625,3 +628,34 @@ def test_bf0036_cli_applied_takes_routine_missing(galecore, lab, monkeypatch, ca
     assert stop.value.code == 0
     assert out["agent"] == "resumen-diario" and out["trigger_id"] is None and out["error"] is None
     assert piece_of(fake)["trigger_id"] is None
+
+
+def test_bf0036_recreate_is_marked_and_never_approves_what_the_trader_did_not(galecore, lab):  # noqa: F811
+    fake, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    with pytest.raises(ac.AgentCloudError, match="no tiene rutina"):           # never had one: nothing to replace
+        ac.applied(client, "resumen-diario", routine_missing=True)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**piece_of(fake), "request": {"settings": {"objective": "Resumí QQQ"}, "at": "T1"}}))   # from the chat, no click
+    ac.applied(client, "resumen-diario", routine_missing=True)
+    [item] = ac.pending(client)
+    assert item["approved"] is False and item["clicked"] is False and item["recreate"] is True
+    assert "approved_at" not in piece_of(fake)["request"]
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**piece_of(fake), "request": {**piece_of(fake)["request"], "approved_at": piece_of(fake)["request"]["at"]}}))
+    assert ac.pending(client)[0]["approved"] is True                        # approved by its click in Agentes
+    ac.applied(client, "resumen-diario", "trig_2", "https://x/trig_2")
+    p = piece_of(fake)
+    assert p["trigger_id"] == "trig_2" and "routine_lost" not in p and ac.pending(client) == []
+
+
+def test_bf0036_routine_missing_without_a_request_only_forgets_the_routine(galecore, lab):  # noqa: F811
+    fake, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+    ac.applied(client, "resumen-diario", routine_missing=True)
+    p = piece_of(fake)
+    assert p["trigger_id"] is None and "request" not in p and "routine_lost" not in p and ac.pending(client) == []

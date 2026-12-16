@@ -66,8 +66,10 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
   const prompt = items => {
     const skill = fs.readFileSync(skillFile, 'utf8');
     const retry = items.filter(i => i.created_before).map(i => i.key);
+    const lost = items.filter(i => i.recreate && !i.created_before).map(i => i.key);
     return 'Seguí esta skill para aplicar los agentes en la nube pendientes.\n\n' + skill + '\n\nAplicá ahora la entrada 2 (aplicar pendientes) a estos agentes, uno por uno: ' + items.map(i => i.key).join(', ') + '.'
-      + (retry.length ? '\nCreate anterior sin confirmar (buscá su rutina por nombre antes de crear): ' + retry.join(', ') + '.' : '');
+      + (retry.length ? '\nCreate anterior sin confirmar (buscá su rutina por nombre antes de crear): ' + retry.join(', ') + '.' : '')
+      + (lost.length ? '\nRutina borrada en claude.ai (mirá la lista antes de crearla de nuevo): ' + lost.join(', ') + '.' : '');
   };
   // 'idle' (nada para aplicar), 'busy' (ya hay una aplicación o no hay motor Claude), 'done' o 'failed' (el proceso salió con error o se pasó de tiempo).
   // `fromMonitor`: sólo un botón de la página Agentes (POST /agents/apply) aplica los agentes locales; el fin de turno

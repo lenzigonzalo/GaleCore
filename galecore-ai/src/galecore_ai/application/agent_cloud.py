@@ -275,7 +275,7 @@ def pending(client: SpaceClient) -> list[dict]:
         out.append({"key": item["key"], "name": c.get("id"), "requests": [k for k in REQUEST_KEYS if _asked(req, k)],
                     "at": req.get("at"), "approved": approved(req),
                     "clicked": bool(req.get("at")) and req.get("approved_at") == req.get("at"),
-                    "trigger_id": c.get("trigger_id"),
+                    "trigger_id": c.get("trigger_id"), "recreate": bool(c.get("routine_lost")),
                     "routine_name": f"GaleCore - {effective(c).get('id')}"})
     return out
 
@@ -344,12 +344,16 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
         client.delete("agent", key)
         return {"agent": key, "deleted": True}
     if routine_missing:
+        if not content.get("trigger_id"):
+            raise AgentCloudError("El agente no tiene rutina: no hay una rutina borrada que reemplazar.")
         piece = {k: v for k, v in content.items() if k not in ("request", "request_error", "trigger_id", "routine_url")}
         piece["trigger_id"] = None
         pause_only = req.get("status") == "paused" and not any(_asked(req, k) for k in REQUEST_KEYS if k != "status")
         if pause_only:
             piece["status"] = "paused"
-        else:
+        elif any(_asked(req, k) for k in REQUEST_KEYS):
+            # Before creating it again the Lab checks the list (`recreate`): if it is still there, nothing is duplicated.
+            piece["routine_lost"] = True
             # The trader's click approved this request; a new routine is how it is carried out, so it stays approved
             # (new `at`, so the Lab sees it as new and goes on in its next pass).
             at = (now or datetime.now(UTC)).isoformat()
@@ -362,15 +366,18 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
         piece = {k: v for k, v in content.items() if k not in ("request", "request_error")} | {"request_error": error[:300]}
     else:
         piece = effective(content)
+        piece.pop("routine_lost", None)
         if piece.get("status") == "pending":
             piece["status"] = "active"
         for k, v in (("trigger_id", trigger_id), ("routine_url", url)):
             if v:
                 piece[k] = v
         if req.get("run") and any(_asked(req, k) for k in ("create", "settings", "status")):
-            # the run was asked too: the next pass runs it, with the same approval
-            piece["request"] = {"run": True, "at": req.get("at"),
-                                **({"approved_at": req["approved_at"]} if req.get("approved_at") else {})}
+            # The run was asked too: the next pass runs it, with the same approval. BF-0036: under a new `at`, so the
+            # Lab sees it as new and runs it at once instead of taking it for a request it could not apply.
+            clicked = bool(req.get("at")) and req.get("approved_at") == req.get("at")
+            at = (now or datetime.now(UTC)).isoformat()
+            piece["request"] = {"run": True, "at": at, **({"approved_at": at} if clicked else {})}
     out = space.sync(client, [{"kind": "agent", "key": key, "title": item["title"], "format": "json",
                                "visibility": item.get("visibility", "private"),
                                "content": json.dumps(piece, ensure_ascii=False)}], seen)
