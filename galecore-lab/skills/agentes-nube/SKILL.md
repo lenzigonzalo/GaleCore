@@ -22,7 +22,7 @@ Todos los comandos son `python -m galecore_ai.adapters.cli agent …`.
 
 ## Entrada 2: aplicar pendientes (sólo el Lab, sin chat)
 
-El Lab te pasa sólo los pedidos que el trader aprobó, y una herramienta de permisos deja pasar sólo esos. Si `RemoteTrigger` rechaza un pedido por falta de aprobación, no lo reintentes: pasalo con `agent applied <clave> --error "<el mensaje>"`.
+El Lab te pasa sólo los pedidos que el trader aprobó, y una herramienta de permisos deja pasar sólo esos. Si `RemoteTrigger` rechaza un pedido por falta de aprobación, no lo reintentes: pasalo con `agent applied <clave> --error "<el mensaje>"`. La única excepción: si el rechazo dice «Falta mirar la lista», hacé `RemoteTrigger` `list` y seguí el paso 2 (si la rutina con ese nombre no está, volvé a pedir el `create` una vez).
 
 Por cada agente que te pasó el Lab:
 
