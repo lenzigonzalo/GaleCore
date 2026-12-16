@@ -324,6 +324,26 @@ test('BF-0036: a los 20 s le vuelve a avisar al Lab, así un aviso perdido no de
   } finally { jest.useRealTimers(); }
 });
 
+test('BF-0036: mientras un pedido aprobado se aplica, la lista se relee sola cada 15 s y deja de hacerlo al aplicarse', async () => {
+  jest.useFakeTimers();
+  try {
+    const at = new Date().toISOString();
+    const creating = { ...cloud, status: 'pending', trigger_id: null, request: { create: { id: 'Resumen diario' }, at, approved_at: at } };
+    (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...cloudItem, content: JSON.stringify(creating) }], shared: [] });
+    render(<Agentes />);
+    expect(await screen.findByText('Creando…')).toBeInTheDocument();
+    const reads = () => (fetchSpace as jest.Mock).mock.calls.filter(c => c[0] === 'agent').length;
+    const before = reads();
+    (fetchSpace as jest.Mock).mockResolvedValue({ items: [cloudItem], shared: [] });   // el Lab ya la creó
+    await act(async () => { jest.advanceTimersByTime(15_000); });
+    await waitFor(() => expect(screen.queryByText('Creando…')).not.toBeInTheDocument());
+    const after = reads();
+    expect(after).toBe(before + 1);
+    await act(async () => { jest.advanceTimersByTime(60_000); });
+    expect(reads()).toBe(after);                                    // sin pedidos en curso, no relee
+  } finally { jest.useRealTimers(); }
+});
+
 test('WS-0133: cada clic sobre un agente en la nube deja su pedido aprobado', async () => {
   await openCloud();
   await screen.findByText('Completada');
