@@ -28,9 +28,17 @@ test('crear sólo la rutina aprobada con su nombre', () => {
   const state = fresh();
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');   // no se duplica
-  // Creada en una pasada anterior sin que llegara el trigger_id: el reintento no crea otra.
+  // Creada en una pasada anterior sin que llegara el trigger_id: sin mirar antes la lista, no crea otra.
   const before = [{ ...ITEMS[0], created_before: true }];
   assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), fresh()).behavior, 'deny');
+});
+
+test('un create que no prosperó se puede reintentar después de mirar la lista (no queda trabado)', () => {
+  const before = [{ ...ITEMS[0], created_before: true }];
+  const state = fresh();
+  assert.equal(decide(before, RT({ action: 'list' }), state).behavior, 'allow');
+  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
+  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');  // una vez
 });
 
 test('cambiar o ejecutar sólo una rutina con clic; una pausa sin clic sólo deshabilita', () => {

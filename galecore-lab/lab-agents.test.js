@@ -93,6 +93,32 @@ test('WS-0133: la rutina que se dejó crear no se vuelve a crear en la pasada si
   await agents.applyOnce();
   assert.equal(passes[0][0].created_before, undefined);
   assert.equal(passes[1][0].created_before, true);
+  assert.doesNotMatch(calls.spawn[0].args[1], /create anterior sin confirmar/i);
+  assert.match(calls.spawn[1].args[1], /Create anterior sin confirmar \(buscá su rutina por nombre antes de crear\): a\./);
+});
+
+test('WS-0133: borrar el agente olvida el create anterior (otro con la misma clave se crea de cero)', async t => {
+  const passes = [];
+  let pass = 0;
+  const byPass = [
+    [{ key: 'a', at: 'T1', approved: true, clicked: true, trigger_id: null, requests: ['create'] }],
+    [{ key: 'a', at: 'T2', approved: true, clicked: true, trigger_id: null, requests: ['delete'] }],
+    [{ key: 'a', at: 'T3', approved: true, clicked: true, trigger_id: null, requests: ['create'] }],
+  ];
+  const { agents, calls } = setup(t, { pending: () => byPass[Math.min(pass, 2)] });
+  const realSpawn = calls.spawn.push.bind(calls.spawn);
+  calls.spawn.push = entry => {
+    const server = JSON.parse(fs.readFileSync(entry.args[entry.args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.galecore_aprobar;
+    passes.push(JSON.parse(fs.readFileSync(server.args[1], 'utf8')));
+    if (pass === 0) fs.writeFileSync(server.args[2], JSON.stringify(['a']));
+    pass += 1;
+    return realSpawn(entry);
+  };
+  await agents.applyOnce();
+  await agents.applyOnce();
+  await agents.applyOnce();
+  assert.equal(passes.length, 3);
+  assert.equal(passes[2][0].created_before, undefined);
 });
 
 test('lo que sigue pendiente con el mismo pedido queda con error; si el pedido cambió, no se toca', async t => {
