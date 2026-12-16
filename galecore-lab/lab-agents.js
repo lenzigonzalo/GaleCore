@@ -51,12 +51,17 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
     } catch { return clean(out).slice(-200); }
   };
   // Lo que sigue pendiente con el mismo pedido (`at`) después del intento no se relanza: queda con error.
+  // Devuelve lo aprobado que apareció durante la pasada (BF-0036: una rutina borrada en claude.ai deja su pedido de
+  // nuevo, aprobado, para crearla), así el Lab sigue enseguida en vez de esperar al próximo pedido.
   async function giveUp(before, detail) {
     const error = detail ? `El Lab no pudo aplicar el pedido. Detalle: ${detail}` : NOT_APPLIED;
+    const fresh = [];
     for (const item of await pending()) {
       const was = before.find(b => b.key === item.key);
       if (was && was.at === item.at) await run(['applied', item.key, '--error', error]);
+      else if (item.approved) fresh.push(item.key);
     }
+    return fresh;
   }
   const prompt = items => {
     const skill = fs.readFileSync(skillFile, 'utf8');
@@ -68,7 +73,9 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
   // `fromMonitor`: sólo un botón de la página Agentes (POST /agents/apply) aplica los agentes locales; el fin de turno
   // del chat y el arranque no, porque cada pasada lee los agentes de Supabase (egress).
   let againLocal = false;
-  async function applyOnce({ fromMonitor = false } = {}) {
+  let nextIsFollowUp = false;
+  let chained = 0;          // BF-0036: pasadas seguidas por lo que dejó la anterior (tope 2, nunca un bucle)
+  async function applyOnce({ fromMonitor = false, followUp = false } = {}) {
     if (running) { again = true; againLocal = againLocal || fromMonitor; return 'busy'; }
     running = true;
     try {
@@ -111,11 +118,17 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
       });
       try { for (const key of JSON.parse(fs.readFileSync(createdFile, 'utf8'))) created.add(key); } catch { /* no se creó nada */ }
       if (dir) fs.rmSync(dir, { recursive: true, force: true });
-      await giveUp(items, out || err ? cause(out || err) : '');
+      const fresh = await giveUp(items, out || err ? cause(out || err) : '');
+      chained = followUp ? chained + 1 : 0;
+      if (fresh.length && chained < 2) { again = true; nextIsFollowUp = true; }
       return outcome;
     } finally {
       running = false;
-      if (again) { const withLocal = againLocal; again = false; againLocal = false; applyOnce({ fromMonitor: withLocal }).catch(() => {}); }
+      if (again) {
+        const withLocal = againLocal, follow = nextIsFollowUp;
+        again = false; againLocal = false; nextIsFollowUp = false;
+        applyOnce({ fromMonitor: withLocal, followUp: follow }).catch(() => {});
+      }
     }
   }
   // BF-0023: sin intervalo. Aplica al arrancar el Lab; después sólo cuando alguien pide algo (monitor: POST /agents/apply, chat: fin de turno).
@@ -124,7 +137,7 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
     started = true;
     applyOnce().catch(() => {});
   };
-  const stop = () => { started = false; again = false; againLocal = false; };
+  const stop = () => { started = false; again = false; againLocal = false; nextIsFollowUp = false; };
   return { applyOnce, start, stop, isBusy: () => running };
 }
 

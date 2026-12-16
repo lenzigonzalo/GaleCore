@@ -327,19 +327,38 @@ def body(client: SpaceClient, key: str, today: date | None = None) -> dict:
 
 
 def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: str | None = None,
-            error: str | None = None) -> dict:
+            error: str | None = None, routine_missing: bool = False, now: datetime | None = None) -> dict:
     """The Lab did (or failed) what `body` said: store the routine's id and link and clear the request.
 
     With an error the piece keeps what it had and shows `request_error`. A piece that moved meanwhile (the monitor
     wrote a new request) is left for the next pass.
+
+    BF-0036: `routine_missing` = the routine was deleted in claude.ai. The agent forgets it: a delete removes the
+    piece, a pause leaves it paused without a routine, and anything else (activate, edit, run) keeps the request,
+    approved as it was, so the Lab creates a new routine with the piece's settings (and runs it after, if asked).
     """
     item, content = _find(client, key)
     seen = {("agent", key): item["version"]}
     req = content.get("request") if isinstance(content.get("request"), dict) else {}
-    if req.get("delete") and not error:
+    if req.get("delete") and (not error or routine_missing):
         client.delete("agent", key)
         return {"agent": key, "deleted": True}
-    if error:
+    if routine_missing:
+        piece = {k: v for k, v in content.items() if k not in ("request", "request_error", "trigger_id", "routine_url")}
+        piece["trigger_id"] = None
+        pause_only = req.get("status") == "paused" and not any(_asked(req, k) for k in REQUEST_KEYS if k != "status")
+        if pause_only:
+            piece["status"] = "paused"
+        else:
+            # The trader's click approved this request; a new routine is how it is carried out, so it stays approved
+            # (new `at`, so the Lab sees it as new and goes on in its next pass).
+            at = (now or datetime.now(UTC)).isoformat()
+            again = {k: v for k, v in req.items() if k not in ("at", "approved_at")}
+            if again.get("run") and not any(_asked(again, k) for k in ("create", "settings", "status")):
+                again["settings"] = {}                    # run-only: rewrite (create) first, run on the next pass
+            clicked = bool(req.get("at")) and req.get("approved_at") == req.get("at")
+            piece["request"] = {**again, "at": at, **({"approved_at": at} if clicked else {})}
+    elif error:
         piece = {k: v for k, v in content.items() if k not in ("request", "request_error")} | {"request_error": error[:300]}
     else:
         piece = effective(content)

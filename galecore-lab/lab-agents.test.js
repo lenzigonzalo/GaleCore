@@ -114,9 +114,9 @@ test('WS-0133: borrar el agente olvida el create anterior (otro con la misma cla
     pass += 1;
     return realSpawn(entry);
   };
+  // Cada pasada deja el pedido siguiente (otro `at`): el Lab encadena las tres solo (BF-0036).
   await agents.applyOnce();
-  await agents.applyOnce();
-  await agents.applyOnce();
+  for (let i = 0; i < 100 && (agents.isBusy() || passes.length < 3); i++) await new Promise(r => setTimeout(r, 10));
   assert.equal(passes.length, 3);
   assert.equal(passes[2][0].created_before, undefined);
 });
@@ -242,4 +242,27 @@ test('WS-0119: sólo un botón del monitor aplica los agentes locales (sin model
   const conMotor = createAgents({ root, environment: () => ({}), binary: 'claude', execute, side: 'pc' });
   assert.equal(await conMotor.applyOnce({ fromMonitor: true }), 'idle');       // el error local no frena lo de la nube: sigue con `agent pending`
   assert.deepEqual(calls.map(c => c.args), ['-B -m galecore_ai.adapters.cli space agents --side pc', '-B -m galecore_ai.adapters.cli agent pending']);
+});
+
+test('BF-0036: lo aprobado que deja una pasada (rutina borrada en claude.ai) se aplica enseguida, con tope', async t => {
+  // Cada «agent pending» devuelve un pedido aprobado con otro `at`: como si cada pasada dejara uno nuevo.
+  let n = 0;
+  const { agents, calls } = setup(t, { pending: c => {
+    if (!/ agent pending$/.test(c.cli[c.cli.length - 1])) return [];
+    n += 1;
+    return [{ key: 'a', at: `T${n}`, approved: true, clicked: true, trigger_id: null }];
+  } });
+  await agents.applyOnce();
+  for (let i = 0; i < 50 && agents.isBusy(); i++) await new Promise(r => setTimeout(r, 10));
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+  for (let i = 0; i < 50 && agents.isBusy(); i++) await new Promise(r => setTimeout(r, 10));
+  assert.equal(calls.spawn.length, 3);                                    // la pasada original y dos seguidas, no más
+  assert.equal(calls.cli.filter(c => / agent applied /.test(c)).length, 0);  // lo nuevo no se marca con error
+});
+
+test('BF-0036: sin nada nuevo al terminar, no hay pasada extra', async t => {
+  const { agents, calls } = setup(t, { pending: [{ key: 'a', at: 'T1', approved: true, clicked: true }] });
+  await agents.applyOnce();
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+  assert.equal(calls.spawn.length, 1);
 });
