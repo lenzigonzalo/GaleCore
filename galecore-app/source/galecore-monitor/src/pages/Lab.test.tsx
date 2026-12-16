@@ -144,3 +144,13 @@ test('contexto del chat: el «+» suma lo que muestran las vistas, viaja estruct
  await waitFor(()=>expect(labRequest).toHaveBeenCalledWith('/chats/chat-1/messages',{text:'¿La reduzco?',refs:[ref],mode:'workspace-write',attachments:[]}));
  expect(useChatRefs.getState().attached['spy/chat-1'].map(r=>r.id)).toEqual(['posicion:ibkr:SPY']);   // sigue con la conversación
 });
+
+test('WS-0144: desde Vínculos de Mercado abre la estrategia o la ficha del agente dentro del proyecto',async()=>{
+ (labRequest as jest.Mock).mockImplementation(async(path:string)=>{if(path==='/workspaces')return {projects,chats:[],providers:[{id:'codex',label:'Codex',installed:true}]};
+  if(path.endsWith('/overview'))return {project:'spy',agents:[{id:'vigia',name:'Revisa SPY',schedule:'diario',runs_on:'pc',status:'active',runs:[]}],boards:[],files:[],chats:[],strategies:[{id:'spy_spec',name:'spy_spec',stage:'idea',mode:null,updated:null}]};
+  return {};});
+ const {rerender}=render(<Lab embedded projectRequest={{id:'spy',sequence:1,open:{type:'strat',id:'spy_spec'}}} onMonitor={()=>{}}/>);
+ expect(await screen.findByText('Seguimiento del proyecto')).toHaveAttribute('data-strategy','spy_spec');
+ rerender(<Lab embedded projectRequest={{id:'spy',sequence:2,open:{type:'agent',id:'vigia'}}} onMonitor={()=>{}}/>);
+ expect(await screen.findByRole('button',{name:'Volver a Estrategia SPY'})).toBeInTheDocument();
+});

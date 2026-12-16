@@ -611,6 +611,43 @@ public class PortfolioHistoryTests
         Assert.Equal(PutOcc, Assert.Single(r.Missing).Symbol);
     }
 
+    [Fact]
+    public async Task WS0144_la_exposicion_a_un_subyacente_es_de_quien_pregunta_y_nunca_trae_la_cartera_de_otro()
+    {
+        // Dos usuarios sobre el mismo símbolo, cada uno en su pedido (el sub del JWT): A tiene SPY y una call; B, sólo QQQ.
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var brokers = NewBrokers(ct => Task.FromResult<(AccountBalancesResponse, AccountPositionsResponse)>(CurrentUserScope.Current == a
+            ? (new AccountBalancesResponse { AccountNumber = "A-ana", CashBalance = 0m }, new AccountPositionsResponse { Positions = new()
+              {
+                  new() { AccountNumber = "A-ana", Symbol = "SPY", InstrumentType = "Equity", Quantity = 10, QuantityDirection = "Long", ClosePrice = 500m, AverageOpenPrice = 450m, Multiplier = 1m },
+                  new() { AccountNumber = "A-ana", Symbol = CallOcc, InstrumentType = "Equity Option", UnderlyingSymbol = "SPY", Quantity = 1, QuantityDirection = "Long", ClosePrice = 5m, AverageOpenPrice = 4m, Multiplier = 100m },
+              } })
+            : (new AccountBalancesResponse { AccountNumber = "B-beto", CashBalance = 0m }, new AccountPositionsResponse { Positions = new()
+              {
+                  new() { AccountNumber = "B-beto", Symbol = "QQQ", InstrumentType = "Equity", Quantity = 3, QuantityDirection = "Long", ClosePrice = 400m, AverageOpenPrice = 380m, Multiplier = 1m },
+              } })));
+        var deltas = new List<string>();
+        var insights = new PortfolioInsightsService(brokers, null, (occ, _) => { deltas.Add(occ); return Task.FromResult<decimal?>(0.5m); },
+            (_, _) => Task.FromResult<decimal?>(500m), NullLogger<PortfolioInsightsService>.Instance);
+
+        ExposureResponse deA, deB;
+        using (CurrentUserScope.RunAs(a)) deA = await insights.ExposureAsync(a, "SPY", default);
+        using (CurrentUserScope.RunAs(b)) deB = await insights.ExposureAsync(b, "SPY", default);
+
+        Assert.Equal(5000m + 25000m, deA.TotalUsd);
+        Assert.All(deA.Rows, r => Assert.Equal("A-ana", r.Account));
+        Assert.Equal(0m, deB.TotalUsd);
+        Assert.Empty(deB.Rows);
+        Assert.Empty(deB.Missing);
+        Assert.Single(deltas);   // la call de A se valuó sólo en el pedido de A
+        // Lo de B sigue siendo sólo de B: su QQQ aparece en su subyacente y nada de A se cuela.
+        ExposureResponse qqqB;
+        using (CurrentUserScope.RunAs(b)) qqqB = await insights.ExposureAsync(b, "QQQ", default);
+        Assert.Equal(1200m, qqqB.TotalUsd);
+        Assert.All(qqqB.Rows, r => Assert.Equal("B-beto", r.Account));
+    }
+
     // ── exposición de toda la cartera y cierre contra el broker (WS-0130) ─────────────────────────────────────
 
     private static ConsolidatedPositionView Typed(string broker, string symbol, string type, decimal usd) =>

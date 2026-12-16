@@ -546,6 +546,43 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     return {deleted:true,archived:true,cancelled,removed:gone.map(x=>path.relative(kb,x).split(path.sep).join('/')),commit};
   }
   function project(id){const p=listProjects().find(p=>p.id===id);if(!p)throw fail('Proyecto desconocido.',404);return p;}
+  function readOverview(p){
+    return new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli','project','overview',p.id],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},(e,out)=>{
+      let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));}
+      // Proyectos de estrategia o heredados no tienen workspace.json en el harness: portada vacía (sólo conversaciones), no error.
+      if(!parsed?.project&&/^no project /.test(String(parsed?.error||'')))return resolve({project:p.id,label:p.label,agents:[],alerts:[],strategies:[],files:[],boards:[]});
+      if(e&&!parsed?.project)return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));
+      resolve(parsed);
+    }));
+  }
+  // La clave del símbolo es la misma del gráfico (WS-0144, 80011e23): sin espacios y en mayúsculas.
+  const symbolKey=value=>String(value||'').trim().toUpperCase();
+  async function instrumentLinks(raw){
+    let symbol;try{symbol=symbolKey(decodeURIComponent(raw));}catch{throw fail('Símbolo inválido (ej. SPY).');}
+    if(!/^[A-Z0-9][A-Z0-9.\-\/]{0,11}$/.test(symbol))throw fail('Símbolo inválido (ej. SPY).');
+    const partial=[];let catalogReads=0;
+    let visible=listProjects().filter(p=>!p.archived);
+    // Una copia recibida vale sólo si GaleCore todavía la comparte con este usuario: sin catálogo, no se muestra.
+    const received=visible.filter(p=>sharing.inThisEnvironment(p)&&!sharing.isMine(p));
+    if(received.length){
+      let allowed=null;
+      try{catalogReads=1;const listing=await sharing.catalog({projectsOf:listProjects});allowed=new Set(listing.projects.filter(r=>r.local&&!r.removed&&r.member!==false&&!r.needsConfirmation).map(r=>r.local));}
+      catch{partial.push({source:'shared',reason:'No se pudo confirmar con GaleCore qué proyectos siguen compartidos.'});}
+      visible=visible.filter(p=>!received.includes(p)||(allowed&&allowed.has(p.id)));
+    }
+    const projects=[];
+    await Promise.all(visible.map(async p=>{
+      let data;try{data=await readOverview(p);}catch{partial.push({source:'harness',project:p.id,label:p.label,reason:'No se pudo leer la portada del proyecto.'});return;}
+      const strategies=(data.strategies||[]).filter(s=>!s.shared_without_design&&symbolKey(s.symbol)===symbol)
+        .map(s=>({id:s.id,name:s.name||s.id,stage:s.stage??null,mode:s.mode??null}));
+      if(!strategies.length)return;
+      const shared=sharing.inThisEnvironment(p);
+      projects.push({id:p.id,label:p.label,shared,mine:!shared||sharing.isMine(p),strategies,agents:data.agents||[]});
+    }));
+    projects.sort((a,b)=>String(a.label).localeCompare(String(b.label),'es'));
+    partial.sort((a,b)=>String(a.project||'').localeCompare(String(b.project||'')));
+    return {symbol,projects,partial,reads:{projects:visible.length,overviews:visible.length,catalog:catalogReads}};
+  }
   function createProject(body){
     const label=String(body.label||'').trim(), type=body.type||'analysis';   // owner 19/10: se crea sólo con nombre; la estrategia llega por intención (mark_strategy.py)
     if(!label || label.length>100 || !TYPES.includes(type))throw fail('Indicá el nombre del proyecto.');
@@ -919,16 +956,16 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       for(const f of projectResearch(kb,p.id)){try{items.push({path:RESEARCH_DIR+'/'+f,name:f,updatedAt:fs.statSync(path.join(kb,'research',f)).mtime.toISOString()});}catch{ /* se borró mientras se leía */ }}
       json(res,200,{informes:items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))});return true;
     }
+    // Vínculos de un instrumento (WS-0144 H1): los proyectos visibles cuyas estrategias publican el símbolo en su portada,
+    // con sus estrategias y agentes. Se lee al abrir: una portada por proyecto visible y, si hay copias recibidas, una
+    // consulta del catálogo de compartidos para confirmar que el dueño no revocó el acceso. Sin caché ni escritura.
+    if(req.method==='GET'&&parts[0]==='instruments'&&parts[1]&&parts[2]==='links'&&parts.length===3){
+      json(res,200,await instrumentLinks(parts[1]));return true;
+    }
     // Portada del proyecto (WS-0107, D-0018): agentes con sus corridas, avisos, estrategias, tableros y archivos los lee el harness (`project overview`); el Lab suma las conversaciones. Sin caché: cada apertura lee el estado de ese momento.
     if(req.method==='GET'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='overview'&&parts.length===3){
       const p=project(parts[1]);
-      const data=await new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli','project','overview',p.id],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},(e,out)=>{
-        let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));}
-        // Proyectos de estrategia o heredados no tienen workspace.json en el harness: portada vacía (sólo conversaciones), no error.
-        if(!parsed?.project&&/^no project /.test(String(parsed?.error||'')))return resolve({project:p.id,label:p.label,agents:[],alerts:[],strategies:[],files:[],boards:[]});
-        if(e&&!parsed?.project)return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));
-        resolve(parsed);
-      }));
+      const data=await readOverview(p);
       const chats=listChats().filter(c=>c.project===p.id).map(c=>{const m=loadChat(c.id).messages;return {id:c.id,title:c.title,updated:m.at(-1)?.at||c.createdAt||null};}).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
       json(res,200,{...data,chats});return true;
     }

@@ -68,11 +68,12 @@ const baseName = (path: string) => path.split('/').pop() || path;
 const MIN_SIDE = 360;
 
 /** Área central del Lab (WS-0107): barra de pestañas tipo Chrome y la vista (única o dividida) de lo enfocado. */
-export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded }: {
+export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, agentToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded }: {
   ws: Workspace; setWs: React.Dispatch<React.SetStateAction<Workspace>>; projectName: (project: string) => string; state: WorkspaceState | null;
   live: boolean; blocked: boolean; error: string; onRetry: () => void; onError: (message: string) => void;
   drafts: Drafts; setDrafts: React.Dispatch<React.SetStateAction<Drafts>>; queues: Queues; setQueues: React.Dispatch<React.SetStateAction<Queues>>; pieces: Mention[]; refresh: () => Promise<void> | void;
-  market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
+  market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void;
+  /** Ficha de un agente pedida desde otra pantalla (Vínculos de Mercado, WS-0144). */ agentToOpen?: { project: string; id: string; seq: number }; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
   /** Abrir un proyecto que no estaba en la barra / crear uno nuevo (lo mismo que en la lista de proyectos). */ onOpenProject?: (id: string) => void; onCreateProject?: () => void;
   expanded: boolean; setExpanded: (value: boolean) => void;
 }) {
@@ -116,6 +117,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const vig = useVigilando(null, true);
   const asst = useAssistant({ live, stage, vigils: vig.items, single: !split && (focusType === 'chat' || focusType === 'home') });
   const [agentRequest, setAgentRequest] = useState<{ project: string; id: string; seq: number } | null>(null);
+  useEffect(() => { if (agentToOpen) setAgentRequest(r => ({ ...agentToOpen, seq: (r?.seq || 0) + 1 })); }, [agentToOpen]);
   /** Clic en un agente del asistente: abre la portada del proyecto en la vista de ese agente. */
   const openAgent = (id: string) => { setAgentRequest(r => ({ project: projectId, id, seq: (r?.seq || 0) + 1 })); setWs(w => openTab(w, makeTab('home', '', activeProject(w)))); };
 

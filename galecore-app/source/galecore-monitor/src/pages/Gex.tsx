@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useOfferRefs, visto } from '../components/lab/chatRefs';
 import { createPortal } from 'react-dom';
-import { RefreshCw, Crosshair, PanelRight } from 'lucide-react';
+import { RefreshCw, Crosshair, Link2, PanelRight } from 'lucide-react';
 import { MarketWatchlist } from '../components/ticker/MarketWatchlist';
 import { TickerGrid, applyMarketData } from '../components/ticker/TickerGrid';
 import { SymbolSearchCard } from '../components/ticker/SymbolSearchCard';
@@ -20,6 +20,7 @@ import { useOperations } from '../api/operations';
 import { useSymbolShadow } from '../api/chartShadow';
 import { upcomingEvents, useChartEvents } from '../api/chartEvents';
 import { ChartPanel } from '../components/chart/ChartPanel';
+import { InstrumentLinksPanel } from '../components/chart/InstrumentLinksPanel';
 import { eventMarks, operationMarks, shadowMarks, watchMarks } from '../components/chart/chartMarks';
 import { Attachment, matchAttachments } from '../components/chart/panelMatch';
 import { StrategyOffPanel } from '../components/common/StrategyOffPanel';
@@ -139,7 +140,18 @@ interface GexProps {
   hideMetrics?: boolean;
   /** Sólo el gráfico de una pestaña del Lab (WS-0107): el panel «En este gráfico» y lo que sabe del proyecto activo. */
   lab?: LabChartContext;
+  /** Mercado (WS-0144): el panel «Vínculos» del símbolo y cómo abrir cada cosa que lista. */
+  links?: InstrumentLinksNav;
 }
+
+export interface InstrumentLinksNav {
+  onProject: (project: string) => void;
+  onStrategy: (project: string, strategy: string) => void;
+  onAgent: (project: string, agent: string) => void;
+}
+/** El panel «Vínculos» queda abierto al ir a un proyecto y volver (sesión de esta pestaña del navegador). */
+const LINKS_KEY = 'galecore:market:links';
+const readLinksOpen = () => { try { return sessionStorage.getItem(LINKS_KEY) === '1'; } catch { return false; } };
 
 /** Lo que el Lab le da al gráfico de un símbolo: los chats y archivos del proyecto y cómo abrirlos. */
 export interface LabChartContext {
@@ -154,7 +166,7 @@ export interface LabChartContext {
 /** Hoy (hora de Nueva York) como AAAA-MM-DD. */
 const todayIso = () => { const [y, m, d] = etDateParts(); return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
 
-export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, externalWatchlist = false, compact = false, indicator: controlledIndicator, onIndicatorChange, hideMetrics = false, lab }: GexProps) {
+export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, externalWatchlist = false, compact = false, indicator: controlledIndicator, onIndicatorChange, hideMetrics = false, lab, links }: GexProps) {
   const {
     tickers, display, rulesLoading, rulesError, loadRules,
     cache, loading, error, errorCode, selectedExpiry, fetchGex, selectExpiry,
@@ -203,6 +215,8 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
   const posLevels = useMemo(() => (active ? positionLevels(positions, active) : []), [positions, active]);
   // WS-0107: marcas sobre el precio y panel «En este gráfico». Lo que nadie mira (capa apagada y panel plegado) no se pide.
   const [panelOpen, setPanelOpen] = useState(false);
+  const [linksOpen, setLinksOpen] = useState(readLinksOpen);
+  const toggleLinks = () => setLinksOpen(open => { try { sessionStorage.setItem(LINKS_KEY, open ? '0' : '1'); } catch { /* sin almacenamiento */ } return !open; });
   const watching = !!lab && panelOpen;
   const { operations, remove: removeOperation } = useOperations(active, !!layers.on.operations || watching);
   const shadow = useSymbolShadow(active, !!layers.on.shadow || watching);
@@ -450,6 +464,10 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
         <button type="button" className="btn market-icon-btn" aria-pressed={panelOpen} aria-label="En este gráfico" title="En este gráfico"
           onClick={() => setPanelOpen(v => !v)}><PanelRight size={14} /></button>
       )}
+      {links && indicator === 'price' && (
+        <button type="button" className="btn market-icon-btn" aria-pressed={linksOpen} aria-label="Vínculos" title="Vínculos: exposición, proyectos, estrategias y agentes"
+          onClick={toggleLinks}><Link2 size={14} /></button>
+      )}
       {indicator === 'price' && (
         <LayersMenu defs={CHART_LAYERS} on={layers.on} onToggle={layers.toggle}
           panel={{ alerts: watches.map(w => ({ id: w.id, label: watchLabel(w), onRemove: () => removeWatch(w.id) })) }} />
@@ -535,6 +553,7 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
                 upcoming={upcomingEvents(chartEvents, todayIso())}
                 attachments={matchAttachments(active, lab.chats, lab.files)}
                 onOpenAttachment={(a: Attachment) => (a.kind === 'chat' ? lab.onOpenChat(a.id) : lab.onOpenFile(a.id))} />}
+              {links && linksOpen && <InstrumentLinksPanel symbol={active} onProject={links.onProject} onStrategy={links.onStrategy} onAgent={links.onAgent} />}
             </div>
           </section>}
 

@@ -21,6 +21,7 @@ jest.mock('../components/strategy/strategyReferences', () => ({ getStrategyRefer
 jest.mock('../components/chart/GexChart', () => ({ GexChart:({symbol,layerOn,alertLevels}:any)=> <div data-testid="chart" data-alert-levels={JSON.stringify(alertLevels ?? [])}>{symbol} · {Object.keys(layerOn).filter(k=>layerOn[k]).join(',')}</div> }));
 jest.mock('../components/gex/OptionsChainList', () => ({ OptionsChainList:({onSelect}:any)=> <button onClick={()=>onSelect('global')}>Toda la cadena</button> }));
 jest.mock('../components/gex/ExpiryEngine', () => ({ ExpiryEngine:()=> <div>Niveles del scope</div> }));
+jest.mock('../components/chart/InstrumentLinksPanel', () => ({ InstrumentLinksPanel:({symbol}:any)=> <aside aria-label={'Vínculos de '+symbol}/> }));
 
 const props = {externalWatchlist:true, subscribeSymbol:jest.fn(),unsubscribeSymbol:jest.fn(),socketStatus:'connected' as const};
 test('abrir Mercado lee las reglas aunque el dock de Watchlist nunca se haya abierto', async () => {
@@ -182,4 +183,25 @@ test('Lab: el panel «En este gráfico» arranca plegado y muestra operaciones y
 test('fuera del Lab no hay botón del panel', () => {
   render(<Gex {...props} indicator="price"/>);
   expect(screen.queryByRole('button', { name: 'En este gráfico' })).not.toBeInTheDocument();
+});
+
+test('WS-0144: Vínculos sigue abierto y con el mismo período al ir a un proyecto y volver a Mercado', () => {
+  sessionStorage.clear();
+  const links = { onProject: jest.fn(), onStrategy: jest.fn(), onAgent: jest.fn() };
+  const first = render(<Gex {...props} links={links}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Vínculos' }));
+  expect(screen.getByRole('complementary', { name: 'Vínculos de SPY' })).toBeInTheDocument();
+  const other = screen.getAllByRole('group', { name: 'Velas' })[0].querySelectorAll('button')[1] as HTMLButtonElement;
+  fireEvent.click(other);
+  first.unmount();   // Mercado se desmonta al abrir el proyecto
+  render(<Gex {...props} links={links}/>);
+  expect(screen.getByRole('button', { name: 'Vínculos' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('complementary', { name: 'Vínculos de SPY' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: other.textContent! })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Vínculos' }));
+  expect(screen.queryByRole('complementary', { name: 'Vínculos de SPY' })).not.toBeInTheDocument();
+});
+test('WS-0144: sin navegación de vínculos (gráfico del Lab) no hay botón Vínculos', () => {
+  render(<Gex {...props}/>);
+  expect(screen.queryByRole('button', { name: 'Vínculos' })).not.toBeInTheDocument();
 });
