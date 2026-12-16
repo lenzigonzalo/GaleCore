@@ -744,6 +744,24 @@ describe('BF-0036 · lista, estados y errores', () => {
     expect(Object.keys(saved.request).filter(k => !['at', 'approved_at', ...Object.keys(failed as object)].includes(k))).toEqual([]);
   });
 
+  test.each([
+    ['recrear y ejecutar (rutina borrada)', { settings: {}, run: true }],
+    ['recrear con cambios y ejecutar', { settings: { objective: 'NUEVO_TEXTO_FICTICIO' }, run: true }],
+    ['activar con cambios y ejecutar', { status: 'active', settings: { objective: 'x' }, run: true }],
+  ])('un pedido combinado (%s) se repite entero, con nueva aprobación, sin quedar en sólo ejecutar', async (_n, failed) => {
+    const { trigger_id: _t, routine_url: _u, ...lost } = cloud;
+    await open([{ ...lost, id: 'Combinado', routine_lost: true, request_error: 'HTTP 503', request_error_at: at, failed_request: { ...failed, at, approved_at: at } } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo recrear la rutina para ejecutar el agente.');
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a crear la rutina y ejecutar' }));
+    await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+    const { request } = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+    expect(request).toMatchObject(failed as object);
+    expect(request.run).toBe(true);
+    expect(request.at).not.toBe(at);
+    expect(request.approved_at).toBe(request.at);
+  });
+
   test('un pausado cuya edición falló no se explica como una rutina que no se apagó', async () => {
     await open([{ ...cloud, id: 'Editado', status: 'paused', request_error: 'No se pudo guardar la edición', failed_request: { settings: { objective: 'x' } } } as any]);
     fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));

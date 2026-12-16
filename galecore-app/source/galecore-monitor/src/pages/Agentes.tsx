@@ -660,12 +660,16 @@ function sanitizeError(raw: string): string {
 function failedOperation(a: Agent): { what: string; retry?: { label: string; change: AgentRequest } } {
   const f = a.failed_request;
   if (!f || !isCloud(a)) return { what: 'No se pudo aplicar el último pedido.' };
-  if (f.delete) return { what: 'No se pudo borrar el agente.', retry: { label: 'Volver a pedir el borrado', change: { delete: true } } };
-  if (f.run) return { what: 'No se pudo ejecutar el agente.', retry: { label: 'Volver a ejecutar', change: { run: true } } };
+  // Se repite el pedido entero (todas sus claves): uno combinado, como crear de nuevo la rutina perdida y después ejecutar, no se parte.
+  const { at: _at, approved_at: _ok, ...change } = f;
+  const same = (label: string) => ({ label, change });
+  if (f.delete) return { what: 'No se pudo borrar el agente.', retry: same('Volver a pedir el borrado') };
+  if (f.run && (f.create || f.settings || f.status)) return { what: 'No se pudo recrear la rutina para ejecutar el agente.', retry: same('Volver a crear la rutina y ejecutar') };
+  if (f.run) return { what: 'No se pudo ejecutar el agente.', retry: same('Volver a ejecutar') };
   if (f.create) return { what: 'No se pudo crear la rutina en claude.ai.' };
-  if (f.settings) return { what: 'No se aplicaron los cambios a la rutina.', retry: { label: 'Volver a enviar los cambios', change: { settings: f.settings } } };
-  if (f.status === 'paused') return { what: 'Quedó en pausa en GaleCore, pero no se pudo apagar la rutina en claude.ai.', retry: { label: 'Volver a pausar la rutina', change: { status: 'paused' } } };
-  if (f.status === 'active') return { what: 'No se pudo activar la rutina en claude.ai.', retry: { label: 'Volver a activar', change: { status: 'active' } } };
+  if (f.settings) return { what: 'No se aplicaron los cambios a la rutina.', retry: same('Volver a enviar los cambios') };
+  if (f.status === 'paused') return { what: 'Quedó en pausa en GaleCore, pero no se pudo apagar la rutina en claude.ai.', retry: same('Volver a pausar la rutina') };
+  if (f.status === 'active') return { what: 'No se pudo activar la rutina en claude.ai.', retry: same('Volver a activar') };
   return { what: 'No se pudo aplicar el último pedido.' };
 }
 
