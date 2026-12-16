@@ -112,6 +112,8 @@ namespace DataFeed.Application.App.Brokers
         /// <summary>Rango leído de los brokers (yyyy-MM-dd).</summary>
         public string From { get; set; } = "";
         public string To { get; set; } = "";
+        /// <summary>Con un período pedido (day | week | month | year), la serie y las operaciones son sólo las de ese período.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? Period { get; set; }
         public List<BrokerActivityView> Brokers { get; set; } = new();
         /// <summary>Valor de los brokers del filtro sumados por día (cada uno con su último cierre conocido).</summary>
         public List<ValuePointView> Series { get; set; } = new();
@@ -155,6 +157,25 @@ namespace DataFeed.Application.App.Brokers
         public static readonly (string Id, string Label)[] PeriodIds = { ("day", "Hoy"), ("week", "Semana"), ("month", "Mes"), ("year", "Año") };
 
         /// <summary>
+        /// Recorta la respuesta a un período (el harness pide uno: el año entero con todas sus patas no entra en una
+        /// respuesta): la serie de cada broker y la total, del cierre de partida al último; las operaciones, las posteriores
+        /// al cierre de partida, con el mismo corte que la pantalla. Los rendimientos de los cuatro períodos quedan.
+        /// </summary>
+        public static void KeepPeriod(PortfolioActivityResponse r, string periodId)
+        {
+            r.Period = periodId;
+            var p = r.Periods.FirstOrDefault(x => x.Id == periodId);
+            var from = p?.From;
+            var to = p?.To;
+            bool InSeries(ValuePointView v) => from != null && to != null
+                && string.CompareOrdinal(v.Date, from) >= 0 && string.CompareOrdinal(v.Date, to) <= 0;
+            r.Series = r.Series.Where(InSeries).ToList();
+            foreach (var b in r.Brokers) b.Series = b.Series.Where(InSeries).ToList();
+            r.Operations = r.Operations.Where(g => from != null && to != null
+                && string.CompareOrdinal(g.Date, from) > 0 && string.CompareOrdinal(g.Date, to) <= 0).ToList();
+        }
+
+        /// <summary>
         /// Desde qué fecha se piden datos para cubrir los cuatro períodos con su cierre de partida: lo que esté antes entre el
         /// 1/1 y un mes atrás, menos diez días; nunca más de 365 días (tope del Flex de IBKR).
         /// </summary>
@@ -181,14 +202,22 @@ namespace DataFeed.Application.App.Brokers
         public static List<PeriodPerformanceView> Periods(IReadOnlyList<ValuePointView> series, IReadOnlyList<OperationView> operations, DateOnly today)
         {
             var list = new List<PeriodPerformanceView>();
-            if (series.Count == 0)
-            {
-                foreach (var (id, label) in PeriodIds) list.Add(new PeriodPerformanceView { Id = id, Label = label, Note = "sin historia del valor" });
-                return list;
-            }
-            var lastClose = DateOnly.ParseExact(series[^1].Date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var lastClose = series.Count > 0 ? DateOnly.ParseExact(series[^1].Date, "yyyy-MM-dd", CultureInfo.InvariantCulture) : today.AddDays(-1);
             foreach (var (id, label) in PeriodIds)
-                list.Add(Period(id, label, series, operations, PeriodStart(id, today, lastClose), allowFirst: id == "year"));
+            {
+                var from = PeriodStart(id, today, lastClose);
+                var view = Period(id, label, series, operations, from, allowFirst: id == "year");
+                if (view.From == null)
+                {
+                    // Sin cierre de partida no hay ganancia ni %, pero el período existe: sus fechas y sus depósitos y retiros
+                    // quedan, así sus operaciones no se pierden (revisión Codex 16/12).
+                    view.From = Key(from.AddDays(-1));
+                    view.To = Key(lastClose);
+                    AddFlows(view, operations, view.From, view.To);
+                    if (series.Count == 0) view.Note = "sin historia del valor";
+                }
+                list.Add(view);
+            }
             return list;
         }
 
@@ -223,16 +252,23 @@ namespace DataFeed.Application.App.Brokers
             view.EndUsd = R(end.ValueUsd);
             view.GainUsd = R(end.ValueUsd - start.ValueUsd - flows);
             view.TwrPct = Math.Round((growth - 1m) * 100m, 2);
-            // Depósitos y retiros del período por separado (de las operaciones; la serie sólo trae el neto).
-            foreach (var o in operations.Where(o => OperationKinds.IsFlow(o.Kind) && o.AmountUsd is { } && string.CompareOrdinal(o.Date, start.Date) > 0
-                         && string.CompareOrdinal(o.Date, end.Date) <= 0))
+            AddFlows(view, operations, start.Date, end.Date);
+            return view;
+        }
+
+        /// <summary>Depósitos y retiros del período por separado (de las operaciones; la serie sólo trae el neto).</summary>
+        private static void AddFlows(PeriodPerformanceView view, IReadOnlyList<OperationView> operations, string from, string to)
+        {
+            foreach (var o in operations.Where(o => OperationKinds.IsFlow(o.Kind) && o.AmountUsd is { } && string.CompareOrdinal(o.Date, from) > 0
+                         && string.CompareOrdinal(o.Date, to) <= 0))
             {
                 if (o.AmountUsd > 0) view.DepositsUsd += o.AmountUsd!.Value; else view.WithdrawalsUsd -= o.AmountUsd!.Value;
             }
             view.DepositsUsd = R(view.DepositsUsd);
             view.WithdrawalsUsd = R(view.WithdrawalsUsd);
-            return view;
         }
+
+        private static string Key(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         /// <summary>TWR de toda la serie (para el control contra el del broker).</summary>
         public static decimal Twr(IReadOnlyList<ValuePointView> series)
@@ -529,6 +565,15 @@ namespace DataFeed.Application.App.Brokers
             decimal? ToUsd(decimal amount, string currency, string date) =>
                 currency == "USD" ? amount : mepByDay.TryGetValue(date, out var r) ? amount / r : mep is > 0 ? amount / mep.Value : null;
 
+            // Los movimientos no traen el activo: el de un dividendo, renta o amortización sale de su operación, que tiene el
+            // mismo número (`order_id` = `id` del movimiento, visto con datos reales el 15/12) o el mismo ticket.
+            var symbolOf = new Dictionary<string, string>();
+            foreach (var o in operations.Where(o => !string.IsNullOrEmpty(o.Symbol)))
+            {
+                if (!string.IsNullOrEmpty(o.OrderId)) symbolOf.TryAdd("o:" + o.OrderId, o.Symbol!);
+                if (!string.IsNullOrEmpty(o.TicketId) && o.TicketId != "0") symbolOf.TryAdd("t:" + o.TicketId, o.Symbol!);
+            }
+
             var ops = new List<OperationView>();
             foreach (var o in operations.Where(o => IsDone(o.Status)))
             {
@@ -567,6 +612,8 @@ namespace DataFeed.Application.App.Brokers
                 var currency = IolCurrency(a.Currency);
                 var date = a.TradeDate != null ? ArDate(a.TradeDate) : "";
                 var amount = a.NetAmount ?? 0m;
+                var symbol = symbolOf.GetValueOrDefault("o:" + a.Id)
+                    ?? (string.IsNullOrEmpty(a.TicketId) || a.TicketId == "0" ? null : symbolOf.GetValueOrDefault("t:" + a.TicketId));
                 ops.Add(new OperationView
                 {
                     Broker = BrokersService.Iol,
@@ -575,7 +622,9 @@ namespace DataFeed.Application.App.Brokers
                     Kind = kind,
                     At = IolTime(a.TradeDate),
                     Date = date,
-                    Description = a.ActivityType,
+                    Symbol = symbol,
+                    Underlying = symbol,
+                    Description = IolActivityName(a.ActivityType),
                     Amount = amount,
                     Currency = currency,
                     AmountUsd = ToUsd(amount, currency, date),
@@ -638,6 +687,20 @@ namespace DataFeed.Application.App.Brokers
             "debit" => OperationKinds.Fee,
             "currency buy" or "currency sell" or "currency purchase" or "currency sale" => OperationKinds.Fx,
             _ => null,
+        };
+
+        private static string? IolActivityName(string? type) => (type ?? "").ToLowerInvariant() switch
+        {
+            "deposit" => "Depósito",
+            "withdrawal" or "extraction" => "Retiro",
+            "dividend payment" => "Pago de dividendos",
+            "rent payment" => "Pago de renta",
+            "amortization payment" => "Pago de amortización",
+            "credit" => "Crédito",
+            "debit" => "Débito",
+            "currency buy" or "currency purchase" => "Compra de moneda",
+            "currency sell" or "currency sale" => "Venta de moneda",
+            _ => type,
         };
 
         private static string IolCurrency(string? c) => c is null ? "ARS" : c.Contains('$') && c.StartsWith("US", StringComparison.OrdinalIgnoreCase) || c == "USD" ? "USD" : "ARS";

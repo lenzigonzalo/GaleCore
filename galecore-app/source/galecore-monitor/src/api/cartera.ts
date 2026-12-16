@@ -48,3 +48,31 @@ export async function fetchExposicion(scope: CarteraScope = 'all'): Promise<Expo
   const { data } = await apiClient.get<Exposicion>('/Data/Portfolio/Exposure', { params: scope === 'all' ? undefined : { broker: scope }, timeout: 45_000 });
   return { ...data, cashUsd: data?.cashUsd ?? 0, underlyings: data?.underlyings ?? [], outsideDelta: data?.outsideDelta ?? [], missing: data?.missing ?? [] };
 }
+
+// ── operaciones y rendimiento (WS-0130 tramo B): `Data/Portfolio/Activity` ─────────────────────────────────────────
+
+export type PeriodoId = 'day' | 'week' | 'month' | 'year';
+export interface PuntoValor { date: string; valueUsd: number; flowUsd: number }
+export interface Rendimiento {
+  id: PeriodoId; label: string; from?: string; to?: string; startUsd?: number; endUsd?: number;
+  depositsUsd: number; withdrawalsUsd: number; gainUsd?: number; twrPct?: number; note?: string;
+}
+export interface Operacion {
+  broker: string; id: string; orderId?: string; kind: string; at?: string; date: string; symbol?: string; underlying?: string;
+  description?: string; side?: 'buy' | 'sell'; quantity?: number; price?: number; amount: number; currency: string; amountUsd?: number; fees?: number;
+}
+export interface GrupoOperacion { broker: string; id: string; kind: string; at?: string; date: string; underlying?: string; amountUsd?: number; items: Operacion[] }
+export interface ActividadCuenta {
+  id: string; name: string; status: string; message?: string; series: PuntoValor[]; periods: Rendimiento[];
+  check?: { from: string; to: string; brokerTwrPct: number; twrPct: number; ok: boolean }; warnings: string[];
+}
+export interface Actividad {
+  asOf: string; scope: CarteraScope; from: string; to: string; brokers: ActividadCuenta[];
+  series: PuntoValor[]; periods: Rendimiento[]; operations: GrupoOperacion[]; warnings: string[];
+}
+
+/** Operaciones reales, depósitos/retiros y rendimiento Hoy/Semana/Mes/Año de toda la cartera o de una cuenta. */
+export async function fetchActividad(scope: CarteraScope = 'all'): Promise<Actividad> {
+  const { data } = await apiClient.get<Actividad>('/Data/Portfolio/Activity', { params: scope === 'all' ? undefined : { broker: scope }, timeout: 90_000 });
+  return { ...data, brokers: data?.brokers ?? [], series: data?.series ?? [], periods: data?.periods ?? [], operations: data?.operations ?? [], warnings: data?.warnings ?? [] };
+}

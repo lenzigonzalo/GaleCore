@@ -513,6 +513,32 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "quantity, method(value|delta), exposureUsd, delta, multiplier, underlyingPrice], missing[broker, symbol, "
         "reason], notes",
     ),
+    # WS-0130 tramo B: operaciones reales de cada broker y rendimiento del período sin depósitos ni retiros.
+    CapabilityDefinition(
+        capability_id="account.activity",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="REAL trades and performance of a period (read-only), from what each broker reports: Tastytrade "
+        "transactions, IBKR Flex (close-of-day), IOL operations and movements. periods has the four (day = last closed "
+        "day, week, month, year to date): gainUsd = end value - start value - deposits + withdrawals; twrPct chains each "
+        "day counting a deposit/withdrawal from the start of its day (IBKR's own method; check per broker says whether "
+        "GaleCore's % matches IBKR's: if ok=false, say both). Deposits and withdrawals are never gain. operations: real "
+        "fills with the broker's id, grouped by order (legs/partial fills in items), plus dividends, interest, taxes, "
+        "fees, deposits, withdrawals; amountUsd signed (pesos at the MEP of the day). For 'what did I trade' prefer this "
+        "over account.portfolio_changes (approximate). A broker that is down or with an invalid credential is in "
+        "brokers[status, message] and the total excludes it (say so). Only real accounts: SHADOW never mixes in",
+        parameters=[
+            CapabilityParameter(name="period", type="string", required=False,
+                                description="day | week | month | year: series and operations only of that period "
+                                "(recommended; without it, the whole year with every leg)"),
+            CapabilityParameter(name="broker", type="string", required=False,
+                                description="all (default) | tastytrade | ibkr | iol"),
+        ],
+        returns="asOf, scope, from, to, period, periods[id, label, from, to, startUsd, endUsd, depositsUsd, "
+        "withdrawalsUsd, gainUsd, twrPct, note], series[date, valueUsd, flowUsd], brokers[id, name, status, message, "
+        "series, periods, check[from, to, brokerTwrPct, twrPct, ok], warnings], operations[broker, id, kind(trade|deposit|"
+        "withdrawal|dividend|interest|tax|fee|transfer|corporate_action|amortization|fx|other), date, underlying, "
+        "amountUsd, items[symbol, description, side, quantity, price, amount, currency, amountUsd, fees]], warnings",
+    ),
     CapabilityDefinition(
         capability_id="macro.board",
         semantic_class=SemanticClass.PURE_QUERY,

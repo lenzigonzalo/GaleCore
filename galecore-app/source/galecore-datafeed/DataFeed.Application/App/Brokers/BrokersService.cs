@@ -494,7 +494,7 @@ namespace DataFeed.Application.App.Brokers
         /// el id de uno). Se lee hasta ayer (IOL e IBKR dan cierres) y desde lo que pidan los cuatro períodos. Como la cartera
         /// consolidada, un broker caído nunca tapa a los otros: sale con su estado y el total avisa que no lo incluye.
         /// </summary>
-        public async Task<PortfolioActivityResponse> GetActivityAsync(Guid userId, string scope, CancellationToken ct)
+        public async Task<PortfolioActivityResponse> GetActivityAsync(Guid userId, string scope, CancellationToken ct, string? period = null)
         {
             var nowUtc = DateTime.SpecifyKind(_now(), DateTimeKind.Utc);
             var today = DateOnly.FromDateTime(DataFeed.Application.App.Shared.CascadeUtils.TodayEt(new DateTimeOffset(nowUtc)));
@@ -532,6 +532,7 @@ namespace DataFeed.Application.App.Brokers
             var allOps = ok.SelectMany(d => d.Operations).ToList();
             response.Periods = PortfolioActivity.Periods(response.Series, allOps, today);
             response.Operations = PortfolioActivity.Group(allOps);
+            if (period != null) PortfolioActivity.KeepPeriod(response, period);
             return response;
         }
 

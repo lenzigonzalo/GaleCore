@@ -181,7 +181,7 @@ public class PortfolioActivityTests
             new() { OrderId = "197", TicketId = "247", Type = "Venta", Status = "completed", Symbol = "AL30D", Currency = "USD",
                 ExecutionDate = "2026-11-06T12:58:09", Executed = new IolOperationFill { Qty = 1452m, Price = 49.725m, Amount = 722.01m } },
             new() { OrderId = "198", Type = "Compra", Status = "cancelled", Symbol = "GGAL", Currency = "ARS", ExecutionDate = "2026-11-06T13:00:00" },
-            new() { OrderId = "199", Type = "Pago de Dividendos", Status = "completed", Symbol = "SPY", Currency = "USD", ExecutionDate = "2026-11-06T13:00:00" },
+            new() { OrderId = "7", Type = "Pago de Dividendos", Status = "completed", Symbol = "SPY", Currency = "USD", ExecutionDate = "2026-11-05T10:00:00" },
         };
         var activities = new List<IolActivity>
         {
@@ -204,7 +204,10 @@ public class PortfolioActivityTests
         var deposit = data.Operations.Single(o => o.Id == "5:ARS");
         Assert.Equal(1000m, deposit.AmountUsd);                                  // 1.500.000 / MEP del día 1.500
         Assert.Equal(-1000m, data.Operations.Single(o => o.Id == "6:ARS").AmountUsd);   // día sin historia: MEP de hoy (1.600)
-        Assert.Equal(OperationKinds.Dividend, data.Operations.Single(o => o.Id == "7:USD").Kind);
+        var dividend = data.Operations.Single(o => o.Id == "7:USD");
+        Assert.Equal(OperationKinds.Dividend, dividend.Kind);
+        Assert.Equal("SPY", dividend.Underlying);                                // el activo sale de su operación (mismo número)
+        Assert.Equal("Pago de dividendos", dividend.Description);
 
         // Serie: AR + US (US vacía no suma); el depósito es flujo del día y no rendimiento.
         Assert.Equal(new[] { 1000m, 2010m }, data.Series.Select(p => p.ValueUsd));
@@ -246,7 +249,23 @@ public class PortfolioActivityTests
         var year = periods.Single(p => p.Id == "year");
         Assert.Equal("2026-01-05", year.From);
         Assert.Equal("desde el primer cierre con datos", year.Note);
-        Assert.Equal("sin cierre anterior al período", periods.Single(p => p.Id == "month").Note);
+        var month = periods.Single(p => p.Id == "month");
+        Assert.Equal("sin cierre anterior al período", month.Note);
+        Assert.Null(month.GainUsd);
+        Assert.Equal(("2025-12-07", "2026-01-07"), (month.From, month.To));   // sin ganancia, pero con sus fechas: sus operaciones se ven
+    }
+
+    [Fact]
+    public void Periodos_sin_historia_del_valor_igual_tienen_fechas_y_flujos()
+    {
+        var deposit = new OperationView { Kind = OperationKinds.Deposit, Date = "2026-01-07", AmountUsd = 50m };
+        var periods = PortfolioActivity.Periods(new List<ValuePointView>(), new List<OperationView> { deposit }, new DateOnly(2026, 1, 8));
+
+        var week = periods.Single(p => p.Id == "week");
+        Assert.Equal("sin historia del valor", week.Note);
+        Assert.Null(week.GainUsd);
+        Assert.Equal("2026-01-07", week.To);
+        Assert.Equal(50m, week.DepositsUsd);
     }
 
     [Fact]
@@ -272,5 +291,45 @@ public class PortfolioActivityTests
         var start = PortfolioActivity.RangeStart(end);
         Assert.Equal(DateOnly.Parse(expected), start);
         Assert.True(end.DayNumber - start.DayNumber < IbkrFlexClient.MaxRangeDays);
+    }
+
+    /// <summary>Un período pedido (harness): serie y operaciones sólo de ese período; los rendimientos de los cuatro quedan.</summary>
+    [Fact]
+    public void KeepPeriod_TrimsSeriesAndOperationsToThePeriod()
+    {
+        ValuePointView P(string d) => new() { Date = d, ValueUsd = 100m };
+        var r = new PortfolioActivityResponse
+        {
+            Series = { P("2026-11-30"), P("2026-12-08"), P("2026-12-15") },
+            Brokers = { new BrokerActivityView { Id = "ibkr", Series = { P("2026-11-30"), P("2026-12-15") } } },
+            Periods =
+            {
+                new PeriodPerformanceView { Id = "week", From = "2026-12-08", To = "2026-12-15" },
+                new PeriodPerformanceView { Id = "year", From = "2025-12-31", To = "2026-12-15" },
+            },
+            Operations =
+            {
+                new OperationGroupView { Id = "a", Date = "2026-12-10" },
+                new OperationGroupView { Id = "b", Date = "2026-12-08" },   // el día del cierre de partida ya está en su valor
+                new OperationGroupView { Id = "c", Date = "2026-11-30" },
+            },
+        };
+
+        PortfolioActivity.KeepPeriod(r, "week");
+
+        Assert.Equal("week", r.Period);
+        Assert.Equal(new[] { "2026-12-08", "2026-12-15" }, r.Series.Select(x => x.Date));
+        Assert.Equal(new[] { "2026-12-15" }, r.Brokers[0].Series.Select(x => x.Date));
+        Assert.Equal(new[] { "a" }, r.Operations.Select(g => g.Id));
+        Assert.Equal(2, r.Periods.Count);
+
+        // Sin ganancia (falta el cierre de partida) el período igual tiene fechas: sus operaciones quedan.
+        var sinGanancia = new PortfolioActivityResponse
+        {
+            Periods = { new PeriodPerformanceView { Id = "day", From = "2026-12-14", To = "2026-12-15", Note = "sin cierre anterior al período" } },
+            Operations = { new OperationGroupView { Date = "2026-12-15" } },
+        };
+        PortfolioActivity.KeepPeriod(sinGanancia, "day");
+        Assert.Single(sinGanancia.Operations);
     }
 }
