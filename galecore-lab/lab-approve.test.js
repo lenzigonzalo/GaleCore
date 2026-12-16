@@ -7,7 +7,7 @@ const path = require('path');
 const { decide, serve } = require('./lab-approve');
 
 const RT = (input) => ({ tool_name: 'RemoteTrigger', input });
-const fresh = () => ({ created: 0, connectorUpdates: 0, createdKeys: [] });
+const fresh = () => ({ created: 0, createdKeys: [] });
 const ITEMS = [
   { key: 'nuevo', approved: true, clicked: true, trigger_id: null, routine_name: 'GaleCore - Nuevo' },
   { key: 'editado', approved: true, clicked: true, trigger_id: 'trig_ok' },
