@@ -127,7 +127,7 @@ export function LabVigil({ id, vig: { items, reload }, links }: { id: string; vi
       {w && v.status === 'active' && <button type="button" className="wt-act" disabled={!!busy} onClick={() => act('stop', () => removeWatch(w.id), 'Listo: se deja de vigilar en la próxima pasada.')}>Dejar de vigilar</button>}
       {a && <>
         <button type="button" className="wt-act" disabled={!!busy} onClick={() => act('pause', () => requestAgent(a.key, { status: paused ? 'active' : 'paused' }), paused ? 'Reanudado.' : 'Pausado.')}>{paused ? 'Reanudar' : 'Pausar'}</button>
-        <button type="button" className="wt-act" disabled={!!busy || paused} onClick={() => act('run', () => requestAgent(a.key, { run: true }), 'Se ejecuta en cuanto el Lab esté abierto.')}>Correr ahora</button>
+        <button type="button" className="wt-act" disabled={!!busy || paused} onClick={() => act('run', () => requestAgent(a.key, { run: true }), 'Ejecución pedida: arranca en uno o dos minutos.')}>Correr ahora</button>
       </>}
       <button type="button" className="wt-act" onClick={() => l.onEdit(v)}>Editar en el chat</button>
     </footer>

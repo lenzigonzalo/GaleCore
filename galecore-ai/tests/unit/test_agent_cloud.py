@@ -199,8 +199,10 @@ def test_delete_pauses_the_routine_and_then_removes_the_piece(galecore, lab):  #
     assert ac.pending(client)[0]["requests"] == ["delete"]
     with pytest.raises(ac.AgentCloudError):                              # never created: nothing to pause
         ac.body(client, "resumen-diario", NOV)
-    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1", error="falló")
-    assert piece_of(fake)["request_error"] == "falló" and ("agent", "resumen-diario") in fake.rows
+    # BF-0036: borrar no falla para el trader: con error al apagar la rutina, la pieza igual sale (la API frena la rutina).
+    assert ac.applied(client, "resumen-diario", error="falló")["deleted"] is True
+    assert ("agent", "resumen-diario") not in fake.rows
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
     client.put("agent", "resumen-diario", title="Resumen diario", fmt="json",
                content=json.dumps({**piece_of(fake), "trigger_id": "trig_1", "request": {"delete": True, "at": _now()}}))
     assert ac.body(client, "resumen-diario", NOV) == {"action": "update", "trigger_id": "trig_1", "body": {"enabled": False}}
@@ -694,11 +696,21 @@ def test_a_failed_edit_or_run_or_delete_remembers_what_it_asked(galecore, lab): 
     ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
     ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
     settings = {"objective": "Otra cosa"}
-    for ask, kept in (({"settings": settings}, {"settings": settings}), ({"run": True}, {"run": True}), ({"delete": True}, {"delete": True})):
+    for ask, kept in (({"settings": settings}, {"settings": settings}), ({"run": True}, {"run": True})):
         client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
             {**piece_of(fake), "request": {**ask, "at": _now()}}))
         ac.applied(client, "resumen-diario", error="falló")
         assert piece_of(fake)["failed_request"] == kept
+    # Un borrado que no pudo apagar la rutina (BF-0036): sigue oculto (cancelled), con su rutina y el pedido de nuevo
+    # aprobado para la próxima pasada; la API ya le dice «paused» a esa rutina.
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**piece_of(fake), "status": "cancelled", "request": {"delete": True, "at": "2026-12-16T10:00:00+00:00"}}))
+    ac.applied(client, "resumen-diario", error="falló", now=datetime(2026, 12, 16, 11, tzinfo=UTC))
+    p = piece_of(fake)
+    assert p["status"] == "cancelled" and p["trigger_id"] == "trig_1" and p["request_error"] == "falló"
+    assert p["request"] == {"delete": True, "at": "2026-12-16T11:00:00+00:00", "approved_at": "2026-12-16T11:00:00+00:00"}
+    assert [i["key"] for i in ac.pending(client) if i["approved"]] == ["resumen-diario"]
+    assert ac.applied(client, "resumen-diario")["deleted"] is True                      # la pasada siguiente lo termina
 
 
 def test_run_on_a_lost_routine_fails_to_recreate_and_repeating_the_whole_request_recreates_then_runs(galecore, lab):  # noqa: F811
@@ -722,3 +734,46 @@ def test_run_on_a_lost_routine_fails_to_recreate_and_repeating_the_whole_request
     ac.applied(client, "resumen-diario", "trig_2", "https://x/trig_2")
     assert piece_of(fake)["trigger_id"] == "trig_2" and piece_of(fake)["request"]["run"] is True
     assert ac.body(client, "resumen-diario", NOV) == {"action": "run", "trigger_id": "trig_2"}
+
+
+def test_bf0036_a_request_made_while_the_lab_applied_another_is_left_for_the_next_pass(galecore, lab, monkeypatch, tmp_path):  # noqa: F811
+    fake, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+
+    def ask(at, **request):
+        client.put("agent", "resumen-diario", title="Resumen diario", fmt="json",
+                   content=json.dumps({**piece_of(fake), "request": {**request, "at": at, "approved_at": at}}))
+
+    # Pausar; mientras el Lab apaga la rutina, el trader la activa: lo aplicado (la pausa) no da por hecha la activación.
+    ask("2026-12-16T17:29:00+00:00", status="paused")
+    ask("2026-12-16T17:29:20+00:00", status="active")
+    out = ac.applied(client, "resumen-diario", applied_at="2026-12-16T17:29:00+00:00")
+    assert out["moved"] is True
+    p = piece_of(fake)
+    assert p["request"] == {"status": "active", "at": "2026-12-16T17:29:20+00:00", "approved_at": "2026-12-16T17:29:20+00:00"}
+    assert [i["key"] for i in ac.pending(client) if i["approved"]] == ["resumen-diario"]
+    ac.applied(client, "resumen-diario", applied_at="2026-12-16T17:29:20+00:00")      # la pasada siguiente la aplica
+    assert "request" not in piece_of(fake)
+
+    # Activar; mientras tanto, borrar: el agente no sale de la lista con la rutina prendida; el borrado va después.
+    ask("2026-12-16T17:30:00+00:00", status="active")
+    ask("2026-12-16T17:30:10+00:00", delete=True)
+    assert ac.applied(client, "resumen-diario", applied_at="2026-12-16T17:30:00+00:00")["moved"] is True
+    assert ("agent", "resumen-diario") in fake.rows and piece_of(fake)["request"]["delete"] is True
+    assert ac.applied(client, "resumen-diario", applied_at="2026-12-16T17:30:10+00:00")["deleted"] is True
+
+    # Un create que terminó con un pedido nuevo encima guarda la rutina igual (así no se crea otra).
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    first = piece_of(fake)["request"]["at"]
+    ask("2026-12-16T17:31:00+00:00", status="paused")
+    ac.applied(client, "resumen-diario", "trig_2", "https://x/trig_2", applied_at=first)
+    p = piece_of(fake)
+    assert p["trigger_id"] == "trig_2" and p["request"]["status"] == "paused" and "routine_lost" not in p
+
+    # El CLI toma el `at` de la lista de aprobados que le deja el Lab.
+    approvals = tmp_path / "aprobados.json"
+    approvals.write_text(json.dumps([{"key": "resumen-diario", "at": "2026-12-16T17:31:00+00:00"}]), encoding="utf-8")
+    monkeypatch.setenv("GALECORE_AGENT_APPROVALS", str(approvals))
+    assert ac.approval_at("resumen-diario") == "2026-12-16T17:31:00+00:00" and ac.approval_at("otro") is None

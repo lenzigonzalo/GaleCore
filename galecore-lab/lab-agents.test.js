@@ -296,3 +296,14 @@ test('BF-0036: ejecutar con la rutina borrada: se recrea y se ejecuta en el mism
   assert.equal(seen[2].items[0].trigger_id, 'trig_2');                                // la pasada 3 ejecuta la nueva
   assert.equal(calls.cli.filter(c => / agent applied /.test(c)).length, 0);           // nada quedó como error
 });
+
+test('BF-0036: Claude recibe la lista de lo aprobado (con su `at`) para que `agent applied` no dé por hecho un pedido nuevo', async t => {
+  const { agents, calls } = setup(t, { pending: [{ key: 'a', at: 'T1', approved: true }] });
+  let seen = null;
+  const origPush = calls.spawn.push.bind(calls.spawn);
+  calls.spawn.push = s => { seen = JSON.parse(fs.readFileSync(s.opts.env.GALECORE_AGENT_APPROVALS, 'utf8')); return origPush(s); };
+  assert.equal(await agents.applyOnce(), 'done');
+  assert.equal(calls.spawn[0].opts.env.X, '1');                       // el resto del entorno sigue
+  assert.deepEqual(seen.map(i => [i.key, i.at]), [['a', 'T1']]);
+  assert.equal(fs.existsSync(calls.spawn[0].opts.env.GALECORE_AGENT_APPROVALS), false);   // se borra al terminar
+});

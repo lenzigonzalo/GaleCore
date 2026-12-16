@@ -18,6 +18,10 @@ test('fichasPendientes: sólo requiere_decision, de cualquier agente, las más n
   expect(out[1]).toMatchObject({ agent: 'otro', project: null });
 });
 
+test('fichasPendientes: un agente borrado (cancelled) no pide decisiones (BF-0036)', () => {
+  expect(fichasPendientes([piece('borrado', { status: 'cancelled', fichas: [ficha('a')] })])).toEqual([]);
+});
+
 test('hayAgentes: con fichas o en la nube', () => {
   expect(hayAgentes([])).toBe(false);
   expect(hayAgentes([piece('a', { runs_on: 'pc' })])).toBe(false);
