@@ -50,7 +50,7 @@ test('con pendientes lanza Claude sin chat con la skill y sólo RemoteTrigger y 
   assert.deepEqual(args.slice(2, 6), ['--model', 'haiku', '--output-format', 'json']);
   assert.equal(args[6], '--mcp-config');
   assert.deepEqual(args.slice(8, 10), ['--permission-prompt-tool', 'mcp__galecore_aprobar__aprobar']);
-  assert.deepEqual(args.slice(10), ['--allowedTools', 'RemoteTrigger', 'Bash(python -m galecore_ai.adapters.cli agent:*)', 'PowerShell(python -m galecore_ai.adapters.cli agent:*)']);
+  assert.deepEqual(args.slice(10), ['--allowedTools', 'Bash(python -m galecore_ai.adapters.cli agent:*)', 'PowerShell(python -m galecore_ai.adapters.cli agent:*)']);
 });
 
 test('WS-0133: lo no aprobado no lanza Claude ni queda con error; espera el clic en Agentes', async t => {
@@ -77,6 +77,22 @@ test('WS-0133: la herramienta de permisos recibe sólo lo aprobado y el archivo 
   assert.deepEqual(seen.approvals.map(i => i.key), ['a']);
   assert.match(spawnArgs()[1], /estos agentes, uno por uno: a\.$/);
   assert.equal(fs.existsSync(seen.server.args[1]), false);
+});
+
+test('WS-0133: la rutina que se dejó crear no se vuelve a crear en la pasada siguiente', async t => {
+  const passes = [];
+  const { agents, calls } = setup(t, { pending: [{ key: 'a', at: 'T1', approved: true, clicked: true, trigger_id: null }] });
+  const realSpawn = calls.spawn.push.bind(calls.spawn);
+  calls.spawn.push = entry => {
+    const server = JSON.parse(fs.readFileSync(entry.args[entry.args.indexOf('--mcp-config') + 1], 'utf8')).mcpServers.galecore_aprobar;
+    passes.push(JSON.parse(fs.readFileSync(server.args[1], 'utf8')));
+    fs.writeFileSync(server.args[2], JSON.stringify(['a']));      // la herramienta dejó crear la rutina de «a»
+    return realSpawn(entry);
+  };
+  await agents.applyOnce();
+  await agents.applyOnce();
+  assert.equal(passes[0][0].created_before, undefined);
+  assert.equal(passes[1][0].created_before, true);
 });
 
 test('lo que sigue pendiente con el mismo pedido queda con error; si el pedido cambió, no se toca', async t => {

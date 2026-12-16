@@ -11,7 +11,7 @@ const readline = require('readline');
 
 const DENY = 'Sin aprobación del usuario en GaleCore para este pedido: se aprueba en la pestaña Agentes.';
 // Un `update` sobre una rutina recién creada en esta pasada sólo puede tocar conectores (skill agentes-nube, paso 3).
-const ROUTINE_KEYS = ['name', 'cron_expression', 'enabled', 'job_config'];
+const CONNECTOR_KEYS = ['mcp_connections'];
 
 /** Decide un pedido de permiso. `state` lleva lo creado en esta pasada (vive lo que vive el proceso). */
 function decide(items, args, state = { created: 0, connectorUpdates: 0, createdKeys: [] }) {
@@ -22,8 +22,8 @@ function decide(items, args, state = { created: 0, connectorUpdates: 0, createdK
   const ok = { behavior: 'allow', updatedInput: input };
   if (action === 'create') {
     const item = items.find(i => i.approved && i.clicked && !i.trigger_id && i.routine_name === body.name);
-    // Una sola rutina por agente aprobado: un reintento no la duplica.
-    if (!item || (state.createdKeys || []).includes(item.key)) return { behavior: 'deny', message: DENY };
+    // Una sola rutina por agente aprobado: un reintento (en esta pasada o en otra, `created_before`) no la duplica.
+    if (!item || item.created_before || (state.createdKeys || []).includes(item.key)) return { behavior: 'deny', message: DENY };
     state.createdKeys = [...(state.createdKeys || []), item.key];
     state.created += 1;
     return ok;
@@ -37,7 +37,8 @@ function decide(items, args, state = { created: 0, connectorUpdates: 0, createdK
     return action === 'update' && keys.length === 1 && body.enabled === false ? ok : { behavior: 'deny', message: DENY };
   }
   const known = items.some(i => i.trigger_id === id);
-  const onlyConnectors = action === 'update' && !Object.keys(body).some(k => ROUTINE_KEYS.includes(k));
+  const keys = Object.keys(body);
+  const onlyConnectors = action === 'update' && keys.length > 0 && keys.every(k => CONNECTOR_KEYS.includes(k));
   if (!known && onlyConnectors && state.connectorUpdates < state.created) {
     state.connectorUpdates += 1;
     return ok;
@@ -55,10 +56,12 @@ const TOOL = {
   },
 };
 
-function serve(file, input = process.stdin, output = process.stdout) {
+/** `createdFile`: dónde dejar las claves de los agentes cuya rutina se dejó crear (el Lab las recuerda entre pasadas). */
+function serve(file, input = process.stdin, output = process.stdout, createdFile = null) {
   let items = [];
   try { items = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { items = []; }
   const state = { created: 0, connectorUpdates: 0, createdKeys: [] };
+  const remember = () => { if (createdFile) try { fs.writeFileSync(createdFile, JSON.stringify(state.createdKeys)); } catch { /* sin archivo, sólo esta pasada */ } };
   const reply = (id, result) => output.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
   const rl = readline.createInterface({ input });
   rl.on('line', line => {
@@ -71,7 +74,10 @@ function serve(file, input = process.stdin, output = process.stdout) {
     } else if (method === 'tools/list') {
       reply(id, { tools: [TOOL] });
     } else if (method === 'tools/call') {
-      reply(id, { content: [{ type: 'text', text: JSON.stringify(decide(items, params.arguments, state)) }] });
+      const before = state.createdKeys.length;
+      const decision = decide(items, params.arguments, state);
+      if (state.createdKeys.length !== before) remember();
+      reply(id, { content: [{ type: 'text', text: JSON.stringify(decision) }] });
     } else {
       reply(id, {});
     }
@@ -79,6 +85,6 @@ function serve(file, input = process.stdin, output = process.stdout) {
   return rl;
 }
 
-if (require.main === module) serve(process.argv[2]);
+if (require.main === module) serve(process.argv[2], process.stdin, process.stdout, process.argv[3] || null);
 
 module.exports = { decide, serve, DENY };

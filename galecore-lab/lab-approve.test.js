@@ -28,6 +28,9 @@ test('crear sólo la rutina aprobada con su nombre', () => {
   const state = fresh();
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');   // no se duplica
+  // Creada en una pasada anterior sin que llegara el trigger_id: el reintento no crea otra.
+  const before = [{ ...ITEMS[0], created_before: true }];
+  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), fresh()).behavior, 'deny');
 });
 
 test('cambiar o ejecutar sólo una rutina con clic; una pausa sin clic sólo deshabilita', () => {
@@ -47,6 +50,8 @@ test('después de crear, un solo update de conectores sobre una rutina desconoci
   assert.equal(decide(ITEMS, connectors, state).behavior, 'deny');                        // sin crear antes, no
   decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state);
   assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: { enabled: true } }), state).behavior, 'deny');
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: { mcp_connections: [], schedule: 'x' } }), state).behavior, 'deny');
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: {} }), state).behavior, 'deny');
   assert.equal(decide(ITEMS, connectors, state).behavior, 'allow');
   assert.equal(decide(ITEMS, connectors, state).behavior, 'deny');                        // uno por rutina creada
   assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_no', body: { mcp_connections: [] } }), fresh()).behavior, 'deny');
@@ -60,15 +65,18 @@ test('habla MCP por stdio y lee los aprobados del archivo', async t => {
   const input = new PassThrough(), output = new PassThrough();
   const lines = [];
   output.on('data', c => lines.push(...String(c).trim().split('\n').map(l => JSON.parse(l))));
-  const rl = serve(file, input, output);
+  const created = path.join(dir, 'creados.json');
+  const rl = serve(file, input, output, created);
   t.after(() => rl.close());
   input.write('﻿' + JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'aprobar', arguments: RT({ action: 'run', trigger_id: 'trig_ok' }) } }) + '\n');
   input.write(JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'aprobar', arguments: RT({ action: 'run', trigger_id: 'trig_no' }) } }) + '\n');
-  for (let i = 0; i < 20 && lines.length < 4; i++) await new Promise(r => setImmediate(r));
-  assert.deepEqual(lines.map(l => l.id), [1, 2, 3, 4]);
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'aprobar', arguments: RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }) } }) + '\n');
+  for (let i = 0; i < 20 && lines.length < 5; i++) await new Promise(r => setImmediate(r));
+  assert.deepEqual(lines.map(l => l.id), [1, 2, 3, 4, 5]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(created, 'utf8')), ['nuevo']);      // el Lab lo recuerda para la próxima pasada
   assert.equal(lines[0].result.protocolVersion, '2025-06-18');
   assert.equal(lines[1].result.tools[0].name, 'aprobar');
   assert.equal(JSON.parse(lines[2].result.content[0].text).behavior, 'allow');

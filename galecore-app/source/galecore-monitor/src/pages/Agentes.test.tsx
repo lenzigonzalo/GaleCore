@@ -278,6 +278,15 @@ test('un agente en la nube sin rutina no figura activo: dice «Sin crear» y Rei
   expect(saved.request_error).toBeUndefined();
 });
 
+test('WS-0133: después de Reintentar, sin rutina todavía, dice «Creando…» y no «Activo»', async () => {
+  const { trigger_id: _t, routine_url: _u, ...uncreated } = cloud;
+  const at = '2026-12-16T13:00:00Z';
+  await openCloud({ ...uncreated, status: 'active', request: { status: 'active', at, approved_at: at } });
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument();
+  expect(screen.getByText('Creando…')).toBeInTheDocument();
+  expect(screen.getByText(/Creando la rutina\. Se aplica cuando el Lab esté abierto/)).toBeInTheDocument();
+});
+
 test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nube con su pedido de alta', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   render(<Agentes />);

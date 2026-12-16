@@ -140,7 +140,8 @@ function Toggle({ a, onRequest, busy }: { a: Agent; onRequest: (status: 'active'
   if (a.capability === 'supervisor') return <span style={muted}>Siempre activo</span>;
   // WS-0106: en la nube el estado se escribe directo (sin pedido); un pedido viejo de estado no muestra «Pausando…».
   const pending = a.runs_on !== 'cloud' && a.request && a.request.status !== a.status ? a.request.status : null;
-  if (a.request?.create) return <span style={{ ...muted, color: 'var(--text-secondary)' }}>Creando…</span>;
+  // WS-0133: en la nube, sin rutina y con un pedido en curso (crear o Reintentar), se está creando; nunca «Activo».
+  if (a.request?.create || (a.runs_on === 'cloud' && !a.trigger_id && a.request && !a.request.delete)) return <span style={{ ...muted, color: 'var(--text-secondary)' }}>Creando…</span>;
   if (pending || a.request?.settings) {
     return (
       <span style={{ ...muted, color: 'var(--text-secondary)' }}>
@@ -665,7 +666,7 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, onApprove, bu
     <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}<AgentActivity a={a} /></div>
       <div className="agents-actions"><button className="agents-primary" onClick={run} disabled={!ready || starting || busy}><Play size={14} />Ejecutar</button><Toggle a={a} busy={busy} onRequest={status => { void onChange({ status }); }} />{!a.request?.delete && <button className="agents-text-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={14} />Borrar</button>}</div></header>
     {awaitingApproval(a) ? <p><ApprovalNeeded a={a} busy={busy} long onApprove={() => { void onApprove(); }} /></p>
-      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && Object.keys(a.request).some(k => !['status', 'at', 'approved_at'].includes(k)) && <p className="agents-notice" role="status">{a.request.create ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
+      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && (!a.trigger_id || Object.keys(a.request).some(k => !['status', 'at', 'approved_at'].includes(k))) && <p className="agents-notice" role="status">{a.request.create || !a.trigger_id ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
     {actionError && <p className="agents-error" role="alert">{actionError}</p>}
     {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
