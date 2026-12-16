@@ -180,6 +180,7 @@ def test_pause_and_resume_from_the_chat_write_what_the_monitor_writes(galecore, 
     assert ac.set_status(client, "resumen-diario", "paused") == {"agent": "resumen-diario", "status": "paused"}
     p = piece_of(fake)
     assert p["status"] == "paused" and p["request"]["status"] == "paused" and "request_error" not in p
+    assert "request_error_at" not in p
     assert ac.pending(client)[0]["requests"] == ["status"]
     assert ac.body(client, "resumen-diario", NOV)["body"]["enabled"] is False
     ac.applied(client, "resumen-diario")
@@ -236,6 +237,7 @@ def test_run_without_a_routine_and_failed_application(galecore, lab):  # noqa: F
     ac.applied(client, "otro", error="la API de rutinas rechazó el cuerpo")
     o = piece_of(fake, "otro")
     assert o["status"] == "pending" and "request" not in o and o["request_error"] == "la API de rutinas rechazó el cuerpo"
+    assert o["request_error_at"]                                         # BF-0036: when it failed, to tell it from an old one
     assert [(p["key"], p["requests"]) for p in ac.pending(client)] == [("resumen-diario", ["run"])]
 
 
@@ -659,3 +661,26 @@ def test_bf0036_routine_missing_without_a_request_only_forgets_the_routine(galec
     ac.applied(client, "resumen-diario", routine_missing=True)
     p = piece_of(fake)
     assert p["trigger_id"] is None and "request" not in p and "routine_lost" not in p and ac.pending(client) == []
+
+
+def test_a_later_success_clears_the_old_error_and_its_time(galecore, lab):  # noqa: F811
+    fake, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+    failed_at = datetime(2026, 12, 16, 13, 0, tzinfo=UTC)
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**piece_of(fake), "request": {"status": "paused", "at": _now()}}))
+    ac.applied(client, "resumen-diario", error="RemoteTrigger update rechazado", now=failed_at)
+    p = piece_of(fake)
+    assert p["request_error"] and p["request_error_at"] == failed_at.isoformat()
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**p, "request": {"status": "paused", "at": _now()}}))
+    ac.applied(client, "resumen-diario")                                  # the retry worked
+    p = piece_of(fake)
+    assert "request_error" not in p and "request_error_at" not in p and p["trigger_id"] == "trig_1"
+    # a lost routine is not an error either: the old one goes with it
+    client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+        {**p, "request_error": "viejo", "request_error_at": _now(), "request": {"status": "active", "at": _now()}}))
+    ac.applied(client, "resumen-diario", routine_missing=True)
+    assert "request_error_at" not in piece_of(fake)

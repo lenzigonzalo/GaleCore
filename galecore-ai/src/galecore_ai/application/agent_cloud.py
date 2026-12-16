@@ -235,7 +235,7 @@ def routine_body(piece: dict, environment_id: str, today: date | None = None,
 def effective(content: dict) -> dict:
     """The piece as it will be once its request is carried out (no request left in it)."""
     req = content.get("request") if isinstance(content.get("request"), dict) else {}
-    out = {k: v for k, v in content.items() if k not in ("request", "request_error")}
+    out = {k: v for k, v in content.items() if k not in ("request", "request_error", "request_error_at")}
     if isinstance(req.get("create"), dict):
         c = req["create"]
         out.update({k: c[k] for k in ("id", "objective", "schedule_spec", "model", "skills", "about", "project",
@@ -285,7 +285,7 @@ def set_status(client: SpaceClient, key: str, status: str, now: datetime | None 
     leaves the routine for the Lab to disable or enable in claude.ai."""
     item, content = _find(client, key)
     req = content.get("request") if isinstance(content.get("request"), dict) else {}
-    piece = {k: v for k, v in content.items() if k != "request_error"} | {
+    piece = {k: v for k, v in content.items() if k not in ("request_error", "request_error_at")} | {
         "status": status, "request": {**req, "status": status, "at": (now or datetime.now(UTC)).isoformat()}}
     client.put("agent", key, title=item["title"], content=json.dumps(piece, ensure_ascii=False), fmt="json",
                visibility=item.get("visibility", "private"))
@@ -346,7 +346,8 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
     if routine_missing:
         if not content.get("trigger_id"):
             raise AgentCloudError("El agente no tiene rutina: no hay una rutina borrada que reemplazar.")
-        piece = {k: v for k, v in content.items() if k not in ("request", "request_error", "trigger_id", "routine_url")}
+        piece = {k: v for k, v in content.items()
+                 if k not in ("request", "request_error", "request_error_at", "trigger_id", "routine_url")}
         piece["trigger_id"] = None
         pause_only = req.get("status") == "paused" and not any(_asked(req, k) for k in REQUEST_KEYS if k != "status")
         if pause_only:
@@ -363,7 +364,9 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
             clicked = bool(req.get("at")) and req.get("approved_at") == req.get("at")
             piece["request"] = {**again, "at": at, **({"approved_at": at} if clicked else {})}
     elif error:
-        piece = {k: v for k, v in content.items() if k not in ("request", "request_error")} | {"request_error": error[:300]}
+        # BF-0036: the time of the failure goes with it, so the monitor tells a fresh error from an old one.
+        piece = {k: v for k, v in content.items() if k not in ("request", "request_error", "request_error_at")} | {
+            "request_error": error[:300], "request_error_at": (now or datetime.now(UTC)).isoformat()}
     else:
         piece = effective(content)
         piece.pop("routine_lost", None)
