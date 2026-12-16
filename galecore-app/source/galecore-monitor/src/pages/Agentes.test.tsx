@@ -677,3 +677,183 @@ test('muestra el error de una capacidad que ya no existe', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /Mi vigilancia de SPY/ }));
   expect(await screen.findByRole('alert')).toHaveTextContent('La capacidad market_watch ya no existe');
 });
+
+// BF-0036: casos de la captura del owner (16/12): activo sin datos, dos pausados con error viejo, propósito como clave.
+describe('BF-0036 · lista, estados y errores', () => {
+  const at = '2026-12-16T13:00:00Z';
+  const mixed = [
+    { ...cloud, id: 'Prueba BF-0036' },
+    { ...cloud, id: 'Contagio sectorial', status: 'paused', objective: 'contagio-detector',
+      request_error: 'RemoteTrigger update rechazado: requiere aprobación del usuario (crear/cambiar/correr rutinas en la cuenta de claude.ai)' },
+    { ...cloud, id: 'NVDA cada hora', status: 'paused', objective: 'nvda-recuperacion',
+      request_error: 'El Lab no pudo aplicar el pedido; revisá el login de Claude en el Lab y volvé a pedirlo.', request_error_at: at,
+      failed_request: { status: 'paused' } },
+  ];
+  const keyed = (c: any) => ({ ...cloudItem, key: c.id.toLowerCase().replace(/\W+/g, '-'), title: c.id, content: JSON.stringify(c) });
+  const open = (list = mixed, runs: any = []) => {
+    (fetchSpace as jest.Mock).mockResolvedValue({ items: list.map(keyed), shared: [] });
+    api.fetchRuns.mockImplementation(async () => { if (runs instanceof Error) throw runs; return runs; });
+    render(<Agentes />);
+    return screen.findByRole('table', { name: 'Agentes' });
+  };
+
+  test('la lista no vuelca el error en la columna: una línea corta que lleva al detalle, y el detalle técnico queda sanitizado', async () => {
+    const table = await open();
+    expect(within(table).queryByText(/RemoteTrigger|Claude en el Lab/)).not.toBeInTheDocument();
+    const notices = within(table).getAllByRole('button', { name: 'No se aplicó el último pedido' });
+    expect(notices).toHaveLength(2);
+    fireEvent.click(notices[0]);
+    const alert = await screen.findByRole('alert');
+    // un error anterior sin el pedido guardado no se atribuye a una operación ni ofrece repetir nada
+    expect(alert).toHaveTextContent('No se pudo aplicar el último pedido.');
+    expect(alert).toHaveTextContent('Falló antes (sin fecha guardada)');
+    expect(alert.textContent).not.toMatch(/apagar la rutina/);
+    expect(within(alert).getByText('Detalle técnico')).toBeInTheDocument();
+    expect(within(alert).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  test('un error con fecha dice cuándo fue; repetir una pausa fallida pausa de nuevo y no activa nada', async () => {
+    await open();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'No se aplicó el último pedido' }))[1]);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Falló .*16\/12/);
+    expect(screen.getByRole('alert')).toHaveTextContent('Quedó en pausa en GaleCore, pero no se pudo apagar la rutina en claude.ai.');
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a pausar la rutina' }));
+    await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+    const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+    expect(saved.status).toBe('paused');
+    expect(saved.request.status).toBe('paused');
+    expect(saved.request_error).toBeUndefined();
+    expect(saved.request_error_at).toBeUndefined();
+    expect(saved.failed_request).toBeUndefined();
+  });
+
+  test.each([
+    ['una edición', { settings: { objective: 'Nuevo texto' } }, 'No se aplicaron los cambios a la rutina.', 'Volver a enviar los cambios'],
+    ['una ejecución', { run: true }, 'No se pudo ejecutar el agente.', 'Volver a ejecutar'],
+    ['una baja', { delete: true }, 'No se pudo borrar el agente.', 'Volver a pedir el borrado'],
+    ['una activación', { status: 'active' }, 'No se pudo activar la rutina en claude.ai.', 'Volver a activar'],
+  ])('un pedido fallido de %s se nombra y se repite tal cual, no como una activación', async (_n, failed, said, label) => {
+    await open([{ ...cloud, id: 'Fallido', status: 'paused', request_error: 'HTTP 503', request_error_at: at, failed_request: failed } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(said);
+    expect(screen.getByRole('alert').textContent).not.toMatch(/apagar la rutina/);
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+    const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+    expect(saved.request).toMatchObject(failed as object);
+    expect(Object.keys(saved.request).filter(k => !['at', 'approved_at', ...Object.keys(failed as object)].includes(k))).toEqual([]);
+  });
+
+  test.each([
+    ['recrear y ejecutar (rutina borrada)', { settings: {}, run: true }],
+    ['recrear con cambios y ejecutar', { settings: { objective: 'NUEVO_TEXTO_FICTICIO' }, run: true }],
+    ['activar con cambios y ejecutar', { status: 'active', settings: { objective: 'x' }, run: true }],
+  ])('un pedido combinado (%s) se repite entero, con nueva aprobación, sin quedar en sólo ejecutar', async (_n, failed) => {
+    const { trigger_id: _t, routine_url: _u, ...lost } = cloud;
+    await open([{ ...lost, id: 'Combinado', routine_lost: true, request_error: 'HTTP 503', request_error_at: at, failed_request: { ...failed, at, approved_at: at } } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo recrear la rutina para ejecutar el agente.');
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a crear la rutina y ejecutar' }));
+    await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+    const { request } = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
+    expect(request).toMatchObject(failed as object);
+    expect(request.run).toBe(true);
+    expect(request.at).not.toBe(at);
+    expect(request.approved_at).toBe(request.at);
+  });
+
+  test('con la rutina existente, cambios + ejecutar no se presenta como crear la rutina', async () => {
+    await open([{ ...cloud, id: 'Con rutina', request_error: 'HTTP 503', request_error_at: at, failed_request: { settings: { objective: 'x' }, run: true } } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron aplicar los cambios para ejecutar el agente.');
+    expect(screen.getByRole('alert').textContent).not.toMatch(/recrear|crear la rutina/);
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a aplicar los cambios y ejecutar' }));
+    await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+    expect(JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content).request).toMatchObject({ settings: { objective: 'x' }, run: true });
+  });
+
+  test('un pausado cuya edición falló no se explica como una rutina que no se apagó', async () => {
+    await open([{ ...cloud, id: 'Editado', status: 'paused', request_error: 'No se pudo guardar la edición', failed_request: { settings: { objective: 'x' } } } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se aplicaron los cambios a la rutina.');
+  });
+
+  test('el detalle técnico no muestra claves ni trazas', async () => {
+    const leaky = { ...cloud, id: 'Con clave', status: 'active', request_error:
+      'falló GALECORE_AGENT_KEY=gca_SECRETO123 y Bearer abc.def\nTraceback (most recent call last):\n  File "x.py", line 3\n    at foo (bar.js:1)\nboom' };
+    await open([leaky as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('No se pudo aplicar el último pedido.');
+    expect(alert.textContent).not.toMatch(/SECRETO|abc\.def|Traceback|x\.py|bar\.js/);
+    expect(alert.textContent).toContain('GALECORE_AGENT_KEY=***');
+  });
+
+  test.each([
+    'Error: {"GALECORE_API_KEY":"VALOR_FICTICIO"} al llamar',
+    'GALECORE_API_KEY = VALOR_FICTICIO falló',
+    "api_key: 'VALOR_FICTICIO'; sigue",
+    'Authorization: Bearer VALOR_FICTICIO',
+    'password=VALOR_FICTICIO&x=1',
+  ])('el detalle técnico no deja valores sensibles: %s', async raw => {
+    await open([{ ...cloud, id: 'Con clave', request_error: raw } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).not.toContain('VALOR_FICTICIO');
+    expect(alert.textContent).toContain('***');
+  });
+
+  test('un servicio caído (503) no se confunde con una rutina ausente ni con una falta de aprobación', async () => {
+    await open([{ ...cloud, id: 'Caído', request_error: 'HTTP 503 Service Unavailable' } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('El servicio no respondió');
+  });
+
+  test('sin datos, nunca ejecutado y no se completó son tres cosas distintas', async () => {
+    const bad = { ...run, id: 'r9', status: 'error', finished_at: at };
+    let table = await open([mixed[0]], []);
+    expect(await within(table).findByText('Nunca ejecutado')).toBeVisible();
+    cleanup();
+    table = await open([mixed[0]], new Error('offline'));
+    expect(await within(table).findByText('Sin datos · no se pudo leer')).toBeVisible();
+    cleanup();
+    table = await open([mixed[0]], [bad]);
+    expect(await within(table).findByText('No se completó')).toBeVisible();
+    expect(within(table).queryByText('Nunca ejecutado')).not.toBeInTheDocument();
+  });
+
+  test('habilitación, actividad y última ejecución van separadas, y la lista coincide con el detalle', async () => {
+    const table = await open([mixed[0], mixed[1]], [run as any]);
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(within(rows[0]).getByRole('switch')).toBeChecked();
+    expect(within(rows[0]).getByText('Programado')).toBeVisible();
+    expect(await within(rows[0]).findByText('Completada')).toBeVisible();
+    expect(within(rows[1]).getByRole('switch', { name: 'Activar tarea' })).not.toBeChecked();
+    expect(within(rows[1]).getByText('Sin actividad')).toBeVisible();
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Prueba BF-0036' }));
+    expect((await screen.findAllByText('Programado')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Completada')).length).toBeGreaterThan(0);
+  });
+
+  test('el propósito que es sólo una clave se muestra legible y el texto completo queda en su título', async () => {
+    const table = await open();
+    const purpose = within(table).getByText('Contagio detector');
+    expect(purpose).toHaveAttribute('title', 'contagio-detector');
+    expect(purpose).toHaveAttribute('tabindex', '0');
+  });
+
+  test('un agente en la nube sin rutina y sin corridas no está programado y nunca se ejecutó', async () => {
+    const { trigger_id: _t, routine_url: _u, ...none } = cloud;
+    const table = await open([{ ...none, id: 'Sin crear aún', status: 'active' } as any], []);
+    expect(within(table).getByText('Sin rutina')).toBeVisible();
+    expect(await within(table).findByText('Nunca ejecutado')).toBeVisible();
+  });
+
+  test('con la rutina perdida el historial previo sigue: la lista muestra la última ejecución, no «Nunca ejecutado»', async () => {
+    const { trigger_id: _t, routine_url: _u, ...lost } = cloud;
+    const table = await open([{ ...lost, id: 'Rutina perdida', status: 'active', routine_lost: true } as any], [run as any]);
+    expect(await within(table).findByText('Completada')).toBeVisible();
+    expect(within(table).queryByText('Nunca ejecutado')).not.toBeInTheDocument();
+    expect(within(table).getByText('Sin rutina')).toBeVisible();
+  });
+});
