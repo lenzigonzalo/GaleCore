@@ -27,7 +27,7 @@ const limitSidebarWidth = (width: number, available: number) => Math.max(200, Ma
 const WEB_COMMIT = process.env.REACT_APP_COMMIT || '';
 let updateAsked = false;
 /** Abrir un proyecto desde otra pantalla (WS-0144): su portada y, si se pide, una estrategia o la ficha de un agente. */
-export interface ProjectRequest { id: string; sequence: number; open?: { type: 'strat' | 'agent'; id: string } }
+export interface ProjectRequest { id: string; sequence: number; open?: { type: 'home' | 'strat' | 'agent'; id: string } }
 
 export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chatDraftRequest, chartRequest, market, userId, onFollowStrategy }: { embedded?: boolean; active?: boolean; projectRequest?: ProjectRequest; chatDraftRequest?: { project?: string; text: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
   const storeUser = useCurrentUserStore(s => s.user?.userId);
@@ -154,6 +154,8 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
     if (!target) return;
     handledRequest.current = projectRequest.sequence; selectProject(target);
     const open = projectRequest.open;
+    // Desde Vínculos el proyecto abre su portada, no la última pestaña (que puede ser un gráfico de otro símbolo).
+    if (open?.type === 'home') setWs(w => openTab(w, makeTab('home', '', target.id)));
     if (open?.type === 'strat') setWs(w => openTab(w, makeTab('strat', open.id, target.id)));
     if (open?.type === 'agent') { setWs(w => openTab(w, makeTab('home', '', target.id))); setAgentToOpen({ project: target.id, id: open.id, seq: projectRequest.sequence }); }
   }, [projectRequest, state]); // eslint-disable-line react-hooks/exhaustive-deps

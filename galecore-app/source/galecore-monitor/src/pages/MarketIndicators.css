@@ -196,13 +196,13 @@
 .chart-panel li button:hover { color: var(--text-primary); }
 /* Panel «Vínculos» (WS-0144): misma columna que «En este gráfico»; el nombre manda y el origen va debajo. */
 .chart-panel.instrument-links li button { width: 100%; align-items: flex-start; }
-.chart-panel .instrument-links-item { display: grid; gap: 1px; min-width: 0; }
+.chart-panel .instrument-links-item { display: grid; gap: var(--space-1); min-width: 0; }
 .chart-panel .instrument-links-item b, .chart-panel .instrument-links-item small { overflow: hidden; text-overflow: ellipsis; }
-.chart-panel .instrument-links-item small { font-size: 12px; color: var(--text-secondary); white-space: normal; }
+.chart-panel .instrument-links-item small { font-size: var(--font-label); color: var(--text-secondary); white-space: normal; }
 .chart-panel li.instrument-links-activity { display: block; }
-.chart-panel .instrument-links-total { margin: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.chart-panel .instrument-links-total b { font-size: 18px; font-variant-numeric: tabular-nums; }
-.chart-panel .instrument-links-total span, .chart-panel .instrument-links-note { color: var(--text-secondary); font-size: 12px; }
-.chart-panel .instrument-links-note { margin: 0 0 4px; }
+.chart-panel .instrument-links-total { margin: 0; display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.chart-panel .instrument-links-total b { font-size: var(--font-indicator); font-variant-numeric: tabular-nums; }
+.chart-panel .instrument-links-total span, .chart-panel .instrument-links-note { color: var(--text-secondary); font-size: var(--font-label); }
+.chart-panel .instrument-links-note { margin: 0 0 var(--space-1); }
 .chart-panel .instrument-links-missing span { color: var(--text-secondary); }
-.chart-panel .instrument-links-partial { margin: 0; padding: 6px 8px; border: 1px solid var(--yellow-gc); border-radius: 6px; color: var(--text-primary); font-size: 12px; }
+.chart-panel .instrument-links-partial { margin: 0; padding: var(--space-2); border: 1px solid var(--yellow-gc); border-radius: var(--radius-control); color: var(--text-primary); font-size: var(--font-label); }

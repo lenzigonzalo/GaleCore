@@ -46,6 +46,8 @@ test('reúne los proyectos cuyas estrategias publican el símbolo, una vez cada 
   assert.deepEqual(rot.strategies.map(s=>s.name),['Rotación Growth']);
   assert.deepEqual(rot.agents.map(a=>a.id),['vigila_rotacion']);
   assert.equal(rot.mine,true);assert.equal(rot.shared,false);
+  // Todas las estrategias del proyecto, para que el monitor no presente un agente de QQQ como vínculo de SPY.
+  assert.deepEqual(rot.strategyIds,['rotacion_growth','qqq_base']);
   // Copia sin diseño no publica; un agente que menciona SPY en otro proyecto no aparece.
   assert.deepEqual(r.value.projects.find(p=>p.id==='cobertura').strategies.map(s=>s.id),['proteccion']);
   assert.equal(r.value.projects.some(p=>p.agents.some(a=>a.id==='nvda_spy')),false);

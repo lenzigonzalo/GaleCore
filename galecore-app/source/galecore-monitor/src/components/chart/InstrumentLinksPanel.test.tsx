@@ -129,3 +129,24 @@ test('cambio de símbolo: lo de SPY desaparece al instante y no vuelve aunque su
   expect(screen.queryByText('Rotación de cartera')).not.toBeInTheDocument();
   expect(get).toHaveBeenCalledWith('/Data/Portfolio/Exposure', expect.objectContaining({ params: { underlying: 'QQQ' } }));
 });
+
+test('R1: un agente de otra estrategia del mismo proyecto no aparece; uno de una estrategia ajena entró por el proyecto', async () => {
+  api();
+  lab.mockImplementation(async () => ({ symbol: 'SPY', partial: [], projects: [{
+    id: 'rotacion', label: 'Rotación de cartera', shared: false, mine: true,
+    strategies: [{ id: 'rotacion_growth', name: 'Rotación Growth', stage: 'rules', mode: null }],
+    strategyIds: ['rotacion_growth', 'qqq_base'],
+    agents: [
+      { id: 'de_qqq', name: 'Sigue QQQ base', serves: 'qqq_base', schedule: '', runs_on: 'pc', status: 'active', runs: [{ at: '2026-12-16T10:00:00Z', health: 'ok', summary: '' }] },
+      { id: 'de_spy', name: 'Sigue Rotación Growth', serves: 'rotacion_growth', schedule: '', runs_on: 'pc', status: 'active', runs: [] },
+      { id: 'del_proyecto', name: 'Revisa el proyecto', serves: 'otra_de_afuera', schedule: '', runs_on: 'pc', status: 'active', runs: [] },
+    ],
+  }] }));
+  space.mockResolvedValue({ items: [] });
+  render(<InstrumentLinksPanel symbol="SPY" {...nav()} />);
+  const agents = await screen.findByRole('region', { name: 'Agentes' });
+  expect(within(agents).getByRole('button', { name: 'Abrir agente Sigue Rotación Growth' })).toHaveTextContent('de la estrategia Rotación Growth');
+  expect(within(agents).getByRole('button', { name: 'Abrir agente Revisa el proyecto' })).toHaveTextContent('del proyecto Rotación de cartera');
+  expect(screen.queryByText('Sigue QQQ base')).not.toBeInTheDocument();
+  expect(within(screen.getByRole('region', { name: 'Actividad' })).queryByText('Sigue QQQ base')).not.toBeInTheDocument();
+});

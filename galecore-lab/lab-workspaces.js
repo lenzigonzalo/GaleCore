@@ -577,7 +577,9 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
         .map(s=>({id:s.id,name:s.name||s.id,stage:s.stage??null,mode:s.mode??null}));
       if(!strategies.length)return;
       const shared=sharing.inThisEnvironment(p);
-      projects.push({id:p.id,label:p.label,shared,mine:!shared||sharing.isMine(p),strategies,agents:data.agents||[]});
+      // Todas las estrategias del proyecto: un agente que sirve a otra de ellas no se presenta como vínculo de este símbolo.
+      const strategyIds=(data.strategies||[]).map(s=>s.id).filter(Boolean);
+      projects.push({id:p.id,label:p.label,shared,mine:!shared||sharing.isMine(p),strategies,strategyIds,agents:data.agents||[]});
     }));
     projects.sort((a,b)=>String(a.label).localeCompare(String(b.label),'es'));
     partial.sort((a,b)=>String(a.project||'').localeCompare(String(b.project||'')));

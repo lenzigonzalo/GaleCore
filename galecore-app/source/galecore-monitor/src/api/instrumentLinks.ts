@@ -32,7 +32,7 @@ export interface InstrumentLinks { symbol: string; projects: LinkedProject[]; ac
 
 interface LabLinks {
   symbol: string;
-  projects: { id: string; label: string; shared: boolean; mine: boolean; strategies: LinkedStrategy[]; agents: OverviewAgent[] }[];
+  projects: { id: string; label: string; shared: boolean; mine: boolean; strategies: LinkedStrategy[]; strategyIds?: string[]; agents: OverviewAgent[] }[];
   partial: { source: 'shared' | 'harness'; project?: string; label?: string; reason: string }[];
 }
 
@@ -46,6 +46,21 @@ export function instrumentKind(broker: string, type?: string | null): { kind: st
 export async function fetchInstrumentExposure(symbol: string): Promise<InstrumentExposure> {
   const { data } = await apiClient.get<InstrumentExposure>('/Data/Portfolio/Exposure', { params: { underlying: symbol }, timeout: 45_000 });
   return { ...data, rows: data?.rows ?? [], missing: data?.missing ?? [], notes: data?.notes ?? [] };
+}
+
+/**
+ * El vínculo explícito de un agente con este símbolo. La portada incluye una tarea si su `project` es el proyecto o si
+ * su `strategy` es una del proyecto, pero sólo dice `serves` (la estrategia). Por eso:
+ * - vinculado desde Agentes (WS-0133) o sin estrategia: entró por el proyecto → «del proyecto» (`null`);
+ * - sirve a una estrategia que publica el símbolo → «de la estrategia» (su id);
+ * - sirve a una estrategia ajena al proyecto: sólo pudo entrar por el proyecto → «del proyecto»;
+ * - sirve a otra estrategia del proyecto (no a este símbolo): no se puede probar el vínculo con el proyecto → no se
+ *   muestra (`undefined`). Nunca se inventa pertenencia.
+ */
+export function linkOf(agent: Pick<OverviewAgent, 'serves' | 'linked'>, published: Map<string, string>, projectStrategies: Set<string>): string | null | undefined {
+  if (agent.linked || !agent.serves) return null;
+  if (published.has(agent.serves)) return agent.serves;
+  return projectStrategies.has(agent.serves) ? undefined : null;
 }
 
 const runAt = (r: AgentRun) => r.finished_at ?? r.fired_at ?? r.requested_at ?? r.created_at;
@@ -68,8 +83,8 @@ export async function fetchInstrumentLinks(symbol: string): Promise<InstrumentLi
     const agents: LinkedAgent[] = [];
     for (const a of merged.agents ?? []) {
       if (a.status === 'cancelled') continue;
-      // «De la estrategia» sólo si sirve a una que publica este símbolo; si no, es del proyecto.
-      const strategy = a.serves && names.has(a.serves) ? a.serves : null;
+      const strategy = linkOf(a, names, new Set(p.strategyIds ?? []));
+      if (strategy === undefined) continue;
       const agent: LinkedAgent = { id: a.id, name: a.name || a.id, project: p.id, projectLabel: p.label, strategy,
         strategyName: strategy ? names.get(strategy) ?? null : null, status: a.status, runsOn: a.runs_on, cloud: !!a.linked };
       agents.push(agent);

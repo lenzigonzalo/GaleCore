@@ -154,3 +154,11 @@ test('WS-0144: desde Vínculos de Mercado abre la estrategia o la ficha del agen
  rerender(<Lab embedded projectRequest={{id:'spy',sequence:2,open:{type:'agent',id:'vigia'}}} onMonitor={()=>{}}/>);
  expect(await screen.findByRole('button',{name:'Volver a Estrategia SPY'})).toBeInTheDocument();
 });
+
+test('WS-0144 R2: «Abrir proyecto» desde Vínculos abre la portada aunque la última pestaña del proyecto sea un gráfico',async()=>{
+ const {rerender}=render(<Lab embedded projectRequest={{id:'spy',sequence:1,open:{type:'strat',id:'spy_spec'}}} onMonitor={()=>{}}/>);
+ expect(await screen.findByText('Seguimiento del proyecto')).toBeInTheDocument();
+ rerender(<Lab embedded projectRequest={{id:'spy',sequence:2,open:{type:'home',id:''}}} onMonitor={()=>{}}/>);
+ await waitFor(()=>expect(screen.queryByText('Seguimiento del proyecto')).not.toBeInTheDocument());
+ expect(await screen.findByRole('heading',{name:'Estrategia SPY'})).toBeVisible();
+});
