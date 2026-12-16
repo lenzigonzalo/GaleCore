@@ -363,6 +363,8 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
         if not trigger_id and not url:
             return {"agent": key, "moved": True}
         piece = {**content, **({"trigger_id": trigger_id} if trigger_id else {}), **({"routine_url": url} if url else {})}
+        if trigger_id:
+            piece.pop("routine_lost", None)          # a new routine exists: the next pass updates it, never lists to recreate
         out = space.sync(client, [{"kind": "agent", "key": key, "title": item["title"], "format": "json",
                                    "visibility": item.get("visibility", "private"),
                                    "content": json.dumps(piece, ensure_ascii=False)}], seen)

@@ -758,7 +758,7 @@ def test_bf0036_a_request_made_while_the_lab_applied_another_is_left_for_the_nex
     ask("2026-12-16T17:31:00+00:00", status="paused")
     ac.applied(client, "resumen-diario", "trig_2", "https://x/trig_2", applied_at=first)
     p = piece_of(fake)
-    assert p["trigger_id"] == "trig_2" and p["request"]["status"] == "paused"
+    assert p["trigger_id"] == "trig_2" and p["request"]["status"] == "paused" and "routine_lost" not in p
 
     # El CLI toma el `at` de la lista de aprobados que le deja el Lab.
     approvals = tmp_path / "aprobados.json"
