@@ -24,7 +24,7 @@ export function fichasPendientes(pieces: SpaceItem[]): FichaPendiente[] {
   for (const piece of pieces) {
     if (piece.kind !== 'agent') continue;
     const content = parse(piece.content);
-    if (!Array.isArray(content.fichas)) continue;
+    if (content.status === 'cancelled' || !Array.isArray(content.fichas)) continue;   // BF-0036: un agente borrado no pide decisiones
     for (const ficha of content.fichas as Ficha[]) {
       if (ficha && ficha.estado === 'requiere_decision') out.push({ agent: String(content.name || piece.key), project: content.project ?? null, ficha });
     }

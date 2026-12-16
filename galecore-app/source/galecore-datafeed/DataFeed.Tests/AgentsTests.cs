@@ -148,6 +148,8 @@ public class AgentsTests
     [Theory]
     [InlineData("{\"status\":\"active\"}", "active")]
     [InlineData("{\"status\":\"paused\"}", "paused")]
+    [InlineData("{\"status\":\"cancelled\"}", "paused")]
+    [InlineData("{\"status\":\"active\",\"request\":{\"delete\":true}}", "paused")]
     [InlineData("{\"title\":\"x\"}", "active")]
     [InlineData("esto no es json", "active")]
     public async Task ElEstadoDelAgenteEsPausedSoloSiLaPiezaLoDiceYSinoActive(string content, string expected)
@@ -162,12 +164,15 @@ public class AgentsTests
     }
 
     [Fact]
-    public async Task ElEstadoDeUnAgenteInexistenteOAjenoEsNotFound()
+    public async Task UnAgenteInexistenteOAjenoEstaEnPausaAsiSuRutinaNoCorre()
     {
+        // BF-0036: borrado en GaleCore (o de otro dueño) = la rutina no corre, aunque claude.ai todavía no la apagó.
         var r = NewRig();
-        r.Store.AgentContents[(Beto, "mi-agente")] = "{\"status\":\"paused\"}";
+        r.Store.AgentContents[(Beto, "mi-agente")] = "{\"status\":\"active\"}";
 
-        Assert.Equal(AgentOutcome.NotFound, (await r.Svc.GetAgentStatusAsync(Ana, "mi-agente", default)).Outcome);
+        var res = await r.Svc.GetAgentStatusAsync(Ana, "mi-agente", default);
+        Assert.Equal(AgentOutcome.Ok, res.Outcome);
+        Assert.Equal("paused", res.Value);
     }
 
     [Fact]

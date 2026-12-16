@@ -265,6 +265,19 @@ def approved(req: dict) -> bool:
     return req.get("status") == "paused" and not any(_asked(req, k) for k in REQUEST_KEYS if k != "status")
 
 
+def approval_at(key: str) -> str | None:
+    """BF-0036: the `at` of the request the Lab handed this pass for `key` (`GALECORE_AGENT_APPROVALS`, its list of
+    approved requests), so `applied` never marks done a request the trader made while the pass ran."""
+    path = os.environ.get("GALECORE_AGENT_APPROVALS")
+    if not path:
+        return None
+    try:
+        items = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return next((i.get("at") for i in items if isinstance(i, dict) and i.get("key") == key), None)
+
+
 def pending(client: SpaceClient) -> list[dict]:
     """The cloud pieces with a request nobody applied yet; the Lab applies only the approved ones."""
     out = []
@@ -327,7 +340,8 @@ def body(client: SpaceClient, key: str, today: date | None = None) -> dict:
 
 
 def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: str | None = None,
-            error: str | None = None, routine_missing: bool = False, now: datetime | None = None) -> dict:
+            error: str | None = None, routine_missing: bool = False, now: datetime | None = None,
+            applied_at: str | None = None) -> dict:
     """The Lab did (or failed) what `body` said: store the routine's id and link and clear the request.
 
     With an error the piece keeps what it had and shows `request_error`. A piece that moved meanwhile (the monitor
@@ -336,11 +350,41 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
     BF-0036: `routine_missing` = the routine was deleted in claude.ai. The agent forgets it: a delete removes the
     piece, a pause leaves it paused without a routine, and anything else (activate, edit, run) keeps the request,
     approved as it was, so the Lab creates a new routine with the piece's settings (and runs it after, if asked).
+
+    `applied_at`: the `at` of the request the Lab carried out (`approval_at`); a newer request is left untouched.
     """
     item, content = _find(client, key)
     seen = {("agent", key): item["version"]}
     req = content.get("request") if isinstance(content.get("request"), dict) else {}
-    if req.get("delete") and (not error or routine_missing):
+    if applied_at and req.get("at") and req.get("at") != applied_at and not routine_missing:
+        # BF-0036: the trader asked something else while the Lab applied this (pause, then activate; activate, then
+        # delete). What was sent is not what is asked now: keep the new request for the next pass, never mark it done
+        # (a routine left on with the agent deleted, or "Activo" with the routine off). A new routine's id is kept.
+        if not trigger_id and not url:
+            return {"agent": key, "moved": True}
+        piece = {**content, **({"trigger_id": trigger_id} if trigger_id else {}), **({"routine_url": url} if url else {})}
+        if trigger_id:
+            piece.pop("routine_lost", None)          # a new routine exists: the next pass updates it, never lists to recreate
+        out = space.sync(client, [{"kind": "agent", "key": key, "title": item["title"], "format": "json",
+                                   "visibility": item.get("visibility", "private"),
+                                   "content": json.dumps(piece, ensure_ascii=False)}], seen)
+        if out["deferred"]:
+            raise AgentCloudError("El agente cambió mientras se aplicaba; se vuelve a intentar en la próxima pasada.")
+        return {"agent": key, "moved": True, "trigger_id": piece.get("trigger_id")}
+    if req.get("delete") and error and content.get("trigger_id") and not routine_missing:
+        # BF-0036: el agente ya salió de la lista (cancelled) y la API frena su rutina, pero apagarla falló: la pieza
+        # queda oculta con su trigger_id y el pedido (con un `at` nuevo) para reintentar en la próxima pasada.
+        at = (now or datetime.now(UTC)).isoformat()
+        piece = {k: v for k, v in content.items() if k not in ("request", "failed_request")} | {
+            "status": "cancelled", "request_error": error[:300], "request_error_at": at,
+            "request": {"delete": True, "at": at, "approved_at": at}}
+        out = space.sync(client, [{"kind": "agent", "key": key, "title": item["title"], "format": "json",
+                                   "visibility": item.get("visibility", "private"),
+                                   "content": json.dumps(piece, ensure_ascii=False)}], seen)
+        if out["deferred"]:
+            raise AgentCloudError("El agente cambió mientras se aplicaba; se vuelve a intentar en la próxima pasada.")
+        return {"agent": key, "status": "cancelled", "trigger_id": piece.get("trigger_id"), "error": error}
+    if req.get("delete"):
         client.delete("agent", key)
         return {"agent": key, "deleted": True}
     if routine_missing:
