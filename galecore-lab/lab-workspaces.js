@@ -436,7 +436,7 @@ function permissionMode(provider, raw) {
   return PERMISSION_MODES[engine].includes(raw) ? raw : safe;
 }
 
-function createWorkspaces({ root, kb, local, binaries, environment, legacyProjects, legacySessions, execute = execFile, spawnProcess = spawn, refreshBinaries = () => {}, autoSync = false, curation = process.env.GALECORE_LAB_CURATION === '1', curationDelayMs = 5 * 60 * 1000, now = Date.now, request, sessionFile, update = () => null, onAgentRequest = () => {}, contextDir = path.join(root, 'galecore-lab', 'context') }) {
+function createWorkspaces({ root, kb, local, binaries, environment, legacyProjects, legacySessions, execute = execFile, spawnProcess = spawn, refreshBinaries = () => {}, autoSync = false, curation = process.env.GALECORE_LAB_CURATION === '1', curationDelayMs = 5 * 60 * 1000, now = Date.now, request, sessionFile, update = () => null, onAgentRequest = () => {}, contextDir = path.join(root, 'galecore-lab', 'context'), catalogTimeoutMs = 20000 }) {
   const AUTO_SYNC_EVERY_MS = 12 * 60 * 60 * 1000; let lastAutoSync = 0;   // hora del último sync automático (arranque o apertura)
   // Curaduría de memoria (WS-0106): sólo en el Lab del servidor. Abrir el Lab la lanza en segundo plano; la regla real
   // (≥12 h desde la última, a lo sumo 2 por día) la decide `task serve --on-use` con los eventos guardados: acá sólo un
@@ -557,21 +557,19 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
   }
   // La clave del símbolo es la misma del gráfico (WS-0144, 80011e23): sin espacios y en mayúsculas.
   const symbolKey=value=>String(value||'').trim().toUpperCase();
+  // WS-0144 (ajuste del contrato): portadas en paralelo con tope fijo; el catálogo de compartidos sólo si alguna copia
+  // recibida publica el símbolo, con tiempo máximo. Si falla o tarda, esas copias no se muestran: nunca de más.
+  const LINKS_CONCURRENCY=4;
+  async function inBatches(items,limit,run){
+    const queue=[...items];
+    await Promise.all(Array.from({length:Math.min(limit,queue.length)},async()=>{while(queue.length)await run(queue.shift());}));
+  }
   async function instrumentLinks(raw){
     let symbol;try{symbol=symbolKey(decodeURIComponent(raw));}catch{throw fail('Símbolo inválido (ej. SPY).');}
     if(!/^[A-Z0-9][A-Z0-9.\-\/]{0,11}$/.test(symbol))throw fail('Símbolo inválido (ej. SPY).');
-    const partial=[];let catalogReads=0;
-    let visible=listProjects().filter(p=>!p.archived);
-    // Una copia recibida vale sólo si GaleCore todavía la comparte con este usuario: sin catálogo, no se muestra.
-    const received=visible.filter(p=>sharing.inThisEnvironment(p)&&!sharing.isMine(p));
-    if(received.length){
-      let allowed=null;
-      try{catalogReads=1;const listing=await sharing.catalog({projectsOf:listProjects});allowed=new Set(listing.projects.filter(r=>r.local&&!r.removed&&r.member!==false&&!r.needsConfirmation).map(r=>r.local));}
-      catch{partial.push({source:'shared',reason:'No se pudo confirmar con GaleCore qué proyectos siguen compartidos.'});}
-      visible=visible.filter(p=>!received.includes(p)||(allowed&&allowed.has(p.id)));
-    }
-    const projects=[];
-    await Promise.all(visible.map(async p=>{
+    const partial=[],found=[];let catalogReads=0;
+    const visible=listProjects().filter(p=>!p.archived);
+    await inBatches(visible,LINKS_CONCURRENCY,async p=>{
       let data;try{data=await readOverview(p);}catch{partial.push({source:'harness',project:p.id,label:p.label,reason:'No se pudo leer la portada del proyecto.'});return;}
       const strategies=(data.strategies||[]).filter(s=>!s.shared_without_design&&symbolKey(s.symbol)===symbol)
         .map(s=>({id:s.id,name:s.name||s.id,stage:s.stage??null,mode:s.mode??null}));
@@ -579,11 +577,23 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       const shared=sharing.inThisEnvironment(p);
       // Todas las estrategias del proyecto: un agente que sirve a otra de ellas no se presenta como vínculo de este símbolo.
       const strategyIds=(data.strategies||[]).map(s=>s.id).filter(Boolean);
-      projects.push({id:p.id,label:p.label,shared,mine:!shared||sharing.isMine(p),strategies,strategyIds,agents:data.agents||[]});
-    }));
+      found.push({id:p.id,label:p.label,shared,mine:!shared||sharing.isMine(p),strategies,strategyIds,agents:data.agents||[]});
+    });
+    // Una copia recibida vale sólo si GaleCore todavía la comparte con este usuario.
+    let projects=found;
+    if(found.some(p=>!p.mine)){
+      let allowed=null,timer;catalogReads=1;
+      try{
+        const late=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),catalogTimeoutMs);});
+        const listing=await Promise.race([sharing.catalog({projectsOf:listProjects}),late]);
+        allowed=new Set(listing.projects.filter(r=>r.local&&!r.removed&&r.member!==false&&!r.needsConfirmation).map(r=>r.local));
+      }catch{partial.push({source:'shared',reason:'No se pudo confirmar con GaleCore qué proyectos siguen compartidos.'});}
+      finally{clearTimeout(timer);}
+      projects=found.filter(p=>p.mine||(allowed&&allowed.has(p.id)));
+    }
     projects.sort((a,b)=>String(a.label).localeCompare(String(b.label),'es'));
     partial.sort((a,b)=>String(a.project||'').localeCompare(String(b.project||'')));
-    return {symbol,projects,partial,reads:{projects:visible.length,overviews:visible.length,catalog:catalogReads}};
+    return {symbol,projects,partial,reads:{projects:visible.length,overviews:visible.length,catalog:catalogReads,concurrency:LINKS_CONCURRENCY}};
   }
   function createProject(body){
     const label=String(body.label||'').trim(), type=body.type||'analysis';   // owner 19/10: se crea sólo con nombre; la estrategia llega por intención (mark_strategy.py)
