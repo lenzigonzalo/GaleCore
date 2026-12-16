@@ -371,9 +371,20 @@ def applied(client: SpaceClient, key: str, trigger_id: str | None = None, url: s
         if out["deferred"]:
             raise AgentCloudError("El agente cambió mientras se aplicaba; se vuelve a intentar en la próxima pasada.")
         return {"agent": key, "moved": True, "trigger_id": piece.get("trigger_id")}
+    if req.get("delete") and error and content.get("trigger_id") and not routine_missing:
+        # BF-0036: el agente ya salió de la lista (cancelled) y la API frena su rutina, pero apagarla falló: la pieza
+        # queda oculta con su trigger_id y el pedido (con un `at` nuevo) para reintentar en la próxima pasada.
+        at = (now or datetime.now(UTC)).isoformat()
+        piece = {k: v for k, v in content.items() if k not in ("request", "failed_request")} | {
+            "status": "cancelled", "request_error": error[:300], "request_error_at": at,
+            "request": {"delete": True, "at": at, "approved_at": at}}
+        out = space.sync(client, [{"kind": "agent", "key": key, "title": item["title"], "format": "json",
+                                   "visibility": item.get("visibility", "private"),
+                                   "content": json.dumps(piece, ensure_ascii=False)}], seen)
+        if out["deferred"]:
+            raise AgentCloudError("El agente cambió mientras se aplicaba; se vuelve a intentar en la próxima pasada.")
+        return {"agent": key, "status": "cancelled", "trigger_id": piece.get("trigger_id"), "error": error}
     if req.get("delete"):
-        # BF-0036: borrar no falla para el trader. Si apagar la rutina no anduvo, la API ya le dice «paused» a un agente
-        # que no existe, así que no corre; queda apagarla o borrarla en claude.ai.
         client.delete("agent", key)
         return {"agent": key, "deleted": True}
     if routine_missing:

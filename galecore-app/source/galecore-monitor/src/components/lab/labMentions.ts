@@ -5,9 +5,12 @@ import type { PlatformSkill } from '../../api/lab';
 export interface Mention { kind: 'skill' | 'agent'; key: string; title: string; source?: 'platform' }
 export interface Trigger { char: '/' | '@'; query: string; start: number }
 
+/** BF-0036: un agente borrado (`cancelled`, mientras el Lab apaga su rutina) ya no se nombra. */
+const cancelled = (i: SpaceItem) => { try { return JSON.parse(i.content)?.status === 'cancelled'; } catch { return false; } };
+
 export function mentionsFromSpace(items: SpaceItem[]): Mention[] {
   const seen = new Set<string>();
-  return items.filter(i => i.kind === 'skill' || i.kind === 'agent').map(i => ({ kind: i.kind as Mention['kind'], key: i.key, title: i.title || i.key }))
+  return items.filter(i => i.kind === 'skill' || (i.kind === 'agent' && !cancelled(i))).map(i => ({ kind: i.kind as Mention['kind'], key: i.key, title: i.title || i.key }))
     .filter(m => { const id = m.kind + '/' + m.key; if (seen.has(id)) return false; seen.add(id); return true; });
 }
 

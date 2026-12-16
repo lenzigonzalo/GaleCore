@@ -52,3 +52,8 @@ test('el «/» no ofrece las skills desactivadas, pero los agentes siguen', () =
   expect(filterMentions(all, { char: '/', query: '', start: 0 }).map(m => m.key)).toEqual(['valuar-empresa']);
   expect(filterMentions(all, { char: '@', query: '', start: 0 }).map(m => m.key)).toEqual(['oportunidades']);
 });
+
+test('un agente borrado (cancelled) ya no se nombra en el chat (BF-0036)', () => {
+  const agent = (key: string, content: string) => ({ kind: 'agent', key, title: key, content } as any);
+  expect(mentionsFromSpace([agent('vivo', '{"status":"active"}'), agent('borrado', '{"status":"cancelled"}'), agent('raro', 'no json')]).map(m => m.key)).toEqual(['vivo', 'raro']);
+});

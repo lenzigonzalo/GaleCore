@@ -701,10 +701,16 @@ def test_a_failed_edit_or_run_or_delete_remembers_what_it_asked(galecore, lab): 
             {**piece_of(fake), "request": {**ask, "at": _now()}}))
         ac.applied(client, "resumen-diario", error="falló")
         assert piece_of(fake)["failed_request"] == kept
-    # Un borrado no queda fallado (BF-0036): la pieza sale igual y la API frena la rutina.
+    # Un borrado que no pudo apagar la rutina (BF-0036): sigue oculto (cancelled), con su rutina y el pedido de nuevo
+    # aprobado para la próxima pasada; la API ya le dice «paused» a esa rutina.
     client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
-        {**piece_of(fake), "request": {"delete": True, "at": _now()}}))
-    assert ac.applied(client, "resumen-diario", error="falló")["deleted"] is True
+        {**piece_of(fake), "status": "cancelled", "request": {"delete": True, "at": "2026-12-16T10:00:00+00:00"}}))
+    ac.applied(client, "resumen-diario", error="falló", now=datetime(2026, 12, 16, 11, tzinfo=UTC))
+    p = piece_of(fake)
+    assert p["status"] == "cancelled" and p["trigger_id"] == "trig_1" and p["request_error"] == "falló"
+    assert p["request"] == {"delete": True, "at": "2026-12-16T11:00:00+00:00", "approved_at": "2026-12-16T11:00:00+00:00"}
+    assert [i["key"] for i in ac.pending(client) if i["approved"]] == ["resumen-diario"]
+    assert ac.applied(client, "resumen-diario")["deleted"] is True                      # la pasada siguiente lo termina
 
 
 def test_run_on_a_lost_routine_fails_to_recreate_and_repeating_the_whole_request_recreates_then_runs(galecore, lab):  # noqa: F811
