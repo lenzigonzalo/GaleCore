@@ -11,7 +11,21 @@ import { Status } from '../components/common/Status';
 import { FigureStrip } from '../components/common/FigureStrip';
 import { DataTable } from '../components/common/DataTable';
 import { fmtAmount, fmtChangePct, fmtPp } from '../utils/formatters';
+import { AgentFlow, FlowConfig, FlowRun } from './AgentFlow';
+import './Agentes.css';
 import './DevDiseno.css';
+
+// Muestras del diagrama de Agentes: un nombre largo, varias skills y tres corridas con datos distintos.
+const FLOW: FlowConfig = {
+  trigger: 'Lun a vie, 16:30 NY', agent: 'Contagio sectorial entre semiconductores y software (nombre largo)', model: 'claude-sonnet-5',
+  uses: [{ label: 'contagio-detector', kind: 'Skill' }, { label: 'Cotizaciones de GaleCore', kind: 'Capacidad' }],
+  delivery: [{ key: 'historial', label: 'Historial de corridas' }, { key: 'aviso', label: 'Aviso en el monitor' }],
+};
+const FLOW_RUNS: FlowRun[] = [
+  { at: '2026-12-16T21:30:00Z', invoked_by: 'scheduler', model: 'claude-sonnet-5', failed: false, has_report: true, cost: 'US$ 0,12', duration_s: 54 },
+  { at: '2026-12-15T21:30:00Z', invoked_by: null, model: null, failed: true, has_report: false },
+];
+const flowWhen = (iso: string) => new Date(iso).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' });
 
 /**
  * Catálogo vivo de la guía (§11): `/dev/diseno`, sólo en desarrollo, fuera de la navegación y sin sesión ni datos
@@ -188,6 +202,14 @@ export function DevDiseno() {
       <DataTable<Row> compact label="Posiciones (compacta)" rows={ROWS.slice(0, 2)} rowKey={r => r.id} columns={[
         { key: 'instrumento', header: 'Instrumento' }, { key: 'precio', header: 'Precio', numeric: true, render: r => fmtAmount(r.precio) },
       ]}/>
+    </Section>
+
+    <Section id="agente" title="Conexiones de un agente (Agentes, WS-0133)">
+      <p>Sólo con lo publicado: lo configurado se marca como tal; lo que la corrida no registra dice «Sin datos».</p>
+      <h3>Sin corridas, sin skills publicadas</h3>
+      <AgentFlow config={{ ...FLOW, uses: [] }} runs={[]} when={flowWhen}/>
+      <h3>Con corridas (elegir en «Ver»: completada con informe, fallida sin origen)</h3>
+      <AgentFlow config={FLOW} runs={FLOW_RUNS} when={flowWhen}/>
     </Section>
 
     <Section id="angosto" title="Angosto (360 px)">
