@@ -90,14 +90,14 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
       const items = approved.map(i => created.has(i.key) && !i.trigger_id ? { ...i, created_before: true } : i);
       if (!items.length) return 'idle';
       // Cualquier falla (skill que no se lee, proceso que no arranca) termina en giveUp: el monitor la muestra.
-      let out = '', err = '', dir = null, createdFile = null;
+      let out = '', err = '', dir = null, createdFile = null, approvals = null;
       const outcome = await new Promise(resolve => {
         let text, mcp;
         try {
           text = prompt(items);
           // La herramienta de permisos (lab-approve.js) deja pasar sólo lo que coincide con estos pedidos.
           dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gc-agents-'));
-          const approvals = path.join(dir, 'aprobados.json');
+          approvals = path.join(dir, 'aprobados.json');
           fs.writeFileSync(approvals, JSON.stringify(items));
           createdFile = path.join(dir, 'creados.json');
           mcp = path.join(dir, 'mcp.json');
@@ -105,11 +105,13 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
         } catch { resolve('failed'); return; }
         // RemoteTrigger no va en --allowedTools: así todo pedido pasa por la herramienta de permisos, sea cual sea la
         // versión de Claude Code (las anteriores a 2.1.336 dejaban pasar sin preguntar lo que estaba en la lista).
+        // BF-0036: `agent applied` lee de aprobados.json qué pedido se aplicó; uno que el trader hizo durante la pasada
+        // queda para la siguiente (pausar y enseguida activar no deja «Activo» con la rutina apagada).
         let proc;
         try {
           proc = spawnProcess(binary, ['-p', text, '--model', 'haiku', '--output-format', 'json', '--mcp-config', mcp,
             '--permission-prompt-tool', `mcp__${APPROVE_SERVER}__aprobar`, '--allowedTools', `Bash(${CLI}:*)`, `PowerShell(${CLI}:*)`],
-            { cwd: root, env: environment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+            { cwd: root, env: { ...environment(), GALECORE_AGENT_APPROVALS: approvals }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
         } catch (e) { err = String(e && e.message || e); resolve('failed'); return; }
         // Con tope (256 KB / 4 KB) para no crecer sin límite.
         if (proc.stdout) proc.stdout.on('data', c => { if (out.length < 256 * 1024) out += c; });

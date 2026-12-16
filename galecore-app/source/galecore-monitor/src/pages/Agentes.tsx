@@ -687,7 +687,7 @@ function errorView(a: Agent) {
   let action: string;
   if (/\b(?:HTTP\s+)?(?:502|503|504)\b|timeout|tiempo/i.test(raw)) action = 'El servicio no respondió: probá de nuevo en unos minutos.';
   else if (/aprobaci[oó]n|permisos negados/i.test(raw)) action = 'Claude Code pidió una aprobación que no llegó: tu clic es la aprobación.';
-  else if (/\bLab\b/.test(raw)) action = 'Abrí el Lab y revisá que Claude esté conectado.';
+  else if (/\bLab\b/.test(raw)) action = 'Volvé a aplicarlo; si se repite, hay que revisar el login de Claude en el servidor.';
   else action = 'Si se repite, mirá el detalle técnico.';
   const hint = op.retry ? '' : ' Repetilo desde el interruptor o el botón que corresponda.';
   return { short: op.what, action: action + hint, detail: sanitizeError(raw), at, retry: op.retry };
@@ -732,7 +732,7 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, onApprove, bu
   const run = async () => {
     setStarting(true); setNotice(null);
     try {
-      if (await onChange({ run: true })) setNotice({ text: 'Se ejecuta en cuanto el Lab esté abierto.' });
+      if (await onChange({ run: true })) setNotice({ text: 'Ejecución pedida: arranca en uno o dos minutos.' });
     } catch (e) {
       setNotice({ text: apiMessage(e, 'No se pudo ejecutar el agente.'), error: true });
     } finally { setStarting(false); }
@@ -744,7 +744,7 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, onApprove, bu
     <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}<AgentActivity a={a} runs={runs} /></div>
       <div className="agents-actions"><button className="agents-primary" onClick={run} disabled={!ready || starting || busy}><Play size={14} />Ejecutar</button><Toggle a={a} busy={busy} onRequest={status => { void onChange({ status }); }} />{!a.request?.delete && <button className="agents-text-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={14} />Borrar</button>}</div></header>
     {awaitingApproval(a) ? <p><ApprovalNeeded a={a} busy={busy} long onApprove={() => { void onApprove(); }} /></p>
-      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && (!a.trigger_id || Object.keys(a.request).some(k => !['status', 'at', 'approved_at'].includes(k))) && <p className="agents-notice" role="status">{a.request.create || !a.trigger_id ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
+      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… En claude.ai la rutina queda apagada; desde ahí se puede borrar.</p> : a.request && (!a.trigger_id || Object.keys(a.request).some(k => !['status', 'at', 'approved_at'].includes(k))) && <p className="agents-notice" role="status">{a.request.create || !a.trigger_id ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica en uno o dos minutos.</p>}
     {actionError && <p className="agents-error" role="alert">{actionError}</p>}
     {a.request_error && <RequestErrorNotice a={a} busy={busy} onRetry={change => { void onChange(change); }} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
@@ -855,13 +855,14 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
   const project = current && <AgentProject key={current.item.key} a={current.a} item={current.item} catalog={projectCatalog} onOpenProject={onOpenProject} />;
 
   // BF-0023: avisa al Lab (best-effort, sólo piezas de la nube) y recarga a los 20 s y a los 90 s para mostrar lo aplicado.
+  // BF-0036: a los 20 s le vuelve a avisar: si el primer aviso se perdió, el pedido no queda colgado (sin pedidos, el Lab no hace nada).
   const reloadTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const clearReloads = () => { reloadTimers.current.forEach(clearTimeout); reloadTimers.current = []; };
   useEffect(() => () => { reloadTimers.current.forEach(clearTimeout); }, []);
   const notifyLab = () => {
     applyLabAgents().catch(() => {});
     clearReloads();
-    reloadTimers.current = APPLY_RELOAD_MS.map(ms => setTimeout(() => { load(); }, ms));
+    reloadTimers.current = APPLY_RELOAD_MS.map((ms, i) => setTimeout(() => { if (i === 0) applyLabAgents().catch(() => {}); load(); }, ms));
   };
 
   const create = async (c: NewCloudAgentData) => {

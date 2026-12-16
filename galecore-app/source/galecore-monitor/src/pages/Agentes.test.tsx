@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Agentes } from './Agentes';
 import { deleteSpaceItem, fetchSpace, saveSpaceItem, SpaceItem } from '../api/space';
 import * as agentsApi from '../api/agents';
@@ -284,7 +284,7 @@ test('WS-0133: después de Reintentar, sin rutina todavía, dice «Creando…» 
   await openCloud({ ...uncreated, status: 'active', request: { status: 'active', at, approved_at: at } });
   expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   expect(screen.getByText('Creando…')).toBeInTheDocument();
-  expect(screen.getByText(/Creando la rutina\. Se aplica cuando el Lab esté abierto/)).toBeInTheDocument();
+  expect(screen.getByText(/Creando la rutina\. Se aplica en uno o dos minutos/)).toBeInTheDocument();
 });
 
 test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nube con su pedido de alta', async () => {
@@ -308,6 +308,20 @@ test('Nuevo agente pide nombre, qué hace y cuándo, y escribe la pieza en la nu
   expect(typeof piece.request.at).toBe('string');
   expect(piece.request.approved_at).toBe(piece.request.at);   // WS-0133: el clic en Crear es la aprobación
   expect(applyLabAgents).toHaveBeenCalledTimes(1);   // BF-0023: el Lab ya no sondea; se le avisa del pedido
+});
+
+test('BF-0036: a los 20 s le vuelve a avisar al Lab, así un aviso perdido no deja el pedido colgado', async () => {
+  jest.useFakeTimers();
+  try {
+    await openCloud();
+    await screen.findByText('Completada');
+    fireEvent.click(screen.getByRole('button', { name: 'Ejecutar' }));
+    await waitFor(() => expect(applyLabAgents).toHaveBeenCalledTimes(1));
+    act(() => { jest.advanceTimersByTime(20_000); });
+    expect(applyLabAgents).toHaveBeenCalledTimes(2);
+    act(() => { jest.advanceTimersByTime(70_000); });
+    expect(applyLabAgents).toHaveBeenCalledTimes(2);   // a los 90 s sólo recarga
+  } finally { jest.useRealTimers(); }
 });
 
 test('WS-0133: cada clic sobre un agente en la nube deja su pedido aprobado', async () => {
@@ -384,7 +398,7 @@ test('Ejecutar siempre escribe request.run para el Lab', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Ejecutar' }));
   await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(1));
   expect(JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content)).toMatchObject({ ...cloud, request: { run: true } });
-  expect(await screen.findByText('Se ejecuta en cuanto el Lab esté abierto.')).toBeInTheDocument();
+  expect(await screen.findByText('Ejecución pedida: arranca en uno o dos minutos.')).toBeInTheDocument();
 });
 
 test('editar instrucciones y horario escribe request.settings con sólo esos campos', async () => {
@@ -491,7 +505,7 @@ test('borrar un agente sin rutina borra la pieza directo y con delete pedido mue
 
 test('con el borrado pedido se avisa y no se ofrece Borrar', async () => {
   await openCloud({ ...cloud, request: { delete: true, at: '2026-11-09T13:00:00Z', approved_at: '2026-11-09T13:00:00Z' } });
-  expect(screen.getByRole('status')).toHaveTextContent('Borrando… (se aplica con el Lab abierto)');
+  expect(screen.getByRole('status')).toHaveTextContent('Borrando… En claude.ai la rutina queda apagada; desde ahí se puede borrar.');
   expect(screen.queryByRole('button', { name: 'Borrar' })).toBeNull();
 });
 
