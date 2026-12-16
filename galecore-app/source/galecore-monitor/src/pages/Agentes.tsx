@@ -28,7 +28,7 @@ interface Agent {
   skills?: string[]; runs_on?: string; trigger_id?: string | null; routine_url?: string | null;   // WS-0079: agente en la nube (rutina de claude.ai)
   strategy?: string | null; objective: string; state: string; state_detail?: string; created_at?: string;
   next_expected_at?: string | null; last_run?: LastRun | null; runs: number; findings?: string | null;
-  result_ref?: string | null; request?: AgentRequest; request_error?: string; request_error_at?: string; capability_error?: string;
+  result_ref?: string | null; request?: AgentRequest; request_error?: string; request_error_at?: string; failed_request?: AgentRequest; capability_error?: string;
   history?: LastRun[]; history_total?: number; model?: string | null; model_default?: string; editable?: boolean; model_editable?: boolean;
   schedule_spec?: ScheduleSpec; delivery?: string[]; tools?: string[] | null; tools_available?: string[] | null;
   skill_scripts?: { skill: string; scripts: { script: string; last_run?: { at: string; ok: boolean; error?: string | null } | null }[] } | null;
@@ -356,7 +356,6 @@ const CLOUD_RUN_TONE: Record<string, 'ok' | 'error' | 'warning' | 'off'> = { ok:
  */
 function LastRunSummary({ a, runs }: { a: Agent; runs?: AgentRun[] | null }) {
   if (isCloud(a)) {
-    if (!a.trigger_id) return <span className="agents-secondary">Nunca ejecutado</span>;
     if (runs === undefined) return <span className="agents-secondary">Consultando…</span>;
     if (runs === null) return <span className="agents-secondary">Sin datos · no se pudo leer</span>;
     const last = runs.find(r => r.status !== 'requested');
@@ -487,7 +486,7 @@ function AgentDetail({ a, title, skills, publishedAt, onRequest, onSave, busy, a
     <div className="agents-breadcrumb"><button onClick={onBack}><ArrowLeft size={15} />Agentes</button><span>/</span><span>{title}</span></div>
     <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}<AgentActivity a={a} /></div><div><Toggle a={a} busy={busy} onRequest={onRequest} />{actionError && <p className="agents-error" role="alert">{actionError}</p>}</div></header>
     {a.request && <p className="agents-notice" role="status">{a.request.settings ? 'Cambios enviados.' : 'Pedido enviado.'} Tu PC los aplicará en hasta 5 minutos; tiene que estar encendida.</p>}
-    {a.request_error && <RequestErrorNotice a={a} busy={busy} onRetry={() => onRequest(a.status === 'paused' ? 'paused' : 'active')} />}
+    {a.request_error && <RequestErrorNotice a={a} busy={busy} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {silent(a) && <p className="agents-notice">Sin noticias de tu PC desde {when(publishedAt)}. El resultado guardado es anterior a la corrida esperada.</p>}
     <div className="agents-overview agents-settings agents-panel">
@@ -649,44 +648,51 @@ function CloudSettings({ a, skills, busy, onSave }: { a: Agent; skills: SkillOpt
   </section>;
 }
 
-/** Un error guardado, sin lo que no se muestra: claves, trazas y lo que pase de 300 caracteres. */
+/** Un error guardado, sin lo que no se muestra: claves y valores sensibles (también en JSON o con espacios), trazas y lo que pase de 300 caracteres. */
 function sanitizeError(raw: string): string {
   return raw.replace(/\r/g, '').split('\n').filter(l => !/^\s*(?:at\s|Traceback|File ")/.test(l)).join(' ')
-    .replace(/(GALECORE_[A-Z_]*KEY)=\S+/g, '$1=***').replace(/\bgca_\w+/g, 'gca_***').replace(/\b(?:sk-|ghp_)[\w-]+|\bBearer\s+[\w.-]+/g, '***')
+    .replace(/\b(?:sk-|ghp_|gca_)[\w-]+|\bBearer\s+[\w.-]+/g, '***')
+    .replace(/(["']?\b\w*(?:key|token|secret|passw(?:or)?d)\w*["']?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi, '$1***')
     .replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
+/** Qué pedido falló y cómo se repite exactamente ese pedido; sin pedido guardado (errores anteriores) no se sabe y no se ofrece. */
+function failedOperation(a: Agent): { what: string; retry?: { label: string; change: AgentRequest } } {
+  const f = a.failed_request;
+  if (!f || !isCloud(a)) return { what: 'No se pudo aplicar el último pedido.' };
+  if (f.delete) return { what: 'No se pudo borrar el agente.', retry: { label: 'Volver a pedir el borrado', change: { delete: true } } };
+  if (f.run) return { what: 'No se pudo ejecutar el agente.', retry: { label: 'Volver a ejecutar', change: { run: true } } };
+  if (f.create) return { what: 'No se pudo crear la rutina en claude.ai.' };
+  if (f.settings) return { what: 'No se aplicaron los cambios a la rutina.', retry: { label: 'Volver a enviar los cambios', change: { settings: f.settings } } };
+  if (f.status === 'paused') return { what: 'Quedó en pausa en GaleCore, pero no se pudo apagar la rutina en claude.ai.', retry: { label: 'Volver a pausar la rutina', change: { status: 'paused' } } };
+  if (f.status === 'active') return { what: 'No se pudo activar la rutina en claude.ai.', retry: { label: 'Volver a activar', change: { status: 'active' } } };
+  return { what: 'No se pudo aplicar el último pedido.' };
+}
+
 /** Qué le pasó al pedido, qué hacer y cuándo fue. Sin fecha guardada no se sabe si es de hoy o viejo, y se dice. */
-function errorView(a: Agent): { short: string; action: string; detail: string; at: string } | null {
+function errorView(a: Agent) {
   const raw = a.request_error;
   if (!raw) return null;
   const at = a.request_error_at ? `Falló ${when(a.request_error_at)}` : 'Falló antes (sin fecha guardada)';
-  let short: string, action: string;
-  if (a.status === 'paused') {
-    short = 'Quedó en pausa en GaleCore, pero no se pudo apagar la rutina en claude.ai.';
-    action = 'No corre: antes de empezar consulta el estado. Volvé a aplicarlo para apagarla.';
-  } else if (/\b(?:HTTP\s+)?(?:502|503|504)\b|timeout|tiempo/i.test(raw)) {
-    short = 'El servicio del agente no respondió.'; action = 'Probá de nuevo en unos minutos.';
-  } else if (/aprobaci[oó]n|permisos negados/i.test(raw)) {
-    short = 'Claude Code pidió una aprobación que no llegó.'; action = 'Pedilo de nuevo desde acá: tu clic es la aprobación.';
-  } else if (/\bLab\b/.test(raw)) {
-    short = 'El Lab no pudo aplicar el pedido.'; action = 'Abrí el Lab, revisá que Claude esté conectado y volvé a aplicarlo.';
-  } else {
-    short = 'No se pudo aplicar el cambio.'; action = 'Volvé a aplicarlo; si se repite, mirá el detalle técnico.';
-  }
-  return { short, action, detail: sanitizeError(raw), at };
+  const op = failedOperation(a);
+  let action: string;
+  if (/\b(?:HTTP\s+)?(?:502|503|504)\b|timeout|tiempo/i.test(raw)) action = 'El servicio no respondió: probá de nuevo en unos minutos.';
+  else if (/aprobaci[oó]n|permisos negados/i.test(raw)) action = 'Claude Code pidió una aprobación que no llegó: tu clic es la aprobación.';
+  else if (/\bLab\b/.test(raw)) action = 'Abrí el Lab y revisá que Claude esté conectado.';
+  else action = 'Si se repite, mirá el detalle técnico.';
+  const hint = op.retry ? '' : ' Repetilo desde el interruptor o el botón que corresponda.';
+  return { short: op.what, action: action + hint, detail: sanitizeError(raw), at, retry: op.retry };
 }
 
-/** La lista sólo avisa (una línea, que lleva al detalle); el detalle explica y deja volver a aplicar. */
-function RequestErrorNotice({ a, onRetry, busy, onOpen }: { a: Agent; onRetry?: () => void; busy?: boolean; onOpen?: () => void }) {
+/** La lista sólo avisa (una línea, que lleva al detalle); el detalle explica y deja repetir el mismo pedido. */
+function RequestErrorNotice({ a, onRetry, busy, onOpen }: { a: Agent; onRetry?: (change: AgentRequest) => void; busy?: boolean; onOpen?: () => void }) {
   const v = errorView(a);
   if (!v) return null;
   if (onOpen) return <button type="button" className="agents-error-compact" title={`${v.short} ${v.at}`} onClick={onOpen}>No se aplicó el último pedido</button>;
-  const uncreated = isCloud(a) && !a.trigger_id && !a.request;   // ahí ya está «Reintentar» junto al interruptor
   return <div className="agents-request-error" role="alert">
     <p className="agents-error"><strong>{v.short}</strong> {v.action}</p>
     <p className="agents-secondary">{v.at}.</p>
-    {onRetry && !uncreated && <button type="button" className="agents-text-button" disabled={busy} onClick={onRetry}>Volver a aplicar</button>}
+    {onRetry && v.retry && <button type="button" className="agents-text-button" disabled={busy} onClick={() => onRetry(v.retry!.change)}>{v.retry.label}</button>}
     <details className="agents-technical"><summary>Detalle técnico</summary><p>{v.detail}</p></details>
   </div>;
 }
@@ -731,7 +737,7 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, onApprove, bu
     {awaitingApproval(a) ? <p><ApprovalNeeded a={a} busy={busy} long onApprove={() => { void onApprove(); }} /></p>
       : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && (!a.trigger_id || Object.keys(a.request).some(k => !['status', 'at', 'approved_at'].includes(k))) && <p className="agents-notice" role="status">{a.request.create || !a.trigger_id ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
     {actionError && <p className="agents-error" role="alert">{actionError}</p>}
-    {a.request_error && <RequestErrorNotice a={a} busy={busy} onRetry={() => { void onChange({ status: a.status === 'paused' ? 'paused' : 'active' }); }} />}
+    {a.request_error && <RequestErrorNotice a={a} busy={busy} onRetry={change => { void onChange(change); }} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
     {notice && <p className={notice.error ? 'agents-error' : 'agents-notice'} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     <div className="agents-overview agents-settings agents-panel">
@@ -826,7 +832,7 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
     };
     for (const i of items) {
       const a = parse(i.content);
-      if (a?.runs_on === 'cloud' && a.trigger_id) void read(i.key);
+      if (a?.runs_on === 'cloud') void read(i.key);   // el historial sigue aunque la rutina se haya perdido
     }
     return () => { live = false; };
   }, [items, selected]);
@@ -872,7 +878,7 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
     setBusy(item.key);
     setActionErrors(errors => ({ ...errors, [item.key]: undefined }));
     try {
-      const { request_error: _drop, ...rest } = a;
+      const { request_error: _drop, request_error_at: _at, failed_request: _failed, ...rest } = a;
       // WS-0133: este clic es la aprobación del pedido (ver `awaitingApproval`).
       const at = new Date().toISOString();
       let content: Record<string, unknown> = { ...rest, request: { ...change, at, approved_at: at } };
@@ -905,7 +911,7 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
       setBusy(item.key);
       setActionErrors(errors => ({ ...errors, [item.key]: undefined }));
       const at = a.request?.at ?? new Date().toISOString();
-      const { request_error: _drop, ...rest } = a;
+      const { request_error: _drop, request_error_at: _at, failed_request: _failed, ...rest } = a;
       try {
         await saveSpaceItem('agent', item.key, {
           title: item.title, format: 'json', visibility: item.visibility,

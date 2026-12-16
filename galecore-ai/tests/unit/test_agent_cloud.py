@@ -674,13 +674,28 @@ def test_a_later_success_clears_the_old_error_and_its_time(galecore, lab):  # no
     ac.applied(client, "resumen-diario", error="RemoteTrigger update rechazado", now=failed_at)
     p = piece_of(fake)
     assert p["request_error"] and p["request_error_at"] == failed_at.isoformat()
+    assert p["failed_request"] == {"status": "paused"}                    # which request failed, to repeat exactly that one
     client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
         {**p, "request": {"status": "paused", "at": _now()}}))
     ac.applied(client, "resumen-diario")                                  # the retry worked
     p = piece_of(fake)
-    assert "request_error" not in p and "request_error_at" not in p and p["trigger_id"] == "trig_1"
+    assert "request_error" not in p and "request_error_at" not in p and "failed_request" not in p
+    assert p["trigger_id"] == "trig_1"
     # a lost routine is not an error either: the old one goes with it
     client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
         {**p, "request_error": "viejo", "request_error_at": _now(), "request": {"status": "active", "at": _now()}}))
     ac.applied(client, "resumen-diario", routine_missing=True)
-    assert "request_error_at" not in piece_of(fake)
+    assert "request_error_at" not in piece_of(fake) and "failed_request" not in piece_of(fake)
+
+
+def test_a_failed_edit_or_run_or_delete_remembers_what_it_asked(galecore, lab):  # noqa: F811
+    fake, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+    settings = {"objective": "Otra cosa"}
+    for ask, kept in (({"settings": settings}, {"settings": settings}), ({"run": True}, {"run": True}), ({"delete": True}, {"delete": True})):
+        client.put("agent", "resumen-diario", title="x", fmt="json", content=json.dumps(
+            {**piece_of(fake), "request": {**ask, "at": _now()}}))
+        ac.applied(client, "resumen-diario", error="falló")
+        assert piece_of(fake)["failed_request"] == kept
