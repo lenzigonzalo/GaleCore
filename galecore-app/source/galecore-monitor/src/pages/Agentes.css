@@ -300,3 +300,19 @@
 .agents-request-error .agents-secondary { margin: 0 0 var(--space-2); }
 .agents-request-error .agents-technical { margin-top: var(--space-2); }
 .agents-one-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* BF-0036: a ancho reducido la columna Habilitación (interruptor + estado) tiene lugar de sobra y la fila con error no crece. Va al final: gana a los anchos fijos de arriba. */
+@container (max-width: 760px) {
+  .agents-table th:first-child { width: 24%; }
+  .agents-table th:nth-child(3) { width: 17%; }
+  .agents-table th:nth-child(4) { width: 14%; }
+  .agents-table th:nth-child(5) { width: 21%; }
+  .agents-table :is(th, td):last-child { width: 24%; }
+  .agents-error-compact { white-space: nowrap; }
+}
+@container (max-width: 510px) {
+  .agents-table th:first-child { width: 28%; }
+  .agents-table th:nth-child(4) { width: 20%; }
+  .agents-table th:nth-child(5) { width: 24%; }
+  .agents-table :is(th, td):last-child { width: 28%; }
+}

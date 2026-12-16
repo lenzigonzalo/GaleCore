@@ -664,7 +664,12 @@ function failedOperation(a: Agent): { what: string; retry?: { label: string; cha
   const { at: _at, approved_at: _ok, ...change } = f;
   const same = (label: string) => ({ label, change });
   if (f.delete) return { what: 'No se pudo borrar el agente.', retry: same('Volver a pedir el borrado') };
-  if (f.run && (f.create || f.settings || f.status)) return { what: 'No se pudo recrear la rutina para ejecutar el agente.', retry: same('Volver a crear la rutina y ejecutar') };
+  if (f.run && (f.create || f.settings || f.status)) {
+    // Sin rutina el pedido combinado la crea de nuevo; con rutina sólo actualiza y ejecuta: el texto dice lo que hará.
+    return f.create || !a.trigger_id
+      ? { what: 'No se pudo recrear la rutina para ejecutar el agente.', retry: same('Volver a crear la rutina y ejecutar') }
+      : { what: 'No se pudieron aplicar los cambios para ejecutar el agente.', retry: same('Volver a aplicar los cambios y ejecutar') };
+  }
   if (f.run) return { what: 'No se pudo ejecutar el agente.', retry: same('Volver a ejecutar') };
   if (f.create) return { what: 'No se pudo crear la rutina en claude.ai.' };
   if (f.settings) return { what: 'No se aplicaron los cambios a la rutina.', retry: same('Volver a enviar los cambios') };
@@ -692,7 +697,7 @@ function errorView(a: Agent) {
 function RequestErrorNotice({ a, onRetry, busy, onOpen }: { a: Agent; onRetry?: (change: AgentRequest) => void; busy?: boolean; onOpen?: () => void }) {
   const v = errorView(a);
   if (!v) return null;
-  if (onOpen) return <button type="button" className="agents-error-compact" title={`${v.short} ${v.at}`} onClick={onOpen}>No se aplicó el último pedido</button>;
+  if (onOpen) return <button type="button" className="agents-error-compact" title={`${v.short} ${v.at}`} aria-label="No se aplicó el último pedido" onClick={onOpen}>No se aplicó</button>;
   return <div className="agents-request-error" role="alert">
     <p className="agents-error"><strong>{v.short}</strong> {v.action}</p>
     <p className="agents-secondary">{v.at}.</p>

@@ -762,6 +762,16 @@ describe('BF-0036 · lista, estados y errores', () => {
     expect(request.approved_at).toBe(request.at);
   });
 
+  test('con la rutina existente, cambios + ejecutar no se presenta como crear la rutina', async () => {
+    await open([{ ...cloud, id: 'Con rutina', request_error: 'HTTP 503', request_error_at: at, failed_request: { settings: { objective: 'x' }, run: true } } as any]);
+    fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron aplicar los cambios para ejecutar el agente.');
+    expect(screen.getByRole('alert').textContent).not.toMatch(/recrear|crear la rutina/);
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a aplicar los cambios y ejecutar' }));
+    await waitFor(() => expect(saveSpaceItem).toHaveBeenCalled());
+    expect(JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content).request).toMatchObject({ settings: { objective: 'x' }, run: true });
+  });
+
   test('un pausado cuya edición falló no se explica como una rutina que no se apagó', async () => {
     await open([{ ...cloud, id: 'Editado', status: 'paused', request_error: 'No se pudo guardar la edición', failed_request: { settings: { objective: 'x' } } } as any]);
     fireEvent.click(await screen.findByRole('button', { name: 'No se aplicó el último pedido' }));
