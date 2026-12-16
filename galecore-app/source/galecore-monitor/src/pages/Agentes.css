@@ -290,3 +290,29 @@
 }
 .agents-uncreated { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); color: var(--warning); font-size: var(--font-label); }
 .agents-page .agents-uncreated .agents-text-button { font-size: var(--font-label); color: var(--text-1); }
+
+/* BF-0036: la lista no se deforma con un error; el detalle técnico vive en el detalle. */
+.agents-table td { vertical-align: middle; }
+.agents-table .agents-toggle, .agents-table .agents-uncreated { white-space: nowrap; }
+.agents-error-compact { display: block; margin-top: var(--space-1); padding: 0; background: transparent; border: 0; color: var(--red-gc); font-size: var(--font-label); text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.agents-request-error { margin: var(--space-3) 0; }
+.agents-request-error .agents-error { margin: 0 0 var(--space-1); }
+.agents-request-error .agents-secondary { margin: 0 0 var(--space-2); }
+.agents-request-error .agents-technical { margin-top: var(--space-2); }
+.agents-one-line:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* BF-0036: a ancho reducido la columna Habilitación (interruptor + estado) tiene lugar de sobra y la fila con error no crece. Va al final: gana a los anchos fijos de arriba. */
+@container (max-width: 760px) {
+  .agents-table th:first-child { width: 24%; }
+  .agents-table th:nth-child(3) { width: 17%; }
+  .agents-table th:nth-child(4) { width: 14%; }
+  .agents-table th:nth-child(5) { width: 21%; }
+  .agents-table :is(th, td):last-child { width: 24%; }
+  .agents-error-compact { white-space: nowrap; }
+}
+@container (max-width: 510px) {
+  .agents-table th:first-child { width: 28%; }
+  .agents-table th:nth-child(4) { width: 20%; }
+  .agents-table th:nth-child(5) { width: 24%; }
+  .agents-table :is(th, td):last-child { width: 28%; }
+}
