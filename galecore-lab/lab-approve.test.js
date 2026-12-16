@@ -28,9 +28,17 @@ test('crear sólo la rutina aprobada con su nombre', () => {
   const state = fresh();
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');   // no se duplica
-  // Creada en una pasada anterior sin que llegara el trigger_id: el reintento no crea otra.
+  // Creada en una pasada anterior sin que llegara el trigger_id: sin mirar antes la lista, no crea otra.
   const before = [{ ...ITEMS[0], created_before: true }];
   assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), fresh()).behavior, 'deny');
+});
+
+test('un create que no prosperó se puede reintentar después de mirar la lista (no queda trabado)', () => {
+  const before = [{ ...ITEMS[0], created_before: true }];
+  const state = fresh();
+  assert.equal(decide(before, RT({ action: 'list' }), state).behavior, 'allow');
+  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
+  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');  // una vez
 });
 
 test('cambiar o ejecutar sólo una rutina con clic; una pausa sin clic sólo deshabilita', () => {
@@ -81,4 +89,12 @@ test('habla MCP por stdio y lee los aprobados del archivo', async t => {
   assert.equal(lines[1].result.tools[0].name, 'aprobar');
   assert.equal(JSON.parse(lines[2].result.content[0].text).behavior, 'allow');
   assert.match(JSON.parse(lines[3].result.content[0].text).message, /se aprueba en la pestaña Agentes/);
+});
+
+test('BF-0036: una rutina dada por borrada se recrea sólo después de mirar la lista', () => {
+  const lost = [{ key: 'nuevo', approved: true, clicked: true, trigger_id: null, recreate: true, routine_name: 'GaleCore - Nuevo' }];
+  const state = fresh();
+  assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');
+  decide(lost, RT({ action: 'list' }), state);
+  assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
 });

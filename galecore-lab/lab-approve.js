@@ -18,12 +18,19 @@ function decide(items, args, state = { created: 0, connectorUpdates: 0, createdK
   const input = (args && args.input) || {};
   if (!args || args.tool_name !== 'RemoteTrigger') return { behavior: 'deny', message: DENY };
   const { action, trigger_id: id, body = {} } = input;
+  if (action === 'list') state.listed = true;
   if (action === 'list' || action === 'get') return { behavior: 'allow', updatedInput: input };
   const ok = { behavior: 'allow', updatedInput: input };
   if (action === 'create') {
     const item = items.find(i => i.approved && i.clicked && !i.trigger_id && i.routine_name === body.name);
-    // Una sola rutina por agente aprobado: un reintento (en esta pasada o en otra, `created_before`) no la duplica.
-    if (!item || item.created_before || (state.createdKeys || []).includes(item.key)) return { behavior: 'deny', message: DENY };
+    // Una sola rutina por agente aprobado. En esta pasada, un segundo create se niega. Si ya se dejó crear en otra
+    // pasada (`created_before`) pero no llegó el trigger_id, pasa sólo después de un `list` en esta pasada: la skill
+    // busca la rutina por nombre y la adopta; si no la encontró, el create anterior no prosperó y se puede reintentar.
+    // BF-0036: lo mismo para una rutina que se dio por borrada en claude.ai (`recreate`): sin mirar la lista, no se
+    // crea otra (si sigue ahí, la skill lo dice en vez de duplicarla).
+    if (!item || (state.createdKeys || []).includes(item.key) || ((item.created_before || item.recreate) && !state.listed)) {
+      return { behavior: 'deny', message: DENY };
+    }
     state.createdKeys = [...(state.createdKeys || []), item.key];
     state.created += 1;
     return ok;
