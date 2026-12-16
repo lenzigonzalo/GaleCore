@@ -66,8 +66,9 @@ Pedidos de un comando, sin skill:
   sólo lo que falte. Se marca en su gráfico; no es SHADOW ni la cuenta del broker. `operacion list|remove <id>`.
 - **Agentes:** se crean con `capability_builder` (ficha, corrida real, dos «sí»); después `task
   status|history|pause|resume|set-frequency|cancel <id>`; uno en la nube, `agent pause|resume <clave>`. Al crear uno: `agent new … --about NVDA [--purpose-kind
-  strategy|study --purpose-name "<nombre>"]` (sin `--about` no sale en el gráfico). Sólo leen:
-  nunca aprueban, despliegan, frenan ni operan. Una corrida fallida se dice.
+  strategy|study --purpose-name "<nombre>"]` (sin `--about` no sale en el gráfico). Usan GaleCore,
+  la web y los conectores del trader (p. ej. mandarle un mail con el resultado); nunca aprueban, despliegan, frenan ni
+  operan. Una corrida fallida se dice.
 - **Proyecto** → `project show strategy:<nombre>` | `project show portfolio`, en tablas. Una tesis, decisión,
   pendiente o historia → `project add <nombre> --kind thesis|decision|pending|story|done --text "<sus palabras>"`.
   Cambiar reglas es una versión nueva (diseño).
