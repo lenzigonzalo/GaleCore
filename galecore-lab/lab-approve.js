@@ -14,7 +14,7 @@ const DENY = 'Sin aprobación del usuario en GaleCore para este pedido: se aprue
 const ROUTINE_KEYS = ['name', 'cron_expression', 'enabled', 'job_config'];
 
 /** Decide un pedido de permiso. `state` lleva lo creado en esta pasada (vive lo que vive el proceso). */
-function decide(items, args, state = { created: 0, connectorUpdates: 0 }) {
+function decide(items, args, state = { created: 0, connectorUpdates: 0, createdKeys: [] }) {
   const input = (args && args.input) || {};
   if (!args || args.tool_name !== 'RemoteTrigger') return { behavior: 'deny', message: DENY };
   const { action, trigger_id: id, body = {} } = input;
@@ -22,7 +22,9 @@ function decide(items, args, state = { created: 0, connectorUpdates: 0 }) {
   const ok = { behavior: 'allow', updatedInput: input };
   if (action === 'create') {
     const item = items.find(i => i.approved && i.clicked && !i.trigger_id && i.routine_name === body.name);
-    if (!item) return { behavior: 'deny', message: DENY };
+    // Una sola rutina por agente aprobado: un reintento no la duplica.
+    if (!item || (state.createdKeys || []).includes(item.key)) return { behavior: 'deny', message: DENY };
+    state.createdKeys = [...(state.createdKeys || []), item.key];
     state.created += 1;
     return ok;
   }
@@ -56,7 +58,7 @@ const TOOL = {
 function serve(file, input = process.stdin, output = process.stdout) {
   let items = [];
   try { items = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { items = []; }
-  const state = { created: 0, connectorUpdates: 0 };
+  const state = { created: 0, connectorUpdates: 0, createdKeys: [] };
   const reply = (id, result) => output.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
   const rl = readline.createInterface({ input });
   rl.on('line', line => {

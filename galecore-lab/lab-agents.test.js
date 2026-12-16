@@ -98,7 +98,12 @@ test('WS-0133: el error guarda la causa real (respuesta de Claude y permisos neg
   const json = setup(t, { pending: [{ key: 'a', at: 'T1', approved: true }], stdout, stderr: 'Warning: no stdin data received' });
   assert.equal(await json.agents.applyOnce(), 'done');
   const error = json.calls.cli.find(c => / agent applied /.test(c));
-  assert.match(error, /El Lab no pudo aplicar el pedido.*Detalle: RemoteTrigger update rechazado: requiere aprobación · permisos negados: RemoteTrigger$/);
+  assert.match(error, /El Lab no pudo aplicar el pedido\. Detalle: permisos negados: RemoteTrigger · RemoteTrigger update rechazado: requiere aprobación$/);
+  const leaked = setup(t, { pending: [{ key: 'a', at: 'T1', approved: true }], stdout: JSON.stringify({ result: 'export GALECORE_AGENT_KEY=gca_secreta123 y GALECORE_API_KEY=abc' }) });
+  await leaked.agents.applyOnce();
+  const masked = leaked.calls.cli.find(c => / agent applied /.test(c));
+  assert.doesNotMatch(masked, /secreta123|=abc/);
+  assert.match(masked, /GALECORE_AGENT_KEY=\*\*\* y GALECORE_API_KEY=\*\*\*/);
   const raw = setup(t, { pending: [{ key: 'a', at: 'T1', approved: true }], exit: 1, stderr: 'Not logged in' });
   assert.equal(await raw.agents.applyOnce(), 'failed');
   assert.match(raw.calls.cli.find(c => / agent applied /.test(c)), /Detalle: Not logged in$/);

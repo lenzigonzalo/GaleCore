@@ -665,7 +665,7 @@ function CloudDetail({ a, item, title, skills, onChange, onDelete, onApprove, bu
     <header className="agents-detail-heading"><div><h1>{title}</h1>{purpose && <p>{purpose}</p>}{!!a.skills?.length && <p>Skills: {a.skills.map(k => skills.find(o => o.key === k)?.title ?? k).join(', ')}</p>}<AgentActivity a={a} /></div>
       <div className="agents-actions"><button className="agents-primary" onClick={run} disabled={!ready || starting || busy}><Play size={14} />Ejecutar</button><Toggle a={a} busy={busy} onRequest={status => { void onChange({ status }); }} />{!a.request?.delete && <button className="agents-text-button" disabled={busy} onClick={() => setConfirming(true)}><Trash2 size={14} />Borrar</button>}</div></header>
     {awaitingApproval(a) ? <p><ApprovalNeeded a={a} busy={busy} long onApprove={() => { void onApprove(); }} /></p>
-      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request &&Object.keys(a.request).some(k => k !== 'status' && k !== 'at') && <p className="agents-notice" role="status">{a.request.create ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
+      : a.request?.delete ? <p className="agents-notice" role="status">Borrando… (se aplica con el Lab abierto)</p> : a.request && Object.keys(a.request).some(k => !['status', 'at', 'approved_at'].includes(k)) && <p className="agents-notice" role="status">{a.request.create ? 'Creando la rutina.' : a.request.run ? 'Ejecución pedida.' : 'Cambios enviados.'} Se aplica cuando el Lab esté abierto.</p>}
     {actionError && <p className="agents-error" role="alert">{actionError}</p>}
     {a.request_error && <AgentRequestError message={a.request_error} />}
     {a.capability_error && <p className="agents-error" role="alert">{a.capability_error}</p>}
@@ -824,10 +824,11 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
       setBusy(item.key);
       setActionErrors(errors => ({ ...errors, [item.key]: undefined }));
       const at = a.request?.at ?? new Date().toISOString();
+      const { request_error: _drop, ...rest } = a;
       try {
         await saveSpaceItem('agent', item.key, {
           title: item.title, format: 'json', visibility: item.visibility,
-          content: JSON.stringify({ ...a, request: { ...a.request, at, approved_at: at } }),
+          content: JSON.stringify({ ...rest, request: { ...a.request, at, approved_at: at } }),
         });
         saved += 1;
       } catch {

@@ -312,7 +312,7 @@ test('WS-0133: cada clic sobre un agente en la nube deja su pedido aprobado', as
 
 test('WS-0133: lo pedido desde el chat espera tu aprobación; Aprobar lo aprueba tal cual y avisa al Lab', async () => {
   const at = '2026-12-15T13:00:00Z';
-  const fromChat = { ...cloud, status: 'pending', trigger_id: null, request: { create: { id: 'Resumen diario' }, at } };
+  const fromChat = { ...cloud, status: 'pending', trigger_id: null, request: { create: { id: 'Resumen diario' }, at }, request_error: 'viejo' };
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [{ ...cloudItem, content: JSON.stringify(fromChat) }], shared: [] });
   render(<Agentes />);
   expect(await screen.findByText('Espera tu aprobación')).toBeInTheDocument();
@@ -321,6 +321,7 @@ test('WS-0133: lo pedido desde el chat espera tu aprobación; Aprobar lo aprueba
   await waitFor(() => expect(saveSpaceItem).toHaveBeenCalledTimes(1));
   const saved = JSON.parse((saveSpaceItem as jest.Mock).mock.calls[0][2].content);
   expect(saved.request).toEqual({ create: { id: 'Resumen diario' }, at, approved_at: at });
+  expect(saved.request_error).toBeUndefined();
   expect(applyLabAgents).toHaveBeenCalledTimes(1);
 });
 
@@ -398,6 +399,12 @@ test('pausar un agente en la nube escribe el status directo y deja el pedido par
   expect(saved.status).toBe('paused');
   expect(saved.request.status).toBe('paused');
   expect(saved.request.approved_at).toBe(saved.request.at);    // WS-0133: el clic aprueba
+});
+
+test('WS-0133: un pedido de estado aprobado no muestra «Cambios enviados»', async () => {
+  const at = '2026-12-15T13:00:00Z';
+  await openCloud({ ...cloud, status: 'paused', request: { status: 'paused', at, approved_at: at } });
+  expect(screen.queryByText(/Cambios enviados/)).not.toBeInTheDocument();
 });
 
 test('el detalle de Agentes conserva el acceso a las corridas sin el enlace a configurar la rutina', async () => {

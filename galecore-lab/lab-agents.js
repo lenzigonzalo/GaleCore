@@ -36,18 +36,19 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
     { cwd: root, env: environment(), windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, () => resolve())) : Promise.resolve();
   const NOT_APPLIED = 'El Lab no pudo aplicar el pedido; revisá el login de Claude en el Lab y volvé a pedirlo.';
   // WS-0133: la causa real sale de la salida JSON de Claude (texto final y permisos negados), no se adivina.
+  // Lo negado va primero (el error se guarda cortado a 300) y una clave que Claude cite no se guarda nunca.
+  const clean = text => String(text || '').trim().replace(/\s+/g, ' ')
+    .replace(/(GALECORE_[A-Z_]*KEY)=\S+/g, '$1=***').replace(/\bgca_\w+/g, 'gca_***');
   const cause = out => {
     try {
       const j = JSON.parse(out);
       const denied = [...new Set((j.permission_denials || []).map(d => d.tool_name).filter(Boolean))];
-      const parts = [String(j.result || '').trim().replace(/\s+/g, ' ').slice(0, 300)];
-      if (denied.length) parts.push(`permisos negados: ${denied.join(', ')}`);
-      return parts.filter(Boolean).join(' · ');
-    } catch { return String(out || '').trim().replace(/\s+/g, ' ').slice(-300); }
+      return [denied.length ? `permisos negados: ${denied.join(', ')}` : '', clean(j.result).slice(0, 200)].filter(Boolean).join(' · ');
+    } catch { return clean(out).slice(-200); }
   };
   // Lo que sigue pendiente con el mismo pedido (`at`) después del intento no se relanza: queda con error.
   async function giveUp(before, detail) {
-    const error = detail ? `${NOT_APPLIED} Detalle: ${detail}` : NOT_APPLIED;
+    const error = detail ? `El Lab no pudo aplicar el pedido. Detalle: ${detail}` : NOT_APPLIED;
     for (const item of await pending()) {
       const was = before.find(b => b.key === item.key);
       if (was && was.at === item.at) await run(['applied', item.key, '--error', error]);

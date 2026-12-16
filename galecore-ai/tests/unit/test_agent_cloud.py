@@ -258,6 +258,18 @@ def test_ws0133_approved_is_the_monitor_click_or_a_pause_only(galecore):  # noqa
     assert ac.pending(client)[0]["clicked"] is False
 
 
+def test_ws0133_a_pause_from_the_chat_only_disables_the_routine(galecore, lab):  # noqa: F811
+    _, client = galecore
+    configured(lab)
+    ac.new(client, "Resumen diario", "Resumí SPY", DAILY)
+    ac.applied(client, "resumen-diario", "trig_1", "https://x/trig_1")
+    ac.set_status(client, "resumen-diario", "paused")
+    item = ac.pending(client)[0]
+    assert item["approved"] is True and item["clicked"] is False
+    # lo único que lab-approve.js deja pasar sin clic
+    assert ac.body(client, "resumen-diario", NOV) == {"action": "update", "trigger_id": "trig_1", "body": {"enabled": False}}
+
+
 def test_ws0133_a_run_kept_for_the_next_pass_keeps_its_approval(galecore, lab):  # noqa: F811
     fake, client = galecore
     configured(lab)

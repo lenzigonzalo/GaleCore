@@ -297,9 +297,11 @@ def body(client: SpaceClient, key: str, today: date | None = None) -> dict:
     _, content = _find(client, key)
     req = content.get("request") if isinstance(content.get("request"), dict) else {}
     trigger_id = content.get("trigger_id")
-    if req.get("delete"):
+    pause_only = req.get("status") == "paused" and not any(_asked(req, k) for k in REQUEST_KEYS if k != "status")
+    if req.get("delete") or (pause_only and trigger_id):
         if not trigger_id:
             raise AgentCloudError("La rutina todavía no se creó: no hay nada para pausar.")
+        # WS-0133: pausar sólo deshabilita (lo único que la herramienta de permisos deja pasar sin un clic).
         return {"action": "update", "trigger_id": trigger_id, "body": {"enabled": False}}
     changes = any(_asked(req, k) for k in ("create", "settings", "status"))
     if req.get("run") and not changes:

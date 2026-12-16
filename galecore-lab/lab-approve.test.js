@@ -7,7 +7,7 @@ const path = require('path');
 const { decide, serve } = require('./lab-approve');
 
 const RT = (input) => ({ tool_name: 'RemoteTrigger', input });
-const fresh = () => ({ created: 0, connectorUpdates: 0 });
+const fresh = () => ({ created: 0, connectorUpdates: 0, createdKeys: [] });
 const ITEMS = [
   { key: 'nuevo', approved: true, clicked: true, trigger_id: null, routine_name: 'GaleCore - Nuevo' },
   { key: 'editado', approved: true, clicked: true, trigger_id: 'trig_ok' },
@@ -25,6 +25,9 @@ test('leer rutinas siempre pasa; otra herramienta, nunca', () => {
 test('crear sólo la rutina aprobada con su nombre', () => {
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), fresh()).behavior, 'allow');
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Otro' } }), fresh()).behavior, 'deny');
+  const state = fresh();
+  assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
+  assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');   // no se duplica
 });
 
 test('cambiar o ejecutar sólo una rutina con clic; una pausa sin clic sólo deshabilita', () => {
