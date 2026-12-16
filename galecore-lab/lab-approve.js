@@ -10,8 +10,6 @@ const fs = require('fs');
 const readline = require('readline');
 
 const DENY = 'Sin aprobación del usuario en GaleCore para este pedido: se aprueba en la pestaña Agentes.';
-// BF-0036: lo aprobado que necesita mirar la lista antes de crear (no es falta de aprobación: se puede reintentar).
-const LIST_FIRST = 'Falta mirar la lista: hacé RemoteTrigger list y, si esa rutina no está, volvé a pedir este create.';
 // Un `update` sobre una rutina recién creada en esta pasada sólo puede tocar conectores (skill agentes-nube, paso 3).
 const CONNECTOR_KEYS = ['mcp_connections'];
 
@@ -20,18 +18,15 @@ function decide(items, args, state = { created: 0, connectorUpdates: 0, createdK
   const input = (args && args.input) || {};
   if (!args || args.tool_name !== 'RemoteTrigger') return { behavior: 'deny', message: DENY };
   const { action, trigger_id: id, body = {} } = input;
-  if (action === 'list') state.listed = true;
   if (action === 'list' || action === 'get') return { behavior: 'allow', updatedInput: input };
   const ok = { behavior: 'allow', updatedInput: input };
   if (action === 'create') {
     const item = items.find(i => i.approved && i.clicked && !i.trigger_id && i.routine_name === body.name);
-    // Una sola rutina por agente aprobado. En esta pasada, un segundo create se niega. Si ya se dejó crear en otra
-    // pasada (`created_before`) pero no llegó el trigger_id, pasa sólo después de un `list` en esta pasada: la skill
-    // busca la rutina por nombre y la adopta; si no la encontró, el create anterior no prosperó y se puede reintentar.
-    // BF-0036: lo mismo para una rutina que se dio por borrada en claude.ai (`recreate`): sin mirar la lista, no se
-    // crea otra (si sigue ahí, la skill lo dice en vez de duplicarla).
+    // Una sola rutina por agente aprobado en cada pasada. BF-0036: las lecturas (`list`, `get`) no pasan por esta
+    // herramienta (Claude Code no pide permiso para leer), así que no puede saber si se miró la lista: que no se
+    // duplique una rutina de un create anterior (`created_before`) o dada por borrada (`recreate`) lo cuida la skill,
+    // que lista y busca por nombre antes de crear; acá queda el tope de un create por agente y por pasada.
     if (!item || (state.createdKeys || []).includes(item.key)) return { behavior: 'deny', message: DENY };
-    if ((item.created_before || item.recreate) && !state.listed) return { behavior: 'deny', message: LIST_FIRST };
     state.createdKeys = [...(state.createdKeys || []), item.key];
     state.created += 1;
     return ok;
@@ -95,4 +90,4 @@ function serve(file, input = process.stdin, output = process.stdout, createdFile
 
 if (require.main === module) serve(process.argv[2], process.stdin, process.stdout, process.argv[3] || null);
 
-module.exports = { decide, serve, DENY, LIST_FIRST };
+module.exports = { decide, serve, DENY };

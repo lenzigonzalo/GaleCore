@@ -4,7 +4,7 @@ const { PassThrough } = require('stream');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { decide, serve, LIST_FIRST } = require('./lab-approve');
+const { decide, serve } = require('./lab-approve');
 
 const RT = (input) => ({ tool_name: 'RemoteTrigger', input });
 const fresh = () => ({ created: 0, connectorUpdates: 0, createdKeys: [] });
@@ -28,9 +28,12 @@ test('crear sólo la rutina aprobada con su nombre', () => {
   const state = fresh();
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
   assert.equal(decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');   // no se duplica
-  // Creada en una pasada anterior sin que llegara el trigger_id: sin mirar antes la lista, no crea otra.
+  // Creada en una pasada anterior sin que llegara el trigger_id: la herramienta no ve la lista (las lecturas no le
+  // piden permiso); deja un solo create por pasada y la skill busca por nombre antes (BF-0036).
   const before = [{ ...ITEMS[0], created_before: true }];
-  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), fresh()).behavior, 'deny');
+  const once = fresh();
+  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), once).behavior, 'allow');
+  assert.equal(decide(before, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), once).behavior, 'deny');
 });
 
 test('un create que no prosperó se puede reintentar después de mirar la lista (no queda trabado)', () => {
@@ -91,12 +94,12 @@ test('habla MCP por stdio y lee los aprobados del archivo', async t => {
   assert.match(JSON.parse(lines[3].result.content[0].text).message, /se aprueba en la pestaña Agentes/);
 });
 
-test('BF-0036: una rutina dada por borrada se recrea sólo después de mirar la lista', () => {
+test('BF-0036: una rutina dada por borrada se recrea una sola vez por pasada', () => {
   const lost = [{ key: 'nuevo', approved: true, clicked: true, trigger_id: null, recreate: true, routine_name: 'GaleCore - Nuevo' }];
   const state = fresh();
-  const first = decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state);
-  assert.equal(first.behavior, 'deny');
-  assert.equal(first.message, LIST_FIRST);                    // le dice al modelo qué falta, no «sin aprobación»
-  decide(lost, RT({ action: 'list' }), state);
+  assert.equal(decide(lost, RT({ action: 'list' }), state).behavior, 'allow');
   assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
+  assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');
+  const unclicked = [{ ...lost[0], clicked: false }];                       // sin el clic del trader, nunca
+  assert.equal(decide(unclicked, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), fresh()).behavior, 'deny');
 });
