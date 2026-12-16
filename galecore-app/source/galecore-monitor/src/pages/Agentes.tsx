@@ -72,6 +72,14 @@ function ApprovalNeeded({ a, busy, onApprove, long }: { a: Agent; busy: boolean;
 
 // BF-0023: sin recarga periódica. La pestaña carga al abrir y, después de un pedido, a los 20 s y a los 90 s.
 const APPLY_RELOAD_MS = [20_000, 90_000];
+// BF-0036: mientras un pedido aprobado se está aplicando (crear, editar, ejecutar, pausar; el Lab puede tardar si está
+// con otro), la pestaña se relee cada 15 s, como mucho 5 min desde el pedido; sin pedidos en curso, nada.
+const IN_FLIGHT_RELOAD_MS = 15_000;
+const IN_FLIGHT_MAX_MS = 5 * 60_000;
+function inFlight(a: Agent, now: number): boolean {
+  const at = Date.parse(a.request?.at ?? '');
+  return a.runs_on === 'cloud' && a.status !== 'cancelled' && !!a.request && !awaitingApproval(a) && now - at < IN_FLIGHT_MAX_MS;
+}
 
 const WHAT: Record<string, string> = {
   supervisor: 'Avisos de estrategias', scheduled_report: 'Informe o vigilancia', strategy_followup: 'Seguimiento de estrategia', market_story: 'Resumen del mercado',
@@ -829,6 +837,13 @@ export function Agentes({ onOpenProject }: { onOpenProject?: (id: string) => voi
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    const now = Date.now();
+    if (!items?.some(i => { const a = parse(i.content); return !!a && inFlight(a, now); })) return;
+    const timer = setTimeout(() => { load(); }, IN_FLIGHT_RELOAD_MS);
+    return () => clearTimeout(timer);
+  }, [items, load]);
 
   // Las ejecuciones de la nube no están en la pieza: la lista las lee una vez al mostrarse (no hay recarga periódica).
   useEffect(() => {
