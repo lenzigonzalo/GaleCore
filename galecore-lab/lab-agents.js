@@ -26,7 +26,8 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
   let again = false;        // BF-0023: llegó un disparo mientras corría otra aplicación; se corre una vez más al terminar
   let started = false;
   // WS-0133: agentes cuya rutina ya se dejó crear (mientras viva el Lab). Si `agent applied` no llegó a guardar el
-  // trigger_id (tiempo agotado, el agente cambió), el reintento no crea otra: la skill la busca por nombre y la adopta.
+  // trigger_id (tiempo agotado, el agente cambió), el reintento no crea otra: la skill la busca por nombre y la adopta;
+  // si no está (el create no prosperó), la herramienta deja crearla después de esa lista (lab-approve.js).
   const created = new Set();
   const pending = () => new Promise(resolve => execute('python', ['-B', '-m', 'galecore_ai.adapters.cli', 'agent', 'pending'],
     { cwd: root, env: environment(), windowsHide: true, timeout: 60000, maxBuffer: 1024 * 1024 }, (e, out) => {

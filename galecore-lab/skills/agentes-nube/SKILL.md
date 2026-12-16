@@ -27,7 +27,7 @@ El Lab te pasa sólo los pedidos que el trader aprobó, y una herramienta de per
 Por cada agente que te pasó el Lab:
 
 1. `agent body <clave>` devuelve `{action, trigger_id?, body?}`. Si falla, el error ya dice qué falta: pasalo con `agent applied <clave> --error "<el mensaje>"` y seguí con el siguiente.
-2. Llamá a `RemoteTrigger` con esa acción y ese cuerpo tal cual, sin cambiarlo: `create`, `update` (con `trigger_id`) o `run` (con `trigger_id`). Pausar es `enabled: false` en el cuerpo. Antes de un `create`, `RemoteTrigger` `list`: si ya hay una rutina con ese mismo `name` (quedó de un intento anterior), no crees otra: avisá con `agent applied <clave> --trigger-id <su id> --url <su link>` y seguí con el siguiente.
+2. Llamá a `RemoteTrigger` con esa acción y ese cuerpo tal cual, sin cambiarlo: `create`, `update` (con `trigger_id`) o `run` (con `trigger_id`). Pausar es `enabled: false` en el cuerpo. Antes de un `create`, siempre `RemoteTrigger` `list` (sin esa lista, un reintento no se deja crear): si ya hay una rutina con ese mismo `name` (quedó de un intento anterior), no crees otra: avisá con `agent applied <clave> --trigger-id <su id> --url <su link>` y seguí con el siguiente.
 3. Conectores: `create` adjunta todos los conectores de la cuenta y una lista vacía se ignora. Pasá la lista mínima de conectores; si la rutina creada igual los tiene, hacé un `update` con un solo conector inocuo (p. ej. Claude_Docs).
 4. Avisá el resultado con `agent applied <clave> --trigger-id <id> --url <link de la rutina>` (el link es `https://claude.ai/code/routines/<id>`). Si `RemoteTrigger` falló: `agent applied <clave> --error "<qué pasó, en una línea>"`. Para `run` alcanza `agent applied <clave>`.
 
