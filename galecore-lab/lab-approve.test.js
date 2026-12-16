@@ -55,17 +55,11 @@ test('cambiar o ejecutar sólo una rutina con clic; una pausa sin clic sólo des
   assert.equal(decide(ITEMS, RT({ action: 'delete', trigger_id: 'trig_ok' }), fresh()).behavior, 'deny');
 });
 
-test('después de crear, un solo update de conectores sobre una rutina desconocida; nada de la rutina en sí', () => {
+test('WS-0149: después de crear, ningún update sobre la rutina nueva (los conectores de la cuenta se quedan)', () => {
   const state = fresh();
-  const connectors = RT({ action: 'update', trigger_id: 'trig_recien', body: { mcp_connections: [] } });
-  assert.equal(decide(ITEMS, connectors, state).behavior, 'deny');                        // sin crear antes, no
   decide(ITEMS, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state);
+  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: { mcp_connections: [] } }), state).behavior, 'deny');
   assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: { enabled: true } }), state).behavior, 'deny');
-  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: { mcp_connections: [], schedule: 'x' } }), state).behavior, 'deny');
-  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_recien', body: {} }), state).behavior, 'deny');
-  assert.equal(decide(ITEMS, connectors, state).behavior, 'allow');
-  assert.equal(decide(ITEMS, connectors, state).behavior, 'deny');                        // uno por rutina creada
-  assert.equal(decide(ITEMS, RT({ action: 'update', trigger_id: 'trig_no', body: { mcp_connections: [] } }), fresh()).behavior, 'deny');
 });
 
 test('habla MCP por stdio y lee los aprobados del archivo', async t => {

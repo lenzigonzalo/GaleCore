@@ -10,11 +10,9 @@ const fs = require('fs');
 const readline = require('readline');
 
 const DENY = 'Sin aprobación del usuario en GaleCore para este pedido: se aprueba en la pestaña Agentes.';
-// Un `update` sobre una rutina recién creada en esta pasada sólo puede tocar conectores (skill agentes-nube, paso 3).
-const CONNECTOR_KEYS = ['mcp_connections'];
 
 /** Decide un pedido de permiso. `state` lleva lo creado en esta pasada (vive lo que vive el proceso). */
-function decide(items, args, state = { created: 0, connectorUpdates: 0, createdKeys: [] }) {
+function decide(items, args, state = { created: 0, createdKeys: [] }) {
   const input = (args && args.input) || {};
   if (!args || args.tool_name !== 'RemoteTrigger') return { behavior: 'deny', message: DENY };
   const { action, trigger_id: id, body = {} } = input;
@@ -39,13 +37,7 @@ function decide(items, args, state = { created: 0, connectorUpdates: 0, createdK
     const keys = Object.keys(body);
     return action === 'update' && keys.length === 1 && body.enabled === false ? ok : { behavior: 'deny', message: DENY };
   }
-  const known = items.some(i => i.trigger_id === id);
-  const keys = Object.keys(body);
-  const onlyConnectors = action === 'update' && keys.length > 0 && keys.every(k => CONNECTOR_KEYS.includes(k));
-  if (!known && onlyConnectors && state.connectorUpdates < state.created) {
-    state.connectorUpdates += 1;
-    return ok;
-  }
+  // WS-0149: la rutina conserva los conectores de la cuenta (el agente los usa): ya no se deja ningún update que los saque.
   return { behavior: 'deny', message: DENY };
 }
 
@@ -63,7 +55,7 @@ const TOOL = {
 function serve(file, input = process.stdin, output = process.stdout, createdFile = null) {
   let items = [];
   try { items = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { items = []; }
-  const state = { created: 0, connectorUpdates: 0, createdKeys: [] };
+  const state = { created: 0, createdKeys: [] };
   const remember = () => { if (createdFile) try { fs.writeFileSync(createdFile, JSON.stringify(state.createdKeys)); } catch { /* sin archivo, sólo esta pasada */ } };
   const reply = (id, result) => output.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
   const rl = readline.createInterface({ input });
