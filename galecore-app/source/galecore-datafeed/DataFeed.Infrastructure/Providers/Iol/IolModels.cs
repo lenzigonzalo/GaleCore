@@ -126,6 +126,97 @@ namespace DataFeed.Infrastructure.Providers.Iol
         [JsonPropertyName("unrealized_pl_percent")] public decimal? UnrealizedPlPercent { get; set; }
     }
 
+    // ── operaciones, movimientos e historia (WS-0130 tramo B) ──────────────────────────────────────────────────
+
+    /// <summary>Una fila de <c>GET /broker/accounts/activities/operations</c>: una orden con lo ordenado y lo ejecutado.</summary>
+    public sealed class IolOperation
+    {
+        [JsonPropertyName("order_id")] public string? OrderId { get; set; }
+        [JsonPropertyName("ticket_id")] public string? TicketId { get; set; }
+        /// <summary>En castellano: Compra, Venta, Suscripción FCI, Rescate FCI, Pago de Dividendos, Pago de Renta, …</summary>
+        [JsonPropertyName("type")] public string? Type { get; set; }
+        [JsonPropertyName("status")] public string? Status { get; set; }
+        [JsonPropertyName("symbol")] public string? Symbol { get; set; }
+        [JsonPropertyName("description")] public string? Description { get; set; }
+        [JsonPropertyName("asset_type")] public string? AssetType { get; set; }
+        [JsonPropertyName("currency")] public string? Currency { get; set; }
+        [JsonPropertyName("term")] public string? Term { get; set; }
+        [JsonPropertyName("order_date")] public string? OrderDate { get; set; }
+        [JsonPropertyName("execution_date")] public string? ExecutionDate { get; set; }
+        [JsonPropertyName("executed")] public IolOperationFill? Executed { get; set; }
+    }
+
+    public sealed class IolOperationFill
+    {
+        [JsonPropertyName("qty")] public decimal? Qty { get; set; }
+        [JsonPropertyName("price")] public decimal? Price { get; set; }
+        [JsonPropertyName("amount")] public decimal? Amount { get; set; }
+    }
+
+    /// <summary>
+    /// Una fila de <c>GET /broker/accounts/activities</c>: un movimiento de una cuenta (pesos o dólares). El <c>id</c> se repite
+    /// cuando una operación liquida en las dos monedas (visto con datos reales el 15/12): la clave es <c>id</c> + moneda.
+    /// </summary>
+    public sealed class IolActivity
+    {
+        [JsonPropertyName("id")] public string? Id { get; set; }
+        [JsonPropertyName("ticket_id")] public string? TicketId { get; set; }
+        /// <summary>En inglés: Deposit, Withdrawal, Buy, Sell, Dividend Payment, Rent Payment, Amortization Payment, Credit, …</summary>
+        [JsonPropertyName("activity_type")] public string? ActivityType { get; set; }
+        [JsonPropertyName("activity_type_id")] public int? ActivityTypeId { get; set; }
+        [JsonPropertyName("status")] public string? Status { get; set; }
+        /// <summary>«ARS» o «US$».</summary>
+        [JsonPropertyName("currency")] public string? Currency { get; set; }
+        [JsonPropertyName("account_type")] public string? AccountType { get; set; }
+        [JsonPropertyName("trade_date")] public string? TradeDate { get; set; }
+        [JsonPropertyName("settlement_date")] public string? SettlementDate { get; set; }
+        [JsonPropertyName("net_amount")] public decimal? NetAmount { get; set; }
+        [JsonPropertyName("qty")] public decimal? Qty { get; set; }
+        [JsonPropertyName("price")] public decimal? Price { get; set; }
+    }
+
+    /// <summary><c>GET /broker/accounts/{country}/portfolio/history</c>: valor de la cuenta por día. <c>partial</c> si faltan días.</summary>
+    public sealed class IolPortfolioHistory
+    {
+        [JsonPropertyName("account")] public string? Account { get; set; }
+        [JsonPropertyName("status")] public string? Status { get; set; }
+        [JsonPropertyName("history")] public List<IolHistoryDay> History { get; set; } = new();
+        [JsonPropertyName("missing_dates")] public List<string> MissingDates { get; set; } = new();
+    }
+
+    public sealed class IolHistoryDay
+    {
+        [JsonPropertyName("date")] public string? Date { get; set; }
+        [JsonPropertyName("equity")] public IolHistoryEquity? Equity { get; set; }
+        [JsonPropertyName("exchange_rate")] public IolHistoryRates? ExchangeRate { get; set; }
+        [JsonPropertyName("cash_flow")] public IolHistoryCashFlow? CashFlow { get; set; }
+    }
+
+    public sealed class IolHistoryEquity
+    {
+        [JsonPropertyName("ars")] public decimal? Ars { get; set; }
+        [JsonPropertyName("usd_mep")] public decimal? UsdMep { get; set; }
+        [JsonPropertyName("usd_ccl")] public decimal? UsdCcl { get; set; }
+    }
+
+    public sealed class IolHistoryRates
+    {
+        [JsonPropertyName("mep")] public decimal? Mep { get; set; }
+        [JsonPropertyName("ccl")] public decimal? Ccl { get; set; }
+    }
+
+    public sealed class IolHistoryCashFlow
+    {
+        [JsonPropertyName("deposits")] public IolHistoryAmounts? Deposits { get; set; }
+        [JsonPropertyName("withdrawals")] public IolHistoryAmounts? Withdrawals { get; set; }
+    }
+
+    public sealed class IolHistoryAmounts
+    {
+        [JsonPropertyName("ars")] public decimal? Ars { get; set; }
+        [JsonPropertyName("usd")] public decimal? Usd { get; set; }
+    }
+
     /// <summary>IOL rechazó el usuario o la contraseña (400/401 del login). Mismo <see cref="Code"/> que el de Tastytrade.</summary>
     public sealed class IolCredentialInvalidException : Exception
     {

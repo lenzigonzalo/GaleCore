@@ -229,6 +229,26 @@ namespace DataFeed.Controllers
             return Ok(await _insights.ExposureAsync(userId, symbol, ct));
         }
 
+        /// <summary>
+        /// Operaciones reales (con el id del broker), depósitos y retiros, valor diario y rendimiento Hoy/Semana/Mes/Año
+        /// descontando los flujos (WS-0130 tramo B). broker: all (default), tastytrade, ibkr o iol. period (opcional: day,
+        /// week, month o year): la serie y las operaciones sólo de ese período. Nunca 502: cada broker informa su estado
+        /// dentro de la respuesta.
+        /// </summary>
+        [Tags("Data.Account")]
+        [HttpGet("/Data/Portfolio/Activity")]
+        public async Task<IActionResult> Activity([FromQuery] string? broker, [FromQuery] string? period, CancellationToken ct)
+        {
+            if (_currentUser.UserId is not { } userId) return Unauthorized();
+            var scope = string.IsNullOrWhiteSpace(broker) ? UnifiedOverview.All : broker.Trim().ToLowerInvariant();
+            if (scope is not (UnifiedOverview.All or BrokersService.Tastytrade or BrokersService.Ibkr or BrokersService.Iol))
+                return BadRequest(new { error = "broker inválido (all, tastytrade, ibkr o iol)." });
+            var only = string.IsNullOrWhiteSpace(period) ? null : period.Trim().ToLowerInvariant();
+            if (only != null && !PortfolioActivity.PeriodIds.Any(p => p.Id == only))
+                return BadRequest(new { error = "period inválido (day, week, month o year)." });
+            return Ok(await _service.GetActivityAsync(userId, scope, ct, only));
+        }
+
         private static bool TryDate(string? raw, out DateOnly? date)
         {
             date = null;

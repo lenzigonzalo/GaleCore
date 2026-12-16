@@ -454,12 +454,16 @@ public class PortfolioHistoryTests
         public Task LoginAsync(Guid userId, IolCredentials credentials, CancellationToken ct) => throw new NotSupportedException();
         public Task<IolBalances> GetBalancesAsync(Guid userId, IolCredentials credentials, string country, CancellationToken ct) => throw new NotSupportedException();
         public Task<IolPositions> GetPositionsAsync(Guid userId, IolCredentials credentials, string country, CancellationToken ct) => throw new NotSupportedException();
+        public Task<List<IolOperation>> GetOperationsAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) => throw new NotSupportedException();
+        public Task<List<IolActivity>> GetActivitiesAsync(Guid userId, IolCredentials credentials, DateOnly from, DateOnly to, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IolPortfolioHistory> GetPortfolioHistoryAsync(Guid userId, IolCredentials credentials, string country, DateOnly from, DateOnly to, CancellationToken ct) => throw new NotSupportedException();
         public void Forget(Guid userId) { }
     }
 
     private sealed class NoIbkr : IIbkrFlexClient
     {
         public Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, bool useCache, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, DateOnly from, DateOnly to, bool useCache, CancellationToken ct) => throw new NotSupportedException();
         public void Forget(Guid userId) { }
     }
 

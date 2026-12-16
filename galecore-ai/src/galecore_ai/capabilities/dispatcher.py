@@ -175,6 +175,8 @@ _ROUTE_TABLE: dict[str, dict[str, str]] = {
     "account.idle_cash": {"method": "GET", "path": "/Data/Portfolio/IdleCash", "param_key": "", "source_param": ""},
     "account.portfolio_history": {"method": "GET", "path": "/Data/Portfolio/History", "param_key": "", "source_param": ""},
     "account.exposure": {"method": "GET", "path": "/Data/Portfolio/Exposure", "param_key": "", "source_param": ""},
+    # WS-0130 tramo B: operaciones reales y rendimiento por período (period y broker pasan tal cual).
+    "account.activity": {"method": "GET", "path": "/Data/Portfolio/Activity", "param_key": "", "source_param": ""},
     "macro.board": {"method": "GET", "path": "/App/Macro/Board", "param_key": "", "source_param": ""},
     "macro.catalog": {"method": "GET", "path": "/App/Macro/Catalog", "param_key": "", "source_param": ""},
     "argentina.board": {"method": "GET", "path": "/App/Macro/Argentina", "param_key": "", "source_param": ""},

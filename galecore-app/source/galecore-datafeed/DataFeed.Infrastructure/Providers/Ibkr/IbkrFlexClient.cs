@@ -13,6 +13,12 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
         /// </summary>
         Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, bool useCache, CancellationToken ct);
 
+        /// <summary>
+        /// El mismo reporte para un rango de fechas (<c>fd</c>/<c>td</c> del Flex, hasta 365 días; WS-0130 tramo B): operaciones,
+        /// movimientos y valor diario del período. Guardado aparte del reporte del día, con el mismo tiempo de vida.
+        /// </summary>
+        Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, DateOnly from, DateOnly to, bool useCache, CancellationToken ct);
+
         /// <summary>Olvida el reporte guardado del usuario (al cambiar o borrar su credencial).</summary>
         void Forget(Guid userId);
     }
@@ -29,6 +35,12 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
         public const string Source = "IBKR";
         public const string HttpClientName = "ibkr";
         public const string SendRequestUrl = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/SendRequest";
+        public const string DefaultGetStatementUrl = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/GetStatement";
+
+        /// <summary>No se pudo conectar al host (DNS, red). Nunca lleva la URL: se convierte en <see cref="UpstreamSourceException"/>.</summary>
+        private sealed class Unreachable : Exception
+        {
+        }
         public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
         public static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
         /// <summary>≈25 s en total antes de rendirse.</summary>
@@ -37,11 +49,15 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
 
         private sealed record Cached(string QueryId, DateTime At, IbkrFlexReport Report);
 
+        /// <summary>Máximo de días que acepta el Flex en un pedido con rango.</summary>
+        public const int MaxRangeDays = 365;
+
         private readonly IHttpClientFactory _http;
         private readonly ILogger<IbkrFlexClient>? _logger;
         private readonly TimeSpan[] _waits;
         private readonly Func<DateTime> _now;
-        private readonly ConcurrentDictionary<Guid, Cached> _cache = new();
+        // Clave: usuario + rango ("" = el período de la consulta, normalmente el último día).
+        private readonly ConcurrentDictionary<(Guid User, string Range), Cached> _cache = new();
         // Un pedido a IBKR por usuario a la vez (WS-0130): dos vistas que piden a la vez esperan y comparten el mismo reporte,
         // en vez de disparar dos SendRequest seguidos que IBKR rechaza con 1018.
         private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
@@ -55,13 +71,27 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
             _now = now ?? (() => DateTime.UtcNow);
         }
 
-        public void Forget(Guid userId) => _cache.TryRemove(userId, out _);
-
-        public async Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, bool useCache, CancellationToken ct)
+        public void Forget(Guid userId)
         {
+            foreach (var key in _cache.Keys.Where(k => k.User == userId).ToList()) _cache.TryRemove(key, out _);
+        }
+
+        public Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, bool useCache, CancellationToken ct) =>
+            GetAsync(userId, credentials, null, useCache, ct);
+
+        public Task<IbkrFlexReport> GetReportAsync(Guid userId, IbkrCredentials credentials, DateOnly from, DateOnly to, bool useCache, CancellationToken ct)
+        {
+            if (to < from || to.DayNumber - from.DayNumber >= MaxRangeDays)
+                throw new ArgumentOutOfRangeException(nameof(from), $"El rango del Flex va de 1 a {MaxRangeDays} días.");
+            return GetAsync(userId, credentials, (from, to), useCache, ct);
+        }
+
+        private async Task<IbkrFlexReport> GetAsync(Guid userId, IbkrCredentials credentials, (DateOnly From, DateOnly To)? range, bool useCache, CancellationToken ct)
+        {
+            var key = (userId, range is { } r ? $"{r.From:yyyyMMdd}-{r.To:yyyyMMdd}" : "");
             bool Fresh(out IbkrFlexReport? report)
             {
-                report = useCache && _cache.TryGetValue(userId, out var hit) && hit.QueryId == credentials.QueryId && _now() - hit.At < CacheTtl ? hit.Report : null;
+                report = useCache && _cache.TryGetValue(key, out var hit) && hit.QueryId == credentials.QueryId && _now() - hit.At < CacheTtl ? hit.Report : null;
                 return report != null;
             }
             if (Fresh(out var cached)) return cached!;
@@ -71,20 +101,30 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
             try
             {
                 if (Fresh(out cached)) return cached!;   // lo trajo el pedido que estaba delante
-                var (reference, getUrl) = await SendRequestAsync(credentials, ct);
-                var report = await GetStatementAsync(credentials, reference, getUrl, ct);
-                _cache[userId] = new Cached(credentials.QueryId, _now(), report);
+                var (reference, getUrl) = await SendRequestAsync(credentials, range, ct);
+                IbkrFlexReport report;
+                try { report = await GetStatementAsync(credentials, reference, getUrl, ct); }
+                catch (Unreachable) when (getUrl != DefaultGetStatementUrl)
+                {
+                    // IBKR indica otro host para bajar el reporte (gdcdyn) y hay redes que no lo resuelven (visto el 15/12 en la
+                    // PC del owner); el del pedido (ndcdyn) también lo sirve.
+                    _logger?.LogWarning("IBKR Flex: el host de GetStatement no conecta; se usa el del pedido.");
+                    report = await GetStatementAsync(credentials, reference, DefaultGetStatementUrl, ct);
+                }
+                _cache[key] = new Cached(credentials.QueryId, _now(), report);
                 return report;
             }
+            catch (Unreachable) { throw new UpstreamSourceException(Source, "no se pudo conectar."); }
             finally { gate.Release(); }
         }
 
-        private async Task<(string Reference, string Url)> SendRequestAsync(IbkrCredentials c, CancellationToken ct)
+        private async Task<(string Reference, string Url)> SendRequestAsync(IbkrCredentials c, (DateOnly From, DateOnly To)? range, CancellationToken ct)
         {
             var url = $"{SendRequestUrl}?t={Uri.EscapeDataString(c.Token)}&q={Uri.EscapeDataString(c.QueryId)}&v=3";
+            if (range is { } r) url += $"&fd={r.From:yyyyMMdd}&td={r.To:yyyyMMdd}";
             var status = StatusOf(await FetchAsync(url, ct));
             if (status.Ok && !string.IsNullOrEmpty(status.Reference))
-                return (status.Reference, string.IsNullOrEmpty(status.Url) ? SendRequestUrl.Replace("SendRequest", "GetStatement") : status.Url);
+                return (status.Reference, string.IsNullOrEmpty(status.Url) ? DefaultGetStatementUrl : status.Url);
             throw Fail(status);
         }
 
@@ -156,7 +196,7 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
             catch (HttpRequestException)
             {
                 // El texto de la excepción puede traer la URL (con el token): no se usa.
-                throw new UpstreamSourceException(Source, "no se pudo conectar.");
+                throw new Unreachable();
             }
 
             if (status is < 200 or >= 300)

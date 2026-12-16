@@ -1,9 +1,10 @@
 import React from 'react';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { CarteraDetalle } from './CarteraDetalle';
-import { fetchCarteraDetalle, fetchExposicion } from '../../api/cartera';
+import { fetchActividad, fetchCarteraDetalle, fetchExposicion } from '../../api/cartera';
 
-jest.mock('../../api/cartera', () => ({ __esModule: true, fetchCarteraDetalle: jest.fn(), fetchExposicion: jest.fn() }));
+jest.mock('../../api/cartera', () => ({ __esModule: true, fetchCarteraDetalle: jest.fn(), fetchExposicion: jest.fn(), fetchActividad: jest.fn() }));
+jest.mock('../account/NetLiqChart', () => ({ __esModule: true, NetLiqChart: ({ label }: { label: string }) => <div role="img" aria-label={label}/> }));
 jest.mock('../../pages/Resumen', () => ({ __esModule: true, OpcionesTastytrade: () => <section aria-label="Opciones">opciones de Tastytrade</section> }));
 
 const brokers = [
@@ -18,7 +19,33 @@ const detalle = (scope: string) => ({
   holdings: [{ broker: 'ibkr', market: 'us', kind: 'Acción/ETF', symbol: 'SPY', quantity: 9.3166, currency: 'USD', marketValueUsd: 6748.57, pnlUsd: 120.5, weightPct: 32.3 }],
 });
 
+// Actividad (tramo B): un mes con un depósito de IBKR, una orden de Tastytrade de dos patas y un dividendo de IOL en pesos.
+const op = (o: object) => ({ currency: 'USD', amount: 0, ...o });
+const actividad = (over: object = {}) => ({
+  asOf: '2026-12-15T21:00:00Z', scope: 'all', from: '2025-12-22', to: '2026-12-14', warnings: [],
+  brokers: [{ id: 'ibkr', name: 'IBKR', status: 'ok', series: [], periods: [], warnings: [], check: { from: '2025-12-19', to: '2026-12-14', brokerTwrPct: 3.82, twrPct: 3.82, ok: true } }],
+  series: [{ date: '2026-11-13', valueUsd: 25000, flowUsd: 0 }, { date: '2026-12-04', valueUsd: 27100, flowUsd: 2075 }, { date: '2026-12-14', valueUsd: 27004.68, flowUsd: 0 }],
+  periods: [
+    { id: 'day', label: 'Hoy', from: '2026-12-13', to: '2026-12-14', startUsd: 27084.81, endUsd: 27004.68, depositsUsd: 0, withdrawalsUsd: 0, gainUsd: -80.13, twrPct: -0.3 },
+    { id: 'week', label: 'Semana', from: '2026-12-01', to: '2026-12-14', depositsUsd: 2075, withdrawalsUsd: 0, note: 'sin cierre anterior al período' },
+    { id: 'month', label: 'Mes', from: '2026-11-13', to: '2026-12-14', startUsd: 25000, endUsd: 27004.68, depositsUsd: 2075, withdrawalsUsd: 0, gainUsd: -70.32, twrPct: -0.26 },
+    { id: 'year', label: 'Año', from: '2026-01-02', to: '2026-12-14', startUsd: 12819.63, endUsd: 27004.68, depositsUsd: 13837.53, withdrawalsUsd: 824.08, gainUsd: 1171.59, twrPct: 8.79, note: 'desde el primer cierre con datos' },
+  ],
+  operations: [
+    { broker: 'ibkr', id: 'C1', kind: 'deposit', date: '2026-12-04', amountUsd: 2075, items: [op({ broker: 'ibkr', id: 'C1', kind: 'deposit', date: '2026-12-04', amount: 2075, description: 'CASH RECEIPTS / ELECTRONIC FUND TRANSFERS' })] },
+    { broker: 'tastytrade', id: '77', kind: 'trade', date: '2026-11-20', underlying: 'SPY', amountUsd: -58, items: [
+      op({ broker: 'tastytrade', id: '2', kind: 'trade', date: '2026-11-20', at: '2026-11-20T15:31:00Z', symbol: 'SPY   261120P00680000', side: 'sell', quantity: 1, price: 0.72, amount: 72 }),
+      op({ broker: 'tastytrade', id: '3', kind: 'trade', date: '2026-11-20', at: '2026-11-20T15:31:00Z', symbol: 'SPY   261120P00700000', side: 'buy', quantity: 1, price: 1.3, amount: -130 })] },
+    { broker: 'tastytrade', id: '76', kind: 'trade', date: '2026-11-18', underlying: 'TSLA', amountUsd: -195, items: [
+      op({ broker: 'tastytrade', id: '1', kind: 'trade', date: '2026-11-18', symbol: 'TSLA  261218C00390000', side: 'buy', quantity: 3, price: 0.65, amount: -195 })] },
+    { broker: 'iol', id: '9:ARS', kind: 'dividend', date: '2026-11-15', underlying: 'GGAL', amountUsd: 6, items: [op({ broker: 'iol', id: '9:ARS', kind: 'dividend', date: '2026-11-15', amount: 9000, currency: 'ARS', underlying: 'GGAL' })] },
+    { broker: 'iol', id: '8:ARS', kind: 'deposit', date: '2026-11-01', amountUsd: 1000, items: [op({ broker: 'iol', id: '8:ARS', kind: 'deposit', date: '2026-11-01', amount: 1500000, currency: 'ARS' })] },
+  ],
+  ...over,
+});
+
 beforeEach(() => {
+  (fetchActividad as jest.Mock).mockImplementation(() => Promise.resolve(actividad()));
   (fetchCarteraDetalle as jest.Mock).mockImplementation((scope: string) => Promise.resolve(detalle(scope)));
   (fetchExposicion as jest.Mock).mockResolvedValue({
     portfolioUsd: 20871.75, cashUsd: 6972.34, cashPct: 33.41,
@@ -84,7 +111,7 @@ test('sólo IOL (con cuenta afuera): sin filtro, sin los brokers no vinculados, 
     markets: [{ id: 'us', name: 'EE. UU.', valueUsd: 3000, pct: 33.3, pesosUsd: 0 }, { id: 'ar', name: 'Argentina', valueUsd: 6000, pct: 66.7, pesosUsd: 6000 }] }));
   render(<CarteraDetalle onNavigate={jest.fn()}/>);
   expect((await screen.findAllByText('9.000,00 USD')).length).toBeGreaterThan(0);
-  expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+  expect(screen.queryByRole('radiogroup', { name: 'Cuenta' })).not.toBeInTheDocument();
   const cuentas = screen.getByRole('region', { name: 'Cuentas' });
   expect(within(cuentas).queryByText('Tastytrade')).not.toBeInTheDocument();
   expect(within(cuentas).queryByText('IBKR')).not.toBeInTheDocument();
@@ -109,4 +136,74 @@ test('sin ninguna cuenta vinculada lo dice y dónde se conectan', async () => {
     brokers: brokers.map(b => ({ ...b, status: 'missing' })) }));
   render(<CarteraDetalle onNavigate={jest.fn()}/>);
   expect(await screen.findByText(/Todavía no vinculaste ninguna cuenta/)).toBeInTheDocument();
+});
+
+test('evolución: ganancia sin depósitos, operaciones del período con su tipo y el período elegido', async () => {
+  render(<CarteraDetalle onNavigate={jest.fn()}/>);
+  const evo = await screen.findByRole('region', { name: 'Evolución' });
+  expect(await within(evo).findByText('−70,32 USD')).toBeInTheDocument();          // Mes por defecto
+  expect(within(evo).getByText('−0,26 %')).toBeInTheDocument();
+  expect(within(evo).getByText('Ganancia · Desde el 13/11')).toBeInTheDocument();
+  expect(within(evo).getByText('2.075,00 USD')).toBeInTheDocument();               // depositado, aparte
+  const tabla = within(evo).getByRole('table', { name: 'Operaciones del período' });
+  expect(within(tabla).getByRole('row', { name: /04\/12.*IBKR.*Depósito.*Cash receipts/ })).toBeInTheDocument();
+  expect(within(tabla).getByRole('row', { name: /Tastytrade.*Orden.*SPY 20\/11\/26 Put 680 \/ 700 · 2 patas.*−58,00/ })).toBeInTheDocument();
+  expect(within(tabla).getByRole('row', { name: /Compra.*TSLA 18\/12\/26 Call 390 · 3 a 0,65 USD/ })).toBeInTheDocument();  // el contrato, no sólo TSLA
+  expect(within(tabla).getByRole('row', { name: /IOL.*Dividendo.*GGAL · \+9\.000,00 ARS/ })).toBeInTheDocument();
+  expect(within(tabla).queryByText(/1\.500\.000/)).not.toBeInTheDocument();          // 01/11 queda fuera del mes
+  expect(within(evo).getByRole('img', { name: 'Valor de la cartera, Mes' })).toBeInTheDocument();
+
+  fireEvent.click(within(evo).getByRole('radio', { name: 'Hoy' }));
+  expect(within(evo).getByText('Ganancia · Del 13/12 al 14/12')).toBeInTheDocument();
+  expect(within(evo).queryByRole('img')).not.toBeInTheDocument();                   // dos puntos no son un gráfico
+  expect(within(evo).getByText('Sin operaciones en el período.')).toBeInTheDocument();
+
+  // Sin cierre de partida: no hay ganancia (un guion, no un cero), pero el depósito y las operaciones del período sí.
+  fireEvent.click(within(evo).getByRole('radio', { name: 'Semana' }));
+  expect(within(evo).getByText(/No hay valor de la cartera al inicio del período/)).toBeInTheDocument();
+  expect(within(evo).getByTitle('Falta el valor de la cartera al inicio del período')).toHaveTextContent('—');
+  expect(within(evo).getByRole('row', { name: /04\/12.*IBKR.*Depósito/ })).toBeInTheDocument();
+
+  fireEvent.click(within(evo).getByRole('radio', { name: 'Año' }));
+  expect(within(evo).getByText('+1.171,59 USD')).toBeInTheDocument();
+  expect(within(evo).getByText(/se mide desde su primer cierre/)).toBeInTheDocument();
+  expect(within(evo).getByRole('row', { name: /IOL.*Depósito.*\+1\.500\.000,00 ARS/ })).toBeInTheDocument();
+});
+
+test('evolución: elegir una orden muestra cada pata con hora, cantidad, precio e importe en su moneda; otra vez la cierra', async () => {
+  render(<CarteraDetalle onNavigate={jest.fn()}/>);
+  const evo = await screen.findByRole('region', { name: 'Evolución' });
+  const fila = await within(evo).findByRole('row', { name: /2 patas/ });
+  fireEvent.click(fila);
+  const detalle = within(evo).getByRole('region', { name: 'Detalle de la operación' });
+  expect(within(detalle).getByText('Orden del 20/11 · Tastytrade')).toBeInTheDocument();
+  expect(within(detalle).getByRole('row', { name: /SPY 20\/11\/26 Put 680.*Venta.*1.*0,72 USD.*\+72,00 USD/ })).toBeInTheDocument();
+  expect(within(detalle).getByRole('row', { name: /SPY 20\/11\/26 Put 700.*Compra.*1.*1,30 USD.*−130,00 USD/ })).toBeInTheDocument();
+  fireEvent.click(fila);
+  expect(within(evo).queryByRole('region', { name: 'Detalle de la operación' })).not.toBeInTheDocument();
+});
+
+test('evolución: si el rendimiento no da el de IBKR o falta un broker, se dice; muchas operaciones, de a 20', async () => {
+  const muchas = Array.from({ length: 25 }, (_, i) => ({ broker: 'ibkr', id: `F${i}`, kind: 'fee', date: '2026-12-01', amountUsd: -0.15,
+    items: [op({ broker: 'ibkr', id: `F${i}`, kind: 'fee', date: '2026-12-01', amount: -0.15, description: 'PAXOS ACCOUNT MAINTENANCE FEE' })] }));
+  (fetchActividad as jest.Mock).mockImplementation(() => Promise.resolve(actividad({
+    warnings: ['IOL no respondió: el total no lo incluye.'], operations: muchas,
+    brokers: [{ id: 'ibkr', name: 'IBKR', status: 'ok', series: [], periods: [], warnings: [], check: { from: '2025-12-19', to: '2026-12-14', brokerTwrPct: 3.82, twrPct: 4.5, ok: false } }],
+  })));
+  render(<CarteraDetalle onNavigate={jest.fn()}/>);
+  const evo = await screen.findByRole('region', { name: 'Evolución' });
+  expect(await within(evo).findByText('IOL no respondió: el total no lo incluye.')).toBeInTheDocument();
+  expect(within(evo).getByText('IBKR informa +3,82 % del 19/12 al 14/12; GaleCore calcula +4,50 %.')).toBeInTheDocument();
+  const tabla = within(evo).getByRole('table', { name: 'Operaciones del período' });
+  expect(within(tabla).getAllByRole('row')).toHaveLength(21);                      // encabezado + 20
+  expect(within(tabla).getAllByText('Paxos account maintenance fee')).toHaveLength(20);
+  fireEvent.click(within(evo).getByRole('button', { name: 'Ver todas (25)' }));
+  expect(within(tabla).getAllByRole('row')).toHaveLength(26);
+});
+
+test('evolución: si no se puede leer, lo dice y el resto del detalle sigue', async () => {
+  (fetchActividad as jest.Mock).mockRejectedValue(new Error('x'));
+  render(<CarteraDetalle onNavigate={jest.fn()}/>);
+  expect(await screen.findByText('No se pudo leer la evolución.')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Exposición' })).toBeInTheDocument();
 });

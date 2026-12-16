@@ -182,6 +182,8 @@ class TestPortfolioSnapshotRoutes:
             ("account.portfolio_history", "/Data/Portfolio/History", {"days": 30}),
             ("account.exposure", "/Data/Portfolio/Exposure", {"underlying": "SPY"}),
             ("account.exposure", "/Data/Portfolio/Exposure", {}),
+            ("account.activity", "/Data/Portfolio/Activity", {"period": "month", "broker": "ibkr"}),
+            ("account.activity", "/Data/Portfolio/Activity", {}),
         ],
     )
     async def test_route_with_user_session_and_params(self, monkeypatch, capability, path, params):
@@ -201,7 +203,7 @@ class TestPortfolioSnapshotRoutes:
         assert seen["params"] == params
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("capability", ["account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure"])
+    @pytest.mark.parametrize("capability", ["account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure", "account.activity"])
     async def test_without_session_is_not_answered(self, capability):
         d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known())
         result = await d.invoke(capability, {})
@@ -211,7 +213,7 @@ class TestPortfolioSnapshotRoutes:
         from galecore_ai.capabilities.contracts import KNOWN_CAPABILITIES
 
         ids = {c.capability_id for c in KNOWN_CAPABILITIES}
-        assert {"account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure"} <= ids
+        assert {"account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure", "account.activity"} <= ids
 
 
 class TestCapabilityResult:

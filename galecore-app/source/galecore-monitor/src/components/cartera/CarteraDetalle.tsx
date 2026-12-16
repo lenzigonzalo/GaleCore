@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AmbitoCartera, CarteraDetalle as Detalle, CarteraScope, CuentaCartera, Exposicion, Tenencia, fetchCarteraDetalle, fetchExposicion } from '../../api/cartera';
+import { Actividad, AmbitoCartera, CarteraDetalle as Detalle, CarteraScope, CuentaCartera, Exposicion, Tenencia, fetchActividad, fetchCarteraDetalle, fetchExposicion } from '../../api/cartera';
 import { fmtAmount, fmtShare } from '../../utils/formatters';
 import { Segmented } from '../common/Segmented';
 import { FigureStrip } from '../common/FigureStrip';
@@ -7,13 +7,15 @@ import { DataTable, Column } from '../common/DataTable';
 import { Status } from '../common/Status';
 import { HelpTip } from '../common/HelpTip';
 import { OpcionesTastytrade } from '../../pages/Resumen';
+import { Evolucion } from './Evolucion';
 import type { Tab } from '../layout/TabNav';
 import './CarteraDetalle.css';
 
 /**
  * Detalle de la cartera (WS-0130): todos los brokers, con filtro por cuenta. La misma forma con cualquier filtro (owner
  * 14/12): valor, efectivo y disponible, la exposición por subyacente, cada cuenta con su estado y su cierre contra el
- * broker, el corte por ámbito y moneda, las opciones de Tastytrade (si hay) y las posiciones. Todo lo calcula la API.
+ * broker, el corte por ámbito y moneda, las opciones de Tastytrade (si hay) y las posiciones. Tramo B: la evolución del
+ * período (ganancia sin depósitos ni retiros) y sus operaciones. Todo lo calcula la API.
  */
 const SCOPES: { value: CarteraScope; label: string }[] = [
   { value: 'all', label: 'Todas' }, { value: 'tastytrade', label: 'Tastytrade' }, { value: 'ibkr', label: 'IBKR' }, { value: 'iol', label: 'IOL' },
@@ -26,6 +28,7 @@ export function CarteraDetalle(_: { onNavigate: (tab: Tab) => void }) {
   const [data, setData] = useState<Partial<Record<CarteraScope, Detalle>>>({});
   const [error, setError] = useState<string | null>(null);
   const [exposicion, setExposicion] = useState<Partial<Record<CarteraScope, Exposicion | null>>>({});
+  const [actividad, setActividad] = useState<Partial<Record<CarteraScope, Actividad | null>>>({});
 
   useEffect(() => {
     let active = true;
@@ -38,6 +41,12 @@ export function CarteraDetalle(_: { onNavigate: (tab: Tab) => void }) {
     let active = true;
     fetchExposicion(scope).then(e => { if (active) setExposicion(prev => ({ ...prev, [scope]: e })); })
       .catch(() => { if (active) setExposicion(prev => ({ ...prev, [scope]: null })); });
+    return () => { active = false; };
+  }, [scope]);
+  useEffect(() => {
+    let active = true;
+    fetchActividad(scope).then(a => { if (active) setActividad(prev => ({ ...prev, [scope]: a })); })
+      .catch(() => { if (active) setActividad(prev => ({ ...prev, [scope]: null })); });
     return () => { active = false; };
   }, [scope]);
 
@@ -58,11 +67,11 @@ export function CarteraDetalle(_: { onNavigate: (tab: Tab) => void }) {
     {error && !d ? <p className="cd-msg" role="alert">{error}</p>
       : !d ? <p className="cd-msg">Leyendo la cartera…</p>
       : vinculadas.length === 0 ? <p className="cd-msg">Todavía no vinculaste ninguna cuenta. Se conectan en Configuración → Cuentas.</p>
-      : <Contenido d={d} exposicion={exposicion[scope]} opciones={opciones}/>}
+      : <Contenido d={d} exposicion={exposicion[scope]} actividad={actividad[scope]} opciones={opciones}/>}
   </div>;
 }
 
-function Contenido({ d, exposicion, opciones }: { d: Detalle; exposicion?: Exposicion | null; opciones: boolean }) {
+function Contenido({ d, exposicion, actividad, opciones }: { d: Detalle; exposicion?: Exposicion | null; actividad?: Actividad | null; opciones: boolean }) {
   const cuentas = d.brokers.filter(b => vinculada(b) && (d.scope === 'all' || b.id === d.scope));
   // Con un solo ámbito y una sola moneda, el corte repetiría el valor de la cartera.
   const unaCelda = d.markets.length === 1 && (d.markets[0].pesosUsd === 0 || d.markets[0].pesosUsd === d.markets[0].valueUsd);
@@ -76,6 +85,7 @@ function Contenido({ d, exposicion, opciones }: { d: Detalle; exposicion?: Expos
       { label: disponible, value: d.availableUsd == null ? undefined : usd(d.availableUsd),
         missing: `${sinDisponible.join(' ni ') || 'El broker'} no informa el disponible para operar` },
     ]}/>
+    <Evolucion a={actividad}/>
     <div className="cd-grid">
       <section className="cd-card" aria-label="Exposición">
         <h2>Exposición <HelpTip term="Exposición">Acciones, ETF y CEDEAR por su valor de mercado; opciones por delta × cantidad × multiplicador × precio del subyacente. Bonos, letras y fondos no se miden en delta y van aparte.</HelpTip></h2>
