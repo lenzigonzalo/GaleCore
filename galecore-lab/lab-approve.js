@@ -10,6 +10,8 @@ const fs = require('fs');
 const readline = require('readline');
 
 const DENY = 'Sin aprobación del usuario en GaleCore para este pedido: se aprueba en la pestaña Agentes.';
+// BF-0036: lo aprobado que necesita mirar la lista antes de crear (no es falta de aprobación: se puede reintentar).
+const LIST_FIRST = 'Falta mirar la lista: hacé RemoteTrigger list y, si esa rutina no está, volvé a pedir este create.';
 // Un `update` sobre una rutina recién creada en esta pasada sólo puede tocar conectores (skill agentes-nube, paso 3).
 const CONNECTOR_KEYS = ['mcp_connections'];
 
@@ -28,9 +30,8 @@ function decide(items, args, state = { created: 0, connectorUpdates: 0, createdK
     // busca la rutina por nombre y la adopta; si no la encontró, el create anterior no prosperó y se puede reintentar.
     // BF-0036: lo mismo para una rutina que se dio por borrada en claude.ai (`recreate`): sin mirar la lista, no se
     // crea otra (si sigue ahí, la skill lo dice en vez de duplicarla).
-    if (!item || (state.createdKeys || []).includes(item.key) || ((item.created_before || item.recreate) && !state.listed)) {
-      return { behavior: 'deny', message: DENY };
-    }
+    if (!item || (state.createdKeys || []).includes(item.key)) return { behavior: 'deny', message: DENY };
+    if ((item.created_before || item.recreate) && !state.listed) return { behavior: 'deny', message: LIST_FIRST };
     state.createdKeys = [...(state.createdKeys || []), item.key];
     state.created += 1;
     return ok;
@@ -94,4 +95,4 @@ function serve(file, input = process.stdin, output = process.stdout, createdFile
 
 if (require.main === module) serve(process.argv[2], process.stdin, process.stdout, process.argv[3] || null);
 
-module.exports = { decide, serve, DENY };
+module.exports = { decide, serve, DENY, LIST_FIRST };

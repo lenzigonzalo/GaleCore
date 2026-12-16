@@ -4,7 +4,7 @@ const { PassThrough } = require('stream');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { decide, serve } = require('./lab-approve');
+const { decide, serve, LIST_FIRST } = require('./lab-approve');
 
 const RT = (input) => ({ tool_name: 'RemoteTrigger', input });
 const fresh = () => ({ created: 0, connectorUpdates: 0, createdKeys: [] });
@@ -94,7 +94,9 @@ test('habla MCP por stdio y lee los aprobados del archivo', async t => {
 test('BF-0036: una rutina dada por borrada se recrea sólo después de mirar la lista', () => {
   const lost = [{ key: 'nuevo', approved: true, clicked: true, trigger_id: null, recreate: true, routine_name: 'GaleCore - Nuevo' }];
   const state = fresh();
-  assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'deny');
+  const first = decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state);
+  assert.equal(first.behavior, 'deny');
+  assert.equal(first.message, LIST_FIRST);                    // le dice al modelo qué falta, no «sin aprobación»
   decide(lost, RT({ action: 'list' }), state);
   assert.equal(decide(lost, RT({ action: 'create', body: { name: 'GaleCore - Nuevo' } }), state).behavior, 'allow');
 });
