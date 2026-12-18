@@ -33,7 +33,7 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
             acceptEventFields = new Dictionary<string, string[]>
             {
                 ["Quote"] = QuoteFields,
-                ["Summary"] = new[] { "eventType", "eventSymbol", "dayId", "prevDayId", "prevDayClosePrice" },
+                ["Summary"] = new[] { "eventType", "eventSymbol", "dayId", "prevDayId", "prevDayClosePrice", "openInterest" },
             },
             parameters = new { },
         };
