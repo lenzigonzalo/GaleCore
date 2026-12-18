@@ -159,3 +159,5 @@
   reason: "PENDIENTE: buscar símbolos por texto contra el catálogo de Tastytrade (filtro por tipo de instrumento)"
 - route: "GET /Data/Tastytrade/MarketData/TradeQuoteGreeks"
   reason: "ya cubierta por market_data.quote, market_data.trade y market_data.option_greeks (junta las tres en un stream)"
+- route: "GET /Data/Bls/ReleaseDates"
+  reason: "PENDIENTE: calendario oficial del BLS (CPI, empleo, PPI con hora); podría alimentar calendar.macro_releases (B-013, galecore-ai congelado)"
