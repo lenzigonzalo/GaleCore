@@ -5,6 +5,7 @@ using DataFeed.Application.Data.Treasury;
 using DataFeed.Application.Data.Fred.Series;
 using DataFeed.Application.Data.Fred.ReleaseDates;
 using DataFeed.Application.Data.Fed.FomcMeetings;
+using DataFeed.Application.Data.Bls.ReleaseDates;
 using DataFeed.Application.Data.Cboe.IndexHistory;
 using DataFeed.Application.App.Shared;
 using DataFeed.Application.Shared;
@@ -22,7 +23,7 @@ public class MacroSnapshotRequest : IRequest<MacroSnapshot>
 
 public class MacroSnapshotHandler(IMediator mediator) : IRequestHandler<MacroSnapshotRequest, MacroSnapshot>
 {
-    // Universo cerrado de diez fuentes; conserva la última respuesta válida con su consulta original.
+    // Universo cerrado de once fuentes; conserva la última respuesta válida con su consulta original.
     private static readonly ConcurrentDictionary<string, Part> LastGood = new();
     public async Task<MacroSnapshot> Handle(MacroSnapshotRequest request, CancellationToken cancellationToken)
     {
@@ -32,7 +33,7 @@ public class MacroSnapshotHandler(IMediator mediator) : IRequestHandler<MacroSna
             throw new ValidationException("Alcance no soportado: Global/US, Local, corte actual. Sin vintages no se habilita replay histórico.");
         var cutoff = DateTime.UtcNow;
         var from = cutoff.Date.AddMonths(-3);
-        var jobs = new List<Task<Part>> { ReadTreasury(from, cutoff, cancellationToken), ReadFredEvents(cutoff, cancellationToken), ReadFedEvents(cutoff, cancellationToken) };
+        var jobs = new List<Task<Part>> { ReadTreasury(from, cutoff, cancellationToken), ReadFredEvents(cutoff, cancellationToken), ReadFedEvents(cutoff, cancellationToken), ReadBlsEvents(cutoff, cancellationToken) };
         foreach (var id in new[] { "DFII10", "T10YIE", "BAMLH0A0HYM2", "BAMLC0A0CM" })
             jobs.Add(ReadFred(id, from, cutoff, cancellationToken));
         foreach (var id in new[] { "VIX", "VVIX", "SKEW" })
@@ -113,4 +114,10 @@ public class MacroSnapshotHandler(IMediator mediator) : IRequestHandler<MacroSna
                 .Select(e => new MacroEvent($"fed:{e.End:yyyy-MM-dd}", e.Scheduled ? "Reunión FOMC" : "FOMC notation vote",
                     e.End.ToString("yyyy-MM-dd"), "fed", r.UpstreamUrl, r.RetrievedAt, "day",
                     new[] { "Fin de reunión; sin hora exacta ni probabilidades implícitas." })).ToArray(), Status("fed-calendar", r, r.Data.Count == 0)), ct);
+    private Task<Part> ReadBlsEvents(DateTime cutoff, CancellationToken ct) => Read("bls-calendar",
+        new BlsReleaseDatesRequest { From = cutoff.Date, To = cutoff.Date.AddDays(45) }, r => new(
+            Array.Empty<MacroObservation>(), r.Data.Select(e => new MacroEvent($"bls:{e.Release}:{e.Date}",
+                e.Name, e.Date, "bls", r.UpstreamUrl, r.RetrievedAt, "day",
+                new[] { $"Calendario oficial del BLS; mes de referencia {e.ReferenceMonth}" + (e.Time == null ? "" : $", hora {e.Time} ET") + "; sin consenso ni sorpresa." })).ToArray(),
+            Status("bls-calendar", r, r.Data.Count == 0)), ct);
 }
