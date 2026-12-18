@@ -7,7 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
 using AutoMapper.Internal;
@@ -43,7 +45,7 @@ namespace DataFeed.Application.Data.Tastytrade.MarketDataCandle
         /// </summary>
         private async Task<CandleModel> FetchCandlesViaStreamingAsync(string streamerSymbol, string interval, DateTime fromTime, CancellationToken ct)
         {
-            var symball = streamerSymbol + "{=" + interval + "}";
+            var symball = BuildCandleSymbol(streamerSymbol, interval);
             var unixFrom = new DateTimeOffset(fromTime, TimeSpan.Zero).ToUnixTimeMilliseconds();
 
             var items = await _streaming.RequestSnapshotAsync(
@@ -71,6 +73,46 @@ namespace DataFeed.Application.Data.Tastytrade.MarketDataCandle
             return model;
         }
 
+        /// <summary>
+        /// Símbolo dxFeed de la vela. dxFeed agrega por defecto TODAS las horas (incluye pre y post mercado), así que el
+        /// cierre de una vela diaria (o más larga) es el último trade after-hours y no el cierre oficial (la subasta de
+        /// cierre): SPY 17/12 daba 716.80 contra 719.14 oficial. Para d/w/mo/y se pide sólo horario regular (`tho=true`);
+        /// las velas intradía se dejan como están (incluyen horario extendido).
+        /// </summary>
+        public static string BuildCandleSymbol(string streamerSymbol, string interval)
+        {
+            var esDiariaOMayor = Regex.IsMatch(interval, @"^\d*(d|w|mo|y)$");
+            return streamerSymbol + "{=" + interval + (esDiariaOMayor ? ",tho=true" : "") + "}";
+        }
+
+        /// <summary>
+        /// Pura. Corrige el Close de la vela diaria de <paramref name="prevCloseDate"/> con el cierre oficial
+        /// (`prev-close` de market-data/by-type, el de la subasta de cierre), sólo si viene con tipo "Final". El último
+        /// trade de horario regular puede quedar unos centavos antes (SPY 17/12: 719.09 contra 719.14 oficial). Sólo toca esa vela.
+        /// </summary>
+        public static void ApplyOfficialClose(IEnumerable<CandleData> dailyCandles, double prevClose, string prevCloseDate, string prevClosePriceType)
+        {
+            if (!string.Equals(prevClosePriceType, "Final", StringComparison.OrdinalIgnoreCase)) return;
+            if (!double.IsFinite(prevClose) || prevClose <= 0) return;
+            if (!DateTime.TryParseExact(prevCloseDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) return;
+            foreach (var c in dailyCandles.Where(c => c.TimeStamp.Date == day.Date))
+                c.Close = prevClose;
+        }
+
+        private async Task ApplyOfficialCloseAsync(string symbol, List<CandleData> candles, CancellationToken ct)
+        {
+            try
+            {
+                var data = await new TastytradeApiProvider(_config, _auth, _client).GetMarketDataByTypeAsync(symbol, ct);
+                var item = data?.Data?.Items?.FirstOrDefault(i => string.Equals(i.Symbol, symbol, StringComparison.OrdinalIgnoreCase));
+                if (item != null) ApplyOfficialClose(candles, item.PrevClose, item.PrevCloseDate, item.PrevClosePriceType);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                // fail-soft: sin el dato oficial queda el cierre de la vela de horario regular.
+            }
+        }
+
         public async Task<MarketDataCandleResponse> Handle(MarketDataCandleRequest request, CancellationToken cancellationToken)
         {
             try
@@ -93,6 +135,9 @@ namespace DataFeed.Application.Data.Tastytrade.MarketDataCandle
                         .Where(c => c.Time <= toTimeUtc)
                         .ToList();
                 }
+
+                if (!isOption && Regex.IsMatch(request.Interval, @"^1?d$"))
+                    await ApplyOfficialCloseAsync(symbol, response.data, cancellationToken);
 
                 var obsDict = new Dictionary<DateTime, decimal>();
                 var shyDict = new Dictionary<DateTime, decimal>();
