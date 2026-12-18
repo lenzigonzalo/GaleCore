@@ -19,6 +19,7 @@ using DataFeed.Application.Data.Tastytrade.AccountSpreads;
 using DataFeed.Application.Data.Tastytrade.EarningsHistory;
 using DataFeed.Application.Data.Tastytrade.MarketMetricsVolatility;
 using DataFeed.Application.Data.Tastytrade.SymbolSearch;
+using DataFeed.Application.Data.Bls.ReleaseDates;
 using DataFeed.Application.Data.Fred.ReleaseDates;
 using DataFeed.Application.Data.Fred.Series;
 using DataFeed.Application.Data.Fed.FomcMeetings;
@@ -47,6 +48,10 @@ namespace DataFeed.Controllers
         [Tags("Data.Sources")]
         [HttpGet("Fred/ReleaseDates")]
         public async Task<IActionResult> FredReleaseDatesAsync([FromQuery] FredReleaseDatesRequest request) => await Handle(request);
+
+        [Tags("Data.Sources")]
+        [HttpGet("Bls/ReleaseDates")]
+        public async Task<IActionResult> BlsReleaseDatesAsync([FromQuery] BlsReleaseDatesRequest request) => await Handle(request);
 
         [Tags("Data.Sources")]
         [HttpGet("Fred/Series")]
