@@ -20,7 +20,7 @@ namespace DataFeed.Application.App.ChainSnapshot
         public int BatchTimeoutSeconds { get; set; } = 20;
 
         /// <summary>Segundos de espera del pedido de Trade de cada lote. Un strike sin operaciones nunca manda Trade, así que ese pedido siempre agota esta espera: se mantiene corta.</summary>
-        public int TradeTimeoutSeconds { get; set; } = 3;
+        public int TradeTimeoutSeconds { get; set; } = 2;
 
         /// <summary>Segundos de espera por lote de Candle.</summary>
         public int CandleTimeoutSeconds { get; set; } = 6;
