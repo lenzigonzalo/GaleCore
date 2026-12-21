@@ -4,10 +4,11 @@ namespace DataFeed.Application.App.Connections
     public enum ConnectionOwner { Platform, Personal }
     public enum KeyNeed { Required, Optional, None }
 
-    /// <summary>Una conexión del catálogo (WS-0080). <c>Group</c> agrupa en la pantalla ("Estados Unidos" | "Argentina" | null). <c>ConfigKey</c> sólo existe en las de plataforma con valor editable.</summary>
+    /// <summary>Una conexión del catálogo (WS-0080). <c>Group</c> agrupa en la pantalla ("Estados Unidos" | "Argentina" | null). <c>ConfigKey</c> sólo existe en las de plataforma con valor editable.
+    /// <c>UserPassword</c>: en vez de una clave lleva usuario y contraseña, guardados como un JSON {username, password} (WS-0150).</summary>
     public sealed record ConnectionDefinition(
         string Id, string Name, ConnectionKind Kind, ConnectionOwner Owner, KeyNeed Needs,
-        string? KeyLabel, string? ConfigKey, string Description, string? Group = null);
+        string? KeyLabel, string? ConfigKey, string Description, string? Group = null, bool UserPassword = false);
 
     /// <summary>
     /// Catálogo estático de lo conectable (WS-0080). Las internas de la plataforma (ApiKey, Supabase:*, claves de cifrado
@@ -41,6 +42,10 @@ namespace DataFeed.Application.App.Connections
                 null, null, "Cotizaciones de la bolsa argentina. No necesita clave.", "Argentina"),
             new ConnectionDefinition("a3", "A3 Mercados", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.Required,
                 "API key", "A3:ApiKey", "A3 Mercados (ex MAE): renta fija y cambios. Necesita API key.", "Argentina"),
+            new ConnectionDefinition("mtr", "Índices MtR (A3)", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.Required,
+                "Usuario y contraseña", "Mtr:Credentials",
+                "Caución, CCL, granos, Rofex 20 y cripto de A3. Necesita usuario y contraseña de la API.",
+                "Argentina", UserPassword: true),
             new ConnectionDefinition("datosgob", "datos.gob.ar", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.None,
                 null, null, "Series de tiempo del Estado argentino. No necesita clave.", "Argentina"),
             new ConnectionDefinition("dolarapi", "DolarAPI", ConnectionKind.Source, ConnectionOwner.Platform, KeyNeed.None,
@@ -56,7 +61,7 @@ namespace DataFeed.Application.App.Connections
         public static ConnectionDefinition? Find(string id) =>
             All.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
 
-        /// <summary>Las que se pueden cargar desde la plataforma (fred, bls, sec, a3, finnhub).</summary>
+        /// <summary>Las que se pueden cargar desde la plataforma (fred, bls, sec, a3, mtr, finnhub).</summary>
         public static bool IsEditable(ConnectionDefinition c) => c.ConfigKey != null;
     }
 }

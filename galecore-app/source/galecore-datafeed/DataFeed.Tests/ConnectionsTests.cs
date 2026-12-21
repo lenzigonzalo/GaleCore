@@ -374,6 +374,46 @@ public class ConnectionsTests
         Assert.Null(rig.Handler.LastUrl);
     }
 
+    // ── WS-0150: Índices MtR con usuario y contraseña ──
+
+    private const string MtrCreds = """{"username":"gonzalo","password":"S3creta-123"}""";
+
+    [Fact]
+    public async Task Mtr_se_carga_con_usuario_y_contrasena_y_la_pista_es_el_usuario()
+    {
+        var rig = NewRig();
+        Assert.Equal(SetKeyOutcome.Invalid, await rig.Service.SetKeyAsync("mtr", "solo-una-clave-123", Admin, default));
+        Assert.Equal(SetKeyOutcome.Invalid, await rig.Service.SetKeyAsync("mtr", """{"username":"gonzalo","password":""}""", Admin, default));
+        Assert.Equal(SetKeyOutcome.Ok, await rig.Service.SetKeyAsync("mtr", MtrCreds, Admin, default));
+
+        var list = await rig.Service.ListAsync(Admin, true, default);
+        var mtr = list.Connections.Single(c => c.Id == "mtr");
+        Assert.Equal(("connected", "gonzalo", true, "Argentina"), (mtr.Status, mtr.Hint, mtr.UserPassword, mtr.Group));
+        Assert.Null(list.Connections.Single(c => c.Id == "fred").UserPassword);
+        Assert.DoesNotContain("S3creta-123", Newtonsoft.Json.JsonConvert.SerializeObject(list));
+        Assert.Equal(MtrCreds, rig.Config["Mtr:Credentials"]);
+    }
+
+    [Fact]
+    public async Task Test_mtr_pide_un_token_y_el_mensaje_no_lleva_la_contrasena()
+    {
+        var rig = NewRig();
+        Assert.False((await rig.Service.TestAsync("mtr", default))!.Ok); // sin credenciales no llama
+        Assert.Null(rig.Handler.LastUrl);
+
+        await rig.Service.SetKeyAsync("mtr", MtrCreds, Admin, default);
+        rig.Handler.Body = """{"refresh":"r","access":"a"}""";
+        var ok = await rig.Service.TestAsync("mtr", default);
+        Assert.True(ok!.Ok);
+        Assert.Equal("https://api.matbarofex.com.ar/v2/token/", rig.Handler.LastUrl);
+
+        rig.Handler.Status = HttpStatusCode.Unauthorized;
+        var bad = await rig.Service.TestAsync("mtr", default);
+        Assert.False(bad!.Ok);
+        Assert.Equal("Índices MtR: usuario o contraseña inválidos.", bad.Message);
+        Assert.DoesNotContain("S3creta-123", bad.Message);
+    }
+
     [Fact]
     public void Sanitize_reemplaza_el_valor_por_puntos()
     {

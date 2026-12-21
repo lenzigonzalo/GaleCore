@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using DataFeed.Application.Data.Argentina;
+using DataFeed.Infrastructure.Providers;
 
 namespace DataFeed.Application.App.Connections
 {
@@ -28,6 +30,7 @@ namespace DataFeed.Application.App.Connections
                     "bls" => await TestBlsAsync(value, http, cts.Token),
                     "sec" => await TestSecAsync(value, http, cts.Token),
                     "a3" => await TestA3Async(value, http, cts.Token),
+                    "mtr" => await TestMtrAsync(value, http, cts.Token),
                     "finnhub" => await TestFinnhubAsync(value, http, cts.Token),
                     _ => (false, $"{name} no tiene una clave que probar."),
                 };
@@ -41,7 +44,9 @@ namespace DataFeed.Application.App.Connections
                 // El texto de la excepción puede traer la URL: no se usa.
                 (ok, message) = (false, $"{name}: no se pudo conectar.");
             }
-            return new ConnectionTestResult(ok, Sanitize(message, value), DateTime.UtcNow);
+            message = Sanitize(message, value);
+            if (MtrCredentials.Parse(value) is { } creds) message = Sanitize(message, creds.Password);
+            return new ConnectionTestResult(ok, message, DateTime.UtcNow);
         }
 
         /// <summary>Reemplaza el valor por «••••» y acota el largo.</summary>
@@ -118,6 +123,22 @@ namespace DataFeed.Application.App.Connections
             var code = (int)response.StatusCode;
             if (response.IsSuccessStatusCode) return (true, "A3 Mercados respondió bien.");
             return (false, code is 401 or 403 ? $"A3 Mercados respondió {code}: clave inválida." : $"A3 Mercados respondió {code}.");
+        }
+
+        /// <summary>Índices MtR (WS-0150): pide un token con usuario y contraseña; no consulta índices.</summary>
+        private static async Task<(bool, string)> TestMtrAsync(string? value, HttpClient http, CancellationToken ct)
+        {
+            var creds = MtrCredentials.Parse(value);
+            if (creds == null) return (false, "Índices MtR: faltan el usuario y la contraseña.");
+            try
+            {
+                await MtrIndicesHandler.RequestTokenAsync(http, creds, ct);
+                return (true, "Índices MtR respondió bien.");
+            }
+            catch (UpstreamSourceException ex)
+            {
+                return (false, "Índices MtR: " + ex.Message[(ex.Source.Length + 2)..] + ".");
+            }
         }
 
         private static async Task<(bool, string)> TestFinnhubAsync(string? key, HttpClient http, CancellationToken ct)

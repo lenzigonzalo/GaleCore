@@ -19,6 +19,7 @@ function stateOf(c: ConnectionEntry): { ok: boolean | null; label: string; why: 
 function Row({ c, canEdit, onChange }: { c: ConnectionEntry; canEdit: boolean; onChange: (e: ConnectionEntry) => void }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
+  const [user, setUser] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const keyed = c.owner === 'platform' && c.needsKey !== 'none';
@@ -26,23 +27,29 @@ function Row({ c, canEdit, onChange }: { c: ConnectionEntry; canEdit: boolean; o
     setBusy(true); setError('');
     try { await fn(); } catch (e) { setError(errText(e)); } finally { setBusy(false); }
   };
+  // Con usuario y contraseña (WS-0150) se manda un JSON; la contraseña no se recorta.
+  const payload = c.userPassword ? JSON.stringify({ username: user.trim(), password: value }) : value.trim();
+  const ready = c.userPassword ? !!user.trim() && !!value : !!value.trim();
   const save = () => run(async () => {
-    const updated = await saveConnectionKey(c.id, value.trim());
-    setValue(''); setEditing(false); onChange(updated);
+    const updated = await saveConnectionKey(c.id, payload);
+    setValue(''); setUser(''); setEditing(false); onChange(updated);
   });
   const reset = () => run(async () => { onChange(await resetConnectionKey(c.id)); });
   const test = () => run(async () => {
     const r = await testConnection(c.id);
     onChange({ ...c, lastTest: r, status: r.ok ? (c.status === 'error' ? 'connected' : c.status) : 'error' });
   });
-  const cancel = () => { setValue(''); setEditing(false); setError(''); };
+  const cancel = () => { setValue(''); setUser(''); setEditing(false); setError(''); };
   const st = stateOf(c);
-  const hint = c.hint ? '••••' + c.hint.replace(/^[•*]+/, '') : '••••••••';
+  const hint = c.userPassword ? (c.hint || '••••••••') : c.hint ? '••••' + c.hint.replace(/^[•*]+/, '') : '••••••••';
   const keyCell = !keyed ? '—' : editing
     ? <span className="conn-edit">
-      <input className="prefs-input" type="password" autoComplete="new-password" aria-label={c.keyLabel || 'Clave de ' + c.name}
-        placeholder={c.keyLabel || 'Clave'} value={value} onChange={e => setValue(e.target.value)} />
-      <button disabled={busy || !value.trim()} onClick={save}>Guardar</button>
+      {c.userPassword && <input className="prefs-input" type="text" autoComplete="off" aria-label={'Usuario de ' + c.name}
+        placeholder="Usuario" value={user} onChange={e => setUser(e.target.value)} />}
+      <input className="prefs-input" type="password" autoComplete="new-password"
+        aria-label={c.userPassword ? 'Contraseña de ' + c.name : c.keyLabel || 'Clave de ' + c.name}
+        placeholder={c.userPassword ? 'Contraseña' : c.keyLabel || 'Clave'} value={value} onChange={e => setValue(e.target.value)} />
+      <button disabled={busy || !ready} onClick={save}>Guardar</button>
       <button disabled={busy} onClick={cancel}>Cancelar</button>
     </span>
     : c.status === 'missing'
