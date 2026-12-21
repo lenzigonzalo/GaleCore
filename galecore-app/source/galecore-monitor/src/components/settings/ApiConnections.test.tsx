@@ -91,3 +91,22 @@ test('sin clave cargada ofrece Agregar; una fuente sin clave muestra No, ✓ y n
   expect(within(free).getByRole('status')).toHaveTextContent('✓ Conectado');
   expect(within(free).getByRole('button', { name: 'Probar' })).toBeDisabled();
 });
+
+test('Índices MtR se carga con usuario y contraseña y muestra el usuario, nunca la contraseña (WS-0150)', async () => {
+  const mtr = { ...fred, id: 'mtr', name: 'Índices MtR (A3)', keyLabel: 'Usuario y contraseña', userPassword: true,
+    status: 'missing', origin: null, hint: undefined, group: 'Argentina' };
+  (fetchConnections as jest.Mock).mockResolvedValue(make({}, [mtr]));
+  (saveConnectionKey as jest.Mock).mockResolvedValue({ ...mtr, status: 'connected', origin: 'database', hint: 'gonzalo' });
+  render(<ApiConnections />);
+  await screen.findByText('Índices MtR (A3)');
+  fireEvent.click(screen.getByRole('button', { name: 'Agregar' }));
+  const guardar = screen.getByRole('button', { name: 'Guardar' });
+  fireEvent.change(screen.getByLabelText('Usuario de Índices MtR (A3)'), { target: { value: ' gonzalo ' } });
+  expect(guardar).toBeDisabled(); // falta la contraseña
+  fireEvent.change(screen.getByLabelText('Contraseña de Índices MtR (A3)'), { target: { value: 'S3creta 1' } });
+  fireEvent.click(guardar);
+  await waitFor(() => expect(saveConnectionKey).toHaveBeenCalledWith('mtr', JSON.stringify({ username: 'gonzalo', password: 'S3creta 1' })));
+  expect(await screen.findByText('gonzalo')).toBeInTheDocument();
+  expect(screen.queryByText(/S3creta/)).toBeNull();
+  expect(document.querySelectorAll('input').length).toBe(0);
+});

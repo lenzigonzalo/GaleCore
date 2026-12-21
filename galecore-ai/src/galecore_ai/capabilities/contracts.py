@@ -332,6 +332,20 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         returns="source=a3-web, asOf, notes, data[referencia[a3500, a3500Fecha, mtr, mtrFecha], dolar[ticker, compra, venta, ultimo, ajuste, ajusteAnterior, contratos, interesAbierto, variacionPct, vencimiento, dias, devaluacionPct, tnaPct, teaPct], agro[same without the calculation]]",
     ),
     CapabilityDefinition(
+        capability_id="argentina.a3_indices",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="A3 MtR indices (private A3 API, needs the MtR user in GaleCore Connections): last value only, no history. "
+        "I.CAUCION = 1-day caución reference rate at the close (TNA %, with volume-weighted average, percentiles and projected month fixing); "
+        "CAUC = partial intraday caución; I.CCL = A3's CCL index with R/NR representativeness and previous close; "
+        "I.SOJA/I.MAIZ/I.TRIGO = continuous grain indices in USD/t; I.RFX20 = Rofex 20 with current portfolio; I.BTC/I.ETH in ARS",
+        parameters=[
+            CapabilityParameter(name="Simbolos", type="string", required=False,
+                                description="comma list of I.CCL, I.CAUCION, CAUC, I.SOJA, I.MAIZ, I.TRIGO, I.RFX20, I.BTC, I.ETH; default all"),
+        ],
+        returns="source=a3-mtr, asOf, notes, data[simbolo, nombre, valor, fecha (UTC), representativo, cierre, fechaCierre, detalle{...}, error]; "
+        "a missing value is null (never 0); an index that failed comes with error and no value",
+    ),
+    CapabilityDefinition(
         capability_id="filings.sec_company",
         semantic_class=SemanticClass.PURE_QUERY,
         description="SEC company by ticker: CIK and name",

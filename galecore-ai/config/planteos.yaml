@@ -65,6 +65,6 @@ planteos:
   - id: argentina
     para: seguimiento/panel
     activos: [dolar_argentina, bono]
-    usa: [argentina.dolares, argentina.series, argentina.byma_panel, argentina.a3_cotizaciones, argentina.a3_futuros, argentina.bcra_variables]
+    usa: [argentina.dolares, argentina.series, argentina.byma_panel, argentina.a3_cotizaciones, argentina.a3_futuros, argentina.a3_indices, argentina.bcra_variables]
     vigila: null
     cuando_sirve: CCL, brecha, riesgo país, bonos, cauciones, pesos

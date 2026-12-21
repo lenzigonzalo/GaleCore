@@ -1,3 +1,4 @@
+using DataFeed.Application.Data.Argentina;
 using DataFeed.Infrastructure.Providers.Tastytrade;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -23,6 +24,10 @@ namespace DataFeed.Application.App.Connections
 
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string? KeyLabel { get; set; }
+
+        /// <summary>true: se carga con usuario y contraseña en vez de una clave (WS-0150); el hint es el usuario.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public bool? UserPassword { get; set; }
 
         /// <summary>connected | missing | not-needed | error</summary>
         public string Status { get; set; } = "";
@@ -153,6 +158,7 @@ namespace DataFeed.Application.App.Connections
                     Owner = def.Owner.ToString().ToLowerInvariant(),
                     NeedsKey = def.Needs.ToString().ToLowerInvariant(),
                     KeyLabel = def.KeyLabel,
+                    UserPassword = def.UserPassword ? true : null,
                     Description = def.Description,
                     Group = def.Group,
                 };
@@ -179,7 +185,7 @@ namespace DataFeed.Application.App.Connections
             if (hasValue)
             {
                 item.Origin = fromDb ? "database" : "server";
-                item.Hint = fromDb ? row?.SecretHint ?? Hint(value!) : Hint(value!);
+                item.Hint = fromDb ? row?.SecretHint ?? HintFor(def, value!) : HintFor(def, value!);
                 if (fromDb && row != null)
                 {
                     item.UpdatedAt = row.UpdatedAt;
@@ -208,6 +214,10 @@ namespace DataFeed.Application.App.Connections
         /// <summary>«••1a2b»: últimos 4, sólo si el valor tiene 8 o más caracteres.</summary>
         public static string? Hint(string value) => value.Length >= 8 ? "••" + value[^4..] : null;
 
+        /// <summary>Con usuario y contraseña la pista es el usuario (no es secreto); nunca nada de la contraseña.</summary>
+        private static string? HintFor(ConnectionDefinition def, string value) =>
+            def.UserPassword ? MtrCredentials.Parse(value)?.Username : Hint(value);
+
         public async Task<SetKeyOutcome> SetKeyAsync(string id, string? rawValue, Guid? userId, CancellationToken ct)
         {
             var def = ConnectionCatalog.Find(id);
@@ -215,10 +225,11 @@ namespace DataFeed.Application.App.Connections
             if (!ConnectionCatalog.IsEditable(def)) return SetKeyOutcome.NotEditable;
             var value = rawValue?.Trim();
             if (string.IsNullOrEmpty(value) || value.Length > MaxValueLength) return SetKeyOutcome.Invalid;
+            if (def.UserPassword && MtrCredentials.Parse(value) == null) return SetKeyOutcome.Invalid;
             if (!Storage().Ready) return SetKeyOutcome.StorageUnavailable;
 
             var cipher = _protector.Protect(value);
-            await _store!.UpsertSecretAsync(def.Id, cipher, Hint(value), userId, DateTime.UtcNow, ct);
+            await _store!.UpsertSecretAsync(def.Id, cipher, HintFor(def, value), userId, DateTime.UtcNow, ct);
             _provider.SetValue(def.ConfigKey!, value);
             _logger.LogInformation("Clave de {Id} cambiada por {UserId}.", def.Id, userId);
             return SetKeyOutcome.Ok;
