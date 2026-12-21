@@ -12,6 +12,8 @@ export interface ConnectionEntry {
   owner: 'platform' | 'personal';
   needsKey: 'required' | 'optional' | 'none';
   keyLabel?: string;
+  /** Se carga con usuario y contraseña en vez de una clave (WS-0150); `hint` es el usuario. */
+  userPassword?: boolean;
   status: 'connected' | 'missing' | 'not-needed' | 'error' | 'local';
   origin: 'database' | 'server' | null;
   hint?: string;
