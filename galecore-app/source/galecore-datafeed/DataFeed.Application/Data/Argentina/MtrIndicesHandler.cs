@@ -72,6 +72,9 @@ namespace DataFeed.Application.Data.Argentina
         private static readonly ConcurrentDictionary<string, (string Token, DateTime ExpiresAt)> Tokens = new();
         private static readonly ConcurrentDictionary<string, (JToken Body, DateTime RetrievedAt, DateTime ValidUntil)> Cache = new();
         private static readonly SemaphoreSlim TokenGate = new(1, 1);
+        // A3 atiende casi en serie: con los 9 en paralelo algunos tardan más de 12 s (medido el 21/12). De a 3 y con 20 s.
+        private static readonly SemaphoreSlim SymbolGate = new(3, 3);
+        private static readonly TimeSpan SymbolTimeout = TimeSpan.FromSeconds(20);
 
         private readonly IConfiguration _config;
         private readonly IHttpClientFactory _client;
@@ -178,8 +181,9 @@ namespace DataFeed.Application.Data.Argentina
             // La barra final es obligatoria: sin ella A3 contesta 301.
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{Base}symbol/{symbol}/");
             req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
+            await SymbolGate.WaitAsync(ct);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(10));
+            cts.CancelAfter(SymbolTimeout);
             try
             {
                 using var res = await http.SendAsync(req, cts.Token);
@@ -187,8 +191,9 @@ namespace DataFeed.Application.Data.Argentina
             }
             catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
             {
-                throw new UpstreamSourceException(Source, $"{symbol} sin respuesta");
+                throw new UpstreamSourceException(Source, $"{symbol} sin respuesta en {SymbolTimeout.TotalSeconds:0} s");
             }
+            finally { SymbolGate.Release(); }
         }
 
         private async Task<string> TokenAsync(HttpClient http, MtrCredentials creds, DateTime now, CancellationToken ct)
