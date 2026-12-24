@@ -33,6 +33,7 @@ public record TradeLevel(string Name, double Price, double DistancePct, string K
 public record RelationView(string Symbol, string Name, string Group, string Unit, double? Actual, double? Expected, double? Gap,
     double? Percentile, string State);
 
+/// <summary>Variaciones en retorno total (con distribuciones); <c>Last</c>, <c>VsSma50</c> y <c>Spark</c>, con el precio negociado.</summary>
 public record MarketRow(string Symbol, string Name, string Group, double? Last, double? Ret1, double? Ret5, double? Ret21,
     double? VsSpy21, double? VsSma50, string? AsOf, double?[] Spark);
 
@@ -68,6 +69,8 @@ public record TradeState
     public int MeasuredChanges { get; init; }
     public List<ExpirySummary> Term { get; init; } = new();
     public MoveComparison? Move { get; init; }
+    /// <summary>Las volatilidades de SPY separadas por origen y plazo, con sus diferencias rotuladas.</summary>
+    public VolatilityView? Volatility { get; init; }
     public List<TradeEvent> Events { get; init; } = new();
     public List<SourceHealth> Health { get; init; } = new();
     public List<string> Missing { get; init; } = new();

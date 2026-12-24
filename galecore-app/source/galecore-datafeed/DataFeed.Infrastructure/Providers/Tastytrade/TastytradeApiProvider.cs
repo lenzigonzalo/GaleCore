@@ -278,6 +278,19 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
             return JsonSerializer.Deserialize<MarketMetricsVolatilityModel>(content, options);
         }
 
+        /// <summary>Distribuciones en efectivo de un símbolo desde una fecha; <c>occurred-date</c> es la fecha ex-dividendo.</summary>
+        public async Task<DividendsModel?> GetDividendsAsync(string symbol, DateOnly from, CancellationToken cancellationToken)
+        {
+            var request = await _auth.CreateOAuthApiRequestAsync($"/market-metrics/historic-corporate-events/dividends/{Uri.EscapeDataString(symbol)}?start-date={from:yyyy-MM-dd}");
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+            request.Headers.UserAgent.ParseAdd("PostmanRuntime/7.36.0");
+            var response = await _client.SendAsync(request, cancellationToken);
+            var content = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"{(int)response.StatusCode}: {content}");
+            return JsonSerializer.Deserialize<DividendsModel>(content, new JsonSerializerOptions { NumberHandling = JsonNumberHandling.AllowReadingFromString, PropertyNameCaseInsensitive = true });
+        }
+
         public async Task<EarningsReportsModel?> GetEarningsReportsAsync(string symbol, CancellationToken cancellationToken)
         {
             _client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));

@@ -16,6 +16,7 @@ using DataFeed.Application.Data.Tastytrade.MarketDataTradeQuoteGreeks;
 using DataFeed.Application.Data.Tastytrade.AccountBalances;
 using DataFeed.Application.Data.Tastytrade.AccountPositions;
 using DataFeed.Application.Data.Tastytrade.AccountSpreads;
+using DataFeed.Application.Data.Tastytrade.DividendHistory;
 using DataFeed.Application.Data.Tastytrade.EarningsHistory;
 using DataFeed.Application.Data.Tastytrade.MarketMetricsVolatility;
 using DataFeed.Application.Data.Tastytrade.SymbolSearch;
@@ -176,6 +177,10 @@ namespace DataFeed.Controllers
         [Tags("Data.Api")]
         [HttpGet("Tastytrade/Market-metrics/EarningsHistory")]
         public async Task<IActionResult> EarningsHistoryAsync([FromQuery] EarningsHistoryRequest request) => await Handle(request);
+
+        [Tags("Data.Api")]
+        [HttpGet("Tastytrade/Market-metrics/DividendHistory")]
+        public async Task<IActionResult> DividendHistoryAsync([FromQuery] DividendHistoryRequest request) => await Handle(request);
 
         #endregion
 

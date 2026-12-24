@@ -64,7 +64,7 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         var (bars, _, _) = await market.BarsAsync(ct);
         _spy ??= ReadSpy();
         return bars.ToDictionary(k => k.Key, k => k.Value.Where(b => string.CompareOrdinal(b.Date, date) <= 0)
-            .Select(b => k.Key == TradeUniverse.Spy && _spy.TryGetValue(b.Date, out var own) ? own : b).ToList());
+            .Select(b => k.Key == TradeUniverse.Spy && _spy.TryGetValue(b.Date, out var own) ? own with { Dividend = b.Dividend } : b).ToList());
     }
 
     private Dictionary<string, DailyBar> ReadSpy()

@@ -24,6 +24,7 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
         Task<MarketMetricsVolatilityModel?> GetMarketMetricsVolatilityAsync(string symbols, CancellationToken cancellationToken);
         Task<EarningsReportsModel?> GetEarningsReportsAsync(string symbol, CancellationToken cancellationToken);
+        Task<DividendsModel?> GetDividendsAsync(string symbol, DateOnly from, CancellationToken cancellationToken);
         Task<FuturesModel?> GetFuturesAsync(IEnumerable<string> productCodes, CancellationToken cancellationToken);
     }
 }

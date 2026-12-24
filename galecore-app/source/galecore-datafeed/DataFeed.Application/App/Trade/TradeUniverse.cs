@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace DataFeed.Application.App.Trade;
 
 public record TradeSymbol(string Symbol, string Name, string Group);
@@ -26,8 +28,13 @@ public static class TradeUniverse
     public static IEnumerable<TradeSymbol> Of(string group) => All.Where(s => s.Group == group);
 }
 
-/// <summary>Una vela diaria; <c>Date</c> es la fecha de la rueda (yyyy-MM-dd).</summary>
-public record DailyBar(string Date, double Open, double High, double Low, double Close, double Volume);
+/// <summary>
+/// Una vela diaria con precios negociados; <c>Date</c> es la fecha de la rueda (yyyy-MM-dd). <c>Dividend</c>: distribución cuya fecha ex es esta rueda.
+/// <c>Doubtful</c>: el cierre o los retornos que pasan por acá no son confiables (<see cref="TradeAdjustments"/>).
+/// </summary>
+public record DailyBar(string Date, double Open, double High, double Low, double Close, double Volume,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Dividend = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Doubtful = false);
 
 public static class TradeSeriesCleaner
 {

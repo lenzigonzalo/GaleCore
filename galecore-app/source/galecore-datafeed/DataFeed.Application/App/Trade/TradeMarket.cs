@@ -6,6 +6,7 @@ using DataFeed.Application.App.Runtime;
 using DataFeed.Application.App.Shared;
 using DataFeed.Application.Data.Bls.ReleaseDates;
 using DataFeed.Application.Data.Fed.FomcMeetings;
+using DataFeed.Application.Data.Tastytrade.DividendHistory;
 using DataFeed.Application.Data.Tastytrade.MarketMetricsVolatility;
 using DataFeed.Application.Data.Tastytrade.OptionChains;
 using DataFeed.Infrastructure.Providers.Tastytrade;
@@ -29,8 +30,11 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly SemaphoreSlim _barsLock = new(1, 1), _chainLock = new(1, 1);
-    private Dictionary<string, List<DailyBar>> _bars = new();
-    private List<string> _barNotes = new();
+    /// <summary>Tal como los manda el proveedor (<c>_raw</c>, lo que se guarda) y con cada precio puesto en claro (<c>_bars</c>, lo que se usa).</summary>
+    private Dictionary<string, List<DailyBar>> _raw = new(), _bars = new();
+    private Dictionary<string, TradeDividendList> _dividends = new();
+    private DateTime _dividendsTriedAt = DateTime.MinValue;
+    private List<string> _barNotes = new(), _discarded = new();
     private DateTime _barsAt = DateTime.MinValue;
     private bool _diskRead;
     private readonly ConcurrentDictionary<string, (DateTime At, TradeChain Chain)> _chains = new();
@@ -86,16 +90,16 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         try
         {
             if (DateTime.UtcNow - _barsAt < BarsTtl) return (_bars, _barsAt, _barNotes);
-            if (!_diskRead) { _bars = ReadDisk(); _diskRead = true; }
+            if (!_diskRead) { _raw = ReadDisk<List<DailyBar>>(BarsFile); _dividends = ReadDisk<TradeDividendList>(DividendsFile); _diskRead = true; }
             var now = DateTime.UtcNow;
             var today = TodayNy(now).ToString("yyyy-MM-dd");
-            var next = _bars.ToDictionary(k => k.Key, k => k.Value.ToList());
+            var next = _raw.ToDictionary(k => k.Key, k => k.Value.ToList());
             // Quien no tiene historia la pide entera; el resto, desde diez días antes de su última vela.
             var full = TradeUniverse.All.Where(s => !next.TryGetValue(s.Symbol, out var b) || b.Count < 300).ToList();
             foreach (var chunk in full.Chunk(6)) Merge(next, await CandlesAsync(chunk.Select(s => (s.Symbol, HistoryStart)), TimeSpan.FromSeconds(25), ct));
             var rest = TradeUniverse.All.Except(full).Select(s => (s.Symbol, Date(next[s.Symbol][^1].Date).AddDays(-10))).ToList();
             foreach (var chunk in rest.Chunk(17)) Merge(next, await CandlesAsync(chunk, TimeSpan.FromSeconds(8), ct));
-            var notes = new List<string>();
+            var notes = new List<string>(); var doubts = new List<string>();
             foreach (var s in TradeUniverse.All)
             {
                 if (!next.TryGetValue(s.Symbol, out var b)) continue;
@@ -105,9 +109,19 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
                 var window = today[..4] is var y ? $"{int.Parse(y) - 2}{today[4..]}" : today;
                 notes.AddRange(n.Where(x => string.CompareOrdinal(System.Text.RegularExpressions.Regex.Match(x, @"\d{4}-\d\d-\d\d").Value, window) > 0));
             }
+            await RefreshDividendsAsync(now, ct);
+            var fixedBars = new Dictionary<string, List<DailyBar>>();
+            foreach (var (symbol, raw) in next)
+            {
+                if (TradeUniverse.All.All(s => s.Symbol != symbol || s.Group == "volatilidad")) { fixedBars[symbol] = raw; continue; }
+                var (adjusted, n) = TradeAdjustments.Apply(symbol, raw, _dividends.GetValueOrDefault(symbol), today);
+                fixedBars[symbol] = adjusted; doubts.AddRange(n.TakeLast(1));
+            }
             foreach (var n in notes.Except(_barNotes)) logger.LogInformation("GaleCore Trade: {Note}", n);
-            _bars = next;
-            if (notes.Count > 0) _barNotes = _barNotes.Union(notes).ToList();
+            _raw = next; _bars = fixedBars;
+            // Lo descartado se recuerda; una duda dura lo que dure el problema.
+            if (notes.Count > 0) _discarded = _discarded.Union(notes).ToList();
+            _barNotes = _discarded.Concat(doubts).ToList();
             _barsAt = DateTime.UtcNow;
             WriteDisk(next, today, Phase(now) is "abierto" or "antes");
             return (_bars, _barsAt, _barNotes);
@@ -151,9 +165,49 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
 
     private string? BarsFile => DataDirectory is { } d ? Path.Combine(d, "history", "daily.json") : null;
 
-    private Dictionary<string, List<DailyBar>> ReadDisk()
+    private string? DividendsFile => DataDirectory is { } d ? Path.Combine(d, "history", "dividends.json") : null;
+
+    /// <summary>
+    /// Las distribuciones del universo, una vez por día de Nueva York y sólo cuando alguien mira. Si la fuente falla se sigue con lo guardado y se
+    /// reintenta a los diez minutos; <see cref="TradeAdjustments"/> decide hasta cuándo lo guardado alcanza.
+    /// </summary>
+    private async Task RefreshDividendsAsync(DateTime now, CancellationToken ct)
     {
-        try { return BarsFile is { } f && File.Exists(f) ? JsonSerializer.Deserialize<Dictionary<string, List<DailyBar>>>(File.ReadAllText(f), Json) ?? new() : new(); }
+        if (now - _dividendsTriedAt < TimeSpan.FromMinutes(10)) return;
+        var due = TradeUniverse.All.Where(s => s.Group != "volatilidad" && (!_dividends.TryGetValue(s.Symbol, out var d) || TodayNy(d.At) < TodayNy(now))).ToList();
+        if (due.Count == 0) return;
+        _dividendsTriedAt = now;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct); limit.CancelAfter(TimeSpan.FromSeconds(20));
+        var found = new ConcurrentDictionary<string, TradeDividendList>(); int failed = 0;
+        await Task.WhenAll(due.Chunk((due.Count + 5) / 6).Select(async chunk =>
+        {
+            foreach (var s in chunk)
+                try
+                {
+                    var r = await SendAsync(new DividendHistoryRequest { Symbol = s.Symbol, From = HistoryStart.ToString("yyyy-MM-dd") }, limit.Token);
+                    var items = r.Items.Select(i => new TradeDividend(i.ExDate, (double)i.Amount)).ToList();
+                    // Una respuesta que pierde distribuciones ya conocidas es una falla de la fuente, no una noticia.
+                    if (_dividends.TryGetValue(s.Symbol, out var known) && items.Count < known.Items.Count(k => string.CompareOrdinal(k.ExDate, HistoryStart.ToString("yyyy-MM-dd")) >= 0)) Interlocked.Increment(ref failed);
+                    else found[s.Symbol] = new(now, items);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested) { Interlocked.Increment(ref failed); logger.LogDebug(ex, "GaleCore Trade: sin distribuciones de {Symbol}", s.Symbol); }
+        }));
+        if (failed > 0) logger.LogWarning("GaleCore Trade: {Failed} de {Due} símbolos sin distribuciones nuevas", failed, due.Count);
+        if (found.IsEmpty) return;
+        _dividends = _dividends.Where(k => !found.ContainsKey(k.Key)).Concat(found).ToDictionary(k => k.Key, k => k.Value);
+        if (DividendsFile is not { } file) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(_dividends, Json));
+            File.Move(file + ".tmp", file, true);
+        }
+        catch (Exception ex) { logger.LogWarning(ex, "GaleCore Trade: no se pudieron guardar las distribuciones"); }
+    }
+
+    private Dictionary<string, T> ReadDisk<T>(string? file)
+    {
+        try { return file is { } f && File.Exists(f) ? JsonSerializer.Deserialize<Dictionary<string, T>>(File.ReadAllText(f), Json) ?? new() : new(); }
         catch (Exception ex) { logger.LogWarning(ex, "GaleCore Trade: la historia guardada no se pudo leer; se vuelve a pedir"); return new(); }
     }
 

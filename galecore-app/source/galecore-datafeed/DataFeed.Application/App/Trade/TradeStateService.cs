@@ -31,7 +31,7 @@ public class TradeStateService(TradeMarket market, TradeFiles files, ILogger<Tra
             var late = TradeUniverse.All.Where(s => s.Symbol != "SPY" && (!bars.TryGetValue(s.Symbol, out var b) || b.Count == 0 || string.CompareOrdinal(b[^1].Date, session) < 0)).ToList();
             health.Add(new("Resto del mercado", late.Count == 0 ? "ok" : late.Count > 8 ? "stale" : "delayed", barsAt.ToString("o"),
                 late.Count == 0 ? $"{TradeUniverse.All.Count - 1} series al día" : "sin vela de esta rueda: " + string.Join(", ", late.Select(l => l.Symbol))));
-            if (notes.Count > 0) health.Add(new("Datos descartados", "delayed", null, string.Join("; ", notes)));
+            if (notes.Count > 0) health.Add(new("Datos descartados o en duda", "delayed", null, string.Join("; ", notes)));
 
             TradeChain? chain = null; var term = new List<ExpirySummary>();
             try

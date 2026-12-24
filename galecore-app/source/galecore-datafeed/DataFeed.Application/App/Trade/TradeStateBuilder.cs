@@ -45,54 +45,66 @@ public static class TradeStateBuilder
         var close = TradeUniverse.All.ToDictionary(s => s.Symbol, s => Align(s.Symbol, b => b.Close));
         double[] C(string s) => close[s];
         double[] spy = C("SPY");
-        var spy1 = Returns(spy, 1); var spy5 = Returns(spy, 5); var spy21 = Returns(spy, 21);
+        // Dos cosas distintas: el precio negociado (niveles, medias, lo que liquida una opción) y el retorno total (lo que rindió, para comparar y medir volatilidad).
+        var total = TradeUniverse.All.ToDictionary(s => s.Symbol, s =>
+        {
+            if (!input.Bars.TryGetValue(s.Symbol, out var bars)) bars = new();
+            var tr = TradeAdjustments.TotalReturn(bars); var x = Map(n, _ => double.NaN); var doubt = new bool[n];
+            for (int k = 0; k < bars.Count; k++) if (index.TryGetValue(bars[k].Date, out var i)) { x[i] = tr[k]; doubt[i] = bars[k].Doubtful; }
+            return (Index: x, Doubt: doubt);
+        });
+        // Un retorno que toca o cruza un cierre en duda no se informa: la distribución que falta quedaría adentro.
+        double[] Sure(string s, double[] x, int d) => Map(n, i => Enumerable.Range(Math.Max(0, i - d), Math.Min(i, d) + 1).Any(k => total[s].Doubt[k]) ? double.NaN : x[i]);
+        double[] R(string s, int d) => Sure(s, Returns(total[s].Index, d), d);
+        double[] Rv(int d) => Sure("SPY", Realized(total["SPY"].Index, d), d);
+        var spy1 = R("SPY", 1); var spy5 = R("SPY", 5); var spy21 = R("SPY", 21);
         var sma20 = Sma(spy, 20); var sma50 = Sma(spy, 50); var sma200 = Sma(spy, 200);
-        var rv10 = Realized(spy, 10); var rv21 = Realized(spy, 21); var rv63 = Realized(spy, 63);
+        var rv10 = Rv(10); var rv21 = Rv(21); var rv63 = Rv(63);
         var volume = Align("SPY", b => b.Volume > 0 ? b.Volume : double.NaN);
         var volAvg = Sma(volume, 20);
         if (input.Partial) volume[last] = double.NaN;   // el volumen de una rueda a medio hacer no se compara con el de ruedas enteras
         var high = Align("SPY", b => b.High); var low = Align("SPY", b => b.Low);
-        double[] Vs(string s, int d) => Combine(Returns(C(s), d), Returns(spy, d), (a, b) => a - b);
+        double[] Vs(string s, int d) => Combine(R(s, d), R("SPY", d), (a, b) => a - b);
         var sectors = TradeUniverse.Of("sector").Select(s => s.Symbol).ToArray();
         var giants = TradeUniverse.Of("gigante").Select(s => s.Symbol).ToArray();
         double[] Mean(IEnumerable<double[]> xs) { var l = xs.ToList(); return Map(n, i => l.Average(x => x[i])); }
-        var sectorRet5 = sectors.Select(s => Returns(C(s), 5)).ToList();
+        var sectorRet5 = sectors.Select(s => R(s, 5)).ToList();
         var dispersion = Map(n, i => { var v = sectorRet5.Select(x => x[i]).ToList(); double m = v.Average(); return Math.Sqrt(v.Sum(x => (x - m) * (x - m)) / v.Count); });
         var above = sectors.Select(s => Combine(C(s), Sma(C(s), 50), (c, m) => double.IsFinite(c) && double.IsFinite(m) ? (c > m ? 1 : 0) : double.NaN)).ToList();
         var breadth = Map(n, i => above.Sum(x => x[i]));
-        var defensive = Mean(new[] { "XLU", "XLP", "XLV" }.Select(s => Returns(C(s), 21)));
-        var cyclical = Mean(new[] { "XLK", "XLY", "XLI" }.Select(s => Returns(C(s), 21)));
+        var defensive = Mean(new[] { "XLU", "XLP", "XLV" }.Select(s => R(s, 21)));
+        var cyclical = Mean(new[] { "XLK", "XLY", "XLI" }.Select(s => R(s, 21)));
         var max252 = Map(n, i => i < 251 ? double.NaN : Enumerable.Range(i - 251, 252).Max(k => high[k]));
         var vix = C("VIX");
         var (_, vixResidual) = Residual(Change(vix, 5), spy5);
 
         var metrics = new List<Metric>
         {
-            new("precio.ret1", "Precio", "Variación del día", "%", spy1, "Cierre contra cierre anterior."),
-            new("precio.ret5", "Precio", "Variación de 5 ruedas", "%", spy5, "Cierre contra el de 5 ruedas antes."),
-            new("precio.ret21", "Precio", "Variación de 21 ruedas", "%", spy21, "Cierre contra el de 21 ruedas antes."),
+            new("precio.ret1", "Precio", "Variación del día", "%", Returns(spy, 1), "Cierre contra cierre anterior. Precio, sin distribuciones."),
+            new("precio.ret5", "Precio", "Variación de 5 ruedas", "%", Returns(spy, 5), "Cierre contra el de 5 ruedas antes. Precio, sin distribuciones."),
+            new("precio.ret21", "Precio", "Variación de 21 ruedas", "%", Returns(spy, 21), "Cierre contra el de 21 ruedas antes. Precio, sin distribuciones."),
             new("precio.sma50", "Precio", "Distancia a la media de 50", "%", Combine(spy, sma50, (a, b) => (a / b - 1) * 100), "Precio contra el promedio simple de 50 cierres."),
             new("precio.sma200", "Precio", "Distancia a la media de 200", "%", Combine(spy, sma200, (a, b) => (a / b - 1) * 100), "Precio contra el promedio simple de 200 cierres."),
             new("precio.maximo", "Precio", "Distancia al máximo del año", "%", Combine(spy, max252, (a, b) => (a / b - 1) * 100), "Precio contra el máximo de 252 ruedas."),
             new("precio.volumen", "Precio", "Volumen contra su promedio", "x", Combine(volume, volAvg, (a, b) => a / b), "Volumen de la rueda dividido por el promedio de 20. Sólo ruedas terminadas."),
             new("vol.vix", "Volatilidad", "VIX", "pts", vix, "Volatilidad implícita del S&P 500 a 30 días."),
-            new("vol.rv21", "Volatilidad", "Realizada de 21 ruedas", "pts", rv21, "Desvío anualizado de los retornos de cierre a cierre."),
-            new("vol.rv10", "Volatilidad", "Realizada de 10 ruedas", "pts", rv10, "Desvío anualizado de los retornos de cierre a cierre."),
-            new("vol.rv63", "Volatilidad", "Realizada de 63 ruedas", "pts", rv63, "Desvío anualizado de los retornos de cierre a cierre."),
+            new("vol.rv21", "Volatilidad", "Realizada de 21 ruedas", "pts", rv21, "Desvío anualizado de los retornos totales de cierre a cierre."),
+            new("vol.rv10", "Volatilidad", "Realizada de 10 ruedas", "pts", rv10, "Desvío anualizado de los retornos totales de cierre a cierre."),
+            new("vol.rv63", "Volatilidad", "Realizada de 63 ruedas", "pts", rv63, "Desvío anualizado de los retornos totales de cierre a cierre."),
             new("vol.prima", "Volatilidad", "Implícita menos realizada", "pts", Combine(vix, rv21, (a, b) => a - b), "VIX menos la realizada de 21 ruedas. La realizada mira para atrás y el VIX para adelante."),
             new("vol.corta", "Volatilidad", "VIX de 9 días / VIX", "x", Combine(C("VIX9D"), vix, (a, b) => a / b), "Mayor que 1: se paga más por lo inmediato."),
             new("vol.larga", "Volatilidad", "VIX / VIX de 3 meses", "x", Combine(vix, C("VIX3M"), (a, b) => a / b), "Mayor que 1: curva invertida."),
             new("vol.vvix", "Volatilidad", "VVIX", "pts", C("VVIX"), "Volatilidad implícita de las opciones sobre el VIX."),
             new("vol.sinprecio", "Volatilidad", "VIX que el precio no explica", "pts", vixResidual, "Cambio del VIX en 5 ruedas menos el que solía acompañar a un movimiento así de SPY (126 ruedas previas)."),
-            new("macro.credito", "Macro", "Crédito sin el efecto de SPY", "%", Residual(Returns(C("HYG"), 5), spy5).Residual, "Variación de HYG en 5 ruedas menos la que solía acompañar a SPY."),
-            new("macro.bonos", "Macro", "Bonos largos, 5 ruedas", "%", Returns(C("TLT"), 5), "Variación de TLT. Sube cuando bajan las tasas largas."),
-            new("macro.dolar", "Macro", "Dólar, 5 ruedas", "%", Returns(C("UUP"), 5), "Variación de UUP."),
-            new("macro.oro", "Macro", "Oro, 5 ruedas", "%", Returns(C("GLD"), 5), "Variación de GLD."),
-            new("macro.petroleo", "Macro", "Petróleo, 5 ruedas", "%", Returns(C("USO"), 5), "Variación de USO."),
-            new("macro.corr", "Macro", "Correlación SPY y bonos", "", Correlation(spy1, Returns(C("TLT"), 1), 63), "Correlación de retornos diarios en 63 ruedas."),
+            new("macro.credito", "Macro", "Crédito sin el efecto de SPY", "%", Residual(R("HYG", 5), spy5).Residual, "Variación de HYG en 5 ruedas menos la que solía acompañar a SPY."),
+            new("macro.bonos", "Macro", "Bonos largos, 5 ruedas", "%", R("TLT", 5), "Retorno total de TLT. Sube cuando bajan las tasas largas."),
+            new("macro.dolar", "Macro", "Dólar, 5 ruedas", "%", R("UUP", 5), "Retorno total de UUP."),
+            new("macro.oro", "Macro", "Oro, 5 ruedas", "%", R("GLD", 5), "Retorno total de GLD."),
+            new("macro.petroleo", "Macro", "Petróleo, 5 ruedas", "%", R("USO", 5), "Retorno total de USO."),
+            new("macro.corr", "Macro", "Correlación SPY y bonos", "", Correlation(spy1, R("TLT", 1), 63), "Correlación de retornos diarios en 63 ruedas."),
             new("interna.iguales", "Interna", "Pesos iguales contra SPY", "pp", Vs("RSP", 21), "Variación de RSP menos la de SPY en 21 ruedas."),
             new("interna.chicas", "Interna", "Empresas chicas contra SPY", "pp", Vs("IWM", 21), "Variación de IWM menos la de SPY en 21 ruedas."),
-            new("interna.gigantes", "Interna", "Gigantes contra SPY", "pp", Combine(Mean(giants.Select(g => Returns(C(g), 21))), spy21, (a, b) => a - b), "Promedio simple de 8 gigantes menos SPY en 21 ruedas. Sin los pesos del índice."),
+            new("interna.gigantes", "Interna", "Gigantes contra SPY", "pp", Combine(Mean(giants.Select(g => R(g, 21))), spy21, (a, b) => a - b), "Promedio simple de 8 gigantes menos SPY en 21 ruedas. Sin los pesos del índice."),
             new("interna.sectores", "Interna", "Sectores sobre su media de 50", "de 11", breadth, "Cuántos de los 11 sectores cierran sobre su media de 50."),
             new("interna.dispersion", "Interna", "Dispersión entre sectores", "pp", dispersion, "Desvío entre las variaciones de 5 ruedas de los 11 sectores."),
             new("interna.defensivos", "Interna", "Defensivos contra cíclicos", "pp", Combine(defensive, cyclical, (a, b) => a - b), "Servicios públicos, consumo básico y salud menos tecnología, consumo discrecional e industriales, en 21 ruedas."),
@@ -132,13 +144,14 @@ public static class TradeStateBuilder
             Averages = new() { ["20"] = Tail(sma20), ["50"] = Tail(sma50), ["200"] = Tail(sma200) },
             Levels = Levels(spyBars, spot, sma20[last], sma50[last], sma200[last], input.Chain, input.Partial),
             Metrics = views,
-            Relations = Relations(close, spy5, last),
-            Markets = Markets(close, input.Bars, spy21, last, input.Blind),
+            Relations = Relations(close, R, spy5, last),
+            Markets = Markets(close, input.Bars, R, spy21, last, input.Blind),
             Situations = Situations(metrics.Select(m => (m.Id, m.Family, m.Name, m.Unit, m.X, percentiles[m.Id])).ToList(), spy, breadth, vix, last),
             ExtremeChanges = extreme,
             MeasuredChanges = measured,
             Term = input.Term,
             Move = input.Chain == null ? null : CompareMove(spy, last, input.Chain.Expiry),
+            Volatility = TradeVolatility.Build(input.Chain?.Expiry, input.Term, vix[last], new[] { (5, Rv(5)[last]), (10, rv10[last]), (21, rv21[last]), (63, rv63[last]) }, input.Blind),
             Events = input.Events,
             Health = input.Health,
             Missing = input.Missing,
@@ -206,24 +219,24 @@ public static class TradeStateBuilder
         return lo + (Array.IndexOf(buckets, buckets.Max()) + 0.5) * step;
     }
 
-    private static List<RelationView> Relations(Dictionary<string, double[]> close, double[] spy5, int last) =>
+    private static List<RelationView> Relations(Dictionary<string, double[]> close, Func<string, int, double[]> total, double[] spy5, int last) =>
         TradeUniverse.All.Where(s => s.Symbol is not ("SPY" or "VIX9D" or "VIX3M") && s.Group != "gigante").Select(s =>
         {
             bool points = s.Group == "volatilidad";
-            var y = points ? Change(close[s.Symbol], 5) : Returns(close[s.Symbol], 5);
+            var y = points ? Change(close[s.Symbol], 5) : total(s.Symbol, 5);
             var (expected, gap) = Residual(y, spy5);
             var p = RollingPercentile(gap)[last];
             return new RelationView(s.Symbol, s.Name, s.Group, points ? "pts" : "%", N(y[last]), N(expected[last]), N(gap[last]), N(p, 0),
                 !double.IsFinite(p) ? "sin dato" : p is <= TailLow or >= TailHigh ? "se separa" : p is <= 10 or >= 90 ? "se aleja" : "acompaña");
         }).ToList();
 
-    private static List<MarketRow> Markets(Dictionary<string, double[]> close, IReadOnlyDictionary<string, List<DailyBar>> bars, double[] spy21, int last, bool blind) =>
+    private static List<MarketRow> Markets(Dictionary<string, double[]> close, IReadOnlyDictionary<string, List<DailyBar>> bars, Func<string, int, double[]> total, double[] spy21, int last, bool blind) =>
         TradeUniverse.All.Select(s =>
         {
             var c = close[s.Symbol];
             bool vol = s.Group == "volatilidad";
-            var r21 = Returns(c, 21)[last];
-            return new MarketRow(s.Symbol, s.Name, s.Group, N(c[last]), N(Returns(c, 1)[last]), N(Returns(c, 5)[last]), N(r21),
+            var r21 = total(s.Symbol, 21)[last];
+            return new MarketRow(s.Symbol, s.Name, s.Group, N(c[last]), N(total(s.Symbol, 1)[last]), N(total(s.Symbol, 5)[last]), N(r21),
                 vol || s.Symbol == "SPY" ? null : N(r21 - spy21[last]), vol ? null : N((c[last] / Sma(c, 50)[last] - 1) * 100),
                 blind ? null : bars.TryGetValue(s.Symbol, out var b) && b.Count > 0 ? b[^1].Date : null,
                 c.TakeLast(63).Select(v => N(v)).ToArray());
