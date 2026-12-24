@@ -46,16 +46,6 @@ def test_task_commit_pushes_pending_knowledge_to_private_remote(tmp_path):
     assert local == backed_up
 
 
-def test_market_story_schedule_keeps_pack_only_read_permissions():
-    entry = load_catalog().get("market_story")
-    rules = mr.allowed_tools(entry, cli_commands(build_parser()))
-    assert set(rules) == {
-        "Read",
-        f"Bash({mr.CLI} kb search:*)",
-        f"Bash({mr.CLI} kb show:*)",
-    }
-
-
 class FakeModel:
     """Returns a canned reply and remembers what it was asked."""
 

@@ -11,7 +11,7 @@ elige solo según el pedido y lo dice en una línea al empezar: «Uso: <nombre> 
 |---|---|---|---|
 | **De la plataforma** | Métodos de GaleCore para todos: Crear skill, Tablero vivo, Tablero HTML, Reporte o vigilancia programada, Análisis de un aviso, Diseño de una estrategia, Seguimiento de una estrategia | Nosotros; llega a todos al publicar una versión | Configuración → Skills → De la plataforma |
 | **Tuyas** | Las que creaste vos: sólo texto, o una carpeta con varios archivos (instrucciones, scripts que calculan, referencias) | Vos | Tuyas |
-| **Compartidas conmigo** | Las que otro usuario creó y compartió (ej.: Historia del mercado, Investigar empresas, Investigación retomable) | Su dueño | Compartidas conmigo, como «De <usuario>» |
+| **Compartidas conmigo** | Las que otro usuario creó y compartió (ej.: Investigación retomable) | Su dueño | Compartidas conmigo, como «De <usuario>» |
 
 ### Qué podés hacer con cada una
 
@@ -64,7 +64,7 @@ elige solo según el pedido y lo dice en una línea al empezar: «Uso: <nombre> 
 | Internas del Lab | `galecore-lab/skills/` (lab-strategy-bootstrap, mapa, agentes-nube) | No se listan; las cita el prompt del Lab |
 
 - **Método en el espacio, capacidad en la plataforma:** el catálogo puede apuntar a una skill del espacio con
-  `skill: space:<clave>` (hoy `research`, `market-story`, `company-research`, del owner, compartidas). Comandos,
+  `skill: space:<clave>` (hoy `research`, del owner, compartida). Comandos,
   agentes y registro siguen en la plataforma; sólo el método es del dueño. `harness/skill_source.py` la busca en las
   propias y después en las compartidas, **sin fallback al repo**: si el dueño la borra o el espacio no responde, la
   capacidad falla con «la skill X vive en el espacio de su autor y no está disponible». Antes de borrar una de esas,

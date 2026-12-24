@@ -1074,29 +1074,6 @@ def _code(problem: str | None) -> dict:
     return {"reason_code": c} if (c := failure_code(problem)) else {}
 
 
-def _story_pack(kb: KnowledgeBase, invoked_by: str, now: datetime) -> tuple[str, str, str | None]:
-    """Gather and keep the day's market pack; the model gets it in the prompt and cites its ref."""
-    from galecore_ai.adapters.cli import _build_dispatcher  # lazy: the CLI imports this module
-    from galecore_ai.application import story
-
-    coro = story.gather(_build_dispatcher(), today=now.date())
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:                       # the Scheduler's runner: no loop yet
-        pack = asyncio.run(coro)
-    else:                                      # `task run` from the CLI already runs inside a loop
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            pack = pool.submit(asyncio.run, coro).result()
-    if not pack["prices"] and not pack["options"]:
-        raise RuntimeError(f"GaleCore did not answer: {'; '.join(pack['missing'])[:300]}")
-    ref, pack = story.save_pack(kb, pack, prompt=f"Tarea {invoked_by}: historia del mercado",
-                                host=RecordHost(provider=f"{INVOKERS[invoked_by]} story pack", model=None))
-    note = (f"The runner already gathered today's market pack from GaleCore and stored it as {ref} (cite it with that "
-            f"exact ref; do not fetch these data again). The pack, verbatim:\n```json\n"
-            f"{json.dumps(pack, ensure_ascii=False)}\n```")
-    return ref, note, story.escalation_reason(pack, now.date())
-
-
 def _screen(task: TaskDefinition, now: datetime) -> dict:
     """The agent's screen by code (P1-05): IV rank per symbol and the quiet window, no model."""
     from galecore_ai.adapters.cli import _build_dispatcher  # lazy: the CLI imports this module
@@ -1146,14 +1123,10 @@ def _run_model(*, kb: KnowledgeBase, task: TaskDefinition, entry: CatalogEntry, 
     caps = entry.schedulable
     if isinstance(client, model_run.ClaudeCodeClient):
         client.model = task.model or caps.model  # owner's explicit selection; otherwise the catalog policy
-    rec = kept = screened = escalated = None
+    rec = screened = None
     followup_error = None
     try:
-        if entry.id == "market_story":       # the day's market pack, gathered by code before the model (GC-AI-0024)
-            # Sonnet always (owner 15/10: the escalation put 16 of 30 runs on Opus); the code's reason stays in the event.
-            kept, note, escalated = _story_pack(kb, invoked_by, now)
-            written.append(kb.evidence.path_for(kept.removeprefix("evidence:")))
-        elif task.scan is not None:  # screened by code first; the model only with a finding (P1-05)
+        if task.scan is not None:  # screened by code first; the model only with a finding (P1-05)
             from galecore_ai.application import scan
             screened = _screen(task, now)
             if not screened["findings"]:
@@ -1184,9 +1157,6 @@ def _run_model(*, kb: KnowledgeBase, task: TaskDefinition, entry: CatalogEntry, 
         return {"invoked_by": invoked_by, "max_turns": caps.max_turns, "model": None, "result": "INCOMPLETE",
                 "duration_s": round(time.monotonic() - t0, 1),
                 "reason": f"el escaneo por código no corrió ({followup_error}); sin modelo"[:800]}
-    if entry.id == "market_story" and kept is None:   # no pack: no data to read, the model is not called
-        return {"invoked_by": invoked_by, "max_turns": caps.max_turns, "result": "FAILED",
-                "duration_s": round(time.monotonic() - t0, 1), "error": f"sin paquete del día: {followup_error}"[:800]}
     target = _latest_research(kb, task)
     scratch = _scratch(task.id, now)
     scratch.mkdir(parents=True, exist_ok=True)
@@ -1202,11 +1172,9 @@ def _run_model(*, kb: KnowledgeBase, task: TaskDefinition, entry: CatalogEntry, 
     reply = client.run(prompt=prompt, allowed=allowed, max_turns=caps.max_turns, schema=model_run.output_schema(),
                        cwd=_REPO, timeout_s=int(min(caps.timeout_minutes * 60, left)), add_dir=scratch)
     base = {"invoked_by": invoked_by, "turns": reply.turns, "max_turns": caps.max_turns, "model": reply.model,
-            "route": (f"modelo elegido por el owner: {task.model}" if task.model else
-                      caps.route_reason() + (f"; la historia marcó: {escalated}" if escalated else "")),
+            "route": (f"modelo elegido por el owner: {task.model}" if task.model else caps.route_reason()),
             "duration_model_s": reply.duration_s, **_tokens(reply.tokens), **_cost(reply.cost_usd), **({"followup": rec.id} if rec else {}),
-            **({"denied": reply.denied} if reply.denied else {}),
-            **({"pack": kept} if kept else {})}
+            **({"denied": reply.denied} if reply.denied else {})}
     if reply.ok:
         reply, base = _repair_if_refused(kb, task, target, reply, base, client, scratch)
     (scratch / "reply.json").write_text(json.dumps(vars(reply), ensure_ascii=False, indent=1, default=str),
@@ -1231,12 +1199,12 @@ def _run_model(*, kb: KnowledgeBase, task: TaskDefinition, entry: CatalogEntry, 
     if limit := model_run.engine_limit(problem):   # the engine's quota, not the agent: said as such, never a fault
         return {**base, "result": "FAILED", "engine_limit": True, "duration_s": round(time.monotonic() - t0, 1),
                 "error": limit[:800], **_code(problem)}
-    if rec is None and kept is None:
+    if rec is None:
         return {**base, "result": "FAILED", "duration_s": round(time.monotonic() - t0, 1), **_code(problem),
                 "error": (f"model: {problem}" + ("" if followup_error == NO_STRATEGY else f"; follow-up: {followup_error}"))[:800]}
     return {**base, "result": "INCOMPLETE", "duration_s": round(time.monotonic() - t0, 1), **_code(problem),
             "reason": f"sin resultado del modelo ({problem}); se guardaron los datos del día "
-                      f"({rec.status if rec else kept})"[:800]}
+                      f"({rec.status})"[:800]}
 
 
 # ── script agents (WS-0119) ──────────────────────────────────────

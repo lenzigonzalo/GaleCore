@@ -1,6 +1,12 @@
 # Qué cambió en cada versión de capability_builder y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: capability_builder
 versions:
+  - version: "1.3.1"
+    date: 2026-12-23
+    changes: >
+      WS-0151: sale el armado de skills del catálogo desde el chat (el Lab no puede escribir configuración); lo que
+      necesita un comando, un dato o una pantalla nueva se anota como faltante.
+    feedback: []
   - version: "1.3.0"
     date: 2026-12-04
     changes: >

@@ -1,6 +1,6 @@
 ---
 name: operaciones
-version: 1.0.0
+version: 1.0.1
 display_name: Mis operaciones
 description: >
   Registra con `operacion add` lo que el trader cuenta que compró o vendió (o pega la orden) para marcarlo sobre el
@@ -11,7 +11,7 @@ output_contract: galecore_ai.contracts.research.ResearchContent
 «Compré 10 NVDA a 181,20 ayer a las 11», «vendí las calls», o pega la orden de su broker. Una operación contada es un
 hecho que el trader dice; no se verifica contra la cuenta ni se confunde con una posición simulada.
 
-## Cómo
+## Cómo responder
 Un solo comando por operación, con sus palabras tal cual y su pedido:
 ```
 galecore-ai operacion add --symbol NVDA --side buy --qty 10 --price 181.20 --at 2026-11-28T11:00 \

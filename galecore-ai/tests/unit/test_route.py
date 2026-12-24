@@ -15,17 +15,14 @@ from galecore_ai.harness.catalog import load_catalog
     "Resumime el mercado de hoy",
     "¿Qué sectores se destacaron hoy?",
 ])
-def test_open_market_requests_find_existing_coverage(request_text):
-    out = match(request_text, load_catalog())
-    assert out["confident"]
-    assert out["matches"][0]["capability"] == "market_story"
-    assert "macro.board" in load_catalog().get("market_story").galecore_capabilities
+def test_open_market_requests_take_no_skill(request_text):
+    # WS-0151: the model answers with GaleCore data (macro.board, in PRODUCT.md), without a method on top
+    assert not match(request_text, load_catalog())["confident"]
 
 
 @pytest.mark.parametrize("request_text,expected", [
     ("Armame un agente que revise IWM cada hora", "scheduled_report"),
-    ("¿Cómo viene mi cartera?", "strategy_followup"),
-    ("Resumime la semana de mi cartera", "strategy_followup"),
+    ("¿Cómo les fue esta semana a mis estrategias?", "strategy_followup"),
     ("Haceme una skill que calcule el RSI", "capability_builder"),
     ("Quiero probar una estrategia de call credit spreads", "strategy_design"),
     ("¿Cómo le fue a mi estrategia en SHADOW?", "strategy_followup"),
@@ -45,6 +42,15 @@ def test_a_command_request_is_not_taken_by_a_skill(request_text):
     assert not match(request_text, load_catalog())["confident"]
 
 
+# WS-0151: the real portfolio is `account.portfolio` (PRODUCT.md); the follow-up skill is about simulated strategies.
+@pytest.mark.parametrize("request_text", [
+    "¿Cómo está mi cartera?", "¿Cómo viene mi cartera?", "Resumime la semana de mi cartera", "Analizame Brasil",
+    "Tengo USD 5.000 para un gasto en dos meses",
+])
+def test_everyday_finance_is_not_taken_by_a_strategy_skill(request_text):
+    assert not match(request_text, load_catalog())["confident"]
+
+
 def test_nothing_matches_and_it_says_so():
     out = match("Comprame un auto", load_catalog())
     assert out["missing"] and "capability_builder" in out["next"]
@@ -55,14 +61,8 @@ def test_nothing_matches_and_it_says_so():
     ("¿Qué haría que esta tesis deje de servir?", "strategy_design"),             # C4
     ("Tengo una idea, pensemos si sirve", "strategy_design"),                     # C5
     ("¿Prendo, pauso o espero la estrategia?", "strategy_design"),                # C6
-    ("¿Cómo viene mi cartera?", "strategy_followup"),                             # C9
     ("Esto no me sirvió porque usaste datos viejos", "capability_builder"),       # C10
     ("Este trabajo me sirvió, quiero reutilizarlo", "capability_builder"),        # C11
-    ("Analizame MSFT", "company_research"),                                       # WS-0047
-    ("Buscá una empresa con tendencia alcista y buenos fundamentos para 6-12 meses", "company_research"),
-    ("Elegí entre MSFT, AAPL y NVDA para comprar acciones", "company_research"),
-    ("¿Está cara AAPL?", "company_research"),
-    ("Quiero un análisis de qué tecnológicas tienen más potencial de crecimiento: tendencia, oportunidad de entrada, acumulación o distribución", "company_research"),  # WS-0052
 ])
 def test_the_closing_test_requests_find_their_capability(request_text, expected):
     out = match(request_text, load_catalog())

@@ -1,7 +1,7 @@
 ---
 name: capability-builder
 skill_id: capability_builder
-version: 1.3.0
+version: 1.3.1
 display_name: Crear skill
 description: >
   Convierte un pedido del trader («quiero una skill que me diga qué merece mi atención hoy», «cada mañana decime cómo
@@ -20,7 +20,7 @@ Construís con el molde, no a mano ni improvisando. El trader pidió armar algo:
 - **Retirar:** «Esto ya no vale: reemplazalo por la investigación nueva», «Retirá esa regla».
 
 ## Qué necesita
-- `catalog` (qué existe; reutilizar antes de crear) y `catalog --check` (completa / problemas por entrada).
+- `catalog` (qué existe; reutilizar antes de crear).
 - `sources query --need "<dato>"`, uno por dato (lo que ninguna fuente cubre: declarar por qué).
 - Para corregir: `kb search`, `kb show research:<id>`, `feedback add`, `feedback list [--status pending|applied]`.
 - Para retirar: `kb mark <ref> --as corrected|superseded|retired --reason "<motivo>" [--by <ref>] --slug <slug>
@@ -29,7 +29,7 @@ Construís con el molde, no a mano ni improvisando. El trader pidió armar algo:
 ## Pasos
 Antes de proponer qué armar o vigilar, `catalog map` (vigila_solo, capacidades, armar): preferí lo que corre por código, 0 tokens, antes que un agente con modelo.
 
-### Crear (un paso por turno, corto, en palabras del trader; nada se crea antes del paso 5)
+### Crear (en palabras del trader; si el pedido alcanza, presentá directo la ficha; nada se crea antes del paso 5)
 1. **Para qué:** qué decisión ayuda y qué tiene que traer el resultado para poder actuar; dos o tres pedidos de
    ejemplo. Una pregunta sólo si la respuesta cambia lo que se arma.
 2. **Qué objeto es**, en una línea (nunca armar en el harness lo que debería servir GaleCore):
@@ -62,14 +62,8 @@ Antes de proponer qué armar o vigilar, `catalog map` (vigila_solo, capacidades,
      --timezone America/New_York --prompt "<pedido>"`. Corre sin modelo (0 tokens por corrida); cada aviso del JSON
      (`avisos`) llega una vez al monitor, y una falla o «sin evaluar» también. El agente con modelo queda para lo que interpreta.
    - **Skill del espacio** (de texto o con código, la que pide el trader para sí: ver «Skill con código» abajo).
-   - **Skill del catálogo** (sólo si ninguna genérica sirve y la sesión puede escribir config; una conversación del Lab no
-     puede: decir que queda pendiente y `gap add --kind action`, nunca prometerla creada): escribir
-     `config/skills/<id con guiones>/SKILL.md` con el formato de abajo (versión 0.1.0, mismo `output_contract`), su
-     `history.yaml` al lado (`skill_id`, `versions: [{version, date, changes, feedback: []}]`) y la entrada en
-     `config/catalog.yaml` (id, kind, serves, example_requests, skill, output_contract, galecore_capabilities,
-     data_needs [{need, missing?}], flow [comandos en orden], stored_as, controls con al menos un «Not checked - …»).
-     Un contrato, almacenamiento o comando nuevo es código: frenar, decir exactamente qué falta y no escribir una línea
-     de flow para un comando que no existe. Los slugs van en minúsculas con guiones. `catalog --check` hasta completa.
+   - **Algo que necesita un comando, un dato o una pantalla nueva** no se arma desde el chat: decí qué falta y
+     `gap add --kind action`, sin prometerlo creado.
 6. **Prueba con datos reales:** correr el método una vez ahora, con los datos de GaleCore como lo haría la corrida
    programada, y mostrarlo con su fecha. ¿Es lo que quería? Lo que cambie va al objetivo (o a una versión nueva de la
    skill), nunca a una segunda capacidad.
@@ -135,9 +129,8 @@ catálogo: `skill run <clave> <script>`. Comandos: `python -B -m galecore_ai.ada
     <slug> --prompt "<palabras>" < {"words", "formulation"?, "host_provider", "host_model"}`. La skill y la versión
     salen de esa revisión.
 12. Aplicar donde corresponde, citando `feedback:<id>`: caso → `research revise --id <id> --reason correction` con el
-    feedback como antecedente; preferencia → proponerle el ítem de Memoria; método → editar el SKILL.md,
-    subir la versión (menor para un comportamiento nuevo, parche para un arreglo), entrada en `history.yaml` con
-    `feedback: [feedback:<id>]` y `catalog --check`. Un caso no es una regla: un cambio de método necesita comentarios
+    feedback como antecedente; preferencia → proponerle el ítem de Memoria; método → si la
+    skill es suya, cambiarla (`skill pull`, `skill save`); si es de la plataforma, queda como comentario pendiente. Un caso no es una regla: un cambio de método necesita comentarios
     sobre al menos dos resultados distintos (`same_skill_pending` en `feedback list`) o la decisión explícita del owner
     (sus palabras en `owner_decision`; nunca escribirla si no la dijo). Decir qué NO cambia.
 13. `feedback list` muestra aplicados y pendientes, y dónde se aplicó cada uno. La prueba de un cambio de método es la
@@ -151,19 +144,18 @@ catálogo: `skill run <clave> <script>`. Comandos: `python -B -m galecore_ai.ada
     owner (la curaduría sólo propone).
 
 ## Qué entrega
-- Crear: la ficha (tabla de 6 filas) y, con los dos «sí», el agente programado o la skill nueva con `catalog --check`
-  completo; lo que reutiliza y lo que quedó faltante.
+- Crear: la ficha (tabla de 6 filas) y, con los dos «sí», el agente programado o la skill
+  guardada; lo que reutiliza y lo que quedó faltante.
 - Corregir: la clasificación en una línea, el feedback registrado y dónde se aplicó.
 - Retirar: qué le pasa al ítem y su marca.
 
 ## Errores a evitar
 - Crear algo antes del paso 5, o programar antes de probar con datos reales.
 - Un casi-duplicado de una entrada que ya existía.
-- Prometer una skill del catálogo creada desde el Lab (no puede escribir config); la del espacio sí se guarda con `skill save`.
-- Una línea de flow para un comando que no existe, o una fuente inventada.
+- Prometer algo que necesita código o una fuente que no existe.
 - Convertir un solo comentario en cambio de método.
 
 ## Cómo responder
-Primero `catalog` (¿ya existe algo que sirva?). Un paso por turno, corto, en palabras del trader, sin ids ni nombres de
+Primero `catalog` (¿ya existe algo que sirva?). Corto, en palabras del trader, sin ids ni nombres de
 archivo. Antes de armar: la ficha de 6 filas y «¿la armo? sí / no»; antes de programar, una corrida real con su
 fecha y un segundo «sí». Un comentario sobre un resultado: decir si es caso, preferencia o método antes de registrarlo.
