@@ -175,7 +175,7 @@ public class TradeIntelligenceTests
     {
         var v = View(State(blind: true)); var json = Newtonsoft.Json.JsonConvert.SerializeObject(v with { GeneratedAt = DateTime.UnixEpoch });
         Assert.DoesNotMatch(@"20(1|2)\d-\d\d", json);
-        Assert.Null(v.Session); Assert.Null(v.Summary.HistorySessions); Assert.All(v.Percentiles.Series, p => { Assert.Null(p.LongFrom); Assert.Null(p.LongSessions); });
+        Assert.Null(v.Session); Assert.Null(v.Summary.HistorySessions); Assert.Null(v.Summary.ThemesMedian); Assert.All(v.Percentiles.Series, p => { Assert.Null(p.LongFrom); Assert.Null(p.LongSessions); });
         Assert.DoesNotContain("\"Series\":{", Newtonsoft.Json.JsonConvert.SerializeObject(State(blind: true)));
     }
 
@@ -201,6 +201,10 @@ public class TradeIntelligenceTests
     [InlineData("después", 22, false)]
     public void Un_evento_de_hoy_que_ya_paso_no_esta_por_venir(string phase, int utc, bool pending)
         => Assert.Equal(pending, TradeIntelligence.Pending(new("CPI", "macro", "2026-12-24", "08:30", 0, "BLS"), State(phase: phase, at: new DateTime(2026, 12, 24, utc, 0, 0, DateTimeKind.Utc))));
+
+    [Fact]
+    public void Un_balance_de_hoy_sin_hora_sigue_a_la_vista_tras_el_cierre()
+        => Assert.Contains("hora sin confirmar", View(State(phase: "después", events: new() { new("Balance de Nvidia", "balance", "2026-12-24", null, 0, "Tastytrade") })).Segments[0].Events.Single());
 
     [Fact]
     public void Antes_de_abrir_la_rueda_de_hoy_tambien_cuenta()

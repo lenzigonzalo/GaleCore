@@ -119,13 +119,14 @@ public static class TradeIntelligence
             string? problem = counted == null ? "no se pueden contar las ruedas del tramo" : sessions < 1 ? "no hay ruedas en el tramo" : w <= 0 ? "las cotizaciones de los dos vencimientos se contradicen" : null;
             double? daily = problem == null ? Math.Sqrt(w / sessions) * 100 : null;
             r.Add(new(a?.Label ?? "hoy", b.Label, Math.Max(0, sessions), daily is double v ? Math.Round(v, 2) : null, daily is double u ? Math.Round(u / 100 * s.Spot, 2) : null,
-                s.Events.Where(e => e.Kind is "macro" or "fed" or "balance" && e.Days <= b.Dte && (a == null ? Pending(e, s) : e.Days > from)).Select(e => e.Name).Distinct().ToList(), problem));
+                s.Events.Where(e => e.Kind is "macro" or "fed" or "balance" && e.Days <= b.Dte && (a == null ? Pending(e, s) : e.Days > from)).Select(e => e.Days == 0 && e.Kind == "balance" ? e.Name + " (hoy, hora sin confirmar)" : e.Name).Distinct().ToList(), problem));
         }
         return r;
     }
 
-    /// <summary>Todavía no ocurrió. Uno de hoy cuenta sólo si no pasó su hora ni la rueda; a ciegas la rueda ya cerró.</summary>
-    internal static bool Pending(TradeEvent e, TradeState s) => e.Days > 0 || e.Days == 0 && s.MarketPhase is "antes" or "abierto" && e.Days == 0
+    /// <summary>Todavía no ocurrió. Uno de hoy cuenta sólo si no pasó su hora ni la rueda; a ciegas la rueda ya cerró. Un balance de hoy
+    /// no trae hora y suele salir tras el cierre: se conserva.</summary>
+    internal static bool Pending(TradeEvent e, TradeState s) => e.Days > 0 || e.Days == 0 && e.Kind == "balance" && s.Mode != "practice" || e.Days == 0 && s.MarketPhase is "antes" or "abierto"
         && !(TimeSpan.TryParse(e.Time, CultureInfo.InvariantCulture, out var at) && TradeMarket.TimeNy(s.GeneratedAt) >= at);
 
     /// <summary>Ruedas que faltan hasta un vencimiento: la última guardada no cuenta, salvo que esté en curso o por abrir.</summary>
@@ -245,7 +246,7 @@ public static class TradeIntelligence
         // Lo habitual se mide en las ruedas en que casi todas las medidas ya tenían percentil.
         var days = Enumerable.Range(Math.Max(0, last - 504), Math.Min(504, last)).Where(i => i >= PercentileWindow + BetaWindow).ToList();
         var counts = days.Select(i => At(i).Count).OrderBy(c => c).ToList(); var yesterday = last > 0 ? At(last - 1) : new(); yesterday.UnionWith(found.Where(v => v.Id.StartsWith("div.") && v.SessionsActive > 1).Select(v => Theme(v.Id)));
-        double? Q(double q) => counts.Count < PercentileMinimum ? null : counts[(int)Math.Min(counts.Count - 1, q * counts.Count)];
+        double? Q(double q) => blind || counts.Count < PercentileMinimum ? null : counts[(int)Math.Min(counts.Count - 1, q * counts.Count)];
         return new(now.Count, now.Count(s => !yesterday.Contains(s.Theme)), Q(0.5), Q(0.9), blind ? null : counts.Count);
     }
 
