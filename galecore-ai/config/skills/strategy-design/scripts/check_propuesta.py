@@ -96,7 +96,7 @@ def find_streamer(chain, leg):
 
 def usable(quote):
     """Compra y venta positivas y no cruzadas; si no, el motivo."""
-    if not quote or not isinstance(quote.get('bidPrice'), (int, float)) or not isinstance(quote.get('askPrice'), (int, float)):
+    if not quote or not number(quote.get('bidPrice')) or not number(quote.get('askPrice')):
         return 'sin cotización'
     if quote['bidPrice'] <= 0:
         return 'compra en 0'
@@ -192,8 +192,7 @@ def check_structure(s, chain, get_quote, clock):
     if len(stamps) > 1:
         out['separacion_patas_s'] = round((datetime.fromisoformat(stamps[-1]) - datetime.fromisoformat(stamps[0])).total_seconds(), 1)
     out['ok'] = credit_ok and risk_ok
-    if out['ok'] and (late := next((why for q in quotes if (why := stale(q, clock()))), None)):   # la primera pata envejece mientras se traen las otras
-        out['ok'], out['motivo'] = False, f'sin propuesta: {late}'
+    out['cotizaciones'] = quotes
     return out
 
 
@@ -221,6 +220,8 @@ def malformed(s):
             return 'pata sin vencimiento'
     if s.get('kind') not in ('credit', 'debit'):
         return f"tipo no soportado: {s.get('kind')}"
+    if s.get('fill', 'natural') not in ('natural', 'mid'):
+        return f"llenado no soportado: {s.get('fill')}"
     if not number(s.get('price')) or s['price'] < 0:   # el signo lo da `kind`: un crédito negativo sería un débito
         return f"precio declarado inválido: {s.get('price')}"
     return None
@@ -252,7 +253,12 @@ def max_risk(s, net, shares):
 def run(payload, chain, get_quote, now=None, live=False):
     clock = (lambda: now) if now else (lambda: datetime.now(UTC))   # en vivo, la hora de cada pata: se consultan después de arrancar
     structures = [check_structure(s, chain, get_quote, clock) for s in payload['structures']]
-    ok, end = bool(structures) and all(s['ok'] for s in structures), clock()
+    end = clock()   # una sola hora de decisión: lo primero que se trajo envejece mientras llega el resto
+    for s in structures:
+        late = next((why for q in s.pop('cotizaciones', []) if (why := stale(q, end))), None)
+        if s['ok'] and late:
+            s['ok'], s['motivo'] = False, f'sin propuesta: {late}'
+    ok = bool(structures) and all(s['ok'] for s in structures)
     return {'ok': ok, 'operable_ahora': ok and live and market_open(end), 'en_vivo': live, 'estructuras': structures,
             'hora_consulta_ny': end.astimezone(NY).strftime('%Y-%m-%d %H:%M:%S'), 'mercado_abierto': market_open(end),
             'faltantes': [{'id': s['id'], 'motivo': s['motivo']} for s in structures if s['motivo']]}

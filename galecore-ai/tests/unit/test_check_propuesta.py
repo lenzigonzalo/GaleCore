@@ -259,7 +259,26 @@ def test_la_hora_sale_de_las_griegas_si_la_cotizacion_no_la_trae(monkeypatch, tm
     assert got["greeksTime"] == 1793631600000 and cp.stale(got, MONDAY_OPEN) is None
 
 
-def test_la_primera_pata_se_revisa_de_nuevo_al_final(monkeypatch):
-    times = iter([MONDAY_OPEN, MONDAY_OPEN, MONDAY_OPEN + timedelta(minutes=16)])
-    out = cp.check_structure(spread()["structures"][0], CHAIN, QUOTES.get, lambda: next(times))
-    assert not out["ok"] and "vieja" in out["motivo"]
+def test_todas_las_estructuras_se_revisan_a_la_hora_final(monkeypatch):
+    class Clock(datetime):
+        ticks = iter([MONDAY_OPEN] * 4 + [MONDAY_OPEN + timedelta(minutes=16)])
+
+        @classmethod
+        def now(cls, tz=None):
+            return next(cls.ticks)
+
+    monkeypatch.setattr(cp, "datetime", Clock)
+    one = spread()["structures"][0]
+    out = cp.run({"structures": [one, {**one, "id": "B"}]}, CHAIN, QUOTES.get, live=True)
+    assert not out["ok"] and not out["operable_ahora"] and ["vieja" in f["motivo"] for f in out["faltantes"]] == [True, True]
+
+
+@pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), None])
+def test_un_precio_que_no_es_numero_no_es_cotizacion(bad):
+    out = check(spread(), {**QUOTES, ".SPY261120P695": {**QUOTES[".SPY261120P695"], "bidPrice": bad, "askPrice": bad}})
+    assert not out["ok"] and "sin cotización" in out["faltantes"][0]["motivo"]
+
+
+def test_un_llenado_desconocido_no_se_toma_como_medio():
+    out = check(spread(fill="bad"))
+    assert not out["ok"] and "llenado no soportado" in out["faltantes"][0]["motivo"]
