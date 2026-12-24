@@ -50,7 +50,11 @@ public class TradeFiles(IConfiguration config, ILogger<TradeFiles> logger)
     {
         lock (_lock)
         {
-            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(value, Json));
+            using (var f = new FileStream(file + ".tmp", FileMode.Create, FileAccess.Write))
+            {
+                f.Write(JsonSerializer.SerializeToUtf8Bytes(value, value.GetType(), Json));
+                f.Flush(true);   // en disco antes de reemplazar: un corte de luz deja el archivo anterior o el nuevo, nunca uno a medias
+            }
             File.Move(file + ".tmp", file, true);
         }
     }

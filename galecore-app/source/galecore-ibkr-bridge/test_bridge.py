@@ -3,7 +3,8 @@ import asyncio, json, tempfile, unittest
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace as NS
-from bridge import Bridge, max_loss, validate, Rejected
+import bridge as module
+from bridge import BUDGET, Bridge, max_loss, validate, Rejected, within
 
 REF = "GCT-0123456789ab"
 CONDOR = [("SELL", "P", 707), ("BUY", "P", 702), ("SELL", "C", 761), ("BUY", "C", 766)]
@@ -15,29 +16,48 @@ class FakeIB:
     def __init__(self, accounts=("DU1234567",), status="Filled", price=Decimal("-1.25")):
         self.accounts, self.final, self.price, self.sent, self._trades, self._positions, self.up = list(accounts), status, price, [], [], [], True
         self.executions, self.completed, self.alive, self.fail, self.mute = [], [], [], False, False
+        self.wait, self.connects = 0, 0
     def isConnected(self): return self.up
+    async def connectAsync(self, *_, **__):
+        self.connects += 1
+        if self.fail: raise ConnectionRefusedError()
+        self.up = True
+    def disconnect(self): self.up = False
     def managedAccounts(self): return self.accounts
     async def reqPositionsAsync(self):
+        await _sleep(self.wait)
         if self.mute: raise TimeoutError()
         return self._positions
-    async def reqAllOpenOrdersAsync(self): return self.alive
+    async def reqAllOpenOrdersAsync(self): await _sleep(self.wait); return self.alive
     def trades(self): return self._trades
     async def qualifyContractsAsync(self, *cs):
+        await _sleep(self.wait)
         for c in cs: c.conId = int(c.strike * 10) + (c.right == "C")
         return list(cs)
     def placeOrder(self, contract, o):
         self.sent.append((contract, o)); o.orderId = len(self.sent)
         if self.fail: raise ConnectionError()
         done = self.final == "Filled"
-        t = NS(contract=contract, order=o, log=[], orderStatus=NS(status=self.final, remaining=0 if done else 1, filled=1 if done else 0, avgFillPrice=self.price if done else 0))
+        t = NS(contract=contract, order=o, log=[], fills=[], orderStatus=NS(status=self.final, remaining=0 if done else 1, filled=1 if done else 0, avgFillPrice=self.price if done else 0))
         self._trades.append(t); return t
-    def cancelOrder(self, o): self._trades[-1].orderStatus.status = "Cancelled"
-    async def reqExecutionsAsync(self): return self.executions
-    async def reqCompletedOrdersAsync(self, _): return self.completed
+    def cancelOrder(self, o):
+        self.cancels = getattr(self, "cancels", 0) + 1; t = self._trades[-1]
+        if getattr(self, "race", None): t.orderStatus.status, t.orderStatus.remaining, t.orderStatus.avgFillPrice = "Filled", 0, self.race   # se ejecutó justo antes
+        else: t.orderStatus.status = "Cancelled"
+    async def reqExecutionsAsync(self): await _sleep(self.wait); return self.executions
+    async def reqCompletedOrdersAsync(self, _): await _sleep(self.wait); return self.completed
 
 
 def holding(legs=CONDOR, expiration="20270129", cost=100.0, account="DU1234567"):
     return [NS(account=account, position=Decimal(-1 if s == "SELL" else 1), avgCost=cost, contract=NS(symbol="SPY", secType="OPT", right=r, strike=float(k), lastTradeDateOrContractMonth=expiration)) for s, r, k in legs]
+
+
+def shares(n): return [NS(account="DU1234567", position=Decimal(n), avgCost=700.0, contract=NS(symbol="SPY", secType="STK", right="", strike=0.0, lastTradeDateOrContractMonth=""))]
+def alive(ref="", symbol="SPY", limit=-1.23): return [NS(contract=NS(symbol=symbol), log=[], fills=[], order=NS(orderRef=ref, account="DU1234567", lmtPrice=limit), orderStatus=NS(status="Submitted"))]
+
+
+PX = {("P", 707): 4.12, ("P", 702): 3.72, ("C", 761): 2.92, ("C", 766): 2.09}
+def execs(legs=CONDOR, ref=REF): return [NS(contract=NS(secType="OPT", right=r, strike=float(k)), execution=NS(execId=f"{r}{k}", orderRef=ref, price=PX[(r, k)], shares=Decimal(1), side="SLD" if s == "SELL" else "BOT")) for s, r, k in legs]
 
 
 class BridgeTest(unittest.IsolatedAsyncioTestCase):
@@ -80,9 +100,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_recupera_la_ejecucion_por_patas(self):
         ib = FakeIB(); ib.fail = True; b = self.bridge(ib); await b.submit(order())
-        px = {("P", 707): 4.12, ("P", 702): 3.72, ("C", 761): 2.92, ("C", 766): 2.09}
-        ib.executions = [NS(contract=NS(secType="OPT", right=r, strike=float(k)), execution=NS(orderRef=REF, price=px[(r, k)], shares=Decimal(1), side="SLD" if s == "SELL" else "BOT")) for s, r, k in CONDOR]
-        partial = ib.executions; ib.executions = partial[:2]; self.assertEqual((await b.refresh(REF))["state"], "unknown")
+        partial = execs(); ib.executions = partial[:2]; self.assertEqual((await b.refresh(REF))["state"], "partial")
         ib.executions = partial; r = await b.refresh(REF); self.assertEqual((r["state"], r["credit"]), ("filled", 1.23))
 
     async def test_rechazo_y_cancelacion(self):
@@ -126,7 +144,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
     async def test_no_destraba_si_no_se_puede_saber(self):
         ib, b = await self.stuck(); state = lambda: b.ledger[REF]["state"]
         ib._positions = holding(CONDOR[:2]); self.assertIn("no coinciden", (await b.resolve(REF))["message"])
-        ib._positions = []; ib.alive = [NS(order=NS(orderRef=REF))]; self.assertIn("sigue viva", (await b.resolve(REF))["message"])
+        ib._positions = []; ib.alive = alive(REF); self.assertIn("sigue viva", (await b.resolve(REF))["message"])
         ib.alive = []; ib.mute = True; self.assertEqual((await b.resolve(REF))["state"], "unknown"); ib.mute = False
         b.ledger[REF]["sentAt"] = __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(); self.assertIn("dos minutos", (await b.resolve(REF))["message"])
         self.assertEqual(state(), "unknown")
@@ -136,6 +154,117 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         ib, b = await self.stuck(legs=back, credit=-0.6, closing=True); self.assertEqual((await b.resolve(REF))["state"], "cancelled")
         self.tearDown(); self.setUp(); ib, b = await self.stuck(legs=back, credit=-0.6, closing=True); ib._positions = []
         r = await b.resolve(REF); self.assertEqual((r["state"], r["credit"]), ("filled", None))
+
+    async def test_acciones_de_spy_frenan_todo(self):
+        """Hallazgo 1: 100 acciones por una asignación no se veían y dejaban abrir otra posición."""
+        back = [("BUY" if s == "SELL" else "SELL", r, k) for s, r, k in CONDOR]
+        for n in (100, -100):
+            ib = FakeIB(); ib._positions = holding() + shares(n); b = self.bridge(ib); a = await b.account()
+            self.assertEqual((a["known"], a["shares"], len(a["legs"])), (True, n, 4))
+            for o in (order(), order(legs=back, credit=-0.6, closing=True)): self.assertIn("acciones de SPY", (await b.submit(o))["message"])
+            self.assertEqual(ib.sent, [])
+
+    async def test_una_orden_ajena_frena_y_se_informa(self):
+        ib = FakeIB(); ib.alive = alive() + alive("otra", "AAPL"); b = self.bridge(ib)
+        self.assertEqual((await b.account())["orders"], ["sin referencia"]); self.assertIn("orden viva", (await b.submit(order()))["message"]); self.assertEqual(ib.sent, [])
+
+    async def test_cerrar_exige_exactamente_la_posicion(self):
+        back = [("BUY" if s == "SELL" else "SELL", r, k) for s, r, k in CONDOR]; close = order(legs=back, credit=-0.6, closing=True)
+        ib = FakeIB(); b = self.bridge(ib); ib._positions = holding() + holding([("BUY", "P", 650)]); self.assertIn("otras opciones", (await b.submit(close))["message"])
+        ib._positions = holding(); ib._positions[0].position = Decimal(-2); self.assertIn("no tiene la posición", (await b.submit(close))["message"]); self.assertEqual(ib.sent, [])
+
+    async def test_cada_pedido_termina_antes_que_la_api(self):
+        """Hallazgos 2 y 3: los topes del puente quedan por debajo de los de IbkrPaperBroker.cs y se cumplen con IBKR lento."""
+        import re
+        cs = (Path(__file__).parents[1] / "galecore-datafeed/DataFeed.Application/App/Trade/IbkrPaperBroker.cs").read_text("utf-8")
+        for name, pattern in {"account": r'"/account"\), (\d+)', "submit": r"\(request, (\d+)", "refresh": r'/orders/\{reference\}"\), (\d+)', "cancel": r'/cancel"\), (\d+)', "resolve": r'/resolve"\), (\d+)'}.items():
+            self.assertLess(BUDGET[name] + 1, int(re.search(pattern, cs)[1]), name)
+        ib, b = await self.stuck(); ib.wait = 0.15; loop = asyncio.get_running_loop()
+        with unittest.mock.patch.dict(BUDGET, {k: 0.4 for k in BUDGET}):
+            start = loop.time(); r = await asyncio.create_task(within("resolve", b.resolve(REF))); self.assertLess(loop.time() - start, 0.7); self.assertEqual((r["state"], b.ledger[REF]["state"]), ("unknown", "unknown"))
+            b.ledger.clear(); sent = len(ib.sent); r = await asyncio.create_task(within("submit", b.submit(order(ref="GCT-bbbbbbbbbbbb")))); self.assertEqual((r["state"], len(ib.sent) - sent), ("rejected", 0))
+
+    async def test_turno_ocupado_no_envia(self):
+        ib = FakeIB(); b = self.bridge(ib); await b.lock.acquire()
+        with unittest.mock.patch.dict(BUDGET, {"submit": 0.1}): r = await asyncio.create_task(within("submit", b.submit(order())))
+        self.assertEqual((r["state"], ib.sent), ("rejected", [])); self.assertIn("ocupado", r["message"])
+
+    async def test_orden_que_nunca_salio(self):
+        """La API anotó la orden y se cayó antes de llegar al puente."""
+        ib = FakeIB(); b = self.bridge(ib); self.assertEqual((await b.refresh(REF))["state"], "unknown"); self.assertEqual((await b.resolve(REF))["state"], "rejected")
+        ib.alive = alive(REF); self.assertEqual((await b.resolve(REF))["state"], "unknown")
+
+    async def test_reinicio_del_puente_con_orden_viva(self):
+        ib = FakeIB(status="Submitted"); b = self.bridge(ib)
+        with unittest.mock.patch("asyncio.sleep", new=fast): await b.submit(order())
+        again = FakeIB(); again.alive = alive(REF); b2 = self.bridge(again)
+        self.assertEqual((await b2.refresh(REF))["state"], "working"); self.assertIn("sin resolver", (await b2.submit(order(ref="GCT-cccccccccccc")))["message"]); self.assertEqual(again.sent, [])
+        self.assertIn("hacelo en TWS", (await b2.cancel(REF))["message"])
+
+    async def test_se_reconecta_solo_y_conectado_no_mira_el_reloj(self):
+        ib = FakeIB(); ib.up = False; b = self.bridge(ib)
+        with unittest.mock.patch("asyncio.sleep", new=fast):
+            loop = asyncio.create_task(b.connect_loop())
+            for _ in range(20): await _sleep(0)
+            self.assertEqual((ib.connects, b.status()["ready"]), (1, True))
+            ib.up = False; self.assertFalse(b.status()["ready"])   # el pedido de estado también lo despierta
+            for _ in range(20): await _sleep(0)
+            self.assertEqual((ib.connects, b.status()["ready"]), (2, True)); loop.cancel()
+
+    # --- resiliencia ---
+    async def working(self):
+        ib = FakeIB(status="Submitted"); b = self.bridge(ib)
+        with unittest.mock.patch("asyncio.sleep", new=fast): await b.submit(order())
+        return ib, b
+
+    async def test_parcial_nunca_figura_cancelada_y_sigue_frenando(self):
+        ib, b = await self.working(); t = ib._trades[0]; t.fills = execs()[:2]
+        self.assertEqual((await b.refresh(REF))["state"], "working")   # viva: las patas pueden estar llegando
+        t.orderStatus.status = "Cancelled"; self.assertEqual((await b.refresh(REF))["state"], "partial")
+        self.assertIn("sin resolver", (await b.submit(order(ref="GCT-dddddddddddd")))["message"]); self.assertEqual(len(ib.sent), 1)
+        b.ledger[REF]["sentAt"] = "2026-12-24T12:00:00+00:00"; ib.executions = execs()[:2]; ib._positions = holding(CONDOR[:2])
+        self.assertEqual((await b.resolve(REF))["state"], "partial")
+        ib._positions = []; r = await b.resolve(REF); self.assertEqual(r["state"], "cancelled"); self.assertIn("una parte", r["message"])
+
+    async def test_cancelada_con_todas_las_patas_es_ejecutada(self):
+        ib, b = await self.working(); t = ib._trades[0]; t.fills = execs() + execs()[:1]; t.orderStatus.status = "Cancelled"   # con un aviso repetido
+        r = await b.refresh(REF); self.assertEqual((r["state"], r["credit"]), ("filled", 1.23))
+
+    async def test_cancelaciones_concurrentes_y_carrera_con_la_ejecucion(self):
+        ib, b = await self.working(); rs = await asyncio.gather(*(b.cancel(REF) for _ in range(5)))
+        self.assertEqual(({r["state"] for r in rs}, ib.cancels), ({"cancelled"}, 1))
+        self.tearDown(); self.setUp(); ib, b = await self.working(); ib.race = -1.25
+        r = await b.cancel(REF); self.assertEqual((r["state"], r["credit"]), ("filled", 1.25))
+
+    async def test_envios_simultaneos_de_la_misma_intencion(self):
+        ib = FakeIB(); b = self.bridge(ib); rs = await asyncio.gather(*(b.submit(order()) for _ in range(8)))
+        self.assertEqual((len(ib.sent), {r["state"] for r in rs}), (1, {"filled"}))
+
+    async def test_dos_intenciones_simultaneas_sale_una(self):
+        ib = FakeIB(status="Submitted"); b = self.bridge(ib)
+        with unittest.mock.patch("asyncio.sleep", new=fast): rs = await asyncio.gather(b.submit(order()), b.submit(order(ref="GCT-eeeeeeeeeeee")))
+        self.assertEqual((len(ib.sent), sorted(r["state"] for r in rs)), (1, ["rejected", "working"]))
+
+    async def test_limite_cambiado_en_tws_se_informa(self):
+        ib, b = await self.working(); self.assertIsNone((await b.refresh(REF))["altered"])
+        ib._trades[0].order.lmtPrice = -1.10; r = await b.refresh(REF); self.assertEqual(r["state"], "working"); self.assertIn("de 1.23 a 1.10", r["altered"])
+        self.tearDown(); self.setUp(); ib = FakeIB(price=Decimal("-1.10")); r = await self.bridge(ib).submit(order()); self.assertEqual(r["state"], "filled"); self.assertIn("peor que el límite", r["altered"])
+
+    async def test_corte_en_cada_paso_del_envio(self):
+        """Antes de mandar: rechazada con certeza. Después: sin confirmar, y no se repite."""
+        for step in ("qualifyContractsAsync", "reqPositionsAsync", "reqAllOpenOrdersAsync"):
+            self.tearDown(); self.setUp(); ib = FakeIB(); b = self.bridge(ib)
+            with unittest.mock.patch.object(ib, step, side_effect=ConnectionError()): r = await b.submit(order())
+            self.assertEqual((r["state"], ib.sent, b.ledger), ("rejected", [], {}), step)
+        ib = FakeIB(); ib.fail = True; b = self.bridge(ib); self.assertEqual((await b.submit(order()))["state"], "unknown"); ib.fail = False
+        ib.up = False; self.assertEqual((await b.submit(order()))["state"], "unknown"); ib.up = True; ib.executions = execs()
+        self.assertEqual(((await self.bridge(ib).submit(order()))["state"], len(ib.sent)), ("filled", 1))
+
+    async def test_sin_poder_anotar_no_manda(self):
+        ib = FakeIB(); b = self.bridge(ib)
+        with unittest.mock.patch("bridge.os.replace", side_effect=OSError("disco lleno")):
+            with self.assertRaises(OSError): await b.submit(order())
+        self.assertEqual(ib.sent, []); self.assertFalse(b.lock.locked())
 
     def test_riesgo(self):
         legs = lambda l: [{"side": s, "right": r, "strike": k} for s, r, k in l]

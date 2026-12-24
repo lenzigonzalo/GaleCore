@@ -7,7 +7,7 @@ using Xunit;
 namespace DataFeed.Tests;
 
 /// <summary>GaleCore Trade (WS-0157): lo anotado contra la cuenta, órdenes trabadas, cortes y un solo escritor. Bróker de mentira, sin red.</summary>
-public sealed class TradePaperAccountTests : IDisposable
+public sealed partial class TradePaperAccountTests : IDisposable
 {
     private static readonly DateTime Now = new(2026, 12, 23, 15, 30, 0, DateTimeKind.Utc);
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "gc-trade-" + Guid.NewGuid().ToString("N"));
@@ -21,13 +21,39 @@ public sealed class TradePaperAccountTests : IDisposable
         public BrokerAccount Account = new(true, null, new());
         public OrderResult Next = new("unknown", null, null, "sin datos");
         public int Submitted;
-        public Task<BrokerStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new BrokerStatus(BrokerId, "IBKR Paper", true, ""));
-        public Task<OrderResult> SubmitAsync(string r, StructureView s, bool closing, CancellationToken ct) { Submitted++; return Task.FromResult(Next); }
+        public bool Up = true, Crash;
+        public double Limit;
+        public Task<BrokerStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new BrokerStatus(BrokerId, "IBKR Paper", Up, Up ? "" : "sin conexión"));
+        public Task<OrderResult> SubmitAsync(string r, StructureView s, bool closing, CancellationToken ct) { Submitted++; Limit = s.Credit; return Crash ? throw new HttpRequestException("corte") : Task.FromResult(Next); }
         public Task<OrderResult> PollAsync(string r, CancellationToken ct) => Task.FromResult(Next);
         public Task<OrderResult> CancelAsync(string r, CancellationToken ct) => Task.FromResult(Next);
         public Task<OrderResult> ResolveAsync(string r, CancellationToken ct) => Task.FromResult(Next);
         public Task<BrokerAccount?> AccountAsync(CancellationToken ct) => Task.FromResult<BrokerAccount?>(Account);
     }
+
+    private sealed class Clock(DateTime at) : TimeProvider { public DateTime At = at; public override DateTimeOffset GetUtcNow() => new(At); }
+
+    /// <summary>Mercado de mentira: put 700 y put 695 con sus puntas, y el cierre de SPY.</summary>
+    private sealed class FakeMarket(Clock clock) : TradeMarket(null!, null!, null!, null!)
+    {
+        public bool Down; public double Short = 1.00, Long = 0.40, Spot = 710; public Dictionary<string, double> Closes = new();
+        public override Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
+        {
+            if (Down) throw new InvalidOperationException("Tastytrade no responde");
+            OptionRow R(double k, double mid) => new(k, "P", mid - 0.01, mid + 0.01, 0.15, -0.2, 0.01, null, null, 1, 1);
+            int dte = DateOnly.Parse(expiration).DayNumber - TodayNy(clock.At).DayNumber;
+            return Task.FromResult(new TradeChain(new ExpirySummary(expiration, dte, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), Spot, clock.At, new() { R(700, Short), R(695, Long) }, null, null, null, new()));
+        }
+        public override Task<(Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)> BarsAsync(CancellationToken ct) =>
+            Task.FromResult((new Dictionary<string, List<DailyBar>> { ["SPY"] = Closes.Append(new("9999", Spot)).Select(c => new DailyBar(c.Key, c.Value, c.Value, c.Value, c.Value, 1)).ToList() }, clock.At, new List<string>()));
+    }
+
+    private (PaperCycle Cycle, FakeBroker Broker, FakeMarket Market, Clock Clock) Live(PaperBook book, DateTime? at = null)
+    {
+        var clock = new Clock(at ?? Now); var market = new FakeMarket(clock); var broker = new FakeBroker();
+        return (Cycle(broker, book, market, clock).Cycle, broker, market, clock);
+    }
+    private static PaperBook OpenBook => new() { Broker = "ibkr-paper", Open = Position(Now.AddDays(-1)) };
 
     private static readonly StructureView Spread = new()
     {
@@ -41,12 +67,12 @@ public sealed class TradePaperAccountTests : IDisposable
     private static readonly List<BrokerLeg> Held = new() { new("2027-01-29", "P", 700, -1), new("2027-01-29", "P", 695, 1) };
     private static string State(PaperBook b, BrokerAccount? a, DateTime? now = null) => PaperAccount.Compare(b, a, now ?? Now).State;
 
-    private (PaperCycle Cycle, TradeFiles Files) Cycle(FakeBroker broker, PaperBook? book = null)
+    private (PaperCycle Cycle, TradeFiles Files) Cycle(FakeBroker broker, PaperBook? book = null, TradeMarket? market = null, TimeProvider? clock = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Trade:DataDirectory"] = _dir }).Build();
         var files = new TradeFiles(config, NullLogger<TradeFiles>.Instance);
         if (book != null) files.Write(Path.Combine(files.Folder("paper")!, "book.json"), book with { Broker = "ibkr-paper" });
-        var c = new PaperCycle(null!, null!, files, new IPaperBroker[] { broker }, NullLogger<PaperCycle>.Instance);
+        var c = new PaperCycle(new TradeStateService(market!, files, NullLogger<TradeStateService>.Instance), market!, files, new IPaperBroker[] { broker }, NullLogger<PaperCycle>.Instance, clock);
         _cycles.Add(c);
         return (c, files);
     }
@@ -150,5 +176,159 @@ public sealed class TradePaperAccountTests : IDisposable
         await Assert.ThrowsAsync<PracticeException>(() => second.ResolvePendingAsync(default));
         var v = await second.ViewAsync(default); Assert.NotNull(v.ReadOnly); Assert.NotNull(v.Book.Pending);
         first.Dispose(); Assert.True(second.HasPending);
+    }
+
+    // ── Hallazgo 1: acciones y órdenes que GaleCore no puso ──
+
+    [Fact]
+    public void Acciones_u_orden_ajena_nunca_figuran_como_cuenta_igual()
+    {
+        var flat = new BrokerAccount(true, null, new());
+        foreach (var b in new[] { new PaperBook(), OpenBook, new PaperBook { Pending = Order("open") } })
+        {
+            var stock = PaperAccount.Compare(b, flat with { Shares = 100 }, Now); Assert.Equal("acciones", stock.State); Assert.False(stock.Ok); Assert.True(stock.Incident);
+            Assert.Equal("orden_ajena", State(b, flat with { Orders = new() { "sin referencia" } }));
+        }
+        Assert.Equal("en_curso", State(new PaperBook { Pending = Order("open") }, flat with { Orders = new() { "GCT-0123456789ab" } }));
+    }
+
+    [Fact]
+    public async Task Una_asignacion_frena_entradas_y_no_se_levanta_sola()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, new() { Held[1] }, 100);
+        await c.RunAsync(true, null, default);
+        Assert.Equal("acciones", (await c.ViewAsync(default)).Book.Blocked!.State);
+        await Assert.ThrowsAsync<PracticeException>(() => c.CloseNowAsync(default));
+        await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default));
+        broker.Account = new(true, null, new()); await c.ClosedOutsideAsync(5, default);   // el trader resolvió todo en TWS
+        var v = await c.ViewAsync(default); Assert.True(v.Account.Ok); Assert.NotNull(v.EntryBlocked);
+        Assert.Contains(PaperCycle.Risk(Spread, await new FakeMarket(new Clock(Now)).LegsAsync("2027-01-29", new double[0], default), v.Book, new("x", "x", true, ""), Now), x => x.Name == "Sin inconsistencias" && !x.Ok);
+        await c.UnblockAsync(default); Assert.Null((await c.ViewAsync(default)).EntryBlocked); Assert.Equal(0, broker.Submitted);
+    }
+
+    // ── Vencimiento, ejercicio y asignación anticipada ──
+
+    [Fact]
+    public void Vencida_se_liquida_solo_si_la_cuenta_quedo_limpia_y_el_precio_se_conoce()
+    {
+        var p = Position(Now).Position; AccountCheck A(string s) => new(s, "x", Now);
+        Assert.Equal((true, 0.0), (PaperAccount.Settle(p, 710, A("vencida")).Close, PaperAccount.Settle(p, 710, A("vencida")).Debit));
+        Assert.Equal(5.0, PaperAccount.Settle(p, 690, A("vencida")).Debit);
+        Assert.True(PaperAccount.Settle(p, 697, A("vencida")) is { Close: true, Debit: null });   // entre strikes: no se inventa el resultado
+        Assert.Equal(3.0, PaperAccount.Settle(p, 697, A("no_aplica")).Debit);
+        foreach (var s in new[] { "igual", "acciones", "sin_confirmar", "distinta", "orden_ajena" }) Assert.False(PaperAccount.Settle(p, 710, A(s)).Close, s);
+        Assert.False(PaperAccount.Settle(p, null, A("vencida")).Close);
+    }
+
+    [Fact]
+    public async Task Ciclo_no_liquida_una_vencida_con_acciones_o_sin_conexion()
+    {
+        var (c, broker, market, _) = Live(OpenBook, new DateTime(2027, 2, 1, 15, 30, 0, DateTimeKind.Utc)); market.Closes["2027-01-29"] = 690;
+        broker.Account = new(false, "sin conexión", new()); await c.RunAsync(false, null, default); Assert.True(c.HasWork); Assert.Null((await c.ViewAsync(default)).Book.Blocked);
+        broker.Account = new(true, null, new(), 100); await c.RunAsync(false, null, default); Assert.True(c.HasWork);
+        broker.Account = new(true, null, new()); await c.RunAsync(false, null, default); Assert.False(c.HasWork);
+        var v = await c.ViewAsync(default); Assert.Equal(-359.3, v.Book.Closed.Single().Position.RealizedPnl!.Value, 1); Assert.Equal("acciones", v.Book.Blocked!.State);
+    }
+
+    [Fact]
+    public void Alertas_de_vencimiento_asignacion_y_dividendo()
+    {
+        Assert.Equal(new DateOnly(2027, 3, 19), PaperAccount.NextExDividend(new DateOnly(2026, 12, 18))); Assert.Equal(new DateOnly(2026, 12, 18), PaperAccount.NextExDividend(new DateOnly(2026, 12, 17)));
+        var p = Position(Now).Position; var today = new DateOnly(2027, 1, 4);
+        OptionRow Row(string t, double mid) => new(700, t, mid - 0.01, mid + 0.01, null, null, null, null, null, null, null);
+        string[] Ids(ShadowPosition x, double spot, DateOnly d, params OptionRow[] rows) => PaperAccount.Alerts(x, rows, spot, d).Select(a => a.Id).ToArray();
+        Assert.Empty(Ids(p, 710, today, Row("P", 0.5)));
+        Assert.Empty(Ids(p, 690, today, Row("P", 12)));
+        Assert.Equal(new[] { "asignacion_700P" }, Ids(p, 690, today, Row("P", 10.1)));
+        Assert.Equal(new[] { "sin_precio_700P" }, Ids(p, 690, today));
+        Assert.Equal(new[] { "vence_pronto" }, Ids(p, 710, new DateOnly(2027, 1, 25))); Assert.Equal(new[] { "vence_hoy" }, Ids(p, 710, new DateOnly(2027, 1, 29)));
+        var call = p with { Legs = p.Legs.Select(l => l with { Type = "CALL", Expiration = "2027-04-02" }).ToList() };
+        Assert.Equal(new[] { "dividendo_700C" }, Ids(call, 710, new DateOnly(2027, 3, 16), Row("C", 11.5))); Assert.Empty(Ids(call, 710, new DateOnly(2027, 3, 1), Row("C", 11.5)));
+    }
+
+    [Fact]
+    public async Task Riesgo_de_asignacion_prepara_el_cierre_y_no_lo_envia()
+    {
+        var (c, broker, market, _) = Live(OpenBook); broker.Account = new(true, null, Held); (market.Spot, market.Short, market.Long) = (699, 1.10, 0.10);
+        await c.RunAsync(false, null, default);
+        var v = await c.ViewAsync(default); Assert.Equal("ASSIGNMENT_RISK", v.Book.Ticket!.Reason); Assert.Single(v.Book.Open!.Alerts); Assert.Equal(0, broker.Submitted);
+    }
+
+    // ── Hallazgo 4: el cierre se controla con el precio del momento ──
+
+    [Fact]
+    public async Task Cierre_con_peor_precio_no_sale_y_se_vuelve_a_mostrar()
+    {
+        var (c, broker, market, clock) = Live(OpenBook); broker.Account = new(true, null, Held);
+        await c.CloseNowAsync(default); var first = (await c.ViewAsync(default)).Book.Ticket!;
+        clock.At = Now.AddMinutes(2); market.Short = 1.40;
+        await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(first.Id, default)); Assert.Equal(0, broker.Submitted);
+        var second = (await c.ViewAsync(default)).Book.Ticket!; Assert.NotEqual(first.Id, second.Id); Assert.True(second.Structure.Credit < first.Structure.Credit);
+        market.Short = 1.20; broker.Next = new("working", null, null, null); await c.ConfirmAsync(second.Id, default);   // mejoró: sale igual con el límite confirmado
+        Assert.Equal(1, broker.Submitted); Assert.Equal(second.Structure.Credit, broker.Limit);
+        await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(second.Id, default)); Assert.Equal(1, broker.Submitted);
+    }
+
+    // ── Hallazgo 5: cierres sin precio ──
+
+    [Fact]
+    public async Task Cierre_sin_precio_frena_entradas_hasta_cargarlo_una_vez()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, new());
+        await c.ClosedOutsideAsync(null, default); var v = await c.ViewAsync(default); var id = v.Book.Closed.Single().Position.PositionId;
+        Assert.NotNull(v.EntryBlocked);
+        foreach (var bad in new[] { -1, 5.2, double.NaN }) await Assert.ThrowsAsync<PracticeException>(() => c.PriceCloseAsync(id, bad, default));
+        await c.PriceCloseAsync(id, 1, default); v = await c.ViewAsync(default); Assert.Null(v.EntryBlocked); Assert.InRange(v.Realized, 30, 42);
+        await Assert.ThrowsAsync<PracticeException>(() => c.PriceCloseAsync(id, 2, default));
+    }
+
+    // ── Desconexiones y reinicios ──
+
+    [Fact]
+    public async Task Corte_al_enviar_y_reinicio_recuperan_la_ejecucion_sin_reenviar()
+    {
+        var (c, broker, _, clock) = Live(OpenBook); broker.Account = new(true, null, Held); await c.CloseNowAsync(default);
+        broker.Crash = true; await c.ConfirmAsync((await c.ViewAsync(default)).Book.Ticket!.Id, default);
+        Assert.Equal("unknown", (await c.ViewAsync(default)).Book.Pending!.State); c.Dispose();
+        broker.Crash = false; broker.Account = new(true, null, new());
+        var again = Cycle(broker, null, new FakeMarket(clock), clock).Cycle;   // otro proceso lee el mismo libro
+        await again.RunAsync(false, null, default); Assert.True(again.HasPending);
+        broker.Next = new("filled", -0.62, null, null); await again.RunAsync(false, null, default);
+        var v = await again.ViewAsync(default); Assert.Null(v.Book.Open); Assert.NotNull(v.Book.Closed.Single().Position.RealizedPnl); Assert.Equal(1, broker.Submitted);
+    }
+
+    [Fact]
+    public async Task Desconectada_no_prepara_ni_confirma_cierres_y_no_supone_que_cerro()
+    {
+        var (c, broker, market, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.CloseNowAsync(default); var id = (await c.ViewAsync(default)).Book.Ticket!.Id;
+        broker.Up = false; broker.Account = new(false, "sin conexión", new());
+        await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(id, default)); await Assert.ThrowsAsync<PracticeException>(() => c.CloseNowAsync(default));
+        market.Short = 4; await c.RunAsync(false, null, default); Assert.True(c.HasWork); Assert.Equal(0, broker.Submitted);
+        var v = await c.ViewAsync(default); Assert.False(v.OpenState!.CanClose); Assert.Null(v.Book.Blocked); Assert.NotNull(v.Book.Open!.Position.UnrealizedPnl);
+    }
+
+    [Fact]
+    public async Task Orden_viva_al_cierre_del_mercado_se_sigue_consultando()
+    {
+        var (c, broker, _, _) = Live(new PaperBook { Pending = Order("open") }, new DateTime(2026, 12, 23, 21, 10, 0, DateTimeKind.Utc)); broker.Next = new("cancelled", null, null, null);
+        await c.RunAsync(false, null, default); Assert.False(c.HasPending);
+    }
+
+    // ── Hallazgo 6: el reloj duerme hasta la hora exacta ──
+
+    [Fact]
+    public void Despierta_a_la_hora_exacta_y_sin_trabajo_no_despierta()
+    {
+        DateTime U(int d, int h, int m) => new(2026, 12, d, h, m, 0, DateTimeKind.Utc); var old = U(20, 0, 0);
+        DateTime? W(PaperBook b, DateTime now, DateTime? last = null) => PaperCycle.NextWake(b, now, last ?? old);
+        Assert.Null(W(new(), Now));
+        var on = new PaperBook { Enabled = true };
+        Assert.Equal(U(23, 15, 5), W(on, U(23, 13, 0))); Assert.Equal(U(23, 17, 0), W(on, U(23, 15, 30)));
+        Assert.Equal(U(23, 17, 0), W(on with { LastSlot = "2026-12-23 10:05" }, U(23, 15, 6))); Assert.Equal(U(24, 15, 5), W(on, U(23, 20, 0)));
+        Assert.Equal(U(28, 15, 5), W(on, U(24, 18, 30)));   // feriado y fin de semana
+        Assert.Equal(Now.AddMinutes(4), W(OpenBook, Now, Now.AddMinutes(-1))); Assert.Equal(U(28, 14, 30), W(OpenBook, U(24, 18, 30)));
+        var alive = new PaperBook { Pending = Order("open") };
+        Assert.Equal(Now.AddMinutes(1), W(alive, Now, Now)); Assert.Equal(U(23, 21, 10), W(alive, U(23, 21, 6), U(23, 21, 5))); Assert.Equal(U(24, 14, 30), W(alive, U(23, 23, 0)));
+        Assert.Equal(new DateTime(2026, 7, 6, 13, 30, 0, DateTimeKind.Utc), TradeMarket.Utc(new DateOnly(2026, 7, 6), new TimeSpan(9, 30, 0)));   // horario de verano
     }
 }

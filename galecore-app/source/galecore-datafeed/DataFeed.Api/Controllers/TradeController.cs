@@ -1,3 +1,4 @@
+using DataFeed.Infrastructure.Providers.Tastytrade;
 using DataFeed.Application.App.Trade;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,7 +11,7 @@ namespace DataFeed.Controllers;
 [ApiController]
 [Route("App/Trade")]
 [Tags("App.Trade")]
-public class TradeController(TradeStateService states, TradeMarket market, TradePractice practice, PaperCycle paper, TradeFiles files, ILogger<TradeController> logger) : ControllerBase
+public class TradeController(TradeStateService states, TradeMarket market, TradePractice practice, PaperCycle paper, TradeFiles files, ICurrentUser user, ILogger<TradeController> logger) : ControllerBase
 {
     public record LegsBody(string Structure, int Dte, double Delta, double Width, List<StructureLeg>? Legs, string? Expiration, string? Note);
     public record NoteBody(string? Note);
@@ -20,6 +21,8 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     private async Task<IActionResult> Run<T>(Func<Task<T>> action, bool needsFiles = false)
     {
         if (needsFiles && files.Root == null) return StatusCode(503, new { code = "trade_store_unconfigured", error = "Disponible sólo en desarrollo: falta la carpeta de datos." });
+        // Queda en la bitácora quién hizo cada cosa: el id del usuario, sin correo ni nombre.
+        PaperCycle.Actor = user.UserId?.ToString() ?? "clave de API";
         try { return Ok(await action()); }
         catch (PracticeException ex) { return Conflict(new { code = "trade_rejected", error = ex.Message }); }
         catch (InvalidOperationException ex) { logger.LogWarning(ex, "GaleCore Trade"); return StatusCode(502, new { code = "trade_source_unavailable", error = ex.Message }); }
@@ -144,6 +147,15 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     public Task<IActionResult> PaperLesson([FromBody] LessonBody b, CancellationToken ct) => Run(async () => { await paper.LearnAsync(b.PositionId, b.Text ?? "", ct); return await paper.ViewAsync(ct); }, true);
 
     public record TicketBody(string Structure, string Expiration, List<StructureLeg> Legs, string Summary, string InvalidIf);
+    /// <summary>Precio de un cierre que quedó sin informar. Se carga una sola vez.</summary>
+    [HttpPost("Paper/Closed/{positionId}/Price")]
+    public Task<IActionResult> PaperClosedPrice(string positionId, [FromBody] PriceBody b, CancellationToken ct) => Run(async () => { await paper.PriceCloseAsync(positionId, b.Debit ?? throw new PracticeException("Falta el precio."), CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+
+    /// <summary>El trader revisó una inconsistencia con la cuenta. No se levanta si la cuenta no coincide.</summary>
+    [HttpPost("Paper/Unblock")]
+    public Task<IActionResult> PaperUnblock(CancellationToken ct) => Run(async () => { await paper.UnblockAsync(CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+
+    public record PriceBody(double? Debit);
     public record OutsideBody(double? Debit);
     public record LessonBody(string PositionId, string? Text);
 }

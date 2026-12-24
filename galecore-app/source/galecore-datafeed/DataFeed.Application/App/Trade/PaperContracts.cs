@@ -8,7 +8,10 @@ public record PaperThesis(string Author, string Structure, double Delta, double 
 public record PaperCheck(string Name, bool Ok, string Detail);
 
 /// <summary>Un paso del ciclo. Outcome: ok, no (decidió no operar), stop (un control lo frenó), error.</summary>
-public record PaperEvent(DateTime At, string RunId, string Step, string Outcome, string Title, string? Detail, List<PaperCheck>? Checks = null, string? PositionId = null);
+public record PaperEvent(DateTime At, string RunId, string Step, string Outcome, string Title, string? Detail, List<PaperCheck>? Checks = null, string? PositionId = null, string? Actor = null);
+
+/// <summary>Una transición del libro: qué cambió, quién lo pidió («ciclo» si fue el reloj) y cuándo. Se escribe antes que el libro.</summary>
+public record PaperTransition(DateTime At, string Actor, List<string> Changes);
 
 public record PaperMark(DateTime At, double Pnl, double Spot);
 
@@ -16,6 +19,8 @@ public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string 
 {
     /// <summary>Lo que el trader aprendió de esta operación; lo escribe él al revisarla.</summary>
     public string? Lesson { get; init; }
+    /// <summary>Riesgos de vencimiento o asignación en el último seguimiento.</summary>
+    public List<PaperAlert> Alerts { get; init; } = new();
 }
 
 /// <summary>Orden enviada y todavía sin resultado definitivo. Mientras exista no se manda otra.</summary>
@@ -47,6 +52,7 @@ public record PaperBook
     public PaperTicket? Ticket { get; init; }
     /// <summary>Último resultado de comparar con la cuenta, para anotar en la bitácora sólo los cambios.</summary>
     public string? AccountState { get; init; }
+    public EntryBlock? Blocked { get; init; }
     public List<PaperPosition> Closed { get; init; } = new();
     public List<string> EntryDates { get; init; } = new();
 }
@@ -66,12 +72,16 @@ public static class PaperLimits
 }
 
 /// <summary>«filled» sin Credit: se sabe que se ejecutó pero no a qué precio; nunca se inventa.</summary>
-public record OrderResult(string State, double? Credit, string? Ref, string? Message);
+public record OrderResult(string State, double? Credit, string? Ref, string? Message)
+{
+    /// <summary>La orden cambió fuera de GaleCore: otro límite, o una ejecución peor que el confirmado.</summary>
+    public string? Altered { get; init; }
+}
 
 public record BrokerStatus(string Id, string Name, bool Ready, string Detail);
 
 /// <summary>
-/// Dónde se ejecuta. Estados de una orden: filled, working, cancelled, rejected, unknown. «unknown» nunca se reenvía: se consulta hasta saber.
+/// Dónde se ejecuta. Estados de una orden: filled, working, partial, cancelled, rejected, unknown. «unknown» nunca se reenvía: se consulta hasta saber.
 /// </summary>
 public interface IPaperBroker
 {

@@ -1,0 +1,184 @@
+using DataFeed.Application.App.Trade;
+using Xunit;
+
+namespace DataFeed.Tests;
+
+/// <summary>Resiliencia del circuito paper: parciales, concurrencia, cortes, proveedores caídos, operaciones externas y recuperación.</summary>
+public sealed partial class TradePaperAccountTests
+{
+    private static readonly List<StructureLeg> Legs = new() { new("SELL", "P", 700), new("BUY", "P", 695) };
+    private static Task Prepare(PaperCycle c) => c.PrepareAsync("put_credit_spread", "2027-01-29", Legs, Thesis, default);
+    private static async Task<PaperBook> BookOf(PaperCycle c) => (await c.ViewAsync(default)).Book;
+    private string Transitions() => File.ReadAllText(Path.Combine(_dir, "paper", "transitions.jsonl"));
+    private static async Task<int> Refused(IEnumerable<Task> tasks)
+    {
+        int n = 0;
+        foreach (var t in tasks.ToList()) try { await t; } catch (PracticeException) { n++; }
+        return n;
+    }
+    private static readonly PaperBook Flat = new() { Broker = "ibkr-paper" };
+
+    // ── 1. Una intención, un envío ──
+
+    [Fact]
+    public async Task Doble_confirmacion_simultanea_envia_una_vez()
+    {
+        var (c, broker, market, _) = Live(Flat); market.Short = 1.50; broker.Next = new("working", null, null, null);
+        await Prepare(c); var id = (await BookOf(c)).Ticket!.Id;
+        Assert.Equal(9, await Refused(Enumerable.Range(0, 10).Select(_ => Task.Run(() => c.ConfirmAsync(id, default)))));
+        Assert.Equal(1, broker.Submitted); Assert.Equal(9, c.Events().Count(e => e.Step == "Intervención"));
+    }
+
+    [Theory]
+    [InlineData("sending")]
+    [InlineData("working")]
+    [InlineData("unknown")]
+    [InlineData("partial")]
+    public async Task Reinicio_con_orden_pendiente_consulta_y_nunca_reenvia(string state)
+    {
+        var (c, broker, _, _) = Live(Flat with { Pending = Order("open") with { State = state } });
+        await c.RunAsync(false, null, default); await Assert.ThrowsAsync<PracticeException>(() => Prepare(c));
+        Assert.Equal(0, broker.Submitted); Assert.True(c.HasPending);
+        broker.Next = new("filled", 1.42, null, null); await c.RunAsync(false, null, default); var b = await BookOf(c);
+        Assert.Equal(1.42, b.Open!.Position.EntryCredit); Assert.Null(b.Pending); Assert.Single(b.EntryDates); Assert.Equal(0, broker.Submitted);
+    }
+
+    [Fact]
+    public async Task Corte_durante_el_envio_no_permite_otra_orden()
+    {
+        var (c, broker, market, _) = Live(Flat); market.Short = 1.50; broker.Crash = true;
+        await Prepare(c); await c.ConfirmAsync((await BookOf(c)).Ticket!.Id, default);
+        Assert.Equal("unknown", (await BookOf(c)).Pending!.State); await Assert.ThrowsAsync<PracticeException>(() => Prepare(c));
+        Assert.Equal(1, broker.Submitted); Assert.False((await c.ViewAsync(default)).Capabilities.Open.Can);
+    }
+
+    // ── Cancelaciones, parciales y cambios de afuera ──
+
+    [Fact]
+    public async Task Cancelaciones_simultaneas_y_carrera_con_la_ejecucion()
+    {
+        var (c, broker, _, _) = Live(Flat with { Pending = Order("open") with { State = "working" } }); broker.Next = new("filled", 1.42, null, null);
+        Assert.Equal(4, await Refused(Enumerable.Range(0, 5).Select(_ => Task.Run(() => c.CancelPendingAsync(default)))));
+        Assert.NotNull((await BookOf(c)).Open);   // se ejecutó antes de cancelarse: vale la ejecución
+    }
+
+    [Fact]
+    public async Task Parcial_frena_entradas_y_sigue_frenada_despues_de_resolverse()
+    {
+        var (c, broker, _, clock) = Live(Flat with { Pending = Order("open") }); broker.Next = new("partial", null, null, "una pata ejecutada"); broker.Account = new(true, null, new() { Held[0] });
+        await c.RunAsync(false, null, default); var b = await BookOf(c); Assert.Equal(("partial", "parcial"), (b.Pending!.State, b.Blocked!.State)); Assert.Null(b.Open);
+        await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default));
+        clock.At = Now.AddMinutes(5); broker.Next = new("cancelled", null, null, "deshecha en TWS"); broker.Account = new(true, null, new());
+        await c.ResolvePendingAsync(default); Assert.Equal("parcial", (await BookOf(c)).Blocked!.State); await c.UnblockAsync(default); Assert.True((await c.ViewAsync(default)).Capabilities.Open.Can);
+    }
+
+    [Fact]
+    public async Task Limite_cambiado_afuera_se_registra_y_frena()
+    {
+        var (c, broker, _, _) = Live(Flat with { Pending = Order("open") }); broker.Next = new OrderResult("working", null, null, null) { Altered = "el límite cambió de 1.42 a 1.10" };
+        await c.RunAsync(false, null, default); var b = await BookOf(c); Assert.Equal("orden_alterada", b.Blocked!.State); Assert.Contains("1.10", b.Blocked.Detail);
+    }
+
+    [Fact]
+    public async Task Sale_con_el_limite_confirmado_aunque_el_mercado_mejore_y_no_sale_si_empeora()
+    {
+        var (c, broker, market, _) = Live(Flat); market.Short = 1.50; broker.Next = new("working", null, null, null); await Prepare(c); var t = (await BookOf(c)).Ticket!;
+        market.Short = 1.30; await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(t.Id, default)); Assert.Equal(0, broker.Submitted);
+        market.Short = 1.50; await Prepare(c); t = (await BookOf(c)).Ticket!; market.Short = 1.70; await c.ConfirmAsync(t.Id, default);
+        Assert.Equal((1, t.Structure.Credit), (broker.Submitted, broker.Limit)); Assert.Equal(t.Structure.Credit, (await BookOf(c)).Pending!.Structure.Credit);
+    }
+
+    [Fact]
+    public async Task Cerrar_a_mano_muestra_el_limite_antes_de_enviar()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.CloseNowAsync(default);
+        Assert.Equal(0, broker.Submitted); Assert.Equal("close", (await BookOf(c)).Ticket!.Kind);
+    }
+
+    [Fact]
+    public async Task Cerrada_en_tws_despues_de_prepararla_no_envia_otra()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.CloseNowAsync(default); var id = (await BookOf(c)).Ticket!.Id;
+        broker.Account = new(true, null, new()); await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(id, default)); Assert.Equal(0, broker.Submitted);
+        var v = await c.ViewAsync(default); Assert.Equal("cerrada_afuera", v.Account.State); Assert.False(v.Capabilities.Close.Can); Assert.False(v.Capabilities.Open.Can);
+    }
+
+    // ── Dos usuarios ──
+
+    [Fact]
+    public async Task Dos_usuarios_uno_reemplaza_la_orden_del_otro_y_queda_registrado()
+    {
+        var (c, broker, market, _) = Live(Flat); market.Short = 1.50; broker.Next = new("working", null, null, null);
+        async Task As(string who, Func<Task> act) { PaperCycle.Actor = who; await act(); }
+        await As("ana", () => Prepare(c)); var a = (await BookOf(c)).Ticket!.Id; await As("beto", () => Prepare(c)); var b = (await BookOf(c)).Ticket!.Id;
+        await Assert.ThrowsAsync<PracticeException>(() => As("ana", () => c.ConfirmAsync(a, default))); Assert.Equal(0, broker.Submitted);
+        await As("beto", () => c.ConfirmAsync(b, default)); Assert.Equal(1, broker.Submitted);
+        Assert.Contains(c.Events(), e => e.Actor == "ana" && e.Step == "Intervención"); Assert.Contains(c.Events(), e => e.Actor == "beto" && e.Title == "Orden enviada"); Assert.Contains(c.Events(), e => e.Title.StartsWith("Reemplaza"));
+        Assert.Contains("\"actor\":\"beto\"", Transitions());
+    }
+
+    // ── Proveedores caídos por separado ──
+
+    [Fact]
+    public async Task Sin_precios_se_monitorea_y_se_cancela_pero_no_se_valua_ni_cierra()
+    {
+        var (c, broker, market, _) = Live(OpenBook); broker.Account = new(true, null, Held); market.Down = true;
+        await c.RunAsync(false, null, default); await c.RunAsync(false, null, default); var v = await c.ViewAsync(default);
+        Assert.Equal("igual", v.Book.AccountState); Assert.True(v.Capabilities.Monitor.Can); Assert.False(v.Capabilities.Value.Can); Assert.Single(c.Events(), e => e.Title == "Sin precios para valuar");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => c.CloseNowAsync(default)); Assert.Equal(0, broker.Submitted);
+        market.Down = false; await c.RunAsync(false, null, default); Assert.True((await c.ViewAsync(default)).Capabilities.Value.Can);
+    }
+
+    [Fact]
+    public async Task Sin_ibkr_se_valua_pero_no_se_monitorea_abre_cierra_ni_cancela()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Up = false; broker.Account = new(false, "sin conexión", new());
+        await c.RunAsync(false, null, default); var k = (await c.ViewAsync(default)).Capabilities;
+        Assert.Equal((true, false, false, false, false), (k.Value.Can, k.Monitor.Can, k.Open.Can, k.Close.Can, k.Cancel.Can)); Assert.All(new[] { k.Monitor, k.Open, k.Close, k.Cancel }, x => Assert.NotNull(x.Why));
+        broker.Up = true; broker.Account = new(true, null, Held); k = (await c.ViewAsync(default)).Capabilities; Assert.True(k.Monitor.Can && k.Close.Can);
+    }
+
+    [Fact]
+    public async Task Cancelar_no_depende_de_los_precios()
+    {
+        var (c, broker, market, _) = Live(Flat with { Pending = Order("open") with { State = "working" } }); market.Down = true;
+        Assert.True((await c.ViewAsync(default)).Capabilities.Cancel.Can); broker.Next = new("cancelled", null, null, null); await c.CancelPendingAsync(default); Assert.False(c.HasPending);
+    }
+
+    // ── Recuperación del estado y registro ──
+
+    [Fact]
+    public async Task Libro_ilegible_no_arranca_de_cero()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.RunAsync(false, null, default); c.Dispose();
+        var file = Path.Combine(_dir, "paper", "book.json"); File.WriteAllText(file, File.ReadAllText(file)[..40]);
+        var again = Cycle(broker).Cycle; await Assert.ThrowsAsync<PracticeException>(() => again.ViewAsync(default)); await Assert.ThrowsAsync<PracticeException>(() => again.SwitchAsync(true, null, default));
+        again.Dispose(); File.Copy(file + ".bak", file, true); Assert.True(Cycle(broker).Cycle.HasWork);
+    }
+
+    [Fact]
+    public async Task Libro_borrado_con_posicion_en_ibkr_frena_en_vez_de_abrir_otra()
+    {
+        var (c, broker, market, _) = Live(Flat); market.Short = 1.50; broker.Account = new(true, null, Held); await Prepare(c);
+        var b = await BookOf(c); Assert.Equal("distinta", b.Blocked!.State); Assert.False(b.Ticket!.Allowed); await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(b.Ticket.Id, default)); Assert.Equal(0, broker.Submitted);
+    }
+
+    [Fact]
+    public async Task Sin_poder_registrar_no_envia()
+    {
+        var (c, broker, market, _) = Live(Flat); market.Short = 1.50; await Prepare(c); var id = (await BookOf(c)).Ticket!.Id;
+        File.Delete(Path.Combine(_dir, "paper", "transitions.jsonl")); Directory.CreateDirectory(Path.Combine(_dir, "paper", "transitions.jsonl"));
+        await Assert.ThrowsAnyAsync<Exception>(() => c.ConfirmAsync(id, default)); Assert.Equal(0, broker.Submitted); Assert.False(c.HasPending);
+    }
+
+    [Fact]
+    public async Task Circuito_completo_deja_cada_transicion_registrada()
+    {
+        var (c, broker, market, clock) = Live(Flat); market.Short = 1.50; broker.Next = new("working", null, null, null);
+        await Prepare(c); await c.ConfirmAsync((await BookOf(c)).Ticket!.Id, default);
+        broker.Next = new("filled", 1.08, null, null); await c.RunAsync(false, null, default); broker.Account = new(true, null, Held);
+        clock.At = Now.AddMinutes(30); await c.CloseNowAsync(default); broker.Next = new("filled", -1.12, null, null); await c.ConfirmAsync((await BookOf(c)).Ticket!.Id, default);
+        var lines = Transitions(); foreach (var step in new[] { "preparada: — → open", "sending", "working", "posición: — → ", "preparada: — → close", "orden: — → close", "cerrada: " }) Assert.Contains(step, System.Text.RegularExpressions.Regex.Unescape(lines));
+        var b = await BookOf(c); Assert.Equal((2, 1), (broker.Submitted, b.Closed.Count)); Assert.Null(b.Open); Assert.Null(b.Pending); Assert.Null(b.Ticket);
+    }
+}

@@ -59,9 +59,27 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
 
     public static TimeSpan CloseNy(DateOnly day) => NyseCalendar.Kind(day) == NyseDay.EarlyClose ? NyseCalendar.EarlyCloseTime : new TimeSpan(16, 0, 0);
 
+    /// <summary>La hora UTC de un horario de Nueva York.</summary>
+    public static DateTime Utc(DateOnly day, TimeSpan ny)
+    {
+        var noon = day.ToDateTime(new TimeOnly(17, 0), DateTimeKind.Utc);
+        return day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc) + ny + (new TimeSpan(17, 0, 0) - TimeNy(noon));
+    }
+
+    /// <summary>La próxima apertura después de <paramref name="utc"/>; null si el calendario no llega.</summary>
+    public static DateTime? NextOpen(DateTime utc)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            var open = Utc(TodayNy(utc).AddDays(i), new TimeSpan(9, 30, 0));
+            if (open > utc && Phase(open) == "abierto") return open;
+        }
+        return null;
+    }
+
     // ── Historia diaria ──
 
-    public async Task<(Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)> BarsAsync(CancellationToken ct)
+    public virtual async Task<(Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)> BarsAsync(CancellationToken ct)
     {
         if (DateTime.UtcNow - _barsAt < BarsTtl) return (_bars, _barsAt, _barNotes);
         await _barsLock.WaitAsync(ct);
@@ -271,7 +289,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     /// Precio de ahora de unas pocas opciones, para preparar, confirmar, seguir o cerrar una operación. No pide la cadena entera: responde en
     /// segundos, cuesta una docena de suscripciones y no toca el caché. SPY sale de su propia cotización; sin ella, del último precio diario.
     /// </summary>
-    public async Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
+    public virtual async Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
     {
         var (exp, dte) = (await ExpirationsAsync(ct)).FirstOrDefault(e => e.Exp.ExpirationDate == expiration);
         if (exp == null) throw new InvalidOperationException($"No existe el vencimiento {expiration}.");
