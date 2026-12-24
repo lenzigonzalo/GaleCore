@@ -30,8 +30,8 @@ const plan = (l: { side: string; type: string; strike: number }): Leg => ({ side
  * Opciones de un vencimiento y armado de una operación sobre su cadena. Lo usan el mercado de hoy y la práctica; `action` es lo que se
  * puede hacer con la estructura armada en cada caso.
  */
-export function OptionsPanel({ state, source, action }: {
-  state: TradeState; source: TradeSource; action: (view: StructureView, body: StructureBody) => React.ReactNode;
+export function OptionsPanel({ horizon, choose, state, source, action }: {
+  horizon?: Expiry; choose: (label: string) => void; state: TradeState; source: TradeSource; action: (view: StructureView, body: StructureBody) => React.ReactNode;
 }) {
   const choices = state.term;
   const [picked, setPicked] = useState<Expiry | null>(null);
@@ -44,13 +44,18 @@ export function OptionsPanel({ state, source, action }: {
   const [view, setView] = useState<StructureView | null>(null), [body, setBody] = useState<StructureBody | null>(null), [building, setBuilding] = useState(false);
   const ask = useRef(0), table = useRef<HTMLDivElement>(null);
   const load = useCallback((e: Expiry | null) => {
-    const n = ++ask.current; setLoading(true); setError(''); setDesk(null); setDeskError('');
-    source.chain(e).then(c => { if (n !== ask.current) return; setChain(c);
+    const n = ++ask.current; setChain(null); setLoading(true); setError(''); setDesk(null); setDeskError('');
+    source.chain(e).then(c => { if (n !== ask.current) return;
+      if (e && state.mode === 'live' && e.label !== c.expiry.label) {
+        setError('La cadena recibida corresponde a otro vencimiento (' + day(c.expiry.label, true) + ').');
+        return;
+      }
+      setChain(c);
       source.compare(c.expiry).then(d => { if (n === ask.current) setDesk(d); }, x => { if (n === ask.current) setDeskError(tradeError(x)); }); }, x => { if (n === ask.current) setError(tradeError(x)); }).finally(() => { if (n === ask.current) setLoading(false); });
-  }, [source]);
+  }, [source, state.mode]);
   // En la práctica, avanzar de rueda cambia la cadena: se vuelve a pedir y se descarta lo armado.
   const session = state.mode === 'practice' ? state.prices[state.prices.length - 2]?.c + '|' + state.spot : 'live';
-  useEffect(() => { setPicked(null); setLegs([]); setView(null); load(null); }, [load, session]);
+  useEffect(() => { setPicked(horizon ?? null); setLegs([]); setView(null); load(horizon ?? null); }, [load, session, horizon?.label]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (chain && table.current) { const row = table.current.querySelector<HTMLElement>('tr.atm'); if (row) table.current.scrollTop = row.offsetTop - table.current.clientHeight / 2; } }, [chain?.expiry.label]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const build = async (next: StructureBody) => {
@@ -85,7 +90,7 @@ export function OptionsPanel({ state, source, action }: {
   return <div className="tr-options">
     <div className="tr-row">
       <label className="tr-field">Vencimiento
-        <select value={(picked ?? e)?.label ?? ''} onChange={x => { const next = choices.find(c => c.label === x.target.value) ?? null; setPicked(next); setLegs([]); setView(null); load(next); }}>
+        <select value={(picked ?? e)?.label ?? ''} onChange={x => { const next = choices.find(c => c.label === x.target.value) ?? null; if (horizon && next) { choose(next.label); return; } setPicked(next); setLegs([]); setView(null); load(next); }}>
           {e && !choices.some(c => c.label === e.label) && <option value={e.label}>{day(e.label)} · {e.dte} días</option>}
           {choices.map(c => <option key={c.label} value={c.label}>{state.mode === 'live' ? `${day(c.label)} · ` : ''}{c.dte} días{c.dte >= 30 && c.dte <= 45 ? '' : ' (fuera de 30 a 45)'}</option>)}
         </select></label>
