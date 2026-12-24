@@ -11,6 +11,8 @@ namespace DataFeed.Application.Data.Tastytrade.OptionChains
     public class OptionChainsResponse
     {
         public string Symbol { get; set; } = string.Empty;
+        /// <summary>Acciones por contrato: 100 en uno estándar, otro número en uno ajustado. 0 = Tastytrade no lo informó.</summary>
+        public int SharesPerContract { get; set; }
         public List<Expiration> expirations { get; set; }
     }
 
