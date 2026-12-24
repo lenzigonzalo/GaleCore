@@ -11,7 +11,7 @@ namespace DataFeed.Api.Infrastructure
     {
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            var lastRun = DateTime.MinValue;
+            var lastRun = DateTime.MinValue; int failures = 0;
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(40), stoppingToken);   // DXLink tiene que completar el saludo
@@ -24,11 +24,13 @@ namespace DataFeed.Api.Infrastructure
                         if (due == null || wait > TimeSpan.Zero) { if (await cycle.Changed.WaitAsync(wait, stoppingToken) || due == null) continue; }
                         lastRun = DateTime.UtcNow;
                         await cycle.RunAsync(false, null, stoppingToken);
+                        failures = 0;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         logger.LogError(ex, "Reloj del ciclo en paper");
-                        await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+                        // Con el libro ilegible no hay nada que hacer hasta que alguien lo arregle: 1, 5, 25 minutos y después cada dos horas.
+                        await cycle.Changed.WaitAsync(TimeSpan.FromMinutes(Math.Min(120, Math.Pow(5, failures++))), stoppingToken);
                     }
                 }
             }

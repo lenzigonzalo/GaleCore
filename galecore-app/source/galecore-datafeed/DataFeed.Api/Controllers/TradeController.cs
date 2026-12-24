@@ -149,13 +149,13 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     public record TicketBody(string Structure, string Expiration, List<StructureLeg> Legs, string Summary, string InvalidIf);
     /// <summary>Precio de un cierre que quedó sin informar. Se carga una sola vez.</summary>
     [HttpPost("Paper/Closed/{positionId}/Price")]
-    public Task<IActionResult> PaperClosedPrice(string positionId, [FromBody] PriceBody b, CancellationToken ct) => Run(async () => { await paper.PriceCloseAsync(positionId, b.Debit ?? throw new PracticeException("Falta el precio."), CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperClosedPrice(string positionId, [FromBody] PriceBody b, CancellationToken ct) => Run(async () => { await paper.PriceCloseAsync(positionId, b.Debit, CancellationToken.None, b.PnlUsd, b.Note); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>El trader revisó una inconsistencia con la cuenta. No se levanta si la cuenta no coincide.</summary>
     [HttpPost("Paper/Unblock")]
     public Task<IActionResult> PaperUnblock(CancellationToken ct) => Run(async () => { await paper.UnblockAsync(CancellationToken.None); return await paper.ViewAsync(ct); }, true);
 
-    public record PriceBody(double? Debit);
+    public record PriceBody(double? Debit, double? PnlUsd, string? Note);
     public record OutsideBody(double? Debit);
     public record LessonBody(string PositionId, string? Text);
 }

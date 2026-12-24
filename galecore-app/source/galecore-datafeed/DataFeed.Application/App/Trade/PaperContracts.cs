@@ -10,8 +10,8 @@ public record PaperCheck(string Name, bool Ok, string Detail);
 /// <summary>Un paso del ciclo. Outcome: ok, no (decidió no operar), stop (un control lo frenó), error.</summary>
 public record PaperEvent(DateTime At, string RunId, string Step, string Outcome, string Title, string? Detail, List<PaperCheck>? Checks = null, string? PositionId = null, string? Actor = null);
 
-/// <summary>Una transición del libro: qué cambió, quién lo pidió («ciclo» si fue el reloj) y cuándo. Se escribe antes que el libro.</summary>
-public record PaperTransition(DateTime At, string Actor, List<string> Changes);
+/// <summary>Una transición del libro. Seq la numera: está aplicada si el libro llegó a ese número; si se repite, vale la última. Qué cambió, quién lo pidió («ciclo» si fue el reloj) y cuándo. Se escribe antes que el libro.</summary>
+public record PaperTransition(long Seq, DateTime At, string Actor, List<string> Changes);
 
 public record PaperMark(DateTime At, double Pnl, double Spot);
 
@@ -21,12 +21,19 @@ public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string 
     public string? Lesson { get; init; }
     /// <summary>Riesgos de vencimiento o asignación en el último seguimiento.</summary>
     public List<PaperAlert> Alerts { get; init; } = new();
+    /// <summary>Último día (Nueva York) en que IBKR confirmó la posición pata por pata.</summary>
+    public string? HeldOn { get; init; }
+    /// <summary>La cuenta mostró otra cosa (asignación, cierre afuera): el resultado ya no se puede deducir del cierre de SPY.</summary>
+    public string? Doubt { get; init; }
+    /// <summary>Por qué el resultado lo cargó el trader en dólares y no sale de un precio de cierre.</summary>
+    public string? ResultNote { get; init; }
 }
 
 /// <summary>Orden enviada y todavía sin resultado definitivo. Mientras exista no se manda otra.</summary>
 public record PaperOrder(string Ref, string Kind, DateTime SentAt, StructureView Structure, PaperThesis Thesis, string? PositionId, string State, string? Reason)
 {
     public List<string> Situations { get; init; } = new();
+    public DateTime? CancelAskedAt { get; init; }
 }
 
 /// <summary>
@@ -41,6 +48,7 @@ public record PaperTicket(string Id, string Kind, DateTime CreatedAt, DateTime E
 
 public record PaperBook
 {
+    public long Seq { get; init; }
     public bool Enabled { get; init; }
     public string Broker { get; init; } = SimulatedBroker.Id;
     public DateTime? EnabledAt { get; init; }
@@ -76,6 +84,8 @@ public record OrderResult(string State, double? Credit, string? Ref, string? Mes
 {
     /// <summary>La orden cambió fuera de GaleCore: otro límite, o una ejecución peor que el confirmado.</summary>
     public string? Altered { get; init; }
+    /// <summary>Terminó, pero IBKR ya no puede probar cómo: lo tiene que comprobar el trader.</summary>
+    public string? Doubt { get; init; }
 }
 
 public record BrokerStatus(string Id, string Name, bool Ready, string Detail);

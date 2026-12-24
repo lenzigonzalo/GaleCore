@@ -20,6 +20,7 @@ ACCOUNT = re.compile(r"^DU[A-Z]?\d{5,9}$")
 REFERENCE = re.compile(r"^GCT-[0-9a-f]{12}$")
 MAX_LOSS_USD, COST_PER_CONTRACT, MAX_ORDERS_PER_DAY, CLIENT_ID = 500.0, 0.65, 8, 57
 FINAL = {"filled", "cancelled", "rejected"}
+DONE = {"Filled", "Cancelled", "ApiCancelled", "Inactive"}   # estados de IBKR en los que la orden ya no está viva
 LINK_LOST, LINK_BACK = {1100, 2110}, {1101, 1102}   # avisos de TWS: perdió o recuperó su conexión con IBKR
 RESOLVE_AFTER = timedelta(minutes=2)
 # Tope total de cada pedido, en segundos, siempre menor que la espera de la API (IbkrPaperBroker.cs): el puente termina y contesta antes de que la API corte.
@@ -101,7 +102,7 @@ class Bridge:
 
     def check_account(self) -> str | None:
         """None si la sesión es exactamente la cuenta paper fijada."""
-        if not self.ib.isConnected(): return self.problem or "sin conexión con TWS"
+        if not self.ib.isConnected(): self.nudge.set(); return self.problem or "sin conexión con TWS"
         accounts = [a for a in self.ib.managedAccounts() if a]
         if any(not ACCOUNT.match(a) for a in accounts): return "la sesión de TWS no es paper: no se opera"
         pin = self.pinned()
@@ -111,7 +112,7 @@ class Bridge:
         return None
 
     async def connect_loop(self):
-        """Conectado, duerme hasta que TWS se corta. Desconectado, reintenta cada 15 s, 30 y después 60; un pedido de la API lo despierta antes."""
+        """Conectado, duerme hasta que TWS se corta. Desconectado, reintenta a los 15, 30 y 60 s y después sólo cuando la API pide algo."""
         wait = 15
         while True:
             self.nudge.clear()
@@ -128,14 +129,12 @@ class Bridge:
                     log.info("sin conexión: %s", type(e).__name__)
             if self.ib.isConnected(): await self.nudge.wait(); await asyncio.sleep(2); continue
             await asyncio.sleep(5)   # piso entre intentos, aunque lo despierten
-            self.nudge.clear()
-            try: await asyncio.wait_for(self.nudge.wait(), wait - 5)
+            try: await asyncio.wait_for(self.nudge.wait(), wait - 5 if wait <= 60 else None)
             except asyncio.TimeoutError: pass
-            wait = min(60, wait * 2)
+            wait = min(120, wait * 2)
 
     def status(self) -> dict:
         bad = self.check_account()
-        if not self.ib.isConnected(): self.nudge.set()
         return {"ready": bad is None, "detail": bad or f"Conectado, cuenta paper terminada en {self.pinned()[-3:]}"}
 
     async def holdings(self) -> tuple[dict, float]:
@@ -159,7 +158,7 @@ class Bridge:
         """Órdenes vivas de SPY en la cuenta, también las cargadas a mano en TWS."""
         try: rows = await ask(self.ib.reqAllOpenOrdersAsync())
         except Exception as e: raise Rejected("IBKR no contestó las órdenes") from e
-        return [t for t in rows or [] if t.contract.symbol == "SPY" and t.order.account in ("", self.pinned()) and t.orderStatus.status not in ("Filled", "Cancelled", "ApiCancelled", "Inactive")]
+        return [t for t in rows or [] if t.contract.symbol == "SPY" and t.order.account in ("", self.pinned()) and t.orderStatus.status not in DONE]
 
     async def account(self) -> dict:
         try: (held, shares), orders = await self.holdings(), await self.open_orders()
@@ -169,7 +168,11 @@ class Bridge:
 
     # --- registro ---------------------------------------------------------------------------------------------------------------------
     def save(self, ref: str, **change):
-        self.ledger[ref] = {**self.ledger.get(ref, {}), **change}
+        was = self.ledger.get(ref, {}); now = {**was, **change}
+        if any(was.get(k) != now.get(k) for k in ("state", "credit", "altered", "doubt")):   # el registro guarda el último estado; la historia, todos
+            with open(self.folder / "ibkr-orders-history.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "ref": ref, **{k: now.get(k) for k in ("state", "credit", "message", "altered", "doubt")}}, ensure_ascii=False) + "\n")
+        self.ledger[ref] = now
         tmp = self.ledger_file.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(self.ledger, f, ensure_ascii=False, indent=1); f.flush(); os.fsync(f.fileno())
@@ -177,7 +180,7 @@ class Bridge:
 
     def view(self, ref: str) -> dict:
         e = self.ledger[ref]
-        return {"state": e["state"], "credit": e.get("credit"), "message": e.get("message"), "altered": e.get("altered")}
+        return {"state": e["state"], "credit": e.get("credit"), "message": e.get("message"), "altered": e.get("altered"), "doubt": e.get("doubt")}
 
     @asynccontextmanager
     async def turn(self):
@@ -190,7 +193,7 @@ class Bridge:
     # --- órdenes ----------------------------------------------------------------------------------------------------------------------
     async def submit(self, raw: dict) -> dict:
         try: return await self._submit(raw)
-        except Rejected as e: return {"state": "rejected", "credit": None, "message": str(e)}
+        except Rejected as e: return {"state": "unknown" if raw.get("reference") in self.ledger else "rejected", "credit": None, "message": str(e)}
 
     async def _submit(self, raw: dict) -> dict:
         async with self.turn():
@@ -260,18 +263,29 @@ class Bridge:
         """Alguien cambió la orden fuera de GaleCore. Queda anotado y la API frena las entradas."""
         if self.ledger[ref].get("altered") != text: log.info("orden alterada %s: %s", ref, text); self.save(ref, altered=text)
 
+    def compare(self, ref: str, trade):
+        """Límite y cantidad de la orden contra lo que confirmó el trader, también si ya terminó."""
+        limit, price, size = self.ledger[ref]["order"]["limitCredit"], trade.order.lmtPrice, getattr(trade.order, "totalQuantity", 1)
+        if price is not None and abs(float(price)) < 1000 and abs(float(price) + limit) > 0.005: self.alter(ref, f"el límite cambió fuera de GaleCore: de {limit:.2f} a {-float(price):.2f}")
+        if size and 1 < float(size) < 1e6: self.alter(ref, f"la cantidad cambió fuera de GaleCore: de 1 a {float(size):g}")
+
     def read_trade(self, ref: str, trade) -> dict:
-        s, limit = trade.orderStatus, self.ledger[ref]["order"]["limitCredit"]
-        fills = list(getattr(trade, "fills", None) or [])
+        """Lo que dice la orden. Si terminó y no trae con qué probar cómo, no concluye nada: lo hace `recover`."""
+        s, fills = trade.orderStatus, list(getattr(trade, "fills", None) or [])
         errors = [f"{e.errorCode}: {e.message}"[:200] for e in trade.log if e.errorCode]
-        if s.status not in ("Filled", "Cancelled", "ApiCancelled") and trade.order.lmtPrice is not None and abs(float(trade.order.lmtPrice) + limit) > 0.005:
-            self.alter(ref, f"el límite cambió fuera de GaleCore: de {limit:.2f} a {-float(trade.order.lmtPrice):.2f}")
-        if s.status == "Filled" and s.remaining == 0: self.finish(ref, round(-float(s.avgFillPrice), 4))
+        refused = any(e.startswith(("201", "202: Order rejected", "321")) for e in errors)
+        self.compare(ref, trade)
+        if s.status == "Filled":
+            if s.remaining == 0 and s.avgFillPrice: self.finish(ref, round(-float(s.avgFillPrice), 4))
+            elif not self.from_fills(ref, fills): self.save(ref, state="unknown", message="IBKR la da por ejecutada: falta el precio")
         elif s.status in ("Cancelled", "ApiCancelled"):
             if fills or s.filled:
                 if not self.from_fills(ref, fills): self.save(ref, state="partial", message="se canceló con una parte ejecutada: revisá las patas en TWS")
-            else: self.save(ref, state="rejected" if any(e.startswith(("201", "202: Order rejected", "321")) for e in errors) else "cancelled", message=errors[-1] if errors else None)
-        elif s.status in ("Submitted", "PreSubmitted", "PendingCancel"): self.save(ref, state="working", message=None)
+            elif s.filled is not None or refused: self.save(ref, state="rejected" if refused else "cancelled", message=errors[-1] if errors else None)
+        elif s.status == "Inactive":
+            if refused: self.save(ref, state="rejected", message=errors[-1])
+            elif self.ledger[ref]["state"] != "partial": self.save(ref, state="unknown", message=errors[-1] if errors else "IBKR la dejó inactiva")
+        elif s.status in ("Submitted", "PreSubmitted", "PendingCancel", "ValidationError"): self.save(ref, state="working", message=errors[-1] if errors and s.status == "ValidationError" else None)
         elif errors: self.save(ref, state="unknown", message=errors[-1])
         return self.ledger[ref]
 
@@ -282,11 +296,29 @@ class Bridge:
         if bad := self.check_account(): return {"state": "unknown", "credit": None, "message": bad}
         trade = next((t for t in self.ib.trades() if t.order.orderRef == ref), None)
         if trade is not None: self.read_trade(ref, trade)
-        if self.ledger[ref]["state"] not in FINAL and trade is None: await self.recover(ref)
+        if self.ledger[ref]["state"] not in FINAL and (trade is None or trade.orderStatus.status in DONE): await self.recover(ref)
         return self.view(ref)
 
+    def by_positions(self, ref: str, held: dict, shares: float) -> bool:
+        """Con prueba de que se ejecutó, el resultado sale de la cuenta. True si la cuenta muestra exactamente eso."""
+        o = self.ledger[ref]["order"]
+        if shares: return False
+        if o["closing"]:
+            if held: return False
+            self.save(ref, state="filled", credit=None, message="IBKR ya no tiene la posición; no informa el precio de cierre"); return True
+        if {k: v[0] for k, v in held.items()} != self.whole(o): return False
+        # El costo medio de IBKR ya descuenta comisiones y la API las resta aparte: se devuelven para no contarlas dos veces.
+        credit = round(-sum(q * cost for q, cost in held.values()) / 100 + COST_PER_CONTRACT * len(o["legs"]) / 100, 4)
+        if credit < o["limitCredit"] - 0.02: self.alter(ref, f"se ejecutó cerca de {credit:.2f}, peor que el límite confirmado de {o['limitCredit']:.2f}")
+        self.save(ref, state="filled", credit=credit, message="precio estimado con el costo medio de IBKR"); return True
+
+    @staticmethod
+    def whole(o: dict) -> dict:
+        """Las patas que tiene la cuenta con la posición abierta."""
+        return {(o["expiration"], l["right"], l["strike"]): (1 if l["side"] == "BUY" else -1) * (-1 if o["closing"] else 1) for l in o["legs"]}
+
     async def recover(self, ref: str):
-        """Tras un reinicio: ejecuciones de cada pata, órdenes vivas y órdenes terminadas, en ese orden."""
+        """Tras un corte: ejecuciones de cada pata, órdenes vivas, órdenes terminadas y posiciones, en ese orden."""
         try:
             fills = [f for f in await ask(self.ib.reqExecutionsAsync()) if f.execution.orderRef == ref]
             if self.from_fills(ref, fills): return
@@ -294,9 +326,17 @@ class Bridge:
             if alive is not None: self.read_trade(ref, alive); return
             if fills: self.save(ref, state="partial", message="hay patas ejecutadas y otras no: revisalo en TWS"); return
             done = next((t for t in await ask(self.ib.reqCompletedOrdersAsync(False)) if t.order.orderRef == ref), None)
-            if done is not None and done.orderStatus.status in ("Cancelled", "ApiCancelled"): self.save(ref, state="cancelled", message=None); return
+            if done is not None:
+                self.compare(ref, done); some = getattr(done.order, "filledQuantity", None)
+                if done.orderStatus.status in ("Cancelled", "ApiCancelled") and self.ledger[ref]["state"] != "partial":
+                    if some and 0 < float(some) < 1e6: self.save(ref, state="partial", message="se canceló con una parte ejecutada: revisá las patas en TWS")
+                    else: self.save(ref, state="cancelled", message=None)
+                    return
+                if done.orderStatus.status == "Filled":
+                    if not self.by_positions(ref, *await self.holdings()): self.save(ref, state="unknown", message="IBKR la da por ejecutada y la cuenta no coincide: revisala en TWS")
+                    return
         except Exception as e: log.info("recuperación: %s", type(e).__name__)
-        if self.ledger[ref]["state"] != "partial": self.save(ref, state="unknown", message="IBKR no informa esa orden: revisala en TWS")
+        if self.ledger[ref]["state"] != "partial": self.save(ref, state="unknown", message=self.ledger[ref].get("message") or "IBKR no informa esa orden: revisala en TWS")
 
     async def resolve(self, ref: str) -> dict:
         """Destraba una orden sin confirmar, a pedido del trader y sólo con lo que IBKR muestra: órdenes vivas, ejecuciones y posiciones. Si no alcanza, sigue igual."""
@@ -315,31 +355,36 @@ class Bridge:
         if sent and datetime.now(timezone.utc) - datetime.fromisoformat(sent) < RESOLVE_AFTER: return stay("se envió hace menos de dos minutos: esperá")
         if any(t.order.orderRef == ref for t in await self.open_orders()): return stay("la orden sigue viva en IBKR: cancelala")
         fills = [f for f in await ask(self.ib.reqExecutionsAsync()) if f.execution.orderRef == ref]
-        if e is None:
-            # El puente anota cada orden antes de mandarla: si no está anotada y IBKR no la conoce, nunca salió.
-            return stay("IBKR informa ejecuciones de una orden que el puente no registra: revisalo en TWS") if fills else {"state": "rejected", "credit": None, "message": "nunca salió: ni el puente ni IBKR la registran"}
         held, shares = await self.holdings()
         if shares: return stay(f"la cuenta tiene {shares:g} acciones de SPY: revisalo en TWS")
-        o = e["order"]; sign = lambda l: 1 if l["side"] == "BUY" else -1
-        partial = bool(fills) or e["state"] == "partial"
+        if e is None:
+            # El puente anota cada orden antes de mandarla: si tiene su registro, no está y IBKR no la conoce, nunca salió.
+            if fills or held: return stay("el puente no registra esa orden y la cuenta tiene movimientos u opciones de SPY: revisalo en TWS")
+            return {"state": "rejected", "credit": None, "message": "nunca salió: ni el puente ni IBKR la registran", "doubt": None if self.ledger_file.exists() else "el puente no tiene su registro de órdenes: comprobá en TWS que no se haya ejecutado"}
+        o = e["order"]; partial = bool(fills) or e["state"] == "partial"
         if fills and self.from_fills(ref, fills): return self.view(ref)   # el precio exacto, antes que el costo medio
-        # Lo que tendría la cuenta si la orden se hubiera ejecutado (apertura) o si no se hubiera ejecutado (cierre).
-        whole = {(o["expiration"], l["right"], l["strike"]): sign(l) * (-1 if o["closing"] else 1) for l in o["legs"]}
-        has_all, has_none = {k: v[0] for k, v in held.items()} == whole, not held
+        has_all, has_none = not shares and {k: v[0] for k, v in held.items()} == self.whole(o), not held
         if not has_all and not has_none: return stay("las posiciones de IBKR no coinciden con la orden: revisalas en TWS")
-        if has_all == o["closing"]: self.save(ref, state="cancelled", message="se había ejecutado una parte y ya no está: ese resultado no quedó registrado" if partial else "IBKR no tiene la orden ni cambió la posición: no se ejecutó")
-        elif o["closing"]: self.save(ref, state="filled", credit=None, message="IBKR ya no tiene la posición; no informa el precio de cierre")
-        else: self.save(ref, state="filled", credit=round(-sum(q * cost for q, cost in held.values()) / 100, 4), message="precio según el costo medio de IBKR, comisiones incluidas")
+        if has_all != o["closing"]: self.by_positions(ref, held, shares)
+        elif partial: self.save(ref, state="cancelled", message="se había ejecutado una parte y ya no está", doubt="se ejecutó una parte y ese resultado no quedó registrado: buscalo en TWS")
+        elif not o["closing"] and e.get("day") != self.today() and not await self.proved_cancelled(ref):
+            # IBKR sólo informa ejecuciones del día: pudo abrirse y cerrarse sin que se vea.
+            self.save(ref, state="cancelled", message="no hay posición y ya no se puede saber si se ejecutó", doubt="la orden es de una rueda anterior y IBKR ya no informa si se ejecutó: comprobalo en TWS")
+        else: self.save(ref, state="cancelled", message="IBKR no tiene la orden ni cambió la posición: no se ejecutó")
         log.info("resuelta por posiciones: %s %s", ref, self.ledger[ref]["state"])
         return self.view(ref)
+
+    async def proved_cancelled(self, ref: str) -> bool:
+        return any(t.order.orderRef == ref and t.orderStatus.status in ("Cancelled", "ApiCancelled") for t in await ask(self.ib.reqCompletedOrdersAsync(False)))
 
     async def cancel(self, ref: str) -> dict:
         try:
             async with self.turn():
                 r = await self.refresh(ref)
-                if r["state"] != "working": return r
-                trade = next((t for t in self.ib.trades() if t.order.orderRef == ref), None)
-                if trade is None: return {**r, "message": "la orden sigue viva y este puente no puede cancelarla: hacelo en TWS"}
+                if r["state"] in FINAL or self.check_account(): return r
+                # Se cancela toda orden que IBKR tenga viva, aunque su estado sea dudoso.
+                trade = next((t for t in self.ib.trades() if t.order.orderRef == ref and t.order.orderId and t.orderStatus.status not in DONE), None)
+                if trade is None: return {**r, "message": "la orden sigue viva y este puente no puede cancelarla: hacelo en TWS"} if r["state"] == "working" else r
                 self.ib.cancelOrder(trade.order)
                 for _ in range(40):
                     if self.read_trade(ref, trade)["state"] in FINAL or left(1) < 1: break

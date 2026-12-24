@@ -113,11 +113,12 @@ public static class PaperAccount
 
     /// <summary>
     /// Cómo se cierra una posición vencida. Close=false: hay que esperar. Debit=null: se cierra sin resultado. Con cuenta, sólo si IBKR confirma que no
-    /// quedan opciones ni acciones; y si SPY cerró entre los strikes, el precio teórico no dice qué entregó IBKR.
+    /// quedan opciones ni acciones y además confirmó la posición hasta el vencimiento (<paramref name="heldToExpiry"/>); y si SPY cerró entre los strikes, el precio teórico no dice qué entregó IBKR.
     /// </summary>
-    public static (bool Close, double? Debit, string Detail) Settle(ShadowPosition p, double? spyClose, AccountCheck account)
+    public static (bool Close, double? Debit, string Detail) Settle(ShadowPosition p, double? spyClose, AccountCheck account, bool heldToExpiry)
     {
         if (account.State is not ("no_aplica" or "vencida")) return (false, null, account.State == "igual" ? "Venció e IBKR todavía la muestra." : account.Detail);
+        if (account.State == "vencida" && !heldToExpiry) return (true, null, "Ya no está en IBKR y no se pudo confirmar que siguiera abierta hasta el vencimiento. Cargá el resultado que figura en TWS.");
         if (spyClose is not double at) return (false, null, "Venció y falta el cierre de SPY de esa fecha.");
         double debit = OptionPayoff.Debit(p.Legs.Select(l => (l.Side, l.Type, l.Strike)), at);
         int shares = p.Legs.Where(l => l.Type == "CALL" ? at > l.Strike : at < l.Strike).Sum(l => (l.Side == "BUY" ? 1 : -1) * (l.Type == "CALL" ? 1 : -1));
@@ -159,13 +160,13 @@ public static class PaperAccount
             Of(link),
             Of(entryBlocked ?? (phase != "abierto" ? "El mercado está cerrado." : null)),
             Of(readOnly ?? (b.Open == null ? "No hay posición abierta." : open!.CloseBlocked)),
-            Of(readOnly ?? (b.Pending == null ? "No hay ninguna orden en curso." : link)));
+            Of(readOnly ?? (b.Pending == null ? "No hay ninguna orden en curso." : b.Pending.State == "partial" ? "Se ejecutó una parte: resolvela en TWS." : link)));
     }
 
-    public static PaperOpenState OpenState(PaperPosition o, PaperBook b, BrokerStatus broker, AccountCheck account, string phase, DateTime now)
+    public static PaperOpenState OpenState(PaperPosition o, PaperBook b, BrokerStatus broker, AccountCheck account, string phase, DateTime now, string? noPrices = null)
     {
         int? age = o.Position.LastValuedAt is DateTime v ? (int)(now - v).TotalSeconds : null;
-        string? blocked = phase != "abierto" ? "El mercado está cerrado." : b.Pending != null ? "Hay una orden en curso." : !broker.Ready ? $"{broker.Name}: {broker.Detail}." : !account.Ok ? account.Detail : null;
+        string? blocked = phase != "abierto" ? "El mercado está cerrado." : b.Pending != null ? "Hay una orden en curso." : !broker.Ready ? $"{broker.Name}: {broker.Detail}." : !account.Ok ? account.Detail : o.Position.ValuationProblems?.FirstOrDefault() is { } p ? $"Sin precio para cerrar: {p}." : noPrices;
         return new(o.Position.MaxRisk, "Precios de mercado leídos por GaleCore", age, age is not int a || a > ValuationLife.TotalSeconds, blocked == null, blocked);
     }
 }

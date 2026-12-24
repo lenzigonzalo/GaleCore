@@ -20,13 +20,13 @@ public sealed partial class TradePaperAccountTests : IDisposable
         public bool NeedsConfirmation => true;
         public BrokerAccount Account = new(true, null, new());
         public OrderResult Next = new("unknown", null, null, "sin datos");
-        public int Submitted;
+        public int Submitted, Cancels;
         public bool Up = true, Crash;
         public double Limit;
         public Task<BrokerStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new BrokerStatus(BrokerId, "IBKR Paper", Up, Up ? "" : "sin conexión"));
         public Task<OrderResult> SubmitAsync(string r, StructureView s, bool closing, CancellationToken ct) { Submitted++; Limit = s.Credit; return Crash ? throw new HttpRequestException("corte") : Task.FromResult(Next); }
         public Task<OrderResult> PollAsync(string r, CancellationToken ct) => Task.FromResult(Next);
-        public Task<OrderResult> CancelAsync(string r, CancellationToken ct) => Task.FromResult(Next);
+        public Task<OrderResult> CancelAsync(string r, CancellationToken ct) { Cancels++; return Task.FromResult(Next); }
         public Task<OrderResult> ResolveAsync(string r, CancellationToken ct) => Task.FromResult(Next);
         public Task<BrokerAccount?> AccountAsync(CancellationToken ct) => Task.FromResult<BrokerAccount?>(Account);
     }
@@ -212,12 +212,13 @@ public sealed partial class TradePaperAccountTests : IDisposable
     public void Vencida_se_liquida_solo_si_la_cuenta_quedo_limpia_y_el_precio_se_conoce()
     {
         var p = Position(Now).Position; AccountCheck A(string s) => new(s, "x", Now);
-        Assert.Equal((true, 0.0), (PaperAccount.Settle(p, 710, A("vencida")).Close, PaperAccount.Settle(p, 710, A("vencida")).Debit));
-        Assert.Equal(5.0, PaperAccount.Settle(p, 690, A("vencida")).Debit);
-        Assert.True(PaperAccount.Settle(p, 697, A("vencida")) is { Close: true, Debit: null });   // entre strikes: no se inventa el resultado
-        Assert.Equal(3.0, PaperAccount.Settle(p, 697, A("no_aplica")).Debit);
-        foreach (var s in new[] { "igual", "acciones", "sin_confirmar", "distinta", "orden_ajena" }) Assert.False(PaperAccount.Settle(p, 710, A(s)).Close, s);
-        Assert.False(PaperAccount.Settle(p, null, A("vencida")).Close);
+        Assert.Equal((true, 0.0), (PaperAccount.Settle(p, 710, A("vencida"), true).Close, PaperAccount.Settle(p, 710, A("vencida"), true).Debit));
+        Assert.Equal(5.0, PaperAccount.Settle(p, 690, A("vencida"), true).Debit);
+        Assert.True(PaperAccount.Settle(p, 697, A("vencida"), true) is { Close: true, Debit: null });   // entre strikes: no se inventa el resultado
+        Assert.Equal(3.0, PaperAccount.Settle(p, 697, A("no_aplica"), true).Debit);
+        foreach (var s in new[] { "igual", "acciones", "sin_confirmar", "distinta", "orden_ajena" }) Assert.False(PaperAccount.Settle(p, 710, A(s), true).Close, s);
+        Assert.False(PaperAccount.Settle(p, null, A("vencida"), true).Close);
+        Assert.True(PaperAccount.Settle(p, 710, A("vencida"), false) is { Close: true, Debit: null });   // nadie vio que siguiera abierta
     }
 
     [Fact]
@@ -227,7 +228,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
         broker.Account = new(false, "sin conexión", new()); await c.RunAsync(false, null, default); Assert.True(c.HasWork); Assert.Null((await c.ViewAsync(default)).Book.Blocked);
         broker.Account = new(true, null, new(), 100); await c.RunAsync(false, null, default); Assert.True(c.HasWork);
         broker.Account = new(true, null, new()); await c.RunAsync(false, null, default); Assert.False(c.HasWork);
-        var v = await c.ViewAsync(default); Assert.Equal(-359.3, v.Book.Closed.Single().Position.RealizedPnl!.Value, 1); Assert.Equal("acciones", v.Book.Blocked!.State);
+        var v = await c.ViewAsync(default); Assert.Null(v.Book.Closed.Single().Position.RealizedPnl); Assert.Equal("acciones", v.Book.Blocked!.State);
     }
 
     [Fact]
