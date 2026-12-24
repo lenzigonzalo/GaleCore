@@ -4,12 +4,14 @@ Entra por stdin un JSON con las estructuras de la propuesta; trae de GaleCore la
 cotización de cada pata (market_data.quote, símbolo streamer). Sólo lee: no consulta otras fuentes ni toca la cuenta.
 Imprime JSON; `ok` es false si algún número no coincide, si una estructura no tiene cotización usable o si su riesgo máximo
 no se puede verificar (vencimientos distintos, pérdida sin tope, riesgo sin declarar): lo no verificable nunca se aprueba.
+Tampoco se aprueba una cotización sin hora, con hora futura o vieja (BF-0039). Con el mercado cerrado `ok` sólo confirma los
+números de la última rueda: `operable_ahora` dice si además se puede operar.
 
 Entrada:
   {"underlying": "SPY", "structures": [{"id": "A", "legs": [{"expiration": "2026-11-20", "strike": 700,
    "right": "put", "side": "sell", "qty": 1}, ...], "kind": "credit"|"debit", "price": 0.95,
    "fill": "natural"|"mid", "max_risk_usd": 405}]}
-Para pruebas sin red: --chain <cadena.json> --quotes <{streamer: {bidPrice, askPrice, retrieved_at}}.json> [--now ISO].
+Para pruebas sin red: --chain <cadena.json> --quotes <{streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, retrieved_at}}.json> [--now ISO].
 """
 import argparse
 import json
@@ -17,13 +19,17 @@ import math
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from galecore_ai.application.market_clock import session
 
 NY = ZoneInfo('America/New_York')
 PRICE_TOL = 0.005   # redondeo a centavos del medio
 RISK_TOL = 1.0      # USD
+MAX_AGE = timedelta(minutes=15)   # con el mercado abierto, desde la última hora de mercado; en la foto del 18/12/2026 el atraso máximo fue de 4,1 min
+CLOCK_SKEW = timedelta(seconds=5)   # diferencia tolerada entre el reloj de esta máquina y el del mercado
 CLI = [sys.executable, '-B', '-m', 'galecore_ai.adapters.cli', 'galecore', 'get']
 
 
@@ -52,7 +58,21 @@ def fetch_quote(streamer, folder):
         return None
     rows = json.loads(out.read_text(encoding='utf-8-sig')).get('data') or []
     row = rows[0] if rows else {}
-    return {'bidPrice': row.get('bidPrice'), 'askPrice': row.get('askPrice'), 'retrieved_at': retrieved}
+    quote = {**{k: row.get(k) for k in ('bidPrice', 'askPrice', 'bidTime', 'askTime')}, 'retrieved_at': retrieved}
+    if not market_ms(quote):   # Tastytrade no manda la hora en la cotización de una opción; sí en sus griegas
+        out = Path(folder) / f'{streamer}.greeks.json'
+        galecore('market_data.option_greeks', streamer, out)
+        rows = (json.loads(out.read_text(encoding='utf-8-sig')).get('data') or []) if out.is_file() else []
+        quote['greeksTime'] = rows[0].get('time') if rows else None
+    return quote
+
+
+def market_ms(quote):
+    """Hora del mercado en epoch ms: la de la compra o la venta o, si no vino, la de las griegas; None si no hay ninguna (0 = no vino)."""
+    for keys in (('bidTime', 'askTime'), ('greeksTime',)):
+        if times := [t for t in (quote.get(k) for k in keys) if number(t) and t > 0]:
+            return max(times)
+    return None
 
 
 def find_streamer(chain, leg):
@@ -78,15 +98,40 @@ def usable(quote):
 
 
 def market_open(now):
-    ny = now.astimezone(NY)
-    return ny.weekday() < 5 and (9, 30) <= (ny.hour, ny.minute) < (16, 0)
+    hours = session(now.astimezone(NY).date())   # None en feriado o fin de semana; contempla los días cortos
+    return bool(hours) and hours[0] <= now < hours[1]
+
+
+def last_open(now):
+    """Apertura de la última rueda que ya empezó."""
+    day = now.astimezone(NY).date()
+    while not (hours := session(day)) or hours[0] > now:
+        day -= timedelta(days=1)
+    return hours[0]
+
+
+def stale(quote, now):
+    """Por qué la hora de la cotización no sirve, o None. Cuenta la hora del mercado, no sólo la de la consulta."""
+    try:
+        asked = datetime.fromisoformat(quote['retrieved_at'])
+        changed = datetime.fromtimestamp(market_ms(quote) / 1000, UTC)
+        if asked.tzinfo is None:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return 'cotización sin hora'
+    if max(asked, changed) > now + CLOCK_SKEW:
+        return 'cotización con hora futura'
+    is_open = market_open(now)
+    if asked < now - MAX_AGE or changed < (now - MAX_AGE if is_open else last_open(now)):
+        return f"cotización vieja (hora de mercado {changed.astimezone(NY):%Y-%m-%d %H:%M} NY)"
+    return None
 
 
 def row(field, declared, galecore_value, ok):
     return {'campo': field, 'declarado': declared, 'galecore': galecore_value, 'estado': 'ok' if ok else 'difiere'}
 
 
-def check_structure(s, chain, get_quote):
+def check_structure(s, chain, get_quote, clock):
     out = {'id': s.get('id'), 'filas': [], 'ok': False, 'motivo': None}
     if why := malformed(s):
         out['motivo'] = f'sin propuesta: {why}'
@@ -104,7 +149,7 @@ def check_structure(s, chain, get_quote):
             return out
         out['filas'].append(row(label, 'existe', streamer, True))
         quote = get_quote(streamer)
-        bad = usable(quote)
+        bad = usable(quote) or stale(quote, clock())
         if bad:
             out['motivo'] = f'sin propuesta: {label}: {bad}'
             return out
@@ -190,21 +235,23 @@ def max_risk(s, net, shares):
     return max(0.0, -(worst + net)) * shares * legs[0]['qty'], None
 
 
-def run(payload, chain, get_quote, now):
-    structures = [check_structure(s, chain, get_quote) for s in payload['structures']]
-    return {'ok': bool(structures) and all(s['ok'] for s in structures), 'estructuras': structures,
-            'hora_consulta_ny': now.astimezone(NY).strftime('%Y-%m-%d %H:%M:%S'), 'mercado_abierto': market_open(now),
+def run(payload, chain, get_quote, now=None):
+    clock = (lambda: now) if now else (lambda: datetime.now(UTC))   # en vivo, la hora de cada pata: se consultan después de arrancar
+    structures = [check_structure(s, chain, get_quote, clock) for s in payload['structures']]
+    ok, end = bool(structures) and all(s['ok'] for s in structures), clock()
+    return {'ok': ok, 'operable_ahora': ok and market_open(end), 'estructuras': structures,
+            'hora_consulta_ny': end.astimezone(NY).strftime('%Y-%m-%d %H:%M:%S'), 'mercado_abierto': market_open(end),
             'faltantes': [{'id': s['id'], 'motivo': s['motivo']} for s in structures if s['motivo']]}
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--chain', type=Path, help='prueba sin red: cadena ya traída')
-    p.add_argument('--quotes', type=Path, help='prueba sin red: {streamer: {bidPrice, askPrice, retrieved_at}}')
+    p.add_argument('--quotes', type=Path, help='prueba sin red: {streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, retrieved_at}}')
     p.add_argument('--now', help='prueba: hora ISO en lugar de la actual')
     a = p.parse_args()
     payload = json.loads(sys.stdin.read())
-    now = datetime.fromisoformat(a.now) if a.now else datetime.now(UTC)
+    now = datetime.fromisoformat(a.now) if a.now else None
     with tempfile.TemporaryDirectory(prefix='check-propuesta-') as folder:
         if a.chain:
             chain = json.loads(a.chain.read_text(encoding='utf-8-sig'))
