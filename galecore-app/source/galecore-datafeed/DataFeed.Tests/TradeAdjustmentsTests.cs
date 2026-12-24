@@ -1,4 +1,12 @@
+using System.Text.Json;
 using DataFeed.Application.App.Trade;
+using DataFeed.Application.Data.Tastytrade.DividendHistory;
+using DataFeed.Infrastructure.Providers.Tastytrade;
+using MediatR;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace DataFeed.Tests;
@@ -52,8 +60,9 @@ public class TradeAdjustmentsTests
         var whole = TradeAdjustments.TotalReturn(Fix("TLT", bars, l));
         foreach (int cut in new[] { 19, 20, 21, 34 })
         {
-            var part = Fix("TLT", bars, l).Take(cut + 1).ToList();
-            Assert.Equal(whole.Take(cut + 1), TradeAdjustments.TotalReturn(part));
+            Assert.Equal(whole.Take(cut + 1), TradeAdjustments.TotalReturn(Fix("TLT", bars, l).Take(cut + 1).ToList()));
+            // Y corregida con lo que había esa noche: la lista ya trae pagos posteriores y no se usan.
+            Assert.Equal(whole.Take(cut + 1), TradeAdjustments.TotalReturn(TradeAdjustments.Apply("TLT", bars.Take(cut + 1).ToList(), l, bars[cut].Date, closed: true).Bars));
         }
         // La víspera, lo que se veía era el precio negociado y todavía ninguna distribución.
         Assert.Equal(0, Fix("TLT", bars, l)[19].Dividend);
@@ -98,12 +107,158 @@ public class TradeAdjustmentsTests
     {
         var (bars, notes) = TradeAdjustments.Apply("UUP", Uup, null, Today);
         Assert.True(bars[1].Doubtful);
-        Assert.True(bars[^1].Doubtful);
+        Assert.All(bars, b => Assert.True(b.Unconfirmed));
         Assert.NotEmpty(notes);
         Assert.Equal(29.7768, bars[1].Close);
-        Assert.True(Fix("UUP", Uup, new(new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc), new()))[^1].Doubtful);
+        Assert.True(Fix("UUP", Uup, new(new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Utc), new()))[^1].Unconfirmed);
         Assert.False(Fix("GLD", new[] { B("2026-12-21", 400, 402, 399, 401) }, List())[0].Doubtful);
     }
+
+    [Fact]
+    public void Un_pago_que_la_lista_de_hoy_todavia_no_trae_queda_en_duda()
+    {
+        var b = new[] { B("2026-12-16", 692, 699, 688, 696.15), B("2026-12-17", 705, 720, 704, 716.8035), B("2026-12-18", 717, 728, 715, 727.39) };
+        var list = new TradeDividendList(new(2026, 12, 18, 14, 0, 0, DateTimeKind.Utc), new() { new("2026-09-18", 1.9) });
+        Assert.True(Fix("SPY", b, list, "2026-12-18")[1].Doubtful);
+        // El medio centavo sí existe en cierres oficiales.
+        Assert.False(Fix("TLT", new[] { B("2026-10-07", 77, 77.5, 76.9, 77.145) }, List())[0].Doubtful);
+    }
+
+    [Fact]
+    public void Un_pago_futuro_no_toca_la_vela_viva_ni_una_que_no_es_la_vispera()
+    {
+        var l = List(("2026-12-18", 2.3365));
+        var live = new[] { B("2026-12-17", 716, 720, 714, 716.8035) };
+        Assert.Equal(716.8035, Fix("SPY", live, l, "2026-12-17")[0].Close);
+        Assert.Equal(719.14, TradeAdjustments.Apply("SPY", live, l, "2026-12-17", closed: true).Bars[0].Close, 4);
+        // Falta la semana del pago: la última vela que hay no es la víspera.
+        Assert.Equal(503.17, Fix("MSFT", new[] { B("2026-11-10", 500, 506, 498, 503.17), B("2026-11-20", 503, 507, 500, 505) }, List(("2026-11-19", 0.83)))[0].Close);
+    }
+
+    [Fact]
+    public void Un_renglon_repetido_no_se_suma_dos_veces()
+        => Assert.Equal(30.49, Fix("UUP", Uup, List(("2026-12-21", 0.71324), ("2026-12-21", 0.71324)))[1].Close, 3);
+
+    [Fact]
+    public void Una_lista_vacia_o_recortada_es_una_falla_salvo_que_la_fuente_insista()
+    {
+        var now = new DateTime(2026, 12, 24, 15, 0, 0, DateTimeKind.Utc);
+        var known = new TradeDividendList(now.AddDays(-1), new() { new("2026-09-18", 1.9), new("2026-12-18", 2.3) });
+        var shorter = new List<TradeDividend> { new("2026-12-18", 2.3) };
+        Assert.False(TradeMarket.Plausible("SPY", new(), null, now));
+        Assert.True(TradeMarket.Plausible("GLD", new(), null, now));
+        Assert.False(TradeMarket.Plausible("SPY", shorter, known, now));
+        Assert.True(TradeMarket.Plausible("SPY", shorter, known with { At = now.AddDays(-3) }, now));
+    }
+
+    [Fact]
+    public void La_practica_no_pierde_la_duda()
+    {
+        var own = B("2025-06-24", 600, 607, 599, 606.78);
+        Assert.True(TradeAdjustments.WithOwnClose(own, own with { Close = 604, Doubtful = true }) is { Unconfirmed: true, Doubtful: false, Close: 606.78 });
+        Assert.True(TradeAdjustments.WithOwnClose(own, own with { Unconfirmed = true }).Unconfirmed);
+        Assert.Equal(1.76, TradeAdjustments.WithOwnClose(own, own with { Dividend = 1.76 }).Dividend);
+    }
+
+    // ── La lista, con la fuente simulada ──
+
+    private sealed class Dividends(Func<string, CancellationToken, Task<List<DividendHistoryItem>>> answer) : IMediator
+    {
+        public int Calls;
+        public async Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref Calls);
+            var s = ((DividendHistoryRequest)(object)request).Symbol;
+            return (TResponse)(object)new DividendHistoryResponse(s, "t", DateTime.UtcNow, await answer(s, ct));
+        }
+        public Task Send<TRequest>(TRequest request, CancellationToken ct = default) where TRequest : IRequest => throw new NotSupportedException();
+        public Task<object?> Send(object request, CancellationToken ct = default) => throw new NotSupportedException();
+        public IAsyncEnumerable<TResponse> CreateStream<TResponse>(IStreamRequest<TResponse> request, CancellationToken ct = default) => throw new NotSupportedException();
+        public IAsyncEnumerable<object?> CreateStream(object request, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task Publish(object notification, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task Publish<TNotification>(TNotification notification, CancellationToken ct = default) where TNotification : INotification => throw new NotSupportedException();
+    }
+    private sealed class NoCandles : IDxLinkStreamingService
+    {
+        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => Task.FromResult<IReadOnlyList<JObject>>(new List<JObject>());
+        public Task SubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
+        public Task UnsubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
+        public Task SubscribeBatchAsync(IEnumerable<string> symbols, string[] eventTypes) => throw new NotSupportedException();
+        public Task UnsubscribeBatchAsync(IEnumerable<string> symbols, string[] eventTypes) => throw new NotSupportedException();
+    }
+
+    /// <summary>Historia guardada hasta ayer, con la víspera de un pago de 0,71324 restada diez ruedas atrás en UUP.</summary>
+    private static async Task WithMarket(Func<string, CancellationToken, Task<List<DividendHistoryItem>>> answer, Func<TradeMarket, Dividends, string, string, Task> check)
+    {
+        var dir = Directory.CreateTempSubdirectory("bf40").FullName;
+        try
+        {
+            var days = new List<string>();
+            for (var d = TradeMarket.TodayNy(DateTime.UtcNow).AddDays(-1); days.Count < 320; d = d.AddDays(-1)) if (d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) days.Insert(0, d.ToString("yyyy-MM-dd"));
+            Directory.CreateDirectory(Path.Combine(dir, "history"));
+            await File.WriteAllTextAsync(Path.Combine(dir, "history", "daily.json"), JsonSerializer.Serialize(TradeUniverse.All.ToDictionary(s => s.Symbol, s =>
+                days.Select((d, i) => B(d, 30, 30.5, 29.9, s.Symbol == "UUP" && i == 309 ? 30.49 - 0.71324 : 30.1)).ToList()), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            var mediator = new Dividends(answer);
+            using var services = new ServiceCollection().AddSingleton<IMediator>(mediator).BuildServiceProvider();
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Trade:DataDirectory"] = dir }).Build();
+            var market = new TradeMarket(services.GetRequiredService<IServiceScopeFactory>(), new NoCandles(), config, NullLogger<TradeMarket>.Instance) { DividendsTimeout = TimeSpan.FromSeconds(3) };
+            await check(market, mediator, dir, days[310]);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+    private static List<DividendHistoryItem> Paid(string ex, double amount) => new() { new(ex, (decimal)amount) };
+
+    [Fact]
+    public async Task El_mercado_repone_al_leer_y_guarda_lo_que_mando_el_proveedor()
+    {
+        string ex = "";
+        await WithMarket((s, _) => Task.FromResult(TradeAdjustments.NoDistributions.Contains(s) ? new() : Paid(s == "UUP" ? ex : "2023-01-03", 0.71324)), async (market, mediator, dir, day) =>
+        {
+            ex = day;
+            var (bars, _, notes) = await market.BarsAsync(CancellationToken.None);
+            Assert.Equal(30.49, bars["UUP"][309].Close, 3);
+            Assert.Equal(0.71324, bars["UUP"][310].Dividend);
+            Assert.DoesNotContain(bars.Values.SelectMany(b => b), b => b.Doubtful || b.Unconfirmed);
+            Assert.Empty(notes);
+            Assert.Equal(29, mediator.Calls);
+            Assert.Contains("29.77676", await File.ReadAllTextAsync(Path.Combine(dir, "history", "daily.json")));
+            Assert.True(File.Exists(Path.Combine(dir, "history", "dividends.json")));
+        });
+    }
+
+    [Fact]
+    public async Task Una_falla_de_un_simbolo_pone_en_duda_solo_a_ese()
+        => await WithMarket((s, _) => s == "UUP" ? throw new HttpRequestException("500") : Task.FromResult(TradeAdjustments.NoDistributions.Contains(s) ? new() : Paid("2023-01-03", 0.5)), async (market, _, _, _) =>
+        {
+            var (bars, _, notes) = await market.BarsAsync(CancellationToken.None);
+            Assert.True(bars["UUP"][309].Doubtful);
+            Assert.All(bars["UUP"], b => Assert.True(b.Unconfirmed));
+            Assert.DoesNotContain(bars.Where(k => k.Key != "UUP").SelectMany(k => k.Value), b => b.Doubtful || b.Unconfirmed);
+            Assert.Single(notes);
+        });
+
+    [Fact]
+    public async Task Cerrar_la_pestaña_a_mitad_de_la_consulta_no_deja_todo_en_duda()
+    {
+        using var viewer = new CancellationTokenSource();
+        await WithMarket(async (s, ct) => { viewer.Cancel(); await Task.Delay(20, ct); return TradeAdjustments.NoDistributions.Contains(s) ? new() : Paid("2023-01-03", 0.5); }, async (market, _, _, _) =>
+        {
+            try { await market.BarsAsync(viewer.Token); } catch (OperationCanceledException) { }
+            var (bars, _, _) = await market.BarsAsync(CancellationToken.None);
+            Assert.DoesNotContain(bars.Values.SelectMany(b => b), b => b.Unconfirmed);
+        });
+    }
+
+    [Fact]
+    public async Task Una_fuente_colgada_no_traba_el_tablero_y_se_usa_lo_que_llego()
+        => await WithMarket(async (s, _) => { if (s == "UUP") await Task.Delay(TimeSpan.FromSeconds(30)); return TradeAdjustments.NoDistributions.Contains(s) ? new() : Paid("2023-01-03", 0.5); }, async (market, _, _, _) =>
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var (bars, _, _) = await market.BarsAsync(CancellationToken.None);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(15));
+            Assert.True(bars["UUP"][^1].Unconfirmed);
+            Assert.False(bars["SPY"][^1].Unconfirmed);
+        });
 
     // ── En el tablero ──
 
@@ -152,6 +307,18 @@ public class TradeAdjustmentsTests
         var s = State(Market((x, i, b) => x == "UUP" && i == 440 ? b with { Doubtful = true } : b));
         Assert.NotNull(Value(s, "macro.dolar"));
         Assert.Null(s.Markets.Single(m => m.Symbol == "UUP").Ret21);
+    }
+
+    [Fact]
+    public void Un_cierre_de_SPY_en_duda_suspende_su_variacion_y_uno_sin_confirmar_no()
+    {
+        var doubt = State(Market((s, i, b) => s == "SPY" && i == 458 ? b with { Doubtful = true } : b));
+        Assert.Null(Value(doubt, "precio.ret1"));
+        Assert.NotNull(Value(doubt, "precio.ret5"));
+        Assert.Null(Value(doubt, "vol.rv21"));
+        var stale = State(Market((s, i, b) => s == "SPY" && i >= 455 ? b with { Unconfirmed = true } : b));
+        Assert.NotNull(Value(stale, "precio.ret1"));
+        Assert.Null(Value(stale, "vol.rv21"));
     }
 
     // ── Volatilidad ──

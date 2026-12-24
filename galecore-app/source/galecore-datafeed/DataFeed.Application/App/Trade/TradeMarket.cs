@@ -34,6 +34,8 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private Dictionary<string, List<DailyBar>> _raw = new(), _bars = new();
     private Dictionary<string, TradeDividendList> _dividends = new();
     private DateTime _dividendsTriedAt = DateTime.MinValue;
+    private HashSet<string> _doubtful = new();
+    internal TimeSpan DividendsTimeout { get; init; } = TimeSpan.FromSeconds(20);
     private List<string> _barNotes = new(), _discarded = new();
     private DateTime _barsAt = DateTime.MinValue;
     private bool _diskRead;
@@ -109,16 +111,17 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
                 var window = today[..4] is var y ? $"{int.Parse(y) - 2}{today[4..]}" : today;
                 notes.AddRange(n.Where(x => string.CompareOrdinal(System.Text.RegularExpressions.Regex.Match(x, @"\d{4}-\d\d-\d\d").Value, window) > 0));
             }
-            await RefreshDividendsAsync(now, ct);
-            var fixedBars = new Dictionary<string, List<DailyBar>>();
+            await RefreshDividendsAsync(now);
+            var fixedBars = new Dictionary<string, List<DailyBar>>(); var doubtful = new HashSet<string>();
             foreach (var (symbol, raw) in next)
             {
                 if (TradeUniverse.All.All(s => s.Symbol != symbol || s.Group == "volatilidad")) { fixedBars[symbol] = raw; continue; }
-                var (adjusted, n) = TradeAdjustments.Apply(symbol, raw, _dividends.GetValueOrDefault(symbol), today);
+                var (adjusted, n) = TradeAdjustments.Apply(symbol, raw, _dividends.GetValueOrDefault(symbol), today, Phase(now) == "después");
+                if (adjusted.Any(x => x.Doubtful)) doubtful.Add(symbol);
                 fixedBars[symbol] = adjusted; doubts.AddRange(n.TakeLast(1));
             }
             foreach (var n in notes.Except(_barNotes)) logger.LogInformation("GaleCore Trade: {Note}", n);
-            _raw = next; _bars = fixedBars;
+            _raw = next; _bars = fixedBars; _doubtful = doubtful;
             // Lo descartado se recuerda; una duda dura lo que dure el problema.
             if (notes.Count > 0) _discarded = _discarded.Union(notes).ToList();
             _barNotes = _discarded.Concat(doubts).ToList();
@@ -168,33 +171,39 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private string? DividendsFile => DataDirectory is { } d ? Path.Combine(d, "history", "dividends.json") : null;
 
     /// <summary>
-    /// Las distribuciones del universo, una vez por día de Nueva York y sólo cuando alguien mira. Si la fuente falla se sigue con lo guardado y se
-    /// reintenta a los diez minutos; <see cref="TradeAdjustments"/> decide hasta cuándo lo guardado alcanza.
+    /// Las distribuciones del universo, una vez por día de Nueva York y sólo cuando alguien mira; las de un símbolo con un cierre en duda se
+    /// vuelven a pedir cada hora, por si la fuente las publicó tarde. Si falla se sigue con lo guardado y se reintenta a los diez minutos.
+    /// Usa su propio límite de tiempo: que quien miraba cierre la pestaña no deja la lista a medias.
     /// </summary>
-    private async Task RefreshDividendsAsync(DateTime now, CancellationToken ct)
+    private async Task RefreshDividendsAsync(DateTime now)
     {
         if (now - _dividendsTriedAt < TimeSpan.FromMinutes(10)) return;
-        var due = TradeUniverse.All.Where(s => s.Group != "volatilidad" && (!_dividends.TryGetValue(s.Symbol, out var d) || TodayNy(d.At) < TodayNy(now))).ToList();
+        var due = TradeUniverse.All.Where(s => s.Group != "volatilidad" && (!_dividends.TryGetValue(s.Symbol, out var d) || TodayNy(d.At) < TodayNy(now)
+            || (_doubtful.Contains(s.Symbol) && now - d.At > TimeSpan.FromHours(1)))).ToList();
         if (due.Count == 0) return;
         _dividendsTriedAt = now;
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct); limit.CancelAfter(TimeSpan.FromSeconds(20));
-        var found = new ConcurrentDictionary<string, TradeDividendList>(); int failed = 0;
-        await Task.WhenAll(due.Chunk((due.Count + 5) / 6).Select(async chunk =>
+        using var limit = new CancellationTokenSource(DividendsTimeout);
+        var token = limit.Token; var current = _dividends;
+        var found = new ConcurrentDictionary<string, TradeDividendList>();
+        var work = Task.WhenAll(due.Chunk((due.Count + 5) / 6).Select(async chunk =>
         {
             foreach (var s in chunk)
                 try
                 {
-                    var r = await SendAsync(new DividendHistoryRequest { Symbol = s.Symbol, From = HistoryStart.ToString("yyyy-MM-dd") }, limit.Token);
+                    var r = await SendAsync(new DividendHistoryRequest { Symbol = s.Symbol, From = HistoryStart.ToString("yyyy-MM-dd") }, token);
                     var items = r.Items.Select(i => new TradeDividend(i.ExDate, (double)i.Amount)).ToList();
-                    // Una respuesta que pierde distribuciones ya conocidas es una falla de la fuente, no una noticia.
-                    if (_dividends.TryGetValue(s.Symbol, out var known) && items.Count < known.Items.Count(k => string.CompareOrdinal(k.ExDate, HistoryStart.ToString("yyyy-MM-dd")) >= 0)) Interlocked.Increment(ref failed);
-                    else found[s.Symbol] = new(now, items);
+                    if (Plausible(s.Symbol, items, current.GetValueOrDefault(s.Symbol), now)) found[s.Symbol] = new(now, items);
                 }
-                catch (Exception ex) when (!ct.IsCancellationRequested) { Interlocked.Increment(ref failed); logger.LogDebug(ex, "GaleCore Trade: sin distribuciones de {Symbol}", s.Symbol); }
+                catch (Exception ex) { logger.LogDebug(ex, "GaleCore Trade: sin distribuciones de {Symbol}", s.Symbol); }
         }));
-        if (failed > 0) logger.LogWarning("GaleCore Trade: {Failed} de {Due} símbolos sin distribuciones nuevas", failed, due.Count);
-        if (found.IsEmpty) return;
-        _dividends = _dividends.Where(k => !found.ContainsKey(k.Key)).Concat(found).ToDictionary(k => k.Key, k => k.Value);
+        // El margen cubre a quien no atienda la cancelación (la renovación de OAuth): lo que llegó hasta acá se usa igual.
+        await Task.WhenAny(work, Task.Delay(DividendsTimeout + TimeSpan.FromSeconds(2)));
+        var arrived = found.ToArray();
+        if (arrived.Length < due.Count) logger.LogWarning("GaleCore Trade: {Failed} de {Due} símbolos sin distribuciones nuevas", due.Count - arrived.Length, due.Count);
+        if (arrived.Length == 0) return;
+        var merged = new Dictionary<string, TradeDividendList>(current);
+        foreach (var (symbol, list) in arrived) merged[symbol] = list;
+        _dividends = merged;
         if (DividendsFile is not { } file) return;
         try
         {
@@ -203,6 +212,16 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
             File.Move(file + ".tmp", file, true);
         }
         catch (Exception ex) { logger.LogWarning(ex, "GaleCore Trade: no se pudieron guardar las distribuciones"); }
+    }
+
+    /// <summary>
+    /// Una lista vacía de quien paga, o que pierde distribuciones conocidas, es una falla de la fuente. Si insiste dos días, es una corrección
+    /// suya y se acepta: rechazarla siempre dejaría la serie suspendida sin salida.
+    /// </summary>
+    internal static bool Plausible(string symbol, List<TradeDividend> items, TradeDividendList? known, DateTime now)
+    {
+        if (items.Count == 0 && !TradeAdjustments.NoDistributions.Contains(symbol)) return false;
+        return known == null || now - known.At > TimeSpan.FromDays(2) || known.Items.All(k => string.CompareOrdinal(k.ExDate, HistoryStart.ToString("yyyy-MM-dd")) < 0 || items.Any(i => i.ExDate == k.ExDate));
     }
 
     private Dictionary<string, T> ReadDisk<T>(string? file)

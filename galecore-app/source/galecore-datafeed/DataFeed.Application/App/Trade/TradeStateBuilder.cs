@@ -50,13 +50,16 @@ public static class TradeStateBuilder
         {
             if (!input.Bars.TryGetValue(s.Symbol, out var bars)) bars = new();
             var tr = TradeAdjustments.TotalReturn(bars); var x = Map(n, _ => double.NaN); var doubt = new bool[n];
-            for (int k = 0; k < bars.Count; k++) if (index.TryGetValue(bars[k].Date, out var i)) { x[i] = tr[k]; doubt[i] = bars[k].Doubtful; }
+            for (int k = 0; k < bars.Count; k++) if (index.TryGetValue(bars[k].Date, out var i)) { x[i] = tr[k]; doubt[i] = bars[k].Doubtful || bars[k].Unconfirmed; }
             return (Index: x, Doubt: doubt);
         });
         // Un retorno que toca o cruza un cierre en duda no se informa: la distribución que falta quedaría adentro.
         double[] Sure(string s, double[] x, int d) => Map(n, i => Enumerable.Range(Math.Max(0, i - d), Math.Min(i, d) + 1).Any(k => total[s].Doubt[k]) ? double.NaN : x[i]);
         double[] R(string s, int d) => Sure(s, Returns(total[s].Index, d), d);
         double[] Rv(int d) => Sure("SPY", Realized(total["SPY"].Index, d), d);
+        // En una variación de precio sólo importan las dos puntas: una distribución sin confirmar no la cambia, un cierre en duda sí.
+        var spyDoubt = Align("SPY", b => b.Doubtful ? 1 : 0);
+        double[] Price(int d) => Map(n, i => i >= d && (spyDoubt[i] > 0 || spyDoubt[i - d] > 0) ? double.NaN : Returns(spy, d)[i]);
         var spy1 = R("SPY", 1); var spy5 = R("SPY", 5); var spy21 = R("SPY", 21);
         var sma20 = Sma(spy, 20); var sma50 = Sma(spy, 50); var sma200 = Sma(spy, 200);
         var rv10 = Rv(10); var rv21 = Rv(21); var rv63 = Rv(63);
@@ -80,9 +83,9 @@ public static class TradeStateBuilder
 
         var metrics = new List<Metric>
         {
-            new("precio.ret1", "Precio", "Variación del día", "%", Returns(spy, 1), "Cierre contra cierre anterior. Precio, sin distribuciones."),
-            new("precio.ret5", "Precio", "Variación de 5 ruedas", "%", Returns(spy, 5), "Cierre contra el de 5 ruedas antes. Precio, sin distribuciones."),
-            new("precio.ret21", "Precio", "Variación de 21 ruedas", "%", Returns(spy, 21), "Cierre contra el de 21 ruedas antes. Precio, sin distribuciones."),
+            new("precio.ret1", "Precio", "Variación del día", "%", Price(1), "Cierre contra cierre anterior. Precio, sin distribuciones."),
+            new("precio.ret5", "Precio", "Variación de 5 ruedas", "%", Price(5), "Cierre contra el de 5 ruedas antes. Precio, sin distribuciones."),
+            new("precio.ret21", "Precio", "Variación de 21 ruedas", "%", Price(21), "Cierre contra el de 21 ruedas antes. Precio, sin distribuciones."),
             new("precio.sma50", "Precio", "Distancia a la media de 50", "%", Combine(spy, sma50, (a, b) => (a / b - 1) * 100), "Precio contra el promedio simple de 50 cierres."),
             new("precio.sma200", "Precio", "Distancia a la media de 200", "%", Combine(spy, sma200, (a, b) => (a / b - 1) * 100), "Precio contra el promedio simple de 200 cierres."),
             new("precio.maximo", "Precio", "Distancia al máximo del año", "%", Combine(spy, max252, (a, b) => (a / b - 1) * 100), "Precio contra el máximo de 252 ruedas."),

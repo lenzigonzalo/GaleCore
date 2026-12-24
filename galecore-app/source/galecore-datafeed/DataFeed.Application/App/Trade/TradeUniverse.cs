@@ -30,11 +30,13 @@ public static class TradeUniverse
 
 /// <summary>
 /// Una vela diaria con precios negociados; <c>Date</c> es la fecha de la rueda (yyyy-MM-dd). <c>Dividend</c>: distribución cuya fecha ex es esta rueda.
-/// <c>Doubtful</c>: el cierre o los retornos que pasan por acá no son confiables (<see cref="TradeAdjustments"/>).
+/// <c>Doubtful</c>: este cierre no es confiable. <c>Unconfirmed</c>: el cierre vale, pero no se sabe si hubo una distribución: sus retornos no
+/// se informan (<see cref="TradeAdjustments"/>).
 /// </summary>
 public record DailyBar(string Date, double Open, double High, double Low, double Close, double Volume,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double Dividend = 0,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Doubtful = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Doubtful = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unconfirmed = false);
 
 public static class TradeSeriesCleaner
 {

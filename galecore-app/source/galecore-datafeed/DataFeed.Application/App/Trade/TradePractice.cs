@@ -64,7 +64,7 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         var (bars, _, _) = await market.BarsAsync(ct);
         _spy ??= ReadSpy();
         return bars.ToDictionary(k => k.Key, k => k.Value.Where(b => string.CompareOrdinal(b.Date, date) <= 0)
-            .Select(b => k.Key == TradeUniverse.Spy && _spy.TryGetValue(b.Date, out var own) ? own with { Dividend = b.Dividend } : b).ToList());
+            .Select(b => k.Key == TradeUniverse.Spy && _spy.TryGetValue(b.Date, out var own) ? TradeAdjustments.WithOwnClose(own, b) : b).ToList());
     }
 
     private Dictionary<string, DailyBar> ReadSpy()
@@ -140,7 +140,10 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         {
             Bars = bars, GeneratedAt = DateTime.UtcNow, Blind = true, MarketPhase = "cierre histórico", Chain = Chain(s.Date, null), Term = term,
             Events = events.Select(e => e with { Date = null }).ToList(), Missing = missing,
-            Health = new() { new("Cierre histórico", "ok", null, "precios, opciones y series de la misma rueda") },
+            // Sin decir cuál: el nombre de la serie y la fecha del aviso darían pistas de la rueda.
+            Health = new() { bars.Values.Any(b => b.TakeLast(252).Any(x => x.Doubtful || x.Unconfirmed))
+                ? new("Cierre histórico", "delayed", null, "hay distribuciones sin confirmar: algunos retornos no se muestran")
+                : new("Cierre histórico", "ok", null, "precios, opciones y series de la misma rueda") },
         });
     }
 

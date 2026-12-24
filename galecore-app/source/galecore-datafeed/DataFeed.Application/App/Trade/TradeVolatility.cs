@@ -17,7 +17,7 @@ public record VolatilityView(VolatilityPoint Selected, VolatilityPoint Iv30, Vol
 public static class TradeVolatility
 {
     public const int Target = 30;
-    /// <summary>Recta entre logaritmos ajustada con 1.975 ruedas (01/2018 a 11/2025); método y errores en docs/engineering/specs/GALECORE-TRADE-datos.md.</summary>
+    /// <summary>Recta entre logaritmos ajustada con 1.975 ruedas (01/2018 a 11/2025); método y errores en GALECORE-TRADE-dividendos-y-volatilidad.md §5 (workspace).</summary>
     private const double A = 0.2796, B = 0.8677, Q10 = -0.4456, Q90 = 0.4644, FitLow = 8.5, FitHigh = 42.1;
 
     public static VolatilityView Build(ExpirySummary? selected, IReadOnlyList<ExpirySummary> term, double vix, IReadOnlyList<(int Sessions, double Value)> realized, bool blind)
