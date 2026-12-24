@@ -437,11 +437,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await b.refresh(REF))["state"], "partial"); b.ledger[REF]["sentAt"] = "2026-12-24T12:00:00+00:00"; self.assertIn("una parte", (await b.resolve(REF))["doubt"])
 
     # --- ejecuciones por pata ---
-    def fill(self, right="P", strike=700, side="SLD", fee=None, exec_id="0001.01", ref=REF, sec="OPT"):
+    def fill(self, right="P", strike=700, side="SLD", fee=None, exec_id="0001.01", ref=REF, sec="OPT", total=1):
         from ib_async import CommissionReport, Contract, Execution, Fill
         at = datetime(2026, 12, 28, 15, 5, tzinfo=timezone.utc)
         return Fill(Contract(secType=sec, symbol="SPY", right=right, strike=float(strike), lastTradeDateOrContractMonth="20270129"),
-                    Execution(execId=exec_id, time=at, acctNumber="DU1234567", side=side, shares=Decimal(1), price=Decimal("2.41"), orderRef=ref),
+                    Execution(execId=exec_id, time=at, acctNumber="DU1234567", side=side, shares=Decimal(1), price=Decimal("2.41"), orderRef=ref, permId=77, cumQty=Decimal(total)),
                     CommissionReport() if fee is None else CommissionReport(execId=exec_id, commissionAndFees=Decimal(fee), currency="USD"), at)
 
     async def test_guarda_cada_ejecucion_y_completa_la_comision(self):
@@ -450,7 +450,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         ib.wrapper.fills.update(x=self.fill(exec_id="x", ref="otra"), y=self.fill(exec_id="y", sec="BAG"))
         ib.execDetailsEvent.emit(None, f); read = lambda: json.loads((self.dir / "ibkr-fills.json").read_text("utf-8"))
         self.assertEqual(read(), {"0001.01": {"ref": REF, "execId": "0001.01", "occ": "SPY   270129P00700000", "side": "SELL", "price": 2.41, "quantity": 1.0,
-                                              "executedAt": "2026-12-28T15:05:00+00:00", "commission": None, "currency": None}})
+                                              "executedAt": "2026-12-28T15:05:00+00:00", "commission": None, "currency": None, "permId": 77, "cumulative": 1.0}})
         f.commissionReport.execId, f.commissionReport.commissionAndFees, f.commissionReport.currency = "0001.01", Decimal("0.66"), "USD"
         ib.commissionReportEvent.emit(None, f, f.commissionReport); self.assertEqual(read()["0001.01"]["commission"], 0.66)
         ib.wrapper.fills.clear(); again = self.fill(); ib.wrapper.fills["0001.01"] = again; b.keep_fills()   # tras reiniciar, sin comisión todavía
@@ -462,6 +462,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             if file == b.fills_file: raise OSError("disco lleno")
             real(file, value)
         b.write_json = full; r = await b.submit(order()); self.assertEqual(r["state"], "filled"); b.keep_fills(); self.assertTrue((await b.account())["known"])
+
+    async def test_dos_patas_o_dos_parciales_con_la_misma_raiz_no_son_correccion(self):
+        ib = FakeIB(); ib.fills = lambda: [self.fill(exec_id="0001.01"), self.fill(strike=695, side="BOT", exec_id="0001.02"), self.fill(exec_id="0001.03", total=2)]
+        b = self.bridge(ib); b.ledger[REF] = {"state": "filled"}; b.keep_fills(); saved = json.loads(b.fills_file.read_text("utf-8"))
+        self.assertEqual((len(saved), [x for x in saved.values() if "replacedBy" in x]), (3, []))
 
     async def test_un_archivo_de_ejecuciones_danado_se_aparta(self):
         ib = FakeIB(); f = self.fill(); ib.fills = lambda: [f]; b = self.bridge(ib); b.ledger[REF] = {"state": "filled"}; b.fills_file.write_text("{"); b.keep_fills()

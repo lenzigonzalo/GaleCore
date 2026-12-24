@@ -122,10 +122,14 @@ class Bridge:
                 fee = float(paid.commissionAndFees) if paid.execId and paid.commissionAndFees is not None else was.get(x.execId, {}).get("commission")
                 now[x.execId] = {"ref": x.orderRef, "execId": x.execId, "occ": f"{c.symbol:<6}{c.lastTradeDateOrContractMonth[2:8]}{c.right[:1]}{round(float(c.strike) * 1000):08d}",
                                  "side": "SELL" if x.side == "SLD" else "BUY", "price": float(x.price), "quantity": float(x.shares), "executedAt": x.time.astimezone(timezone.utc).isoformat(),
-                                 "commission": fee, "currency": paid.currency or None}
-            for x in now.values():   # IBKR corrige con otro execId, que sólo cambia el final: la anterior no se suma
+                                 "commission": fee, "currency": paid.currency or None,
+                                 "permId": x.permId, "cumulative": None if x.cumQty is None else float(x.cumQty)}
+            # IBKR corrige con otro execId, que sólo cambia el final: la anterior no se suma. Las patas de una combinada pueden compartir la raíz: sólo es
+            # corrección si coincide todo lo demás.
+            same = ("ref", "occ", "side", "quantity", "permId", "cumulative")
+            for x in now.values():
                 root, _, n = x["execId"].rpartition(".")
-                newer = [i for i in now if root and i.rpartition(".")[0] == root and i.rpartition(".")[2] > n]
+                newer = [i for i, y in now.items() if root and i.rpartition(".")[0] == root and i.rpartition(".")[2] > n and all(y.get(k) == x.get(k) for k in same)]
                 if newer: x["replacedBy"] = max(newer)
             if now != was: self.write_json(self.fills_file, now)
         except Exception as e: log.warning("ejecuciones sin guardar: %s", type(e).__name__)

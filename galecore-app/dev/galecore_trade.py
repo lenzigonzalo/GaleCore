@@ -46,6 +46,7 @@ BRIDGE_PORT, TWS_PORT = 8795, 7497
 API_PORT = int(dev.API_URL.rsplit(":", 1)[1])
 LOG_MAX = 5 * 2**20
 LOW_MB = 500
+BUILD_MB = 1000
 CREATE_SUSPENDED = 0x4
 RETRY_AFTER, RETRY_WINDOW = (5, 15, 60), 600
 NAMES = {"puente": "Puente con IBKR", "api": "API de GaleCore", "pantalla": "Pantalla"}
@@ -178,7 +179,9 @@ class Launcher:
         except FileNotFoundError:
             return {}
         except (OSError, json.JSONDecodeError) as e:
-            raise Problem(f"No se pudo leer {self.state_file}: no se sabe qué está abierto ({type(e).__name__}).") from e
+            raise Problem(f"No se pudo leer {self.state_file}: no se sabe qué está abierto "
+                          "por GaleCore. Cerrá el puente, la API y la pantalla desde el Administrador de tareas y borrá ese "
+                          "archivo.") from e
 
     def mark(self, name: str, **change: object) -> None:
         with self.lock:
@@ -271,7 +274,10 @@ class Launcher:
             with contextlib.suppress(psutil.Error):
                 code = proc.wait()
             self.watched.discard(proc.pid)
-            self.ended(name, proc.pid, code)
+            try:
+                self.ended(name, proc.pid, code)
+            except (Problem, OSError) as e:
+                self.note(f"{NAMES[name]}: terminó y no se pudo recuperar. {e}")
 
         threading.Thread(target=wait, daemon=True, name=f"espera-{name}").start()
 
@@ -296,7 +302,7 @@ class Launcher:
                 try:
                     if self.state().get(name, {}).get("wanted"):
                         self.start(name)
-                except (Problem, OSError) as e:
+                except (Problem, OSError, SystemExit) as e:  # galecore_dev corta con sys.exit
                     self.note(f"{e} Se reintenta.")
                     self.fails[name].append(time.time())
                     self.retry(name, len(self.fails[name]))
@@ -469,6 +475,8 @@ def prepare() -> str:
     commit = git("log", "-1", "--format=%h", "--", "source", "dev")
     folder = HOME / "versiones" / commit
     if not (folder / "lista.txt").exists():
+        if (free := free_mb()) < BUILD_MB:  # compilar con la PC justa fue lo que acompañó las dos caídas del 24/12
+            raise Problem(f"Para preparar una versión hacen falta {BUILD_MB} MB libres y hay {free}. Cerrá algún programa.")
         env = {**os.environ, "UseSharedCompilation": "false", "MSBUILDDISABLENODEREUSE": "1"}  # nada queda abierto
         if folder.exists():
             shutil.rmtree(folder)
