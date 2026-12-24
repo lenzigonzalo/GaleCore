@@ -181,7 +181,8 @@ else:
     else:  # el cruce de palabras no alcanza: que el modelo elija por el sentido (WS-0037)
         if len(prompt.split()) < 3:  # «sí», «dale», «gracias»: respuesta dentro de la conversación, no un pedido nuevo
             sys.exit(0)
-        print("[capacidades] Ninguna coincide clara con el pedido. Elegí por el sentido (o ninguna: ofrecé crearla); "
+        print("[capacidades] Ninguna coincide clara con el pedido. Elegí por el sentido, o ninguna: respondé "
+              "con lo que ya tenés; "
               "después `catalog --match \"<el ejemplo de esa capacidad>\"` trae su flujo "
               "(no busques archivos de skills):")
         for o in found.get("options", []):

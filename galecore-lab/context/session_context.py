@@ -116,7 +116,8 @@ def galecore_map():
         lines.append(f"- macro.board: {board['what']}")
     lines.append("Próximo balance, hora y consenso de EPS, sector e industria, ex-dividendo: "
                  "`market_data.volatility_metrics`; balances pasados: `market_data.earnings_history`. "
-                 "No lo sirve (no está abordado por GaleCore): noticias, objetivos de precio, consenso fuera del EPS. "
+                 "Noticias: `news.by_ticker`. "
+                 "No lo sirve (no está abordado por GaleCore): objetivos de precio, consenso fuera del EPS. "
                  "Ante eso: `gap add` y decirlo; la web sólo si el trader la pide o para un dato puntual, "
                  "con fuente y fecha.")
     return chr(10).join(lines)

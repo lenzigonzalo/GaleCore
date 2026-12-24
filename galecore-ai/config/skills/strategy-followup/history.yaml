@@ -1,6 +1,11 @@
 # Qué cambió en cada versión de strategy_followup y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: strategy_followup
 versions:
+  - version: "1.2.1"
+    date: 2026-12-23
+    changes: >
+      WS-0151: el resumen de la semana es de las estrategias; la cartera real va por `account.portfolio` y `account.activity`.
+    feedback: []
   - version: "1.2.0"
     date: 2026-11-30
     changes: >

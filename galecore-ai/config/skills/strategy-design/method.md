@@ -39,48 +39,4 @@ diseño, cotizar ni pedir decisiones que no pidió (owner 20/10). Un mapa con el
 Objetivo, Entrada…) se reescribe en las 8 partes sin perder nada (Hipótesis y Objetivo → Qué capturamos; Entrada a
 Salida → Reglas; Riesgo y tamaño → Ejecución).
 
-**Mapa de la idea.** Se arma a pedido («armame el mapa de la estrategia X», skill `mapa` del Lab): una página
-`memory/mapa-<estrategia>.md` en el proyecto, atada a su estrategia, que queda como un informe más en el panel
-«Proyecto». No se reescribe en cada turno; si ya existe, se actualiza entero al pedirlo de nuevo. Formato:
-
-~~~
-# <nombre corto>
-## Qué capturamos
-<una o dos frases: el mecanismo y qué se busca ganar, con qué riesgo>
-## Universo
-| Activo | Qué lo mueve hoy | Dato |
-|---|---|---|
-## Mercado hoy y eventos
-| Concepto | Hoy | Qué implica |
-|---|---|---|
-(régimen, volatilidad, eventos dentro del plazo; después, una fila por escenario)
-## Evidencia
-| Cifra | Qué es | Período |
-|---|---|---|
-```grafico
-{"fuente":"GaleCore","unidad":"%","corte":"AAAA-MM-DD","calculo":"memory/calculos/<tema>.py","series":[{"nombre":"<serie>","puntos":[["AAAA-MM-DD",<valor>]]}]}
-```
-## Crítica
-| Cuándo no funciona | Señal que lo avisa | Qué hacemos |
-|---|---|---|
-## Reglas
-| Bloque | Condición | Umbral | Acción |
-|---|---|---|---|
-(entrada, construcción, gestión y salida, en ese orden)
-## Ejecución, riesgo y tamaño
-| Concepto | Valor | Por qué |
-|---|---|---|
-## Cómo se evalúa
-| Mirar | Sigue si | Corta si |
-|---|---|---|
-## Datos
-| Dato | Para qué | Fuente | Historia |
-|---|---|---|---|
-~~~
-
-Sólo lo que se habló; una sección sin conversar queda con su título. Valores sin marcas de estado («propuesta»,
-«pendiente», «a definir») ni «falta»/«próxima decisión»: lo que no tiene valor queda vacío. Una idea que no es
-estrategia: sólo Qué capturamos, Mercado hoy y eventos, Evidencia y Datos. Evidencia: 2-4 cifras y el gráfico cuando
-una serie sostiene lo que se afirma (hasta ~300 puntos; en riesgo, los extremos, no sólo promedios); si la cuenta es
-propia, fuente «calculado sobre datos de GaleCore» y el script en `calculo`. El mapa no aprueba nada. Si la conversación va hacia una estrategia, se propone armarla en el mismo proyecto una sola vez por
-conversación (el Lab dice cómo registrarla).
+El mapa se arma sólo a pedido, con la skill `mapa` del Lab.

@@ -13,7 +13,7 @@ El proyecto seleccionado es el workspace. Una carpeta no prueba que haya estrate
 4. Arrancar por tesis: mecanismo, horizonte, cómo se expresa, invalidación y decisiones faltantes. Preguntar sólo lo que antecedentes y perfil no resuelvan. Una estructura por sí sola no es una estrategia. Mencionar SPY no autoriza elegir parámetros ni desplegar.
 5. Guardar investigación/decisiones con research/project/feedback canónicos. Aplicar strategy_design para hipótesis, reglas, parámetros, árbol de gestión y evaluación. Documentos legibles y convenciones viven en el workspace; registros canónicos mantienen su fuente y cadena.
 6. Progresar por hechos: investigación → propuesta → strategy check/save → crítica de versión exacta → strategy sheet → aprobación explícita del hash → deploy-check → despliegue SHADOW Dev autorizado → evaluación real. Declarar gaps/bloqueos, sin saltar pasos.
-7. Guardar por hito; git status/diff en knowledge y commit local sólo de archivos propios, sin git add ., secretos ni push. Mostrar rutas y hash comprobado, junto con siguiente paso. Un chat guardado por Lab no demuestra memoria ni commit.
+7. Guardar por hito, sin comandos de git (el Lab respalda solo) y sin mostrar rutas ni hashes. Un chat guardado no es memoria: lo que importa se guarda como registro.
 
 ## Shadow
 

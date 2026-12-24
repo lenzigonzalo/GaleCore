@@ -157,11 +157,10 @@ entries:
       revisión de cada operación cerrada y tus decisiones) y el resumen de la semana.
     example_requests:
       - ¿Cómo le fue a mi estrategia en SHADOW?
-      - ¿Cuánto rinde mi cartera contra mi objetivo?
-      - ¿Cómo viene mi cartera?
+      - ¿Cuánto rinden mis estrategias contra mi objetivo?
       - ¿Esto es edge o suerte?
       - ¿Qué aprendemos de la última operación cerrada?
-      - Resumime la semana de mi cartera.
+      - ¿Cómo les fue esta semana a mis estrategias?
       - ¿Qué hizo la versión aprobada desde que la desplegamos?
       - Mostrame mi estrategia, qué está ejecutando, qué pasó desde la última revisión y qué merece mi atención.
       - ¿Qué hizo esta estrategia desde la última revisión, por qué entró o no entró, cómo evolucionaron sus posiciones y qué cambia en nuestra hipótesis?

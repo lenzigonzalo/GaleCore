@@ -65,8 +65,8 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
            "next": ("Seguí los `pasos` y el `flow` de la primera: ahí está cómo se resuelve y se responde ese pedido."
                     if sure else
                     "El cruce de palabras no alcanza: elegí por el sentido del pedido entre `options` y corré "
-                    "`catalog --match` con el ejemplo de esa capacidad para ver su flow; si ninguna sirve, ofrecé crearla "
-                    "con capability_builder; no improvises.")}
+                    "`catalog --match` con el ejemplo de esa capacidad para ver su flow; si ninguna sirve, respondé con lo "
+                    "que hay; crearla con capability_builder, sólo si se va a repetir.")}
     if not sure:  # close call: only the candidates; nothing near: the whole catalog
         out["options"] = ([{"capability": m["capability"], "serves": m["serves"].split(". ")[0][:140]} for m in best]
                           if strong else options(catalog))

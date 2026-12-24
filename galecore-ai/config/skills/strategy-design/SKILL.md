@@ -1,6 +1,6 @@
 ---
 name: strategy-design
-version: 2.8.1
+version: 2.8.2
 display_name: Diseño de una estrategia y su paso a SHADOW
 description: >
   Parte A (método): convierte una idea y su investigación en una estrategia completa (hipótesis, reglas por bloque,
@@ -16,7 +16,7 @@ instancia corriendo. Una estructura (un spread, una compra de acciones) no es un
 completas más la hipótesis que las justifica. Una idea linda no llega a SHADOW sin evidencia y crítica. Vos juzgás;
 el código chequea, calcula el hash, aprueba y despliega: nunca hagas a mano lo que hace un comando.
 
-El orden para entender una idea antes de armarla («Ideas y estrategias», «Mapa de la idea») está en
+El orden para entender una idea antes de armarla («Ideas y estrategias») está en
 [method.md](method.md); el Lab lo carga en los turnos de idea o de proyecto de estrategia.
 
 ## Cuándo se usa
@@ -101,7 +101,7 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
   del Lab, su investigación es la que `kb search` muestra con ese `project`; guardarla con `--slug <tema>-<proyecto>`; la
   de otro proyecto se cita. Memoria del proyecto (`memory/`): pocas páginas por tema (hipotesis-y-reglas.md,
   decisiones-y-pendientes.md, datos-que-faltan.md), estado neto reescrito, una línea por página en `memory/README.md`. El
-  mapa (`memory/mapa-<tema>.md`, formato en method.md) se reescribe en cada turno que cambia la idea. La memoria orienta,
+  mapa se arma sólo a pedido (skill `mapa` del Lab). La memoria orienta,
   no decide. «Me quedo con la mejor» = la que recomendaste: registrarla.
 - **Nombre y proyecto del Lab.** Si al guardar la primera versión el nombre difiere del proyecto (SPY → SPX), vincularlo con
   `python <raíz>/lab/mark_strategy.py <nombre>` desde su carpeta, y decirlo en una línea.
@@ -191,5 +191,5 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
 
 ## Cómo responder
 Idea de trade: «Idea de trade» en Pasos. Estructuras pedidas: veredicto «armalo» o «esperá» con la cadena de hoy y 2-3
-estructuras contra el tope. Diseño: el método «Ideas y estrategias»; al cerrar cada paso, reescribir el mapa y la página
+estructuras contra el tope. Diseño: el método «Ideas y estrategias»; al cerrar cada paso, actualizar la página
 del tema en `memory/` y guardar lo formal (research save / strategy save / project add).

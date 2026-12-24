@@ -1,11 +1,11 @@
 ---
 name: strategy-followup
-version: 1.2.0
+version: 1.2.1
 display_name: Seguimiento y rendimiento de una estrategia
 description: >
   Responde «¿qué hizo esta estrategia desde la última revisión, por qué entró o no, cómo evolucionaron sus posiciones
   y qué cambia en nuestra hipótesis?» con los datos del runtime de GaleCore, atado a la versión aprobada, y lo guarda
-  como revisión de la investigación de la estrategia. También «¿cómo viene la estrategia? ¿cuánto rinde mi cartera
+  como revisión de la investigación de la estrategia. También «¿cómo viene la estrategia? ¿cuánto rinden mis estrategias
   contra mi objetivo? ¿es edge o suerte? ¿qué aprendo de cada cierre?» con `performance` (GaleCore calcula; el modelo
   sólo presenta) y el resumen de la semana.
 output_contract: galecore_ai.contracts.research.ResearchContent
@@ -13,8 +13,8 @@ output_contract: galecore_ai.contracts.research.ResearchContent
 ## Cuándo se usa
 «¿Qué hizo la estrategia de SPY desde la última vez?», «¿Por qué no entró?», «¿Cómo vienen sus posiciones?», «¿Cambia
 algo en la hipótesis?». También la corre el agente programado de seguimiento de esa estrategia. Rendimiento: «¿Cómo viene
-la estrategia X? ¿Dónde falla?», «¿Cuánto rinde mi cartera contra mi objetivo?», «¿Es edge o suerte?», «¿Qué aprendo de cada
-cierre?», «Resumime la semana de mi cartera».
+la estrategia X? ¿Dónde falla?», «¿Cuánto rinden mis estrategias contra mi objetivo?», «¿Es edge o suerte?», «¿Qué aprendo de cada
+cierre?», «¿Cómo les fue esta semana a mis estrategias?».
 
 ## Qué necesita
 - Monto simulado y límites: los del diseño de la estrategia (`project show strategy:<nombre>`); si no los declara, se dice.
