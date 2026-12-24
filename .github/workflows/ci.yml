@@ -1,9 +1,9 @@
-# CI de la rama de integración (WS-0074 F1): compila y prueba; no despliega nada.
+# CI (WS-0074 F1, WS-0152): compila y prueba; no despliega nada.
+# En el PR de una pieza a `development` corre sólo la parte que cambió; en el PR a `main`, todo junto antes de subir.
+# No corre al mergear: el PR ya se probó sobre lo último de la rama base (GitHub lo exige).
 name: CI
 
 on:
-  push:
-    branches: [development]
   pull_request:
     branches: [development, main]
   workflow_dispatch:
@@ -13,8 +13,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  cambios:
+    name: qué cambió
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.partes.outputs.app }}
+      ai: ${{ steps.partes.outputs.ai }}
+      monitor: ${{ steps.partes.outputs.monitor }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2   # HEAD es el merge del PR; HEAD^1, su rama base
+      - id: partes
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ "$BASE" != "development" ]; then
+            files=.github/   # PR a main o corrida a mano: todo
+          else
+            files=$(git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD)
+          fi
+          echo "$files"
+          parte() {   # nombre, qué archivos la prueban, cuáles no
+            if grep -vE "$3" <<< "$files" | grep -qE "^\.github/|$2"; then echo "$1=true"; else echo "$1=false"; fi
+          }
+          {
+            parte app '^galecore-app/source/galecore-datafeed/' '\.md$'
+            # los tests de galecore-ai leen los controladores de la API; sus .md son skills y contexto, salvo docs/
+            parte ai '^galecore-ai/|/Controllers/.*\.cs$' '^galecore-ai/docs/'
+            parte monitor '^galecore-app/source/galecore-monitor/' '\.md$'
+          } | tee -a "$GITHUB_OUTPUT"
+
+  # Una parte salteada cuenta como aprobada para GitHub: por eso, si `cambios` falla, corren todas.
   app:
     name: galecore-app — build + tests .NET
+    needs: cambios
+    if: ${{ !cancelled() && needs.cambios.outputs.app != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -31,6 +65,8 @@ jobs:
 
   ai:
     name: galecore-ai — ruff + pytest
+    needs: cambios
+    if: ${{ !cancelled() && needs.cambios.outputs.ai != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -48,6 +84,8 @@ jobs:
 
   monitor:
     name: galecore-monitor — build
+    needs: cambios
+    if: ${{ !cancelled() && needs.cambios.outputs.monitor != 'false' }}
     runs-on: ubuntu-latest
     defaults:
       run:
