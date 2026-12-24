@@ -144,7 +144,8 @@ def test_un_riesgo_sin_declarar_no_da_ok_y_se_informa_el_calculado(risk):
     assert not out["ok"] and out["estructuras"][0]["corregidos"]["riesgo"] == 660
 
 
-@pytest.mark.parametrize("change", [{"side": "short"}, {"right": "stock"}, {"qty": 0}, {"qty": -1}, {"qty": 1.5}])
+@pytest.mark.parametrize("change", [{"side": "short"}, {"right": "stock"}, {"qty": 0}, {"qty": -1}, {"qty": 1.5}, {"qty": None},
+                                    {"strike": None}, {"strike": "710"}, {"expiration": None}])
 def test_una_pata_no_soportada_no_se_interpreta(change):
     payload = structure(condor("sell", "buy"), "debit", 6.60, 660)
     payload["structures"][0]["legs"][0].update(change)
@@ -155,3 +156,29 @@ def test_una_pata_no_soportada_no_se_interpreta(change):
 def test_sin_estructuras_o_sin_patas_no_hay_ok():
     assert not check4({"underlying": "SPY", "structures": []})["ok"]
     assert not check4(structure([], "debit", 1.0, 100))["ok"]
+
+
+@pytest.mark.parametrize("field", ["qty", "strike", "expiration", "side", "right"])
+def test_una_pata_incompleta_se_rechaza_con_motivo_y_no_corta_el_chequeo(field):
+    payload = structure(condor("buy", "sell"), "credit", 6.60, 1340)
+    del payload["structures"][0]["legs"][1][field]   # la pata que cubre
+    out = check4(payload)
+    assert not out["ok"] and out["faltantes"]
+
+
+@pytest.mark.parametrize("kind, risk", [("credit", 510), ("debit", 490)])
+def test_un_precio_negativo_no_se_aprueba(kind, risk):
+    # el intervalo ejecutable cruza cero: un crédito de −0,10 es un débito mal declarado
+    wide = {".SPY261120P700": {"bidPrice": 1.86, "askPrice": 2.06, "retrieved_at": "2026-11-02T15:00:00+00:00"},
+            ".SPY261120P695": {"bidPrice": 1.60, "askPrice": 2.06, "retrieved_at": "2026-11-02T15:00:00+00:00"}}
+    payload = spread(price=-0.10, risk=risk, fill="mid")
+    payload["structures"][0]["kind"] = kind
+    out = check(payload, wide)
+    assert not out["ok"] and "precio declarado" in out["faltantes"][0]["motivo"]
+
+
+@pytest.mark.parametrize("change", [{"price": None}, {"kind": None}, {"legs": None}])
+def test_una_estructura_incompleta_se_rechaza(change):
+    payload = structure(condor("buy", "sell"), "credit", 6.60, 1340)
+    payload["structures"][0].update(change)
+    assert not check4(payload)["ok"]

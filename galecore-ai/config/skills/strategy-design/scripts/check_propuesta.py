@@ -91,7 +91,7 @@ def check_structure(s, chain, get_quote):
     if why := malformed(s):
         out['motivo'] = f'sin propuesta: {why}'
         return out
-    if len({leg.get('qty', 1) for leg in s['legs']}) > 1:   # el precio por spread no se puede comparar con patas de distinta cantidad
+    if len({leg['qty'] for leg in s['legs']}) > 1:   # el precio por spread no se puede comparar con patas de distinta cantidad
         out['motivo'] = 'sin propuesta: cantidades distintas entre patas, no se verifica'
         return out
     quotes, times = [], []
@@ -151,10 +151,18 @@ def malformed(s):
     for leg in s['legs']:
         if leg.get('side') not in ('buy', 'sell') or leg.get('right') not in ('put', 'call'):
             return f"pata no soportada: {leg.get('side')} {leg.get('right')}"
-        qty = leg.get('qty', 1)
+        qty = leg.get('qty')   # sin suponer 1: una cobertura sin cantidad no cubre nada
         if isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0:
-            return f'cantidad inválida: {qty}'
-    return None if number(s.get('price')) else 'sin precio declarado'
+            return f'pata sin cantidad válida: {qty}'
+        if not number(leg.get('strike')) or leg['strike'] <= 0:
+            return f"pata sin strike válido: {leg.get('strike')}"
+        if not isinstance(leg.get('expiration'), str):
+            return 'pata sin vencimiento'
+    if s.get('kind') not in ('credit', 'debit'):
+        return f"tipo no soportado: {s.get('kind')}"
+    if not number(s.get('price')) or s['price'] < 0:   # el signo lo da `kind`: un crédito negativo sería un débito
+        return f"precio declarado inválido: {s.get('price')}"
+    return None
 
 
 def max_risk(s, net):
@@ -175,7 +183,7 @@ def max_risk(s, net):
                    for leg in legs)
 
     worst = min(value(spot) for spot in {0.0, *(float(leg['strike']) for leg in legs)})
-    return max(0.0, -(worst + net)) * 100 * legs[0].get('qty', 1), None
+    return max(0.0, -(worst + net)) * 100 * legs[0]['qty'], None
 
 
 def run(payload, chain, get_quote, now):
