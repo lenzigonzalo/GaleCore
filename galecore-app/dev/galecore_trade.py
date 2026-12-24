@@ -157,7 +157,8 @@ class Launcher:
         out = ["QUÉ PASÓ", *(tail(self.logs / "eventos.log")[-lines:] or ["Sin novedades."])]
         marks = ("fail:", "crit:", "warn:", "error", "exception", "traceback", "out of memory")
         for name, title in NAMES.items():
-            bad = [x[:400] for x in tail(self.logs / f"{name}.log") if any(m in x.lower() for m in marks) and "LuckyPenny" not in x]  # aviso de licencia, no es un error
+            bad = [x[:400] for x in tail(self.logs / f"{name}.log") if any(m in x.lower() for m in marks)
+                   and "LuckyPenny" not in x]  # aviso de licencia, no es un error
             out += ["", title.upper(), *(bad[-lines:] or ["Sin errores."])]
         return "\n".join(out)
 
