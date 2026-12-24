@@ -134,7 +134,7 @@ export function TradeBoard({ state, source, livePrice, side, action }: {
     </div>
     <aside className="tr-side">
       {side}
-      <section><h2>{state.situations.length === 1 ? '1 situación activa' : `${state.situations.length} situaciones activas`} <HelpTip term="Situaciones activas">P indica percentil anual. El cambio de una rueda hacia el extremo de activación se muestra como intensificación y en sentido opuesto como normalización. Una medida entra cuando cae en el 2,5 % más alto o más bajo del último año y sale cuando vuelve a la zona normal. Describe el mercado: no es una señal para operar.</HelpTip></h2>
+      <section><h2>{state.situations.length === 1 ? '1 situación activa' : `${state.situations.length} situaciones activas`} <HelpTip term="Situaciones activas">P indica percentil anual. Δ1r indica el cambio de la última rueda. Una medida entra cuando cae en el 2,5 % más alto o más bajo del último año y sale cuando vuelve a la zona normal. Describe el mercado: no es una señal para operar.</HelpTip></h2>
         {state.situations.length === 0 ? <p>Nada fuera de lo común en esta rueda.</p> : <ul className="tr-sits">{[...state.situations].sort((a, b) => Number(b.new) - Number(a.new) || a.sessionsActive - b.sessionsActive).map(s => market ? <Evidence key={s.id} metrics={state.metrics} active={metricId} select={setMetricId}
           s={s} open={openId === s.id} toggle={() => {
             setOpenId(openId === s.id ? null : s.id);

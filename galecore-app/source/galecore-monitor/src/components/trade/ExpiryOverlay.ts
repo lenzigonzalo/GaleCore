@@ -44,22 +44,25 @@ export function expiryOverlay(chart: IChartApi, candles: ISeriesApi<'Candlestick
           ctx.strokeStyle = eventColor;
           ctx.setLineDash([2, 4]);
           ctx.textAlign = 'center';
-          const occupied: [number,number][] = [];
+          const occupied: [number,number][][] = [[], []];
           for (const e of ordered) {
             const x = at(e.days);
             if (x == null || x < 0 || x > width) continue;
             ctx.globalAlpha = .45;
-            ctx.beginPath(); ctx.moveTo(x, 22); ctx.lineTo(x,height-19); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(x, 22); ctx.lineTo(x,height-39); ctx.stroke();
             ctx.globalAlpha = 1;
             ctx.fillStyle = eventColor;
-            ctx.fillRect(x-2,height-22,4,4);
+            ctx.fillRect(x-2,height-42,4,4);
             const label = e.kind === 'fed' ? 'Fed' : e.name.match(/\(([^)]+)\)/)?.[1] ?? e.name.replace('Balance de ', '');
             const half = ctx.measureText(label).width/2;
             const center = Math.min(width-half-3, x);
-            if (occupied.every(([l,r]) => center+half < l || center-half > r)) {
-              ctx.fillStyle = ink;
-              ctx.fillText(label,center,height-3);
-              occupied.push([center-half-5,center+half+5]);
+            const row = occupied.findIndex(lane => lane.every(([l,r]) => center+half < l || center-half > r));
+            if (row >= 0 && center-half >= start) {
+              ctx.fillStyle = surface;
+              ctx.fillRect(center-half-2,height-19-row*18,half*2+4,17);
+              ctx.fillStyle = ['fed','macro'].includes(e.kind) ? eventColor : ink;
+              ctx.fillText(label,center,height-5-row*18);
+              occupied[row].push([center-half-5,center+half+5]);
             }
           }
           ctx.restore();

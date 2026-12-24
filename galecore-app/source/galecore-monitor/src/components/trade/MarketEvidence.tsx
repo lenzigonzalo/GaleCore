@@ -19,15 +19,6 @@ export function evidenceIds(s: Situation) {
   return Array.from(new Set([...s.metrics, ...context]));
 }
 
-// Dirección del último cambio respecto del extremo que activó la situación.
-// No estima un percentil anterior ni reclasifica la señal del servidor.
-function evolution(s: Situation, m?: Metric) {
-  if (s.new) return 'Nueva';
-  const d = m?.change1;
-  if (!d || !/\.(alto|bajo)$/.test(s.id)) return 'Persistente';
-  return (d > 0) === s.id.endsWith('.alto') ? 'Se intensifica' : 'Se normaliza';
-}
-
 export function Evidence({ s, metrics, open, toggle, active, select }: {
   s: Situation; metrics: Metric[]; open: boolean; toggle: () => void; active: string; select: (id: string) => void;
 }) {
@@ -38,10 +29,10 @@ export function Evidence({ s, metrics, open, toggle, active, select }: {
   return <li className={'tr-sit tr-evidence' + (open ? ' open' : '')}>
     <button type="button" aria-expanded={open} onClick={toggle}>
       <strong>{title}</strong><b className="num">{m && amount(m)}</b>
-      <span title="Dirección del valor en la última rueda respecto del extremo de activación">
-        {s.new ? <em>Nueva</em> : evolution(s, m) + ' · ' + s.sessionsActive + ' ruedas'}
+      <span title="Duración de la situación y cambio en la última rueda">
+        {s.new ? <em>Nueva</em> : 'Persistente · ' + s.sessionsActive + ' ruedas'}
       </span>
-      <span className="num">{s.percentile != null && 'P' + num(s.percentile, 0)} {m && <span className={tone(m.change1)}>Δ {num(m.change1, 2, true)}</span>}</span>
+      <span className="num">{s.percentile != null && 'P' + num(s.percentile, 0)} {m && <span className={tone(m.change1)}>Δ1r {num(m.change1, 2, true)}</span>}</span>
     </button>
     {open && <div className="tr-proof">
       {(!m || s.metrics.length > 1) && <p>{s.fact}</p>}
