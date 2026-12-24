@@ -2,7 +2,7 @@
 
 Abrir con doble clic en `dev/GaleCore Trade.cmd`. Nada arranca solo con Windows. Desde una consola:
 
-    python dev/galecore_trade.py               # la ventana
+    python dev/galecore_trade.py               # la ventana; con --iniciar, además arranca
     python dev/galecore_trade.py preparar      # deja lista la versión del commit actual (compila una vez y termina)
     python dev/galecore_trade.py estado        # sólo mira
     python dev/galecore_trade.py detener [--confirmo]
@@ -46,6 +46,7 @@ PYTHON = str(Path(sys.executable).with_name("python.exe"))
 BRIDGE_PORT, TWS_PORT = 8795, 7497
 API_PORT = int(dev.API_URL.rsplit(":", 1)[1])
 LOG_MAX = 5 * 2**20
+LOW_MB = 500
 RETRY_AFTER, RETRY_WINDOW = (5, 15, 60), 600
 NAMES = {"puente": "Puente con IBKR", "api": "API de GaleCore", "pantalla": "Pantalla"}
 FINAL = {"filled", "cancelled", "rejected"}
@@ -105,6 +106,14 @@ def open_port(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def readable(line: bytes) -> str:
+    """La API escribe los acentos con el código de la consola y los demás en UTF-8."""
+    try:
+        return line.decode("utf-8")
+    except UnicodeDecodeError:
+        return line.decode("cp850")
+
+
 def write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -120,7 +129,6 @@ class Launcher:
         self.fails: dict[str, list[float]] = {}
         self.watched: set[int] = set()
         self.timers: dict[str, threading.Timer] = {}
-        self.low_memory = False
         self.logs.mkdir(parents=True, exist_ok=True)
 
     # --- registro -----------------------------------------------------------------------------------------------------
@@ -144,12 +152,12 @@ class Launcher:
                 return []
             with file.open("rb") as f:
                 f.seek(max(0, file.stat().st_size - 200_000))
-                return f.read().decode("utf-8", "replace").splitlines()
+                return [readable(x) for x in f.read().splitlines()]
 
         out = ["QUÉ PASÓ", *(tail(self.logs / "eventos.log")[-lines:] or ["Sin novedades."])]
         marks = ("fail:", "crit:", "warn:", "error", "exception", "traceback", "out of memory")
         for name, title in NAMES.items():
-            bad = [x[:400] for x in tail(self.logs / f"{name}.log") if any(m in x.lower() for m in marks)]
+            bad = [x[:400] for x in tail(self.logs / f"{name}.log") if any(m in x.lower() for m in marks) and "LuckyPenny" not in x]  # aviso de licencia, no es un error
             out += ["", title.upper(), *(bad[-lines:] or ["Sin errores."])]
         return "\n".join(out)
 
@@ -300,10 +308,9 @@ class Launcher:
         low, high = (k32.CreateMemoryResourceNotification(x) for x in (0, 1))
         while True:
             k32.WaitForSingleObject(low, 0xFFFFFFFF)
-            self.low_memory = True
-            self.note(f"La PC se está quedando sin memoria: {free_mb()} MB libres")
+            if (free := free_mb()) < LOW_MB:  # el aviso de Windows a veces se adelanta
+                self.note(f"La PC se está quedando sin memoria: {free} MB libres")
             k32.WaitForSingleObject(high, 0xFFFFFFFF)
-            self.low_memory = False
             time.sleep(60)  # para no llenar el registro si va y viene
 
     def stop(self) -> None:
@@ -480,7 +487,7 @@ TITLE = "GaleCore Trade · IBKR Paper"
 KEEP = "La orden o la posición siguen en IBKR. Con GaleCore detenido nadie las sigue ni prepara el cierre."
 
 
-def window(app: Launcher) -> None:
+def window(app: Launcher, begin: bool = False) -> None:
     import tkinter as tk
     from tkinter import messagebox, scrolledtext, ttk
 
@@ -594,7 +601,7 @@ def window(app: Launcher) -> None:
         states = {r["name"]: r["state"] for r in rows}
         mine = [states[n] for n in NAMES]
         notes = [busy["text"]] if busy["text"] else []
-        if app.low_memory or free_mb() < 300:
+        if free_mb() < LOW_MB:
             notes.append(f"A la PC le quedan {free_mb()} MB de memoria: cerrá algún programa.")
         if states["tws"] == "cerrado" and "funcionando" in mine:
             notes.append("Abrí TWS en modo paper: sin TWS no se puede operar ni confirmar la cuenta.")
@@ -630,6 +637,8 @@ def window(app: Launcher) -> None:
 
     root.protocol("WM_DELETE_WINDOW", close)
     tick()
+    if begin:
+        root.after(200, start)
     root.mainloop()
 
 
@@ -649,6 +658,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("accion", nargs="?", choices=["ventana", "preparar", "estado", "detener"], default="ventana")
     parser.add_argument("--confirmo", action="store_true", help="detener aunque haya órdenes o posiciones")
+    parser.add_argument("--iniciar", action="store_true", help="abrir la ventana e iniciar")
     args = parser.parse_args()
     if sys.stdout:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -656,7 +666,7 @@ def main() -> int:
     if args.accion == "ventana":
         if single():
             app.adopt()
-            window(app)
+            window(app, args.iniciar)
         return 0
     if args.accion == "preparar":
         try:
