@@ -15,9 +15,9 @@ namespace DataFeed.Application.App.ChainSnapshot
             foreach (var c in contracts)
                 rows[c.StreamerSymbol] = new ContractRow
                 {
-                    StreamerSymbol = c.StreamerSymbol, OccSymbol = c.OccSymbol, Side = c.Side,
-                    Expiration = c.Expiration, Dte = c.Dte, ExpirationType = c.ExpirationType,
-                    Settlement = c.Settlement, Strike = c.Strike, Multiplier = c.Multiplier,
+                    StreamerSymbol = c.StreamerSymbol, Side = c.Side,
+                    Expiration = c.Expiration, ExpirationType = c.ExpirationType,
+                    Settlement = c.Settlement, Strike = (float)c.Strike, Multiplier = c.Multiplier,
                 };
             return rows;
         }
@@ -39,127 +39,56 @@ namespace DataFeed.Application.App.ChainSnapshot
             return d.HasValue && d.Value > 0 ? (long)d.Value : null;
         }
 
+        private static float? F(JToken? t) => (float?)D(t);
+
         public static void ApplyQuotes(Dictionary<string, ContractRow> rows, IEnumerable<JObject> items, long batchUtcMs)
         {
             foreach (var it in items)
             {
                 if (!Matches(it, "Quote", rows, out var row)) continue;
-                var bid = D(it["bidPrice"]); var ask = D(it["askPrice"]);
+                var bid = F(it["bidPrice"]); var ask = F(it["askPrice"]);
                 // Un evento posterior sin precios no borra uno anterior con precios.
-                if (bid == null && ask == null && row.Bid != null) continue;
-                row.Bid = bid; row.BidSize = D(it["bidSize"]);
-                row.Ask = ask; row.AskSize = D(it["askSize"]);
-                row.BidTimeMs = Ms(it["bidTime"]); row.AskTimeMs = Ms(it["askTime"]);
-                row.QuoteEventTimeMs = Ms(it["eventTime"]);
+                if (bid == null && ask == null) continue;
+                row.Bid = bid; row.BidSize = F(it["bidSize"]);
+                row.Ask = ask; row.AskSize = F(it["askSize"]);
                 row.BatchUtcMs = batchUtcMs;
             }
         }
 
-        public static void ApplyTrades(Dictionary<string, ContractRow> rows, IEnumerable<JObject> items)
-        {
-            foreach (var it in items)
-            {
-                if (!Matches(it, "Trade", rows, out var row)) continue;
-                var price = D(it["price"]);
-                if (price == null && row.LastPrice != null) continue;
-                row.LastPrice = price; row.LastSize = D(it["size"]);
-                row.LastTradeTimeMs = Ms(it["time"]); row.DayVolume = D(it["dayVolume"]);
-            }
-        }
-
-        public static void ApplyGreeks(Dictionary<string, ContractRow> rows, IEnumerable<JObject> items, long batchUtcMs)
+        public static void ApplyGreeks(Dictionary<string, ContractRow> rows, IEnumerable<JObject> items)
         {
             foreach (var it in items)
             {
                 if (!Matches(it, "Greeks", rows, out var row)) continue;
-                var iv = D(it["volatility"]);
+                var iv = F(it["volatility"]);
                 // Un IV vacío o 0 no es un dato: no pisa uno bueno, y no cuenta como cobertura.
                 if (!(iv > 0)) continue;
-                row.Iv = iv; row.Delta = D(it["delta"]); row.Gamma = D(it["gamma"]);
-                row.Theta = D(it["theta"]); row.Vega = D(it["vega"]); row.Rho = D(it["rho"]);
-                row.TheoPrice = D(it["price"]); row.GreeksTimeMs = Ms(it["time"]);
-                row.BatchUtcMs ??= batchUtcMs;
+                row.Iv = iv; row.Delta = F(it["delta"]); row.Gamma = F(it["gamma"]);
+                row.Theta = F(it["theta"]); row.Vega = F(it["vega"]); row.Rho = F(it["rho"]);
+                row.TheoPrice = F(it["price"]); row.GreeksTimeMs = Ms(it["time"]);
             }
         }
 
-        /// <summary>
-        /// OI desde los candles diarios (Candle{=d}). Por contrato: el candle MÁS RECIENTE que trae
-        /// openInterest. Distingue cero de faltante:
-        ///   value / zero            → el proveedor dio OI (&gt; 0 / = 0);
-        ///   missing_no_oi_field     → llegaron candles pero ninguno con OI;
-        ///   missing_no_candle       → no llegó ningún candle (tampoco se sabe si es 0).
-        /// </summary>
-        public static void ApplyCandles(Dictionary<string, ContractRow> rows, IEnumerable<JObject> items)
-        {
-            var bySym = new Dictionary<string, (bool Any, long Time, long? Oi)>(StringComparer.Ordinal);
-            foreach (var it in items)
-            {
-                var sym = (it["eventSymbol"]?.ToString() ?? "").Replace("{=d}", "");
-                if (!rows.ContainsKey(sym)) continue;
-                var time = (long)(D(it["time"]) ?? 0);
-                var oiD = D(it["openInterest"]);
-                long? oi = oiD.HasValue && oiD.Value >= 0 && oiD.Value <= 1_000_000_000 ? (long)oiD.Value : null;
-
-                if (!bySym.TryGetValue(sym, out var cur)) cur = (true, -1, null);
-                if (oi.HasValue && time >= cur.Time) cur = (true, time, oi);
-                bySym[sym] = cur;
-            }
-
-            foreach (var (sym, v) in bySym)
-            {
-                var row = rows[sym];
-                if (v.Oi.HasValue)
-                {
-                    row.OiCandle = v.Oi; row.OiCandleDateMs = v.Time > 0 ? v.Time : null;
-                }
-                else row.CandleSeenWithoutOi = true;
-            }
-        }
-
-        /// <summary>
-        /// OI del evento Summary (dxFeed): el valor del día en <c>dayId</c>. Se guarda aparte para cruzarlo
-        /// con el candle y para cubrir los contratos que no operaron y por eso no tienen candle.
-        /// </summary>
         public static void ApplySummary(Dictionary<string, ContractRow> rows, IEnumerable<JObject> items)
         {
             foreach (var it in items)
             {
                 if (!Matches(it, "Summary", rows, out var row)) continue;
-                var oiD = D(it["openInterest"]);
-                row.SummaryDayId = (int?)D(it["dayId"]);
-                row.SummaryPrevDayId = (int?)D(it["prevDayId"]);
-                if (oiD.HasValue && oiD.Value >= 0 && oiD.Value <= 1_000_000_000) row.OiSummary = (long)oiD.Value;
+                var oi = D(it["openInterest"]);
+                if (!(oi >= 0 && oi <= 1_000_000_000)) continue;
+                row.Oi = (int)oi.Value; row.OiDayId = (int?)D(it["dayId"]);
             }
         }
 
-        /// <summary>Fecha (ms UTC, 00:00) de un dayId de dxFeed (días desde 1970-01-01).</summary>
-        public static long DayIdToMs(int dayId) => dayId * 86_400_000L;
-
-        /// <summary>
-        /// Decide el OI final de cada fila: el del candle si lo hay (con la fecha de ese candle); si no, el del
-        /// Summary (con su dayId); si no, faltante. Cero y faltante quedan distintos en <c>OiStatus</c>.
-        /// </summary>
-        public static void ResolveOi(IEnumerable<ContractRow> rows)
+        /// <summary>El último precio del subyacente que vino en el lote, a cada contrato cuyo precio salió de ese lote.</summary>
+        public static void ApplySpot(Dictionary<string, ContractRow> rows, IEnumerable<string> batch, string symbol, IEnumerable<JObject> items, long batchUtcMs)
         {
-            foreach (var row in rows)
+            var spot = items.LastOrDefault(i => i["eventType"]?.ToString() == "Quote" && i["eventSymbol"]?.ToString() == symbol
+                                                && D(i["bidPrice"]) > 0 && D(i["askPrice"]) > 0);
+            foreach (var s in batch)
             {
-                if (row.OiCandle.HasValue)
-                {
-                    row.Oi = row.OiCandle; row.OiDateMs = row.OiCandleDateMs; row.OiSource = OiSources.Candle;
-                }
-                else if (row.OiSummary.HasValue)
-                {
-                    row.Oi = row.OiSummary;
-                    row.OiDateMs = row.SummaryDayId.HasValue ? DayIdToMs(row.SummaryDayId.Value) : null;
-                    row.OiSource = OiSources.Summary;
-                }
-                else
-                {
-                    row.Oi = null; row.OiDateMs = null; row.OiSource = "";
-                    row.OiStatus = row.CandleSeenWithoutOi ? OiStatuses.MissingNoOiField : OiStatuses.MissingNoCandle;
-                    continue;
-                }
-                row.OiStatus = row.Oi == 0 ? OiStatuses.Zero : OiStatuses.Value;
+                if (!rows.TryGetValue(s, out var row) || row.BatchUtcMs != batchUtcMs) continue;
+                row.SpotBid = F(spot?["bidPrice"]); row.SpotAsk = F(spot?["askPrice"]);
             }
         }
 

@@ -3,26 +3,22 @@ namespace DataFeed.Application.App.ChainSnapshot
     /// <summary>Informe de cobertura de la foto. Puro: filas adentro, informe afuera.</summary>
     public static class ChainSnapshotReporter
     {
+        public const string Complete = "complete";
+        public const string Partial = "partial";
+
+        /// <summary>Por debajo de esto, en cualquier campo, la foto no se da por buena.</summary>
+        public const double MinCoveragePct = 95;
+
         /// <summary>Campos que se miden y qué significa «presente» para cada uno.</summary>
         public static readonly (string Name, Func<ContractRow, bool> Present)[] Fields =
         {
             ("bid", r => r.Bid.HasValue),
             ("ask", r => r.Ask.HasValue),
-            ("bid_size", r => r.BidSize.HasValue),
-            ("ask_size", r => r.AskSize.HasValue),
-            ("quote_time", r => r.BidTimeMs.HasValue || r.AskTimeMs.HasValue || r.QuoteEventTimeMs.HasValue),
-            ("greeks_time", r => r.GreeksTimeMs.HasValue),
-            ("oi_summary", r => r.OiSummary.HasValue),
-            ("oi_candle", r => r.OiCandle.HasValue),
-            ("last_price", r => r.LastPrice.HasValue),
-            ("last_time", r => r.LastTradeTimeMs.HasValue),
             ("iv", r => r.Iv.HasValue),
             ("delta", r => r.Delta.HasValue),
-            ("gamma", r => r.Gamma.HasValue),
-            ("theta", r => r.Theta.HasValue),
-            ("vega", r => r.Vega.HasValue),
+            ("greeks_time", r => r.GreeksTimeMs.HasValue),
             ("oi", r => r.Oi.HasValue),
-            ("settlement", r => r.Settlement.Length > 0),
+            ("spot", r => r.SpotBid.HasValue && r.SpotAsk.HasValue),
         };
 
         public static Dictionary<string, FieldCoverage> Coverage(IReadOnlyCollection<ContractRow> rows)
@@ -55,44 +51,24 @@ namespace DataFeed.Application.App.ChainSnapshot
             return s;
         }
 
-        /// <summary>Hora del precio de un contrato: la del último cambio de bid/ask (la más nueva de las dos).</summary>
-        public static long? QuoteTime(ContractRow r)
-        {
-            long? t = null;
-            foreach (var x in new[] { r.BidTimeMs, r.AskTimeMs })
-                if (x.HasValue && (!t.HasValue || x.Value > t.Value)) t = x;
-            return t ?? r.QuoteEventTimeMs;
-        }
-
         public static void FillContent(ChainSnapshotReport rep, IReadOnlyCollection<ContractRow> rows)
         {
             rep.Contracts = rows.Count;
             rep.Expirations = rows.Select(r => r.Expiration).Distinct().Count();
-            rep.ExpirationTypesSeen = rows.Select(r => r.ExpirationType).Distinct().OrderBy(x => x).ToList();
             rep.Coverage = Coverage(rows);
-            rep.QuoteTimes = Spread(rows.Select(QuoteTime));
-            rep.TradeTimes = Spread(rows.Select(r => r.LastTradeTimeMs));
             rep.GreeksTimes = Spread(rows.Select(r => r.GreeksTimeMs));
             rep.BatchWallClock = Spread(rows.Select(r => r.BatchUtcMs));
-            rep.OiValue = rows.Count(r => r.OiStatus == OiStatuses.Value);
-            rep.OiZero = rows.Count(r => r.OiStatus == OiStatuses.Zero);
-            rep.OiMissingNoOiField = rows.Count(r => r.OiStatus == OiStatuses.MissingNoOiField);
-            rep.OiMissingNoCandle = rows.Count(r => r.OiStatus == OiStatuses.MissingNoCandle);
+            rep.SpotMin = rows.Min(r => (r.SpotBid + r.SpotAsk) / 2);
+            rep.SpotMax = rows.Max(r => (r.SpotBid + r.SpotAsk) / 2);
+            foreach (var (name, c) in rep.Coverage)
+                if (Low(c.Overall)) rep.Notes.Add($"{name}: {c.Overall.Pct} % de cobertura, mínimo {MinCoveragePct} %.");
+                else foreach (var (exp, cell) in c.ByExpiration)
+                    if (Low(cell)) rep.Notes.Add($"{name}, vencimiento {exp}: {cell.Pct} % de cobertura, mínimo {MinCoveragePct} %.");
+            rep.Status = rows.Count > 0 && rep.Notes.Count == 0 ? Complete : Partial;
         }
 
-        /// <summary>Cuántos contratos tienen OI de candle y de Summary, y si coinciden.</summary>
-        public static OiAgreement OiCrossCheck(IEnumerable<ContractRow> rows)
-        {
-            var a = new OiAgreement();
-            foreach (var r in rows)
-            {
-                if (r.OiCandle.HasValue && r.OiSummary.HasValue) { a.Both++; if (r.OiCandle == r.OiSummary) a.Equal++; }
-                else if (r.OiCandle.HasValue) a.CandleOnly++;
-                else if (r.OiSummary.HasValue) a.SummaryOnly++;
-                else a.Neither++;
-            }
-            return a;
-        }
+        // Sin redondear: 94,96 % no llega.
+        private static bool Low(CoverageCell c) => c.Total == 0 || 100.0 * c.Present / c.Total < MinCoveragePct;
 
         private static void Add(CoverageCell c, bool present) { c.Total++; if (present) c.Present++; }
 

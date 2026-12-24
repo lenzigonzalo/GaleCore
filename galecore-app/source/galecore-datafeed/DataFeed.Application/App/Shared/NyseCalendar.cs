@@ -39,7 +39,10 @@ namespace DataFeed.Application.App.Shared
         }
 
         /// <summary>El instante UTC del cierre de las 13:00 NY de esa fecha.</summary>
-        public static DateTime EarlyCloseUtc(DateOnly date) =>
-            TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(date.ToDateTime(TimeOnly.FromTimeSpan(EarlyCloseTime)), DateTimeKind.Unspecified), NewYork);
+        public static DateTime EarlyCloseUtc(DateOnly date) => ToUtc(date, EarlyCloseTime);
+
+        /// <summary>El instante UTC de una hora de NY en esa fecha.</summary>
+        public static DateTime ToUtc(DateOnly date, TimeSpan nyTime) =>
+            TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(date.ToDateTime(TimeOnly.FromTimeSpan(nyTime)), DateTimeKind.Unspecified), NewYork);
     }
 }

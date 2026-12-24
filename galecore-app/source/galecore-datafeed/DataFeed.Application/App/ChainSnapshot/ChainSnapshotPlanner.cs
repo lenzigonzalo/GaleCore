@@ -46,17 +46,18 @@ namespace DataFeed.Application.App.ChainSnapshot
                             continue;
 
                         if (!string.IsNullOrEmpty(s.CallStreamerSymbol) && seen.Add(s.CallStreamerSymbol))
-                            result.Add(new ContractRef(s.CallStreamerSymbol, s.call ?? "", "C", e.ExpirationDate,
+                            result.Add(new ContractRef(s.CallStreamerSymbol, "C", e.ExpirationDate,
                                 e.DaysToExpiration, e.ExpirationType ?? "", settlement, k, mult));
                         if (!string.IsNullOrEmpty(s.PutStreamerSymbol) && seen.Add(s.PutStreamerSymbol))
-                            result.Add(new ContractRef(s.PutStreamerSymbol, s.put ?? "", "P", e.ExpirationDate,
+                            result.Add(new ContractRef(s.PutStreamerSymbol, "P", e.ExpirationDate,
                                 e.DaysToExpiration, e.ExpirationType ?? "", settlement, k, mult));
                     }
                 }
             }
 
+            // Los plazos cortos al final: son los que más cambian de precio cerca del cierre.
             return result
-                .OrderBy(c => c.Dte).ThenBy(c => c.Strike).ThenBy(c => c.Side, StringComparer.Ordinal)
+                .OrderByDescending(c => c.Dte).ThenBy(c => c.Strike).ThenBy(c => c.Side, StringComparer.Ordinal)
                 .ToList();
         }
 
