@@ -216,6 +216,9 @@ namespace DataFeed
             builder.Services.AddHostedService(sp => sp.GetRequiredService<DxLinkStreamingService>());
             builder.Services.AddHostedService<SkewSnapshotService>();
             builder.Services.AddHostedService<PortfolioSnapshotService>();
+            builder.Services.AddSingleton<DataFeed.Application.App.ChainSnapshot.ChainSnapshotStorage>();
+            builder.Services.AddSingleton<DataFeed.Application.App.ChainSnapshot.ChainSnapshotDay>();
+            builder.Services.AddHostedService<ChainSnapshotService>();
             builder.Services.AddHostedService<GexWarmService>();
             builder.Services.AddHostedService<ArgentinaWarmService>();
 

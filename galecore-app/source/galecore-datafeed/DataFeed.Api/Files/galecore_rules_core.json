@@ -58,6 +58,14 @@
       "switch_endpoint": "/App/GaleCore/Services/portfolio_snapshot/Switch"
     },
     {
+      "id": "chain_snapshot",
+      "label": "Foto de la cadena",
+      "name": "ChainSnapshotService",
+      "description": "Cada rueda, 20 minutos antes del cierre, guarda todos los precios de opciones de SPY en Supabase Storage. El mercado no vuelve a darlos: un dia apagado es un hueco definitivo. Mientras corre, un GEX nuevo espera.",
+      "enabled": false,
+      "switch_endpoint": "/App/GaleCore/Services/chain_snapshot/Switch"
+    },
+    {
       "id": "runtime",
       "label": "Trading Runtime",
       "name": "ShadowEntryLoopService",
