@@ -230,6 +230,18 @@ namespace DataFeed
             // único que esa estrategia corre por su cuenta (y lo que compite por el feed DXLink).
             builder.Services.AddSingleton<GexStrategySwitch>();
 
+            // GaleCore Trade (WS-0157): el tablero lee a pedido; la práctica y el ciclo en paper existen sólo con Trade:DataDirectory (Dev).
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeFiles>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeMarket>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeStateService>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradePractice>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.IPaperBroker, DataFeed.Application.App.Trade.SimulatedBroker>();
+            if (!string.IsNullOrWhiteSpace(builder.Configuration["Trade:IbkrBridgeUrl"]))
+                builder.Services.AddSingleton<DataFeed.Application.App.Trade.IPaperBroker, DataFeed.Application.App.Trade.IbkrPaperBroker>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.PaperCycle>();
+            if (!string.IsNullOrWhiteSpace(builder.Configuration["Trade:DataDirectory"]))
+                builder.Services.AddHostedService<PaperCycleService>();
+
             // Trading Runtime SHADOW (Phase 1) — store in-memory + loops. Arranca INERTE (switch OFF).
             // Namespace separado (App.Runtime), switches independientes, sin FK a users/accounts.
             builder.Services.AddSingleton<DataFeed.Application.App.Runtime.ShadowRuntimeStore>();

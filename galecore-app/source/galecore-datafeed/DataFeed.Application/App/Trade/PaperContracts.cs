@@ -1,0 +1,95 @@
+using DataFeed.Application.App.Runtime.Contracts;
+
+namespace DataFeed.Application.App.Trade;
+
+/// <summary>Una idea antes de ser orden: qué se cree, por qué, qué la contradice y qué la da por terminada.</summary>
+public record PaperThesis(string Author, string Structure, double Delta, double Width, string Summary, List<string> For, List<string> Against, string InvalidIf);
+
+public record PaperCheck(string Name, bool Ok, string Detail);
+
+/// <summary>Un paso del ciclo. Outcome: ok, no (decidió no operar), stop (un control lo frenó), error.</summary>
+public record PaperEvent(DateTime At, string RunId, string Step, string Outcome, string Title, string? Detail, List<PaperCheck>? Checks = null, string? PositionId = null);
+
+public record PaperMark(DateTime At, double Pnl, double Spot);
+
+public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string Broker, string? OrderRef, List<PaperMark> Marks, List<string> Situations)
+{
+    /// <summary>Lo que el trader aprendió de esta operación; lo escribe él al revisarla.</summary>
+    public string? Lesson { get; init; }
+}
+
+/// <summary>Orden enviada y todavía sin resultado definitivo. Mientras exista no se manda otra.</summary>
+public record PaperOrder(string Ref, string Kind, DateTime SentAt, StructureView Structure, PaperThesis Thesis, string? PositionId, string State, string? Reason)
+{
+    public List<string> Situations { get; init; } = new();
+}
+
+/// <summary>
+/// Orden preparada que espera la confirmación del trader. Vale una vez, para estas patas y este límite, y por poco tiempo. Al confirmar se
+/// vuelven a leer los precios y a correr los controles.
+/// </summary>
+public record PaperTicket(string Id, string Kind, DateTime CreatedAt, DateTime ExpiresAt, StructureView Structure, PaperThesis Thesis, List<PaperCheck> Checks,
+    string Broker, string? Reason, List<string> Situations)
+{
+    public bool Allowed => Checks.All(c => c.Ok);
+}
+
+public record PaperBook
+{
+    public bool Enabled { get; init; }
+    public string Broker { get; init; } = SimulatedBroker.Id;
+    public DateTime? EnabledAt { get; init; }
+    public DateTime? LastRunAt { get; init; }
+    /// <summary>Última evaluación de entrada programada (fecha NY + hora), para no repetirla al reiniciar.</summary>
+    public string? LastSlot { get; init; }
+    public PaperPosition? Open { get; init; }
+    public PaperOrder? Pending { get; init; }
+    public PaperTicket? Ticket { get; init; }
+    public List<PaperPosition> Closed { get; init; } = new();
+    public List<string> EntryDates { get; init; } = new();
+}
+
+/// <summary>Límites del ciclo, aprobados por el owner el 24/12/2026 (USD 500 por operación, una posición) o más estrictos.</summary>
+public static class PaperLimits
+{
+    public const double MaxLossUsd = 500;
+    public const int MaxOpen = 1, Contracts = 1, EntriesPerDay = 1;
+    /// <summary>Pérdida acumulada en 30 días que apaga las entradas.</summary>
+    public const double MonthlyLossUsd = 1000;
+    public const int MaxQuoteAgeSeconds = 90;
+    /// <summary>Lo que se cede entre el precio medio y el ejecutable, como parte de la pérdida máxima.</summary>
+    public const double MaxSlippageShare = 0.10;
+    public const int MinDte = 30, MaxDte = 45, ExitDte = 21;
+    public const double TakeProfitPct = 50, StopLossPct = 100, DebitStopPct = 50;
+}
+
+public record OrderResult(string State, double? Credit, string? Ref, string? Message);
+
+public record BrokerStatus(string Id, string Name, bool Ready, string Detail);
+
+/// <summary>
+/// Dónde se ejecuta. Estados de una orden: filled, working, cancelled, rejected, unknown. «unknown» nunca se reenvía: se consulta hasta saber.
+/// </summary>
+public interface IPaperBroker
+{
+    string BrokerId { get; }
+    /// <summary>true: ninguna orden sale sin la confirmación del trader, tampoco las que propone el ciclo.</summary>
+    bool NeedsConfirmation { get; }
+    Task<BrokerStatus> StatusAsync(CancellationToken ct);
+    /// <summary><paramref name="reference"/> la pone el ciclo antes de enviar: con la misma referencia el bróker no crea una segunda orden.</summary>
+    Task<OrderResult> SubmitAsync(string reference, StructureView structure, bool closing, CancellationToken ct);
+    Task<OrderResult> PollAsync(string reference, CancellationToken ct);
+    Task<OrderResult> CancelAsync(string reference, CancellationToken ct);
+}
+
+/// <summary>Ejecución simulada con las cotizaciones reales del momento: vende al bid y compra al ask, siempre completa.</summary>
+public class SimulatedBroker : IPaperBroker
+{
+    public const string Id = "simulado";
+    public string BrokerId => Id;
+    public bool NeedsConfirmation => false;
+    public Task<BrokerStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new BrokerStatus(Id, "Simulado con precios reales", true, "Vende al bid y compra al ask"));
+    public Task<OrderResult> SubmitAsync(string reference, StructureView s, bool closing, CancellationToken ct) => Task.FromResult(new OrderResult("filled", s.Credit, reference, null));
+    public Task<OrderResult> PollAsync(string reference, CancellationToken ct) => Task.FromResult(new OrderResult("rejected", null, reference, "La ejecución simulada no deja órdenes pendientes."));
+    public Task<OrderResult> CancelAsync(string reference, CancellationToken ct) => PollAsync(reference, ct);
+}

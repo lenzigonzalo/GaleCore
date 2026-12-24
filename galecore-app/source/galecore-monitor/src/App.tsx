@@ -23,6 +23,7 @@ import { Rpf } from './pages/Rpf';
 import { Gex, MarketIndicator } from './pages/Gex';
 import { Shadow } from './pages/Shadow';
 import { Agentes } from './pages/Agentes';
+import { Trade } from './pages/Trade';
 import { useMarketSocket, ConnectionStatus } from './socket/useMarketSocket';
 import { useAppConfigStore } from './store/useAppConfigStore';
 import { useAccountStore } from './store/useAccountStore';
@@ -154,7 +155,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
 
 
 
-        <main className={"dashboard-main flex-1 " + (isLabWorkspace ? "lab-dashboard-main" : "overflow-auto")} style={{ position: 'relative' }}>
+        <main className={"dashboard-main flex-1 " + (isLabWorkspace ? "lab-dashboard-main" : tab === 'trade' ? "trade-dashboard-main" : "overflow-auto")} style={{ position: 'relative' }}>
           <>
           {tab === 'inicio' && <Hoy onNavigate={setTab} onAskChat={askInChat} />}
 
@@ -165,6 +166,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
               sentido dispararlo si el operador nunca abre la pestaña. */}
           {tab === 'gex' && <Gex externalWatchlist indicator={marketIndicator} onIndicatorChange={setMarketIndicator} subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} socketStatus={socketStatus} />}
           {/* SHADOW (GC-0004) se monta al entrar y se refresca solo mientras está abierta. */}
+          {tab === 'trade' && <Trade subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} />}
           {tab === 'macro' && <Macro />}
           {tab === 'macro-ar' && <Argentina />}
           {strategiesVisited && <div hidden={tab !== 'estrategias'}><Shadow selectedSpec={selectedSpec} onSelectSpec={setSelectedSpec} onOpenChat={openProject} rpf={<Rpf acceptSuggestion={acceptSuggestion} dismissSuggestion={dismissSuggestion} subscribeLeg={subscribeLeg} unsubscribeLeg={unsubscribeLeg} socketStatus={socketStatus}/>} /></div>}

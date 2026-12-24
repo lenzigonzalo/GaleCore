@@ -16,6 +16,7 @@ Uso, desde la raíz del repo GaleCore:
     python dev/galecore_dev.py set-demo-password  # la contraseña del usuario de prueba (se tipea, no se muestra)
     python dev/galecore_dev.py api                # API en :7001 contra GaleCore Dev (primer plano)
     python dev/galecore_dev.py monitor            # monitor en :3039 contra GaleCore Dev y su Lab (primer plano)
+    python dev/galecore_dev.py ibkr               # puente con IBKR Paper (TWS abierto en paper; --pin DU... la primera vez)
     python dev/galecore_dev.py build              # build del monitor contra GaleCore Dev, verificado (único camino
         # para un build local o una demo: el prebuild del monitor corta si apunta a producción, BF-0035)
     python dev/galecore_dev.py lab                # Lab de Dev en :8781 contra :7001; datos en ~/GaleCore-datos/dev
@@ -214,6 +215,9 @@ def api_env(env: dict) -> dict:
         **({"Tastytrade__AccountNumber": env["rpf_account_number"]} if env.get("rpf_account_number") else {}),
         # Carpeta de las fotos de Macro (WS-0030); sin ella /App/Macro/Snapshot responde 503 «no configurado».
         "Macro__SnapshotDirectory": str(ROOT / "dev" / ".local" / "macro-snapshots"),
+        # GaleCore Trade (WS-0157): historia, práctica y ciclo en paper; sin esta carpeta (producción) no existen.
+        "Trade__DataDirectory": str(LAB_DATA / "trade"),
+        "Trade__IbkrBridgeUrl": "http://127.0.0.1:8795",
         # La clave de FRED del entorno del usuario (calendario macro, GC-0006); nunca se escribe en un archivo.
         **({"FredApi__Key": os.environ["FRED_API_KEY"]} if os.environ.get("FRED_API_KEY") else {}),
     }
@@ -239,6 +243,17 @@ def monitor_env(env: dict) -> dict:
         "REACT_APP_SUPABASE_ANON_KEY": env["anon_key"],
         "REACT_APP_LAB_URL": LAB_URL,
     }
+
+
+def cmd_ibkr(args: argparse.Namespace) -> int:
+    """Puente con IBKR Paper, en primer plano: vive mientras la ventana esté abierta (WS-0157)."""
+    base, venv = ROOT / "source" / "galecore-ibkr-bridge", ROOT / "dev" / ".local" / "ibkr-venv"
+    python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.exists():
+        sh([sys.executable, "-m", "venv", str(venv)])
+        sh([str(python), "-m", "pip", "install", "-q", "-r", str(base / "requirements.txt")])
+    extra = ["pin", args.pin] if args.pin else ["run", "--tws-port", str(args.tws_port)]
+    return subprocess.run([str(python), "bridge.py", *extra], cwd=base, env={**os.environ, "GALECORE_TRADE_DIR": str(LAB_DATA / "trade")}).returncode
 
 
 def cmd_monitor(_: argparse.Namespace) -> int:
@@ -404,6 +419,10 @@ def main() -> int:
         ("test", cmd_test),
     ]:
         sub.add_parser(name).set_defaults(fn=fn)
+    ib = sub.add_parser("ibkr", help="puente con IBKR Paper")
+    ib.add_argument("--tws-port", type=int, default=7497, help="7497 TWS paper, 4002 Gateway paper")
+    ib.add_argument("--pin", help="fija la cuenta paper (DU...) y termina")
+    ib.set_defaults(fn=cmd_ibkr)
     d = sub.add_parser("deploy")
     d.add_argument("--spec", default="shadow_runtime_test_v1")
     d.add_argument("--switch-on", action="store_true", help="además prende el switch del runtime")

@@ -1,0 +1,95 @@
+import apiClient from './client';
+
+/** Contratos de `App/Trade` (WS-0157). Todo llega calculado: acá no se hace ninguna cuenta financiera. */
+export interface PricePoint { t: string; o: number; h: number; l: number; c: number; v: number }
+export interface Metric { id: string; family: string; name: string; unit: string; value: number | null; change1: number | null; change5: number | null; percentile: number | null; missing: string | null; definition: string; series: (number | null)[] }
+export interface Relation { symbol: string; name: string; group: string; unit: string; actual: number | null; expected: number | null; gap: number | null; percentile: number | null; state: string }
+export interface MarketRow { symbol: string; name: string; group: string; last: number | null; ret1: number | null; ret5: number | null; ret21: number | null; vsSpy21: number | null; vsSma50: number | null; asOf: string | null; spark: (number | null)[] }
+export interface Situation { id: string; family: string; title: string; fact: string; percentile: number | null; new: boolean; sessionsActive: number; readingA: string; readingB: string; watch: string; metrics: string[]; after: { episodes: number; sessions: number; medianPct: number | null; lowPct: number | null; highPct: number | null; upShare: number | null } | null }
+export interface Expiry { label: string; dte: number; atmStrike: number | null; atmIv: number | null; straddle: number | null; straddlePct: number | null; putIv25: number | null; callIv25: number | null; putSkew: number | null; callSkew: number | null; putVolume: number | null; callVolume: number | null; putOi: number | null; callOi: number | null }
+export interface TradeEvent { name: string; kind: string; date: string | null; time: string | null; days: number; source: string }
+export interface Health { name: string; state: 'ok' | 'delayed' | 'stale' | 'missing'; asOf: string | null; note: string | null }
+export interface Level { name: string; price: number; distancePct: number; kind: string }
+export interface Move { label: string; dte: number; sessions: number; impliedPct: number; insideShare: number | null; medianAbsPct: number | null; independent: number }
+export interface TradeState {
+  mode: 'live' | 'practice'; session: string | null; generatedAt: string; marketPhase: string; partial: boolean; spot: number;
+  prices: PricePoint[]; averages: Record<string, (number | null)[]>; levels: Level[]; metrics: Metric[]; relations: Relation[]; markets: MarketRow[];
+  situations: Situation[]; extremeChanges: number; measuredChanges: number; term: Expiry[]; move: Move | null; events: TradeEvent[]; health: Health[]; missing: string[];
+}
+export interface OptionRow { strike: number; type: 'C' | 'P'; bid: number | null; ask: number | null; iv: number | null; delta: number | null; volume: number | null; openInterest: number | null }
+export interface TradeChain { expiry: Expiry; spot: number; asOf: string | null; rows: OptionRow[]; callWall: number | null; putWall: number | null; gammaZero: number | null; notes: string[] }
+export interface Leg { side: 'BUY' | 'SELL'; type: 'C' | 'P'; strike: number }
+export interface StructureView {
+  structure: string; expiration: string; dte: number; legs: { side: string; type: string; strike: number; bid: number | null; ask: number | null; delta: number | null }[];
+  credit: number; midCredit: number; maxLoss: number; maxGain: number | null; costs: number; breakevens: number[];
+  greeks: { delta: number; gamma: number; thetaPerDay: number; vegaPerVolPoint: number } | null;
+  payoff: { price: number; atExpiry: number; today: number | null }[]; problem: string | null;
+}
+export interface ComparisonRow { view: StructureView; width: number; riskUsd: number; rewardUsd: number | null; fits: boolean; history: { winShare: number; averageUsd: number; worstTenthUsd: number; windows: number; independent: number } | null }
+export interface StructureBody { structure: string; dte: number; delta: number; width: number; legs?: Leg[]; expiration?: string; note?: string }
+
+export interface PracticePosition { structure: string; legs: Leg[]; credit: number; maxRisk: number; dte: number; pnl: number | null; problem: string | null; status: string; exitReason: string | null }
+export interface Practice {
+  id: string; day: number; revealed: boolean; startDate: string | null; date: string | null; atEnd: boolean; position: PracticePosition | null; closed: PracticePosition[];
+  steps: { day: number; action: string; note: string | null; spot: number; pnl: number | null }[]; result: number | null;
+}
+export interface PracticeSummary { available: boolean; reason: string | null; days: number; sessions: number; recent: Practice[] }
+
+export interface PaperThesis { author: string; structure: string; summary: string; for: string[]; against: string[]; invalidIf: string }
+export interface ShadowPosition { positionId: string; structure: string; status: string; entryCredit: number; maxRisk: number; entryAt: string; exitAt: string | null; exitReason: string | null; exitDebit: number | null; realizedPnl: number | null; unrealizedPnl: number | null; lastSpreadValue: number | null; currentDte: number | null; entryDte: number; lastValuedAt: string | null; valuationProblems: string[] | null; legs: { side: string; type: string; strike: number; expiration: string | null; entryPrice: number }[] }
+export interface PaperPosition { position: ShadowPosition; thesis: PaperThesis; broker: string; orderRef: string | null; marks: { at: string; pnl: number; spot: number }[]; lesson?: string | null }
+export interface PaperEvent { at: string; runId: string; step: string; outcome: 'ok' | 'no' | 'stop' | 'error'; title: string; detail: string | null; checks: { name: string; ok: boolean; detail: string }[] | null; positionId: string | null }
+export interface PaperTicket { id: string; kind: 'open' | 'close'; createdAt: string; expiresAt: string; structure: StructureView; thesis: PaperThesis; checks: { name: string; ok: boolean; detail: string }[]; broker: string; reason: string | null; allowed: boolean }
+export interface Paper {
+  book: { enabled: boolean; broker: string; lastRunAt: string | null; open: PaperPosition | null; pending: { ref: string; kind: string; sentAt: string; state: string } | null; ticket: PaperTicket | null; closed: PaperPosition[] };
+  brokers: { id: string; name: string; ready: boolean; detail: string }[]; events: PaperEvent[]; realized: number; phase: string; nextRun: string | null;
+  limits: { maxLossUsd: number; maxOpen: number; entriesPerDay: number; monthlyLossUsd: number; exitDte: number; takeProfitPct: number; stopLossPct: number };
+}
+
+const SLOW = { timeout: 120_000 };   // el primer pedido del día arma historia, cadena y griegas
+const get = <T>(path: string, params?: object) => apiClient.get<T>('/App/Trade/' + path, { params, ...SLOW }).then(r => r.data);
+const post = <T>(path: string, body: object = {}) => apiClient.post<T>('/App/Trade/' + path, body, SLOW).then(r => r.data);
+
+/** De dónde salen la cadena y las cuentas: el mercado de hoy o una práctica. */
+export interface TradeSource { chain(expiry?: Expiry | null): Promise<TradeChain>; structure(body: StructureBody): Promise<StructureView>; compare(expiry: Expiry): Promise<ComparisonRow[]> }
+export const liveSource: TradeSource = {
+  chain: e => get('Chain', { expiration: e?.label }),
+  structure: b => post('Structure', b),
+  compare: e => get('Compare', { expiration: e.label }),
+};
+export const practiceSource = (id: string): TradeSource => ({
+  chain: e => get(`Practice/${id}/Chain`, { dte: e?.dte }),
+  structure: b => post(`Practice/${id}/Structure`, b),
+  compare: e => get(`Practice/${id}/Compare`, { dte: e.dte }),
+});
+
+export const fetchTradeState = () => get<TradeState>('State');
+export const practiceApi = {
+  summary: () => get<PracticeSummary>('Practice'),
+  start: () => post<Practice>('Practice'),
+  get: (id: string) => get<Practice>(`Practice/${id}`),
+  state: (id: string) => get<TradeState>(`Practice/${id}/State`),
+  open: (id: string, b: StructureBody) => post<Practice>(`Practice/${id}/Open`, b),
+  pass: (id: string, note: string) => post<Practice>(`Practice/${id}/Pass`, { note }),
+  close: (id: string, note: string) => post<Practice>(`Practice/${id}/Close`, { note }),
+  advance: (id: string, days: number) => post<Practice>(`Practice/${id}/Advance?days=${days}`),
+  reveal: (id: string) => post<Practice>(`Practice/${id}/Reveal`),
+};
+export const paperApi = {
+  get: () => get<Paper>('Paper'),
+  switch: (enabled: boolean, broker?: string) => post<Paper>('Paper/Switch', { enabled, broker }),
+  run: () => post<Paper>('Paper/Run'),
+  close: () => post<Paper>('Paper/Close'),
+  prepare: (b: { structure: string; expiration: string; legs: Leg[]; summary: string; invalidIf: string }) => post<Paper>('Paper/Ticket', b),
+  confirm: (id: string) => post<Paper>(`Paper/Ticket/${id}/Confirm`),
+  discard: () => post<Paper>('Paper/Ticket/Discard'),
+  lesson: (positionId: string, text: string) => post<Paper>('Paper/Lesson', { positionId, text }),
+};
+
+/** El motivo legible de una falla, o uno genérico que dice qué hacer. */
+export function tradeError(e: any): string {
+  const text = e?.response?.data?.error;
+  if (typeof text === 'string' && text) return text;
+  if (e?.code === 'ECONNABORTED') return 'La fuente tardó más de dos minutos. Se conserva lo último que llegó.';
+  return e?.response?.status ? `La API respondió con un error (${e.response.status}).` : 'No hay conexión con la API.';
+}
