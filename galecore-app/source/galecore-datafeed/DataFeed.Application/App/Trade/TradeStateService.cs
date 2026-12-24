@@ -12,6 +12,17 @@ public class TradeStateService(TradeMarket market, TradeFiles files, ILogger<Tra
     /// <summary>El último tablero armado, sin pedir nada: para lo que sólo necesita saber qué situaciones había.</summary>
     public TradeState? Last => _last.State;
 
+    private Tuple<TradeState, TradeIntelligenceView>? _intelligence;
+
+    /// <summary>La lectura del tablero vigente. Se calcula una vez por tablero y no pide nada nuevo.</summary>
+    public async Task<TradeIntelligenceView> IntelligenceAsync(CancellationToken ct)
+    {
+        var state = await LiveAsync(ct);
+        if (_intelligence is { } known && ReferenceEquals(known.Item1, state)) return known.Item2;
+        var view = TradeIntelligence.Build(state, files.SkewHistory()); _intelligence = Tuple.Create(state, view);
+        return view;
+    }
+
     public async Task<TradeState> LiveAsync(CancellationToken ct, bool fresh = false)
     {
         if (!fresh && _last.State != null && DateTime.UtcNow - _last.At < Ttl) return _last.State;

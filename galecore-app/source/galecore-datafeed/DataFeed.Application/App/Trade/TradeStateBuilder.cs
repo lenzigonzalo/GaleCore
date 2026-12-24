@@ -158,6 +158,8 @@ public static class TradeStateBuilder
             Events = input.Events,
             Health = input.Health,
             Missing = input.Missing,
+            Chain = input.Chain?.Expiry,
+            Series = new(spyBars.Select((_, i) => Label(i)).ToArray(), spy, metrics.Select(m => new MetricSeries(m.Id, m.Family, m.Name, m.Unit, m.X, percentiles[m.Id])).ToDictionary(m => m.Id), close, R),
         };
     }
 
@@ -245,10 +247,10 @@ public static class TradeStateBuilder
                 c.TakeLast(63).Select(v => N(v)).ToArray());
         }).ToList();
 
-    private sealed record Reading(string Title, string A, string B, string Watch);
+    internal sealed record Reading(string Title, string A, string B, string Watch);
 
     /// <summary>Las dos lecturas que compiten cuando una medida cae en su cola (id, lado alto).</summary>
-    private static readonly Dictionary<(string, bool), Reading> Readings = new()
+    internal static readonly Dictionary<(string, bool), Reading> Readings = new()
     {
         [("precio.ret1", true)] = new("Suba diaria fuera de lo común", "Cambió algo de fondo y el movimiento sigue.", "Es un rebote o un ajuste de posiciones que se agota.", "Si al otro día conserva la suba y con qué volumen."),
         [("precio.ret1", false)] = new("Baja diaria fuera de lo común", "Empieza un tramo de más riesgo.", "Fue un susto puntual que se compra rápido.", "Si el VIX de 9 días sigue sobre el VIX al cierre siguiente."),
@@ -365,7 +367,7 @@ public static class TradeStateBuilder
         return new AfterStats(r.Count, sessions, N(r[r.Count / 2], 1), N(r[0], 1), N(r[^1], 1), N(r.Count(x => x > 0) * 100.0 / r.Count, 0));
     }
 
-    private static string Show(double v, string unit)
+    internal static string Show(double v, string unit)
     {
         var es = System.Globalization.CultureInfo.GetCultureInfo("es-AR");
         string number = v.ToString(unit is "de 11" ? "0" : "0.00", es).Replace("-", "−");
