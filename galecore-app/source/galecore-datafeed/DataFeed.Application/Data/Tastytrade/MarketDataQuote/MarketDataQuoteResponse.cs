@@ -21,6 +21,9 @@ namespace DataFeed.Application.Data.Tastytrade.MarketDataQuote
         public string EventSymbol { get; set; }
         public long EventTime { get; set; }
         public long Sequence { get; set; }
+
+        /// <summary>Epoch ms en que GaleCore recibió este precio; 0 = sin dato (BF-0039).</summary>
+        public long ReceivedAt { get; set; }
         public double BidPrice { get; set; }
         public double BidSize { get; set; }
         public double AskPrice { get; set; }

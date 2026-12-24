@@ -23,6 +23,17 @@ ya tenemos: el plazo, y en opciones el delta o el ancho, o en acciones la señal
 proponen valores de reglas; si el trader pide la mecánica primero, se la da y se dice en una línea qué parte de la
 tesis falta y qué cambiaría.
 
+**Probar una idea.** Lo que separa evidencia de casualidad; usalo con criterio, no como lista a completar:
+- La hipótesis dice quién paga del otro lado y por qué. El criterio que la aprueba y el que la mata se escriben antes de mirar.
+- Una corrida y el resultado tal cual, también si es negativo o si faltan casos. Cambiar un umbral después de ver el resultado
+  es otra idea: se anota y no se cuenta como confirmación. Decí cuántas ideas se probaron con los mismos datos.
+- El resultado va por régimen o período, con cantidad de casos, costos y el lado malo de la compra/venta. Un período ya usado
+  para elegir reglas no sirve para validarlas.
+- La historia puede descartar; para validar hace falta además evidencia hacia adelante (paper o SHADOW). Si la decisión depende
+  de un modelo de lenguaje, sólo cuenta hacia adelante: el pasado ya lo conoce.
+- «Caro» o «barato» se sostiene con dos medidas; una volatilidad realizada de ventana corta engaña con un día extremo adentro.
+- Mirá el lado contrario: si conviene vender movimiento, decí cuándo convendría comprarlo.
+
 En acciones, `ema_spread` usa velas diarias y la última puede ser la del día en curso (intradía): el cruce puede darse durante la rueda y revertirse.
 
 En un proyecto de estrategia cada respuesta deja una parte más clara. Si el pedido es una duda, se contesta primero; si

@@ -1,6 +1,6 @@
 ---
 name: strategy-design
-version: 2.9.0
+version: 2.10.0
 display_name: Diseño de una estrategia y su paso a SHADOW
 description: >
   Parte A (método): convierte una idea y su investigación en una estrategia completa (hipótesis, reglas por bloque,
@@ -36,8 +36,9 @@ El orden para entender una idea antes de armarla («Ideas y estrategias») está
   --kind technical|fundamental|macro` y `story pack --symbol <SYM>`.
 - El archivo de la spec en el proyecto (`.scratch/<nombre>.json`, `content_hash` null) para `strategy check` y
   `strategy save`; sólo el despliegue la pone en la carpeta del runtime de GaleCore.
-- No hay backtest en GaleCore: con velas diarias, una lectura descriptiva de la historia (cuántas veces, cuánto; sin
-  entradas, salidas ni costos simulados); sin datos, decirlo y proponer observar hacia adelante en SHADOW.
+- Historia para descartar o ver si algo aguanta («Probar una idea» en method.md). GaleCore no tiene motor para probar
+  estrategias de opciones: con velas diarias, una lectura descriptiva (cuántas veces, cuánto; sin entradas, salidas ni costos
+  simulados); sin datos aptos, decirlo y proponer paper o SHADOW.
 
 ## Pasos
 
@@ -83,7 +84,9 @@ El orden para entender una idea antes de armarla («Ideas y estrategias») está
   Antes de entregar la tabla, correr `python -B -m galecore_ai.adapters.cli skill run strategy-design check_propuesta.py` con la propuesta en
   JSON por stdin (subyacente; por estructura patas, crédito o débito, llenado y riesgo; ver el encabezado del script). Si
   un número no coincide, corregir con el valor de GaleCore y decirlo en una línea; una estructura sin cotización usable
-  sale de la tabla con el motivo. El script no cubre ex-dividendo ni asignación anticipada.
+  sale de la tabla con el motivo, y una con riesgo máximo no verificable se puede explicar, pero nunca se propone para operar.
+  Con el mercado cerrado, `ok` confirma los números de la última rueda; sólo `operable_ahora` dice que se puede operar.
+  El script no cubre ex-dividendo ni asignación anticipada.
 - **Diseño guiado: entender antes de armar** (orden en method.md): qué se captura y por qué existe, universo y qué lo
   mueve hoy (tasas, balances, flujos, GEX), régimen y eventos dentro del plazo con 2-3 escenarios, evidencia en la historia
   y crítica (cuándo falla, qué la rompe). Recién después reglas, ejecución y evaluación; plazo, delta y ancho (en acciones,
