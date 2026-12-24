@@ -22,9 +22,9 @@ public class TradeIntelligenceTests
     }
 
     private static ExpirySummary Expiry(string label, int dte, double? iv, double? straddle) => new(label, dte, 100, iv, straddle, straddle, null, null, null, null, null, null, null, null);
-    private static TradeState State(bool blind = false, int fall = 6, int cut = 0, List<ExpirySummary>? term = null, bool partial = false, List<TradeEvent>? events = null) => TradeStateBuilder.Build(new TradeInput
+    private static TradeState State(bool blind = false, int fall = 6, int cut = 0, List<ExpirySummary>? term = null, bool partial = false, List<TradeEvent>? events = null, string phase = "", DateTime? at = null, Dictionary<string, int>? sessions = null) => TradeStateBuilder.Build(new TradeInput
     {
-        Bars = Bars(fall, cut), GeneratedAt = DateTime.UnixEpoch, Blind = blind, Partial = partial, Events = events ?? new(),
+        Bars = Bars(fall, cut), GeneratedAt = at ?? DateTime.UnixEpoch, MarketPhase = phase, TermSessions = sessions, Blind = blind, Partial = partial, Events = events ?? new(),
         Term = term ?? new() { Expiry(blind ? "4 días" : "2026-12-28", 4, 10, 1.0), Expiry(blind ? "36 días" : "2027-01-29", 36, 14, 3.5) },
     });
     private static TradeIntelligenceView View(TradeState s) => TradeIntelligence.Build(s, NoSkew);
@@ -58,7 +58,7 @@ public class TradeIntelligenceTests
     [Fact]
     public void El_tramo_usa_la_varianza_entre_los_dos_vencimientos()
     {
-        var g = View(State(events: new() { new("Empleo", "macro", "2027-01-08", null, 15, "BLS"), new("Hoy", "macro", "2026-12-24", null, 0, "BLS") })).Segments;
+        var g = View(State(events: new() { new("Empleo", "macro", "2027-01-08", null, 15, "BLS"), new("Hoy", "macro", "2026-12-24", null, 0, "BLS") }, phase: "abierto")).Segments;
         double w = (14 * 14 * 36 - 10 * 10 * 4) / 365.0 / 10000;
         Assert.Equal(Math.Round(Math.Sqrt(w / g[1].Sessions) * 100, 2), g[1].DailyMovePct);
         Assert.Equal(new[] { "Empleo" }, g[1].Events); Assert.Equal(new[] { "Hoy" }, g[0].Events);
@@ -177,6 +177,50 @@ public class TradeIntelligenceTests
         Assert.DoesNotMatch(@"20(1|2)\d-\d\d", json);
         Assert.Null(v.Session); Assert.Null(v.Summary.HistorySessions); Assert.All(v.Percentiles.Series, p => { Assert.Null(p.LongFrom); Assert.Null(p.LongSessions); });
         Assert.DoesNotContain("\"Series\":{", Newtonsoft.Json.JsonConvert.SerializeObject(State(blind: true)));
+    }
+
+    [Fact]
+    public void A_ciegas_la_forma_de_la_respuesta_no_dice_que_rueda_es()
+    {
+        // Las series que recién arrancan (el máximo anual necesita 451 ruedas) no pueden marcar la posición.
+        string Shape(int cut) => string.Join("|", View(State(blind: true, cut: cut)).Percentiles.Series.Select(p => $"{p.Id}:{p.History.Length}:{p.History.TakeWhile(h => h == null).Count()}:{p.Have}"));
+        Assert.Equal(Shape(0), Shape(3)); Assert.DoesNotContain("12/2022", Newtonsoft.Json.JsonConvert.SerializeObject(View(State(blind: true))));
+    }
+
+    [Fact]
+    public void Sin_calendario_no_se_afirma_que_no_hay_eventos()
+    {
+        var calendar = new[] { "x.eventos5", "x.feriados5" };
+        var e = Enumerable.Range(0, 30).SelectMany(cut => View(State(blind: true, cut: cut, fall: 12)).Situations).SelectMany(x => x.Evidence).Where(x => calendar.Contains(x.MetricId)).ToList();
+        Assert.NotEmpty(e); Assert.All(e, x => Assert.Equal("sin_dato", x.Stance));
+    }
+
+    [Theory]
+    [InlineData("antes", 13, true)]     // 8:00 de Nueva York, dato 8:30
+    [InlineData("antes", 14, false)]
+    [InlineData("después", 22, false)]
+    public void Un_evento_de_hoy_que_ya_paso_no_esta_por_venir(string phase, int utc, bool pending)
+        => Assert.Equal(pending, TradeIntelligence.Pending(new("CPI", "macro", "2026-12-24", "08:30", 0, "BLS"), State(phase: phase, at: new DateTime(2026, 12, 24, utc, 0, 0, DateTimeKind.Utc))));
+
+    [Fact]
+    public void Antes_de_abrir_la_rueda_de_hoy_tambien_cuenta()
+        => Assert.Equal(2, View(State(phase: "antes", at: new DateTime(2026, 12, 24, 13, 0, 0, DateTimeKind.Utc))).Segments[0].Sessions);
+
+    [Fact]
+    public void A_ciegas_las_ruedas_del_tramo_se_cuentan_o_se_dice_que_no_se_puede()
+    {
+        var v = View(State(blind: true, sessions: new() { ["4 días"] = 2, ["36 días"] = 24 })).Segments; Assert.Equal(new[] { 2, 22 }, v.Select(g => g.Sessions));
+        Assert.All(View(State(blind: true, sessions: new())).Segments, g => { Assert.NotNull(g.Missing); Assert.Null(g.DailyMovePct); });
+    }
+
+    [Fact]
+    public void Una_divergencia_que_sigue_no_se_cuenta_como_nueva_ni_tiene_percentil()
+    {
+        var bars = Bars(0); foreach (var (symbol, up) in new[] { ("SPY", 0.01), ("VIX", 0.03) }) bars[symbol] = bars[symbol].Select((b, i) => { double c = Math.Round(100 * Math.Exp(0.0001 * (i % 7) + up * Math.Max(0, i - 449)), 2); return new DailyBar(b.Date, c, c + 0.5, c - 0.5, c, 1000); }).ToList();
+        var s = TradeStateBuilder.Build(new TradeInput { Bars = bars, GeneratedAt = DateTime.UnixEpoch }); Assert.Contains(s.Situations, x => x.Id == "div.suben-juntos");
+        Assert.InRange(TradeIntelligence.Streak("div.suben-juntos", s.Series!, 459), 5, 10);
+        var v = View(s); var own = v.Situations.FirstOrDefault(x => x.Id == "div.suben-juntos");
+        if (own != null) { Assert.NotEqual("nueva", own.Phase); Assert.Null(own.Rarity.P1y); } else Assert.Contains(v.Situations.SelectMany(x => x.Related), r => r.Id == "div.suben-juntos" && r.SessionsActive > 1);
     }
 
     [Fact]

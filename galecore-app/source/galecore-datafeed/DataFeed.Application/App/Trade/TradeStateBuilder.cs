@@ -12,6 +12,8 @@ public record TradeInput
     public string MarketPhase { get; init; } = "";
     public List<ExpirySummary> Term { get; init; } = new();
     public TradeChain? Chain { get; init; }
+    /// <summary>Ruedas hasta cada vencimiento, contadas por quien conoce las fechas (la práctica no las muestra).</summary>
+    public IReadOnlyDictionary<string, int>? TermSessions { get; init; }
     public List<TradeEvent> Events { get; init; } = new();
     public List<SourceHealth> Health { get; init; } = new();
     public List<string> Missing { get; init; } = new();
@@ -158,7 +160,7 @@ public static class TradeStateBuilder
             Events = input.Events,
             Health = input.Health,
             Missing = input.Missing,
-            Chain = input.Chain?.Expiry,
+            Chain = input.Chain?.Expiry, TermSessions = input.TermSessions,
             Series = new(spyBars.Select((_, i) => Label(i)).ToArray(), spy, metrics.Select(m => new MetricSeries(m.Id, m.Family, m.Name, m.Unit, m.X, percentiles[m.Id])).ToDictionary(m => m.Id), close, R),
         };
     }

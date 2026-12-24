@@ -23,7 +23,7 @@ public record ImpliedMoveView(string Expiration, int Dte, int Sessions, bool Sel
 
 /// <summary>Percentiles de un año de cada rueda, alineados con <c>Dates</c>. Cada uno se mide sólo contra las 252 ruedas anteriores a él.</summary>
 public record PercentileHistory(string[] Dates, int Window, int Minimum, List<PercentileSeries> Series);
-public record PercentileSeries(string Id, string Name, string Unit, double? Value, double? P1y, double?[] History, double? PLong, string? LongFrom, int? LongSessions, double? TailShare, int Have, int Need, string? Missing);
+public record PercentileSeries(string Id, string Name, string Unit, double? Value, double? P1y, double?[] History, double? PLong, string? LongFrom, int? LongSessions, double? TailShare, int? Have, int Need, string? Missing);
 
 public record IntelligenceRelation(string Id, string Label, string Measure, string Unit, int Window, double? Value, double? Low, double? High, double? Before, string State, string Note);
 public record TermSegment(string From, string To, int Sessions, double? DailyMovePct, double? DailyMoveUsd, List<string> Events, string? Missing);
@@ -59,7 +59,7 @@ public static class TradeIntelligence
 {
     public const string Version = "1.2";
     // En la práctica a ciegas tampoco viaja cuántas ruedas hay antes: con el inicio de la serie, eso dice la fecha.
-    private const int HistoryShown = 252, Recent = 10, SkewMinimum = PercentileMinimum;
+    private const int HistoryShown = 252, BlindShown = 60, Recent = 10, SkewMinimum = PercentileMinimum;
     private static readonly CultureInfo Es = CultureInfo.GetCultureInfo("es-AR");
 
     public static string Theme(string id) => id switch
@@ -81,11 +81,12 @@ public static class TradeIntelligence
         bool blind = s.Mode == "practice"; int last = x.Spy.Length - 1;
         var implied = ImpliedMove(s); var segments = Segments(s); var percentiles = Percentiles(s, x, last, skew, blind); var relations = Relations(x, last);
         var extra = Derived(s, x, last); var runs = x.Metrics.Values.ToDictionary(m => m.Id, m => Runs(m.P));
+        var found = s.Situations.Select(v => v.Id.StartsWith("div.") ? v with { SessionsActive = Streak(v.Id, x, last) } : v).ToList();
         // Una situación por tema: la más extrema al frente y el resto adentro. Dos alertas del mismo tema son un solo hecho.
-        var situations = s.Situations.GroupBy(v => Theme(v.Id)).Select(g => g.OrderByDescending(v => v.Percentile is double p ? Math.Abs(p - 50) : 51).ThenBy(v => v.SessionsActive).ToList())
+        var situations = found.GroupBy(v => Theme(v.Id)).Select(g => g.OrderByDescending(v => v.Percentile is double p ? Math.Abs(p - 50) : 0).ThenBy(v => v.SessionsActive).ToList())
             .Select(g => Situation(g[0], g.Skip(1).ToList(), s, x, last, extra, implied, blind)).OrderByDescending(v => v.Phase == "nueva").ThenByDescending(v => v.Phase == "se_intensifica").ToList();
         return new(Version, "api", s.GeneratedAt, s.Session, s.MarketPhase, s.Partial, s.Health.Select(h => new DataQuality(h.Name, h.State, h.AsOf, h.Note)).ToList(),
-            Availability(s, implied, segments, percentiles, relations, situations, blind), Summary(situations, runs, last, blind), Volatility(s), implied, percentiles, relations, segments, situations,
+            Availability(s, implied, segments, percentiles, relations, situations, blind), Summary(found, situations, runs, last, blind), Volatility(s), implied, percentiles, relations, segments, situations,
             Ended(x, runs, last), Dismissed(s, blind), new(false, null, 0, 0));
     }
 
@@ -114,17 +115,22 @@ public static class TradeIntelligence
         {
             var b = rows[i]; var a = i == 0 ? null : rows[i - 1]; int from = a?.Dte ?? 0;
             double var0 = a == null ? 0 : a.AtmIv!.Value * a.AtmIv.Value * a.Dte, var1 = b.AtmIv!.Value * b.AtmIv.Value * b.Dte, w = (var1 - var0) / 365 / 10000;
-            int sessions = (a == null ? Ahead(s, b.Label) : Sessions(Date(a.Label), Date(b.Label))) is int k ? k : TradeStateBuilder.SessionsIn(b.Dte) - (a == null ? 0 : TradeStateBuilder.SessionsIn(a.Dte));
-            string? problem = sessions < 1 ? "no hay ruedas en el tramo" : w <= 0 ? "las cotizaciones de los dos vencimientos se contradicen" : null;
+            int? counted = a == null ? Ahead(s, b.Label) : Ahead(s, b.Label) - Ahead(s, a.Label); int sessions = counted ?? 0;
+            string? problem = counted == null ? "no se pueden contar las ruedas del tramo" : sessions < 1 ? "no hay ruedas en el tramo" : w <= 0 ? "las cotizaciones de los dos vencimientos se contradicen" : null;
             double? daily = problem == null ? Math.Sqrt(w / sessions) * 100 : null;
             r.Add(new(a?.Label ?? "hoy", b.Label, Math.Max(0, sessions), daily is double v ? Math.Round(v, 2) : null, daily is double u ? Math.Round(u / 100 * s.Spot, 2) : null,
-                s.Events.Where(e => e.Kind is "macro" or "fed" or "balance" && e.Days <= b.Dte && (a == null ? e.Days >= 0 : e.Days > from)).Select(e => e.Name).Distinct().ToList(), problem));
+                s.Events.Where(e => e.Kind is "macro" or "fed" or "balance" && e.Days <= b.Dte && (a == null ? Pending(e, s) : e.Days > from)).Select(e => e.Name).Distinct().ToList(), problem));
         }
         return r;
     }
 
-    /// <summary>Ruedas que faltan hasta un vencimiento, por calendario: la última guardada no cuenta, salvo que esté en curso. Null en la práctica, sin fechas.</summary>
-    private static int? Ahead(TradeState s, string label) => Sessions(Date(s.Session), Date(label)) is int n ? n + (s.Partial ? 1 : 0) : null;
+    /// <summary>Todavía no ocurrió. Uno de hoy cuenta sólo si no pasó su hora ni la rueda; a ciegas la rueda ya cerró.</summary>
+    internal static bool Pending(TradeEvent e, TradeState s) => e.Days > 0 || e.Days == 0 && s.MarketPhase is "antes" or "abierto" && e.Days == 0
+        && !(TimeSpan.TryParse(e.Time, CultureInfo.InvariantCulture, out var at) && TradeMarket.TimeNy(s.GeneratedAt) >= at);
+
+    /// <summary>Ruedas que faltan hasta un vencimiento: la última guardada no cuenta, salvo que esté en curso o por abrir.</summary>
+    private static int? Ahead(TradeState s, string label) => s.TermSessions != null ? s.TermSessions.TryGetValue(label, out var known) ? known : null
+        : Sessions(Date(s.Session), Date(label)) is int n ? n + (s.Partial || s.MarketPhase == "antes" && Date(s.Session) == TradeMarket.TodayNy(s.GeneratedAt) ? 1 : 0) : null;
 
     private static DateOnly? Date(string? label) => DateOnly.TryParseExact(label, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
 
@@ -147,21 +153,24 @@ public static class TradeIntelligence
 
     private static PercentileHistory Percentiles(TradeState s, TradeSeries x, int last, IReadOnlyList<(string Session, double? Put, double? Call)> skew, bool blind)
     {
-        int from = Math.Max(0, last + 1 - HistoryShown);
+        // A ciegas, dónde arranca una serie dice qué rueda es. Se muestran 60 ruedas y sólo de las series que ya las tienen completas en la primera
+        // rueda que se puede sortear: así la forma de la respuesta es igual para todas.
+        int from = Math.Max(0, last + 1 - (blind ? BlindShown : HistoryShown));
         var rows = x.Metrics.Values.Select(m =>
         {
-            var before = m.X.Take(last).ToArray(); int first = Array.FindIndex(m.X, double.IsFinite), have = before.Count(double.IsFinite);
+            var before = m.X.Take(last).ToArray(); int first = Array.FindIndex(m.X, double.IsFinite), have = before.Count(double.IsFinite), recent = before.TakeLast(PercentileWindow).Count(double.IsFinite);
             var shown = m.P.Skip(from).ToArray(); var valid = shown.Where(double.IsFinite).ToList();
-            return new PercentileSeries(m.Id, m.Name, m.Unit, N(m.X[last]), N(m.P[last], 0), shown.Select(v => N(v, 0)).ToArray(), Percentile(before, m.X[last]) is double p ? Math.Round(p) : null,
-                blind || first < 0 ? null : x.Labels[first], blind ? null : have, valid.Count < PercentileMinimum ? null : Math.Round(valid.Count(v => v is <= TradeStateBuilder.TailLow or >= TradeStateBuilder.TailHigh) * 100.0 / valid.Count, 1),
-                Math.Min(have, PercentileWindow), PercentileMinimum, s.Metrics.FirstOrDefault(v => v.Id == m.Id)?.Missing);
+            bool starting = blind && Array.FindIndex(m.P, double.IsFinite) is var p0 && (p0 < 0 || p0 > TradePractice.MinHistory - BlindShown);
+            return new PercentileSeries(m.Id, m.Name, m.Unit, N(m.X[last]), N(m.P[last], 0), starting ? Array.Empty<double?>() : shown.Select(v => N(v, 0)).ToArray(), Percentile(before, m.X[last]) is double p ? Math.Round(p) : null,
+                blind || first < 0 ? null : x.Labels[first], blind ? null : have, blind || valid.Count < PercentileMinimum ? null : Math.Round(valid.Count(v => v is <= TradeStateBuilder.TailLow or >= TradeStateBuilder.TailHigh) * 100.0 / valid.Count, 1),
+                blind ? null : recent, PercentileMinimum, s.Metrics.FirstOrDefault(v => v.Id == m.Id)?.Missing);
         }).ToList();
         PercentileSeries Own(string id, string name, Func<(string Session, double? Put, double? Call), double?> f)
         {
             var known = skew.Where(k => f(k) != null && (s.Session == null || string.CompareOrdinal(k.Session, s.Session) < 0)).Select(k => f(k)!.Value).ToList();
             double? now = s.Chain is not { } c ? null : id == "opciones.skew_put" ? c.PutSkew : c.CallSkew;
             double? p = now is double v ? Percentile(known.TakeLast(PercentileWindow), v, SkewMinimum) : null;
-            return new(id, name, "pts", now, p is double q ? Math.Round(q) : null, Array.Empty<double?>(), null, null, blind ? null : known.Count, null, Math.Min(known.Count, PercentileWindow), SkewMinimum,
+            return new(id, name, "pts", now, p is double q ? Math.Round(q) : null, Array.Empty<double?>(), null, null, blind ? null : known.Count, null, blind ? null : Math.Min(known.Count, PercentileWindow), SkewMinimum,
                 blind ? "en la práctica no hay historia de asimetría sin conocer fechas" : now == null ? "sin dato de hoy" : p == null ? $"hay {known.Count} ruedas guardadas de {SkewMinimum} necesarias: se junta una por rueda terminada" : null);
         }
         rows.Add(Own("opciones.skew_put", "Asimetría de puts, delta 25", k => k.Put)); rows.Add(Own("opciones.skew_call", "Asimetría de calls, delta 25", k => k.Call));
@@ -230,12 +239,12 @@ public static class TradeIntelligence
 
     private static string Id(string metric, int side) => metric + (side > 0 ? ".alto" : ".bajo");
 
-    private static IntelligenceSummary Summary(List<IntelligenceSituation> now, Dictionary<string, (int[] Side, int[] Since)> runs, int last, bool blind)
+    private static IntelligenceSummary Summary(List<SituationView> found, List<IntelligenceSituation> now, Dictionary<string, (int[] Side, int[] Since)> runs, int last, bool blind)
     {
         HashSet<string> At(int i) => runs.Where(r => r.Value.Side[i] != 0 && TradeStateBuilder.Readings.ContainsKey((r.Key, r.Value.Side[i] > 0))).Select(r => Theme(r.Key)).ToHashSet();
         // Lo habitual se mide en las ruedas en que casi todas las medidas ya tenían percentil.
         var days = Enumerable.Range(Math.Max(0, last - 504), Math.Min(504, last)).Where(i => i >= PercentileWindow + BetaWindow).ToList();
-        var counts = days.Select(i => At(i).Count).OrderBy(c => c).ToList(); var yesterday = last > 0 ? At(last - 1) : new();
+        var counts = days.Select(i => At(i).Count).OrderBy(c => c).ToList(); var yesterday = last > 0 ? At(last - 1) : new(); yesterday.UnionWith(found.Where(v => v.Id.StartsWith("div.") && v.SessionsActive > 1).Select(v => Theme(v.Id)));
         double? Q(double q) => counts.Count < PercentileMinimum ? null : counts[(int)Math.Min(counts.Count - 1, q * counts.Count)];
         return new(now.Count, now.Count(s => !yesterday.Contains(s.Theme)), Q(0.5), Q(0.9), blind ? null : counts.Count);
     }
@@ -255,6 +264,16 @@ public static class TradeIntelligence
         return r;
     }
 
+    /// <summary>Ruedas seguidas que se cumple una divergencia, con las mismas condiciones del tablero. Por lo menos una: el tablero la encontró hoy.</summary>
+    internal static int Streak(string id, TradeSeries x, int last)
+    {
+        double[] spy = x.Close[TradeUniverse.Spy], vix = x.Close["VIX"], breadth = x.Metrics["interna.sectores"].X; int n = 1;
+        bool At(int i) => id == "div.maximo-angosto" ? spy[i] >= Enumerable.Range(i - 63, 63).Max(k => spy[k]) && breadth[i] <= 5
+            : (spy[i] / spy[i - 5] - 1) * 100 >= 1 && vix[i] - vix[i - 5] >= 1;
+        while (last - n >= 63 && At(last - n)) n++;
+        return n;
+    }
+
     private static double Typical(double[] x, int last, int n)
     {
         var c = Enumerable.Range(Math.Max(n, last - PercentileWindow), last - Math.Max(n, last - PercentileWindow)).Select(i => Math.Abs(x[i] - x[i - n])).Where(double.IsFinite).OrderBy(v => v).ToList();
@@ -266,11 +285,13 @@ public static class TradeIntelligence
         var spy1 = x.Returns("SPY", 1); var w = spy1.Skip(last - 20).Select(v => Math.Log(1 + v / 100)).ToArray(); double mean = w.Average(), total = w.Sum(v => (v - mean) * (v - mean));
         double? Rv(string id) => s.Volatility?.Realized.FirstOrDefault(r => r.Id == id)?.Value;
         bool calendar = !s.Missing.Any(m => m.Contains("no respondió") && (m.Contains("BLS") || m.Contains("Fed")));
-        double Count(Func<TradeEvent, bool> f) => s.Events.Count(e => e.Days is >= 0 and <= 7 && f(e));
+        double Count(Func<TradeEvent, bool> f) => s.Events.Count(e => e.Days <= 7 && Pending(e, s) && f(e));
+        // Un calendario que no llega no es una semana sin eventos. A ciegas, las fuentes no dan completas las fechas pasadas.
+        bool blind = s.Mode == "practice", nyse = !blind && Enumerable.Range(0, 8).All(i => NyseCalendar.Kind(TradeMarket.TodayNy(s.GeneratedAt).AddDays(i)) != NyseDay.Unknown);
         return new()
         {
             ["x.un_dia"] = total > 0 ? w.Max(v => (v - mean) * (v - mean)) / total * 100 : double.NaN, ["x.rv5_rv21"] = Rv("rv5") - Rv("rv21") ?? double.NaN,
-            ["x.corr21"] = Correlation(spy1, x.Returns("TLT", 1), 21)[last], ["x.eventos5"] = calendar ? Count(e => e.Kind is "macro" or "fed") : double.NaN, ["x.feriados5"] = Count(e => e.Kind == "feriado"),
+            ["x.corr21"] = Correlation(spy1, x.Returns("TLT", 1), 21)[last], ["x.eventos5"] = calendar && !blind ? Count(e => e.Kind is "macro" or "fed") : double.NaN, ["x.feriados5"] = nyse ? Count(e => e.Kind == "feriado") : double.NaN,
             ["x.trimestral"] = Date(s.Session) is DateOnly day ? Quarterly(day) ? 1 : 0 : s.Events.Any(e => e.Days == 0 && e.Name == "Vencimiento trimestral") ? 1 : 0,
         };
     }
@@ -295,7 +316,7 @@ public static class TradeIntelligence
         string Moved(double d) => TradeStateBuilder.Show(d, m.Unit == "%" ? "pp" : m.Unit);
         string how = phase switch
         {
-            "nueva" => "Empezó en esta rueda.", _ when !own => "Se vuelve a evaluar en cada rueda.", _ when !double.IsFinite(pace) => "Sin historia suficiente para decir si cambia.",
+            _ when !own => v.SessionsActive == 1 ? "Empezó en esta rueda." : $"Se cumple hace {v.SessionsActive} ruedas seguidas. Es sí o no: no tiene intensidad.", "nueva" => "Empezó en esta rueda.", _ when !double.IsFinite(pace) => "Sin historia suficiente para decir si cambia.",
             _ => $"{(phase == "se_intensifica" ? "Se aleja más de lo normal" : phase == "se_normaliza" ? "Vuelve hacia lo normal" : "Sin cambio de fondo")}: {(change > 0 ? "+" : "")}{Moved(change)} en {(k == 1 ? "una rueda" : k + " ruedas")}; lo típico es {Moved(typical)}."
                 + (peak == last ? " Hoy marca su extremo." : $" Su extremo fue {Show(m.X[peak])}, hace {(last - peak == 1 ? "una rueda" : last - peak + " ruedas")}."),
         };
@@ -304,11 +325,11 @@ public static class TradeIntelligence
         {
             bool computed = r.Metric.StartsWith("x."); var em = computed ? null : x.Metrics[r.Metric]; var (name, unit) = computed ? TradeEvidence.Derived[r.Metric] : (em!.Name, em.Unit);
             double raw = computed ? extra[r.Metric] : em!.X[last], seen = r.By switch { 'p' => em!.P[last], 'd' => (raw - em!.X[last - 5]) / Typical(em.X, last, 5), _ => raw }; bool known = double.IsFinite(raw) && double.IsFinite(seen);
-            string what = r.By switch { 'p' => "percentil", 'd' => "cambio", _ => "valor" }, rule = Rule(r, unit);
+            string what = r.By switch { 'p' => "percentil", 'd' => "cambio", _ => "valor" }, rule = Flag(r.Metric) ? $"Si {(r.Up ? "hay" : "no hay")}, apoya {r.Hypothesis}; si {(r.Up ? "no" : "hay")}, {(r.Against < -0.5 ? "no dice nada" : "la contradice")}." : Rule(r, unit);
             string shown = !known ? "sin dato" : TradeStateBuilder.Show(raw, Flag(r.Metric) ? "de 11" : unit).Replace(" de 11", "") + (r.By == 'p' ? $", percentil {seen:0}" : r.By == 'd' ? $", {seen.ToString("0.0", Es)} veces su cambio típico en 5 ruedas" : "");
             string stance = known ? r.Stance(seen) : "sin_dato";
             evidence.Add(new($"{name}: {shown}.", stance, r.Hypothesis, Flag(r.Metric) ? "evento" : r.Metric is "x.corr21" or "macro.corr" ? "asociacion" : "dato", computed ? "cálculo propio" : "tablero", r.Metric, N(raw), rule));
-            if (!known) continue;
+            if (!known || Flag(r.Metric)) continue;   // un sí o no del calendario no tiene umbral que vigilar
             bool supports = stance == "a_favor"; double cut = supports ? r.Against : r.For; bool above = supports ? !r.Up : r.Up;
             watch.Add(new($"{name} {(above ? "sobre" : "bajo")} {Cut(cut, r.By, unit)}", r.Metric, what, above ? ">" : "<", Math.Round(cut, 4), N(seen), supports ? "descarta" : "confirma", r.Hypothesis));
         }
@@ -318,7 +339,7 @@ public static class TradeIntelligence
         var chosen = implied.FirstOrDefault(i => i.Selected && i.Missing == null);
         return new(v.Id, Theme(v.Id), v.Title, evidence.Any(e => e.Stance is "a_favor" or "en_contra") ? "hipotesis" : "observacion", phase, v.SessionsActive,
             new(N(m.X[last]), m.Unit, median, v.Fact + (median is double md ? $" Lo habitual en un año: {Show(md)}." : "")),
-            new(N(m.P[last], 0), wide, since, wide == null ? "Sin historia más larga que un año." : $"Contra toda la historia disponible{(blind ? "" : $" ({before.Count(double.IsFinite)} ruedas)")}, percentil {wide:0}."),
+            !own ? new(null, null, null, "Es una coincidencia de dos medidas: no tiene percentil propio.") : new(N(m.P[last], 0), wide, since, wide == null ? "Sin historia más larga que un año." : $"Contra toda la historia disponible{(blind ? "" : $" ({before.Count(double.IsFinite)} ruedas)")}, percentil {wide:0}."),
             new(m.Id, x.Labels.Skip(from).ToArray(), m.X.Skip(from).Select(d => N(d)).ToArray(), m.P.Skip(from).Select(d => N(d, 0)).ToArray(), x.Labels[start], k, own ? N(change) : null, own ? N(typical) : null, own ? N(m.X[peak]) : null, own ? x.Labels[peak] : null, how),
             v.Metrics, new() { new("A", v.ReadingA, "catalogo"), new("B", v.ReadingB, "catalogo") }, evidence, Antecedents(v, m, x.Spy, last),
             chosen == null ? "Sin una cotización utilizable del vencimiento elegido." : $"A {chosen.Dte} días el straddle cobra {chosen.StraddleUsd!.Value.ToString("0.00", Es)} USD por acción: de {chosen.LowUsd!.Value.ToString("0.00", Es)} a {chosen.HighUsd!.Value.ToString("0.00", Es)}. No mide esta situación en particular.",
@@ -392,8 +413,8 @@ public static class TradeIntelligence
         Live("situations[].evolution", "Fase y evolución", market, true, "Compara el cambio reciente con el típico de esa medida.");
         Live("situations[].evidence", "Evidencia a favor y en contra", market, true, "Catálogo fijo de contrastes. Los cortes no están validados contra resultados.", state: "parcial");
         Live("situations[].antecedents", "Qué hizo SPY otras veces", price, true, "Con base de comparación. No prueba si la diferencia es azar.", state: "parcial");
-        Live("situations[].rarity.pLong", "Rareza contra toda la historia", market, true, "Contra lo guardado desde 12/2022, no contra décadas.", state: "parcial");
-        Live("segments[].events", "Eventos del plazo", calendar, s.Events.Count > 0, "Empleo, inflación, Fed" + (blind ? "." : " y balances de las gigantes."), "Sin calendario.", state: "parcial");
+        Live("situations[].rarity.pLong", "Rareza contra toda la historia", market, true, blind ? "Contra la historia guardada, no contra décadas." : "Contra lo guardado desde 12/2022, no contra décadas.", state: "parcial");
+        Live("segments[].events", "Eventos del plazo", calendar, s.Events.Count > 0, blind ? "Incompleto: las fuentes no dan todas las fechas pasadas. Que un tramo no tenga eventos no quiere decir que no los hubiera." : "Empleo, inflación, Fed y balances de las gigantes.", "Sin calendario.", state: "parcial");
         No("research", "Análisis de agentes", "en_pausa", "Apagado por decisión del owner.", "nada");
         No("falta.tasas", "Relación con tasas reales y diferenciales", "calculable", "La fuente existe, con uno o dos días hábiles de atraso. Falta la cuenta.", "falta", "FRED");
         No("falta.consenso", "Consenso antes de cada dato macro", "sin_fuente", "Sin esto no hay sorpresa: se muestra sólo la reacción del precio.", "falta");

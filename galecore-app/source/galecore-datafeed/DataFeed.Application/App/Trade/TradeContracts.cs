@@ -58,6 +58,7 @@ public record TradeState
     [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore] public TradeSeries? Series { get; init; }
     /// <summary>El vencimiento elegido, para la asimetría. Tampoco viaja: la pantalla lo pide con la cadena.</summary>
     [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore] public ExpirySummary? Chain { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore] public IReadOnlyDictionary<string, int>? TermSessions { get; init; }
     public string Mode { get; init; } = "live";
     /// <summary>Fecha de la rueda que se está viendo; null en la práctica a ciegas.</summary>
     public string? Session { get; init; }

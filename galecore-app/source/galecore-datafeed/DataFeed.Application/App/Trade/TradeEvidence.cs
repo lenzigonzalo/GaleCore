@@ -13,6 +13,7 @@ public record EvidenceRule(string Hypothesis, string Metric, char By, double For
 /// <summary>
 /// Catálogo de contrastes (WS-0159). Son convenciones descriptivas, escritas antes de mirar qué hizo SPY después: no están validadas contra
 /// resultados, no suman puntaje y no entran en ninguna regla. Formato: «A medida p&gt;70&lt;30» = apoya A sobre 70 y la contradice bajo 30.
+/// En un dato de sí o no, «&gt;0.5&lt;-1» apoya si está y no dice nada si falta.
 /// </summary>
 public static class TradeEvidence
 {
@@ -22,7 +23,7 @@ public static class TradeEvidence
         ["x.un_dia"] = ("Parte de la realizada de 21 ruedas que explica un solo día", "%"),
         ["x.rv5_rv21"] = ("Realizada de 5 menos la de 21 ruedas", "pts"),
         ["x.corr21"] = ("Correlación SPY y bonos, 21 ruedas", ""),
-        ["x.eventos5"] = ("Datos de empleo, inflación o Fed en los próximos 7 días", ""),
+        ["x.eventos5"] = ("Datos por venir de empleo, inflación o Fed en los próximos 7 días", ""),
         ["x.trimestral"] = ("Vencimiento trimestral en la última rueda", ""),
         ["x.feriados5"] = ("Feriados o medios días en los próximos 7 días", ""),
     };
@@ -50,7 +51,7 @@ public static class TradeEvidence
         ["vol.larga.bajo"] = new[] { "A vol.vix p<30>70", "A vol.rv10 p<40>70" },
         ["vol.vvix.alto"] = new[] { "A vol.sinprecio p>70<30", "B vol.vix p<50>80" },
         ["vol.vvix.bajo"] = new[] { "A vol.rv10 p<40>70", "A vol.vix p<40>70", "B interna.dispersion p>70<30", "B vol.prima p<30>70" },
-        ["vol.sinprecio.alto"] = new[] { "A macro.credito p<30>70", "A vol.vvix p>70<30", "B x.eventos5 v>0.5<0.5" },
+        ["vol.sinprecio.alto"] = new[] { "A macro.credito p<30>70", "A vol.vvix p>70<30", "B x.feriados5 v>0.5<-1" },
         ["vol.sinprecio.bajo"] = new[] { "A macro.credito p>70<30", "A vol.vvix p<30>70", "B vol.prima p<30>70" },
         ["macro.credito.alto"] = new[] { "A vol.vix d<-1>1", "A interna.sectores p>50<20", "B vol.rv10 p>70<30" },
         ["macro.credito.bajo"] = new[] { "A interna.chicas p<30>70", "A vol.larga p>70<30", "B macro.bonos p<30>70" },
@@ -61,9 +62,9 @@ public static class TradeEvidence
         ["macro.oro.alto"] = new[] { "A vol.vix p>60<30", "B macro.bonos p>70<30" },
         ["macro.oro.bajo"] = new[] { "A vol.vix p<40>70", "B precio.ret5 p<20>50" },
         ["macro.petroleo.alto"] = new[] { "A macro.bonos p<30>70", "B interna.chicas p>60<30" },
-        ["macro.petroleo.bajo"] = new[] { "A interna.chicas p<30>70", "A macro.credito p<30>70", "B macro.bonos p>60<30" },
+        ["macro.petroleo.bajo"] = new[] { "A interna.chicas p<30>70", "A macro.credito p<30>70" },
         ["macro.corr.alto"] = new[] { "A x.corr21 v>0.2<-0.1", "B x.corr21 v<0>0.3" },
-        ["macro.corr.bajo"] = new[] { "A x.corr21 v<-0.2>0.1", "A macro.credito p>50<30", "B vol.rv21 p>80<50" },
+        ["macro.corr.bajo"] = new[] { "A x.corr21 v<-0.2>0.1", "B vol.rv21 p>80<50" },
         ["interna.iguales.alto"] = new[] { "A interna.sectores p>60<30", "B interna.gigantes p<30>60" },
         ["interna.iguales.bajo"] = new[] { "A interna.sectores p<30>70", "A interna.dispersion p>70<30", "B macro.credito p>50<30" },
         ["interna.chicas.alto"] = new[] { "A macro.credito p>60<30", "B interna.sectores p<40>70" },
