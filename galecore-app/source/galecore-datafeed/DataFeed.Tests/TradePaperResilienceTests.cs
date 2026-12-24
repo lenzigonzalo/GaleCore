@@ -320,4 +320,14 @@ public sealed partial class TradePaperAccountTests
         clock.At = Now.AddMinutes(5); broker.Account = new(true, null, Held); Assert.True(second.NextWake(Now) <= clock.At); await second.RunAsync(false, null, default);
         Assert.True(second.HasWork); Assert.NotNull((await BookOf(second)).Open!.Position.LastValuedAt); Assert.Equal(1, broker.Submitted);
     }
+
+    [Theory]
+    [InlineData("open")]
+    [InlineData("close")]
+    public async Task Con_una_orden_en_curso_no_se_confirma_otra_aunque_haya_una_preparada(string kind)
+    {
+        var ticket = new PaperTicket("t1", kind, Now, Now.AddMinutes(3), Spread, Thesis, new(), "ibkr-paper", null, new());
+        var (c, broker, _, _) = Live((kind == "close" ? OpenBook : Flat) with { Pending = Order("open"), Ticket = ticket }); broker.Account = new(true, null, kind == "close" ? Held : new());
+        var ex = await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync("t1", default)); Assert.Contains("orden en curso", ex.Message); Assert.Equal(0, broker.Submitted);
+    }
 }
