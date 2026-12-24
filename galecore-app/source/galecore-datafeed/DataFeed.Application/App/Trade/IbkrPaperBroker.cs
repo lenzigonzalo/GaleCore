@@ -57,10 +57,16 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
     public async Task<OrderResult> PollAsync(string reference, CancellationToken ct) => Map(reference, await SendAsync<OrderDto>(Request(HttpMethod.Get, $"/orders/{reference}"), 10, ct));
     public async Task<OrderResult> CancelAsync(string reference, CancellationToken ct) => Map(reference, await SendAsync<OrderDto>(Request(HttpMethod.Post, $"/orders/{reference}/cancel"), 15, ct));
 
+    public async Task<OrderResult> ResolveAsync(string reference, CancellationToken ct) => Map(reference, await SendAsync<OrderDto>(Request(HttpMethod.Post, $"/orders/{reference}/resolve"), 24, ct));
+    public async Task<BrokerAccount?> AccountAsync(CancellationToken ct)
+    {
+        try { return await SendAsync<BrokerAccount>(Request(HttpMethod.Get, "/account"), 8, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { return new(false, ex is InvalidOperationException ? ex.Message : "el puente no responde", new()); }
+    }
+
     private static OrderResult Map(string reference, OrderDto o) => o.State switch
     {
-        "filled" when o.Credit is double c => new("filled", c, reference, o.Message),
-        "working" or "cancelled" or "rejected" => new(o.State, null, reference, o.Message),
+        "filled" or "working" or "cancelled" or "rejected" => new(o.State, o.Credit, reference, o.Message),
         _ => new("unknown", null, reference, o.Message ?? "el puente no pudo confirmar el estado"),
     };
 }

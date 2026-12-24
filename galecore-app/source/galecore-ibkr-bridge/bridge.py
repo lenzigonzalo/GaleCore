@@ -10,7 +10,7 @@ mandarla y, si algo se corta, se consulta; nunca se reenvía.
 from __future__ import annotations
 
 import argparse, asyncio, hmac, json, logging, os, re, secrets, threading
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,6 +19,8 @@ ACCOUNT = re.compile(r"^DU[A-Z]?\d{5,9}$")
 REFERENCE = re.compile(r"^GCT-[0-9a-f]{12}$")
 MAX_LOSS_USD, COST_PER_CONTRACT, MAX_ORDERS_PER_DAY, CLIENT_ID = 500.0, 0.65, 8, 57
 FINAL = {"filled", "cancelled", "rejected"}
+LINK_LOST, LINK_BACK = {1100, 2110}, {1101, 1102}   # avisos de TWS: perdió o recuperó su conexión con IBKR
+RESOLVE_AFTER = timedelta(minutes=2)
 log = logging.getLogger("ibkr-bridge")
 
 
@@ -63,7 +65,13 @@ class Bridge:
         # Un registro ilegible frena el arranque: sin él no se sabe qué se mandó.
         self.ledger: dict[str, dict] = json.loads(self.ledger_file.read_text("utf-8")) if self.ledger_file.exists() else {}
         self.lock = asyncio.Lock()
-        self.problem = "conectando"
+        self.problem, self.link = "conectando", True
+        if hasattr(ib, "errorEvent"): ib.errorEvent += self.on_error
+
+    def on_error(self, _req, code, _message, _contract=None):
+        """TWS puede seguir abierto sin conexión con IBKR: la sesión local contesta, pero con datos viejos."""
+        if code in LINK_LOST: self.link = False; log.info("TWS perdió la conexión con IBKR")
+        elif code in LINK_BACK: self.link = True; log.info("TWS recuperó la conexión con IBKR")
 
     # --- cuenta -----------------------------------------------------------------------------------------------------------------------
     def pinned(self) -> str | None:
@@ -79,12 +87,14 @@ class Bridge:
         pin = self.pinned()
         if pin is None: return f"falta fijar la cuenta paper (termina en {accounts[0][-3:]})" if len(accounts) == 1 else "falta fijar la cuenta paper"
         if accounts != [pin]: return "la cuenta conectada no es la fijada: no se opera"
+        if not self.link: return "TWS está abierto pero sin conexión con IBKR"
         return None
 
     async def connect_loop(self):
         while True:
             if not self.ib.isConnected():
                 try:
+                    self.link = True
                     await self.ib.connectAsync("127.0.0.1", self.port, clientId=CLIENT_ID, timeout=10, account=self.pinned() or "")
                     self.problem = ""
                     bad = self.check_account()
@@ -98,6 +108,25 @@ class Bridge:
     def status(self) -> dict:
         bad = self.check_account()
         return {"ready": bad is None, "detail": bad or f"Conectado, cuenta paper terminada en {self.pinned()[-3:]}"}
+
+    async def holdings(self) -> dict:
+        """Opciones de SPY que IBKR informa ahora: {(vencimiento, tipo, strike): (cantidad, costo medio)}. Falla si no puede confirmarlas."""
+        if bad := self.check_account(): raise Rejected(bad)
+        try: rows = await asyncio.wait_for(self.ib.reqPositionsAsync(), 6)
+        except Exception as e: raise Rejected("IBKR no contestó las posiciones") from e
+        if bad := self.check_account(): raise Rejected(bad)
+        out = {}
+        for p in rows or []:
+            c = p.contract
+            if p.account == self.pinned() and p.position and c.symbol == "SPY" and c.secType == "OPT":
+                d = c.lastTradeDateOrContractMonth[:8]
+                out[(f"{d[:4]}-{d[4:6]}-{d[6:]}", c.right[:1], float(c.strike))] = (float(p.position), float(p.avgCost))
+        return out
+
+    async def account(self) -> dict:
+        try: held = await self.holdings()
+        except Rejected as e: return {"known": False, "problem": str(e), "legs": []}
+        return {"known": True, "problem": None, "legs": [{"expiration": e, "right": r, "strike": k, "quantity": q} for (e, r, k), (q, _) in sorted(held.items())]}
 
     # --- registro ---------------------------------------------------------------------------------------------------------------------
     def save(self, ref: str, **change):
@@ -125,7 +154,7 @@ class Bridge:
             from ib_async import LimitOrder
             # Se compra el combo tal como está escrito: un crédito es un precio negativo. Sin «NonGuaranteed»: entran todas las patas o ninguna.
             order = LimitOrder("BUY", 1, round(-o["limitCredit"], 2), tif="DAY", orderRef=ref, account=self.pinned(), outsideRth=False, transmit=True)
-            self.save(ref, order=o, state="unknown", day=self.today(), message="enviada, sin confirmar")
+            self.save(ref, order=o, state="unknown", day=self.today(), sentAt=datetime.now(timezone.utc).isoformat(), message="enviada, sin confirmar")
             try:
                 trade = self.ib.placeOrder(contract, order)
                 self.save(ref, orderId=trade.order.orderId)
@@ -148,11 +177,11 @@ class Bridge:
         try: found = await asyncio.wait_for(self.ib.qualifyContractsAsync(*options), 8)
         except Exception as e: raise Rejected("IBKR no confirmó los contratos") from e
         if len(found) != len(options) or any(c is None or not c.conId for c in found): raise Rejected("IBKR no tiene alguna de las patas")
-        held = {p.contract.conId: p.position for p in self.ib.positions(self.pinned()) if p.position and p.contract.symbol == "SPY" and p.contract.secType == "OPT"}
+        held = await self.holdings()
         if o["closing"]:
-            for c, l in zip(found, o["legs"]):
+            for l in o["legs"]:
                 need = -1 if l["side"] == "BUY" else 1
-                if held.get(c.conId, 0) * need < 1: raise Rejected("la cuenta no tiene la posición que se quiere cerrar")
+                if held.get((o["expiration"], l["right"], l["strike"]), (0, 0))[0] * need < 1: raise Rejected("la cuenta no tiene la posición que se quiere cerrar")
         elif held: raise Rejected("la cuenta ya tiene opciones de SPY abiertas")
         if bad := self.check_account(): raise Rejected(bad)   # pudo cambiar mientras IBKR contestaba
         return Contract(symbol="SPY", secType="BAG", currency="USD", exchange="SMART",
@@ -190,6 +219,35 @@ class Bridge:
         except Exception as e: log.info("recuperación: %s", type(e).__name__)
         self.save(ref, state="unknown", message="IBKR no informa esa orden: revisala en TWS")
 
+    async def resolve(self, ref: str) -> dict:
+        """Destraba una orden sin confirmar, a pedido del trader y sólo con lo que IBKR muestra: órdenes vivas y posiciones. Si no alcanza, sigue igual."""
+        async with self.lock:
+            r = await self.refresh(ref)
+            if r["state"] != "unknown" or ref not in self.ledger: return r
+            e, stay = self.ledger[ref], lambda m: {"state": "unknown", "credit": None, "message": m}
+            if bad := self.check_account(): return stay(bad)
+            sent = e.get("sentAt")
+            if sent and datetime.now(timezone.utc) - datetime.fromisoformat(sent) < RESOLVE_AFTER: return stay("se envió hace menos de dos minutos: esperá")
+            try:
+                alive = await asyncio.wait_for(self.ib.reqAllOpenOrdersAsync(), 6)
+                if any(t.order.orderRef == ref for t in alive): return stay("la orden sigue viva en IBKR: cancelala en TWS")
+                fills = [f for f in await asyncio.wait_for(self.ib.reqExecutionsAsync(), 6) if f.execution.orderRef == ref]
+                held = await self.holdings()
+            except Rejected as x: return stay(str(x))
+            except Exception: return stay("IBKR no contestó: probá de nuevo")
+            o = e["order"]; sign = lambda l: 1 if l["side"] == "BUY" else -1
+            # Lo que tendría la cuenta si la orden se hubiera ejecutado (apertura) o si no se hubiera ejecutado (cierre).
+            whole = {(o["expiration"], l["right"], l["strike"]): sign(l) * (-1 if o["closing"] else 1) for l in o["legs"]}
+            has_all, has_none = {k: v[0] for k, v in held.items()} == whole, not held
+            if not has_all and not has_none: return stay("las posiciones de IBKR no coinciden con la orden: revisalas en TWS")
+            if has_all != o["closing"]:   # se ejecutó
+                if o["closing"]: self.save(ref, state="filled", credit=None, message="IBKR ya no tiene la posición; no informa el precio de cierre")
+                else: self.save(ref, state="filled", credit=round(-sum(q * cost for q, cost in held.values()) / 100, 4), message="precio según el costo medio de IBKR, comisiones incluidas")
+            elif fills: return stay("IBKR informa ejecuciones que no coinciden con la cuenta: revisalo en TWS")
+            else: self.save(ref, state="cancelled", message="IBKR no tiene la orden ni cambió la posición: no se ejecutó")
+            log.info("resuelta por posiciones: %s %s", ref, self.ledger[ref]["state"])
+            return self.view(ref)
+
     async def cancel(self, ref: str) -> dict:
         async with self.lock:
             r = await self.refresh(ref)
@@ -216,12 +274,14 @@ def make_handler(bridge: Bridge, loop: asyncio.AbstractEventLoop, token: str):
             parts = self.path.strip("/").split("/")
             async def go():
                 if self.command == "GET" and parts == ["status"]: return bridge.status()
+                if self.command == "GET" and parts == ["account"]: return await bridge.account()
                 if self.command == "POST" and parts == ["orders"]:
                     size = int(self.headers.get("Content-Length") or 0)
                     if not 0 < size <= 8192: return None
                     return await bridge.submit(json.loads(body))
                 if self.command == "GET" and len(parts) == 2 and parts[0] == "orders": return await bridge.refresh(parts[1])
                 if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "cancel": return await bridge.cancel(parts[1])
+                if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "resolve": return await bridge.resolve(parts[1])
                 return None
             size = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(size) if 0 < size <= 8192 else b"{}"

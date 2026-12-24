@@ -45,6 +45,8 @@ public record PaperBook
     public PaperPosition? Open { get; init; }
     public PaperOrder? Pending { get; init; }
     public PaperTicket? Ticket { get; init; }
+    /// <summary>Último resultado de comparar con la cuenta, para anotar en la bitácora sólo los cambios.</summary>
+    public string? AccountState { get; init; }
     public List<PaperPosition> Closed { get; init; } = new();
     public List<string> EntryDates { get; init; } = new();
 }
@@ -63,6 +65,7 @@ public static class PaperLimits
     public const double TakeProfitPct = 50, StopLossPct = 100, DebitStopPct = 50;
 }
 
+/// <summary>«filled» sin Credit: se sabe que se ejecutó pero no a qué precio; nunca se inventa.</summary>
 public record OrderResult(string State, double? Credit, string? Ref, string? Message);
 
 public record BrokerStatus(string Id, string Name, bool Ready, string Detail);
@@ -80,6 +83,10 @@ public interface IPaperBroker
     Task<OrderResult> SubmitAsync(string reference, StructureView structure, bool closing, CancellationToken ct);
     Task<OrderResult> PollAsync(string reference, CancellationToken ct);
     Task<OrderResult> CancelAsync(string reference, CancellationToken ct);
+    /// <summary>Destraba una orden «unknown» con lo que muestra la cuenta. Si no alcanza para saber, sigue «unknown».</summary>
+    Task<OrderResult> ResolveAsync(string reference, CancellationToken ct) => PollAsync(reference, ct);
+    /// <summary>Qué hay en la cuenta; null si el destino no tiene cuenta.</summary>
+    Task<BrokerAccount?> AccountAsync(CancellationToken ct) => Task.FromResult<BrokerAccount?>(null);
 }
 
 /// <summary>Ejecución simulada con las cotizaciones reales del momento: vende al bid y compra al ask, siempre completa.</summary>

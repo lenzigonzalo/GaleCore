@@ -173,6 +173,6 @@ public static class TradeStructures
     public static ShadowPosition Open(StructureView s, DateTime now, string instanceId) => ShadowFillSimulator.Fill(new TradeCandidate
     {
         CandidateId = Guid.NewGuid().ToString(), InstanceId = instanceId, Symbol = TradeUniverse.Spy, Structure = s.Structure, Legs = s.Legs,
-        Credit = s.Credit, MaxRisk = s.MaxLoss, Width = s.Legs.Max(l => l.Strike) - s.Legs.Min(l => l.Strike), Dte = s.Dte, CreatedAt = now,
+        Credit = s.Credit, MaxRisk = Math.Round(s.MaxLoss + s.Costs, 2), Width = s.Legs.Max(l => l.Strike) - s.Legs.Min(l => l.Strike), Dte = s.Dte, CreatedAt = now,
     }, now, Terms);
 }

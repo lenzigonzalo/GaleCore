@@ -128,9 +128,22 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     [HttpPost("Paper/Ticket/Discard")]
     public Task<IActionResult> PaperDiscard(CancellationToken ct) => Run(async () => { await paper.DiscardAsync(ct); return await paper.ViewAsync(ct); }, true);
 
+    /// <summary>Cancela la orden viva. No envía ninguna otra.</summary>
+    [HttpPost("Paper/Order/Cancel")]
+    public Task<IActionResult> PaperOrderCancel(CancellationToken ct) => Run(async () => { await paper.CancelPendingAsync(CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+
+    /// <summary>Destraba una orden sin confirmar con lo que muestra la cuenta. Si IBKR no alcanza para saber, no cambia nada.</summary>
+    [HttpPost("Paper/Order/Resolve")]
+    public Task<IActionResult> PaperOrderResolve(CancellationToken ct) => Run(async () => { await paper.ResolvePendingAsync(CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+
+    /// <summary>La posición se cerró desde TWS: se da por cerrada sólo si la cuenta lo confirma.</summary>
+    [HttpPost("Paper/ClosedOutside")]
+    public Task<IActionResult> PaperClosedOutside([FromBody] OutsideBody b, CancellationToken ct) => Run(async () => { await paper.ClosedOutsideAsync(b.Debit, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+
     [HttpPost("Paper/Lesson")]
     public Task<IActionResult> PaperLesson([FromBody] LessonBody b, CancellationToken ct) => Run(async () => { await paper.LearnAsync(b.PositionId, b.Text ?? "", ct); return await paper.ViewAsync(ct); }, true);
 
     public record TicketBody(string Structure, string Expiration, List<StructureLeg> Legs, string Summary, string InvalidIf);
+    public record OutsideBody(double? Debit);
     public record LessonBody(string PositionId, string? Text);
 }
