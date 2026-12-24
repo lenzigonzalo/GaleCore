@@ -259,7 +259,6 @@ class Bridge:
                 if held.get((o["expiration"], l["right"], l["strike"]), (0, 0))[0] != need: raise Rejected("la cuenta no tiene la posición que se quiere cerrar")
             if len(held) != len(o["legs"]): raise Rejected("la cuenta tiene otras opciones de SPY además de la posición")
         elif held: raise Rejected("la cuenta ya tiene opciones de SPY abiertas")
-        if bad := self.check_account(): raise Rejected(bad)   # pudo cambiar mientras IBKR contestaba
         return Contract(symbol="SPY", secType="BAG", currency="USD", exchange="SMART",
                         comboLegs=[ComboLeg(conId=c.conId, ratio=1, action=l["side"], exchange="SMART") for c, l in zip(found, o["legs"])])
 

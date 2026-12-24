@@ -395,6 +395,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         with unittest.mock.patch.object(ib, "reqCompletedOrdersAsync", drop_completed): self.assertEqual((await b.resolve(REF))["state"], "unknown")
         self.assertEqual(b.ledger[REF]["state"], "unknown")
 
+    async def test_un_corte_al_recuperar_por_posiciones_no_concluye(self):
+        ib, b = await self.working(); ib._trades = ib.completed = [self.echo("Filled")]
+        async def drop(): b.on_error(-1, 1100, ""); return holding()
+        with unittest.mock.patch.object(ib, "reqPositionsAsync", drop): self.assertEqual((await b.refresh(REF))["state"], "unknown")
+
     async def test_precio_por_costo_medio_se_informa_como_estimado(self):
         ib, b = await self.stuck(); ib._positions = holding()
         for p, cost in zip(ib._positions, (411.35, 372.65, 291.35, 209.65)): p.avgCost = cost
