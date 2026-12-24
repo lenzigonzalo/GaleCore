@@ -57,7 +57,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         parameters=[
             CapabilityParameter(name="symbol", type="string", description="Ticker symbol"),
         ],
-        returns="Quote with bid, ask, last, volume",
+        returns="Quote with bid, ask, last, volume; receivedAt (epoch ms) = when GaleCore received that price",
     ),
     CapabilityDefinition(
         capability_id="compute.gamma_exposure",

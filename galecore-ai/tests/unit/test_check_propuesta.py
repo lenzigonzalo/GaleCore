@@ -13,7 +13,7 @@ spec.loader.exec_module(cp)
 
 def quote(bid, ask, at):
     ms = int(datetime.fromisoformat(at).timestamp() * 1000)
-    return {"bidPrice": bid, "askPrice": ask, "bidTime": 0, "askTime": 0, "greeksTime": ms, "greeksPrice": (bid + ask) / 2, "retrieved_at": at}   # así llega una opción
+    return {"bidPrice": bid, "askPrice": ask, "bidTime": 0, "askTime": 0, "greeksTime": ms, "greeksPrice": (bid + ask) / 2, "receivedAt": ms, "retrieved_at": at}   # así llega una opción
 
 
 CHAIN = {"sharesPerContract": 100, "expirations": [{"expirationDate": "2026-11-20", "strikes": [
@@ -72,7 +72,7 @@ def test_strike_inexistente():
 def test_mercado_cerrado_el_domingo():
     friday = {k: quote(q["bidPrice"], q["askPrice"], "2026-10-30T19:59:00+00:00") for k, q in QUOTES.items()}
     sunday = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
-    seen = {k: {**q, "retrieved_at": sunday.isoformat()} for k, q in friday.items()}
+    seen = {k: {**q, "retrieved_at": sunday.isoformat(), "receivedAt": int(sunday.timestamp() * 1000)} for k, q in friday.items()}
     out = cp.run(spread(), CHAIN, seen.get, sunday)
     assert out["ok"] and not out["mercado_abierto"] and not out["operable_ahora"]
 
@@ -221,6 +221,8 @@ def test_una_estructura_sin_id_o_ilegible_se_rechaza_sin_cortar_las_demas():
 
 
 @pytest.mark.parametrize(("change", "why"), [
+    ({"receivedAt": 0}, "sin hora"), ({"receivedAt": None}, "sin hora"),
+    ({"receivedAt": int((MONDAY_OPEN - timedelta(minutes=16)).timestamp() * 1000)}, "vieja"),
     ({"greeksPrice": 2.40}, "no coincide"), ({"greeksPrice": None}, "no coincide"),
     ({"bidTime": int((MONDAY_OPEN - timedelta(hours=2)).timestamp() * 1000), "askTime": int(MONDAY_OPEN.timestamp() * 1000)}, "vieja"),
     ({"greeksTime": 0}, "sin hora"), ({"greeksTime": None}, "sin hora"),
@@ -237,7 +239,7 @@ def test_una_cotizacion_sin_hora_futura_o_vieja_nunca_da_ok(change, why):   # BF
 
 def test_con_el_mercado_cerrado_no_vale_una_cotizacion_de_una_rueda_anterior():
     sunday = datetime(2026, 11, 1, 15, 0, tzinfo=UTC)
-    old = {k: {**quote(q["bidPrice"], q["askPrice"], "2026-10-29T19:59:00+00:00"), "retrieved_at": sunday.isoformat()} for k, q in QUOTES.items()}
+    old = {k: {**quote(q["bidPrice"], q["askPrice"], "2026-10-29T19:59:00+00:00"), "retrieved_at": sunday.isoformat(), "receivedAt": int(sunday.timestamp() * 1000)} for k, q in QUOTES.items()}
     assert "vieja" in cp.run(spread(), CHAIN, old.get, sunday)["faltantes"][0]["motivo"]
 
 
@@ -248,7 +250,7 @@ def test_feriado_y_dia_corto_cuentan_como_cerrado(moment):
 
 def test_la_hora_sale_de_las_griegas_si_la_cotizacion_no_la_trae(monkeypatch, tmp_path):
     at = "2026-11-02T15:00:00+00:00"
-    rows = {"market_data.quote": {"bidPrice": 1.0, "askPrice": 1.1, "bidTime": 0, "askTime": 0}, "market_data.option_greeks": {"time": 1793631600000, "price": 1.05}}
+    rows = {"market_data.quote": {"bidPrice": 1.0, "askPrice": 1.1, "bidTime": 0, "askTime": 0, "receivedAt": 1793631600000}, "market_data.option_greeks": {"time": 1793631600000, "price": 1.05}}
 
     def fake(capability, symbol, out):
         out.write_text(cp.json.dumps({"data": [rows[capability]]}), encoding="utf-8")

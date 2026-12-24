@@ -65,4 +65,22 @@ public class TradeEthRoutingTests
 
         Assert.Equal(new[] { ("Trade", "SPY"), ("TradeETH", "QQQ") }, bc.Calls.Select(c => (c.Kind, c.Symbol)).ToArray());
     }
+
+    [Fact]   // BF-0039: Tastytrade no manda la hora del Quote de opciones; se anota cuándo llegó.
+    public async Task Quote_LlevaLaHoraEnQueLlego_HastaLaRespuestaDeLaApi()
+    {
+        var (svc, bc) = Make();
+        var item = new JObject { ["eventType"] = "Quote", ["eventSymbol"] = ".SPY261120P700", ["bidPrice"] = 1.86, ["askPrice"] = 1.91 };
+        var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        await svc.ProcessFeedDataAsync(Feed(item));
+
+        var quote = Assert.IsType<QuoteEvent>(Assert.Single(bc.Calls).Data);
+        Assert.InRange(quote.ReceivedAt, before, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        var mapper = new AutoMapper.MapperConfiguration(
+            cfg => cfg.AddProfile<DataFeed.Application.Data.Tastytrade.MarketDataTrade.MarketDataQuoteMapperProfile>(),
+            NullLoggerFactory.Instance).CreateMapper();
+        var dto = mapper.Map<DataFeed.Application.Data.Tastytrade.MarketDataQuote.QuoteEvent>(quote);
+        Assert.Equal(quote.ReceivedAt, dto.ReceivedAt);
+    }
 }

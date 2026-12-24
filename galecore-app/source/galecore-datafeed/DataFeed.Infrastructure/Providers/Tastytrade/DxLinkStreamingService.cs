@@ -567,6 +567,7 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
             {
                 var dataArray = json["data"] as JArray;
                 if (dataArray == null) return;
+                var receivedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
                 foreach (var item in dataArray)
                 {
@@ -575,6 +576,11 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
                     if (string.IsNullOrEmpty(eventType) || string.IsNullOrEmpty(eventSymbol))
                         continue;
+
+                    // Tastytrade no manda la hora del Quote de una opción: se anota cuándo llegó ese precio, y viaja con él
+                    // también si después se sirve desde _lastEvents (BF-0039).
+                    if (eventType == "Quote")
+                        item["receivedAt"] = receivedAt;
 
                     if (eventType != "Candle" && item is JObject last)
                         _lastEvents[(eventSymbol, eventType)] = last;

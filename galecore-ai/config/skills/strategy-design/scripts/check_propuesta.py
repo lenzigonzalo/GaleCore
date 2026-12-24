@@ -11,7 +11,7 @@ Entrada:
   {"underlying": "SPY", "structures": [{"id": "A", "legs": [{"expiration": "2026-11-20", "strike": 700,
    "right": "put", "side": "sell", "qty": 1}, ...], "kind": "credit"|"debit", "price": 0.95,
    "fill": "natural"|"mid", "max_risk_usd": 405}]}
-Para pruebas sin red: --chain <cadena.json> --quotes <{streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, greeksPrice, retrieved_at}}.json> [--now ISO].
+Para pruebas sin red: --chain <cadena.json> --quotes <{streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, greeksPrice, receivedAt, retrieved_at}}.json> [--now ISO].
 """
 import argparse
 import json
@@ -58,7 +58,7 @@ def fetch_quote(streamer, folder):
         return None
     rows = json.loads(out.read_text(encoding='utf-8-sig')).get('data') or []
     row = rows[0] if rows else {}
-    quote = {**{k: row.get(k) for k in ('bidPrice', 'askPrice', 'bidTime', 'askTime')}, 'retrieved_at': retrieved}
+    quote = {**{k: row.get(k) for k in ('bidPrice', 'askPrice', 'bidTime', 'askTime', 'receivedAt')}, 'retrieved_at': retrieved}
     if not market_times(quote):   # Tastytrade no manda la hora en la cotización de una opción; sí en sus griegas
         out = Path(folder) / f'{streamer}.greeks.json'
         galecore('market_data.option_greeks', streamer, out)
@@ -122,15 +122,19 @@ def stale(quote, now):
     """Por qué la hora de la cotización no sirve, o None. Cuenta la hora del mercado, no sólo la de la consulta."""
     try:
         asked = datetime.fromisoformat(quote['retrieved_at'])
+        got = quote.get('receivedAt')   # cuándo le llegó este precio a GaleCore: sin eso, una hora ajena no alcanza
+        arrived = datetime.fromtimestamp(got / 1000, UTC) if number(got) and got > 0 else None
         times = [datetime.fromtimestamp(t / 1000, UTC) for t in market_times(quote)]
-        if asked.tzinfo is None or not times:
+        if asked.tzinfo is None or not times or arrived is None:
             raise ValueError
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return 'cotización sin hora'
-    if max(asked, *times) > now + CLOCK_SKEW:
+    if max(asked, arrived, *times) > now + CLOCK_SKEW:
         return 'cotización con hora futura'
     oldest = min(times)   # las dos puntas entran en el precio: manda la más vieja
-    if asked < now - MAX_AGE or oldest < (now - MAX_AGE if market_open(now) else last_open(now)):
+    if asked < now - MAX_AGE or arrived < now - MAX_AGE:
+        return f"cotización vieja (recibida {arrived.astimezone(NY):%Y-%m-%d %H:%M} NY)"
+    if oldest < (now - MAX_AGE if market_open(now) else last_open(now)):
         return f"cotización vieja (hora de mercado {oldest.astimezone(NY):%Y-%m-%d %H:%M} NY)"
     if 'greeksTime' in quote and not matches_greeks(quote):
         return 'cotización que no coincide con el precio de sus griegas'
@@ -267,7 +271,7 @@ def run(payload, chain, get_quote, now=None, live=False):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--chain', type=Path, help='prueba sin red: cadena ya traída')
-    p.add_argument('--quotes', type=Path, help='prueba sin red: {streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, greeksPrice, retrieved_at}}')
+    p.add_argument('--quotes', type=Path, help='prueba sin red: {streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, greeksPrice, receivedAt, retrieved_at}}')
     p.add_argument('--now', help='prueba: hora ISO en lugar de la actual')
     a = p.parse_args()
     payload = json.loads(sys.stdin.read())
