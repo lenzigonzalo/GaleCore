@@ -15,11 +15,9 @@ from galecore_ai.harness.catalog import load_catalog
     "Resumime el mercado de hoy",
     "¿Qué sectores se destacaron hoy?",
 ])
-def test_open_market_requests_find_existing_coverage(request_text):
-    out = match(request_text, load_catalog())
-    assert out["confident"]
-    assert out["matches"][0]["capability"] == "market_story"
-    assert "macro.board" in load_catalog().get("market_story").galecore_capabilities
+def test_open_market_requests_take_no_skill(request_text):
+    # WS-0151: the model answers with GaleCore data (macro.board, in PRODUCT.md), without a method on top
+    assert not match(request_text, load_catalog())["confident"]
 
 
 @pytest.mark.parametrize("request_text,expected", [
@@ -65,11 +63,6 @@ def test_nothing_matches_and_it_says_so():
     ("¿Prendo, pauso o espero la estrategia?", "strategy_design"),                # C6
     ("Esto no me sirvió porque usaste datos viejos", "capability_builder"),       # C10
     ("Este trabajo me sirvió, quiero reutilizarlo", "capability_builder"),        # C11
-    ("Analizame MSFT", "company_research"),                                       # WS-0047
-    ("Buscá una empresa con tendencia alcista y buenos fundamentos para 6-12 meses", "company_research"),
-    ("Elegí entre MSFT, AAPL y NVDA para comprar acciones", "company_research"),
-    ("¿Está cara AAPL?", "company_research"),
-    ("Quiero un análisis de qué tecnológicas tienen más potencial de crecimiento: tendencia, oportunidad de entrada, acumulación o distribución", "company_research"),  # WS-0052
 ])
 def test_the_closing_test_requests_find_their_capability(request_text, expected):
     out = match(request_text, load_catalog())

@@ -104,7 +104,8 @@ Pedidos de un comando, sin skill:
   próximo balance, hora (AMC/BMO) y consenso de EPS en `market_data.volatility_metrics`
   (`estimated` = no confirmada); balances pasados en `market_data.earnings_history`; resultados en
   `filings.sec_filings` (8-K 2.02), cifras por trimestre en `filings.sec_facts` (un concepto por consulta), segmentos
-  en `filings.sec_document`; perfil de un ticker con `analyze pack --kind technical|fundamental|macro`.
+  en `filings.sec_document`. Qué pasó hoy: `macro.board` (la fecha es la de cada fila). Una empresa: `analyze pack --kind
+  fundamental|technical --symbol X`; varias: `analyze company --symbols A,B`.
 
 ## Cuenta real
 

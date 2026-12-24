@@ -9,7 +9,7 @@ from galecore_ai.harness.catalog import load_catalog
 from galecore_ai.harness.skill_source import SkillUnavailableError, load_skill, load_skill_source
 
 SKILL = """---
-name: market-story
+name: research
 version: 3.1.0
 display_name: Historia del mercado
 description: Qué pasó hoy.
@@ -38,26 +38,26 @@ class Space:
 
 
 def piece(content=SKILL, **extra):
-    return {"kind": "skill", "key": "market-story", "title": "Historia", "content": content, "format": "markdown",
+    return {"kind": "skill", "key": "research", "title": "Historia", "content": content, "format": "markdown",
             "visibility": "shared", "version": 4, **extra}
 
 
 @pytest.fixture
 def entry():
-    return load_catalog().get("market_story")
+    return load_catalog().get("research")
 
 
-def test_the_catalog_points_the_three_methods_to_the_space():
+def test_the_catalog_points_the_research_method_to_the_space():
     skills = {e.id: e.skill for e in load_catalog().entries}
-    assert skills["market_story"] == "space:market-story" and skills["company_research"] == "space:company-research"
+    assert "market_story" not in skills and "company_research" not in skills
     assert skills["research"] == "space:research"
 
 
 def test_an_own_piece_is_parsed_with_the_repo_parser_and_has_provenance(entry):
     src = load_skill_source(entry, Space(items=[piece()]))
-    assert src.definition.skill_id == "market_story" and src.definition.answer == "Corto."
+    assert src.definition.skill_id == "research" and src.definition.answer == "Corto."
     assert src.definition.system_prompt.startswith("## Pasos") or "Leer el pack" in src.definition.system_prompt
-    assert (src.asset_id, src.version) == ("market_story", "3.1.0")   # same id as the revisions written before BF-0024
+    assert (src.asset_id, src.version) == ("research", "3.1.0")   # same id as the revisions written before BF-0024
     assert src.content_hash == "sha256:" + hashlib.sha256(SKILL.encode("utf-8")).hexdigest()
 
 
@@ -94,7 +94,7 @@ def test_the_space_is_read_once_per_process(entry, monkeypatch):
 
 def test_a_skill_of_another_id_is_refused(entry):
     with pytest.raises(SkillUnavailableError, match="declara skill_id"):
-        load_skill(entry, Space(items=[piece(SKILL.replace("name: market-story", "name: otra"))]))
+        load_skill(entry, Space(items=[piece(SKILL.replace("name: research", "name: otra"))]))
 
 
 def test_a_repo_skill_still_loads_from_its_file():
