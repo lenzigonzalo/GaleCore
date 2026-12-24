@@ -37,7 +37,7 @@ public class DailyClosesTests
     }
 
     [Theory]
-    [InlineData("SPY", true)] [InlineData("BRK/B", true)] [InlineData("VIX", false)] [InlineData("SPX", false)] [InlineData("/ESH27:XCME", false)] [InlineData("BTC/USD:CXTALP", false)]
+    [InlineData("SPY", true)] [InlineData("BRK/B", true)] [InlineData("VIX", false)] [InlineData("SPX", false)] [InlineData("RVX", false)] [InlineData("/ESH27:XCME", false)] [InlineData("BTC/USD:CXTALP", false)]
     public void Solo_mira_lo_que_puede_pagar(string symbol, bool pays) => Assert.Equal(pays, DailyCloses.Pays(symbol));
 
     [Fact]
@@ -54,6 +54,20 @@ public class DailyClosesTests
         DailyCloses.Clear(); feed.Fail = false; feed.Cut = true; r = await new MarketSummaryHandler(feed).Handle(new MarketSummaryRequest { Symbol = "HYG" }, default); Assert.NotNull(r.Warning);
         // Un índice no paga: no se pide nada de más.
         calls = feed.Regular; r = await new MarketSummaryHandler(feed).Handle(new MarketSummaryRequest { Symbol = "VIX" }, default); Assert.Equal(calls, feed.Regular); Assert.Null(r.Warning);
+        DailyCloses.Clear();
+    }
+
+    [Fact]
+    public async Task Un_simbolo_trabado_no_demora_y_lo_leido_ayer_no_pasa_por_verificado()
+    {
+        DailyCloses.Clear(); var (eve, ex) = Days(); var feed = new Feed(eve, ex) { Hang = true }; var clock = System.Diagnostics.Stopwatch.StartNew(); var from = eve.AddDays(-5);
+        var night = new DateTime(2026, 12, 24, 0, 30, 0, DateTimeKind.Utc);   // 19:30 de Nueva York del 23
+        var (_, missing) = await DailyCloses.ReadAsync(feed, new[] { "HYG" }, from, TimeSpan.FromMilliseconds(50), default, night);
+        Assert.Equal(new[] { "HYG" }, missing); Assert.True(clock.Elapsed < TimeSpan.FromSeconds(6));
+        DailyCloses.Clear(); feed.Hang = false;
+        Assert.Empty((await DailyCloses.ReadAsync(feed, new[] { "HYG" }, from, TimeSpan.FromSeconds(1), default, night)).Missing);
+        feed.Fail = true;   // cinco horas después ya es otra fecha en Nueva York y la renovación falla
+        Assert.Equal(new[] { "HYG" }, (await DailyCloses.ReadAsync(feed, new[] { "HYG" }, from, TimeSpan.FromSeconds(1), default, night.AddHours(5))).Missing);
         DailyCloses.Clear();
     }
 
@@ -100,17 +114,18 @@ public class DailyClosesTests
 
     private sealed class Feed(DateTime eve, DateTime ex) : IDxLinkStreamingService
     {
-        public int Regular; public bool Fail, Cut;
-        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> isSymbolComplete, TimeSpan timeout, CancellationToken cancellationToken)
+        public int Regular; public bool Fail, Cut, Hang;
+        public async Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> isSymbolComplete, TimeSpan timeout, CancellationToken cancellationToken)
         {
             // Un evento rezagado de otra agregación no puede dar por terminada la respuesta.
             if (subs[0].Symbol.Contains("tho=true")) Assert.False(isSymbolComplete(new JObject { ["eventSymbol"] = subs[0].Symbol.Split('{')[0] + "{=15m}", ["eventFlags"] = 8 }));
             bool regular = subs.Any(s => s.Symbol.Contains("tho=true")); if (regular) Regular++;
+            if (regular && Hang) await Task.Delay(Timeout.Infinite, cancellationToken);   // esperando el turno de un símbolo: el pedido no lo cuenta
             if (regular && Fail) throw new TimeoutException();
             // Como el servicio real: un símbolo no puede ir dos veces en el mismo pedido de velas diarias.
             var items = subs.Where(s => s.Symbol.Contains("{=d")).SelectMany(s => new[] { (At: eve, Close: regular || s.Symbol.StartsWith("VIX") ? 80.0 : 79.58, Flags: 0), (At: ex, Close: s.Symbol.StartsWith("VIX") ? 80.02 : 79.6, Flags: regular && Cut ? 0 : 8) }
                 .Select(x => new JObject { ["eventSymbol"] = s.Symbol, ["eventType"] = "Candle", ["time"] = new DateTimeOffset(DateTime.SpecifyKind(x.At, DateTimeKind.Utc)).ToUnixTimeMilliseconds(), ["close"] = x.Close, ["high"] = 81, ["low"] = 79, ["volume"] = 1, ["eventFlags"] = x.Flags })).ToList();
-            return Task.FromResult<IReadOnlyList<JObject>>(items);
+            return items;
         }
         public Task SubscribeAsync(string symbol, string[] eventTypes) => Task.CompletedTask;
         public Task UnsubscribeAsync(string symbol, string[] eventTypes) => Task.CompletedTask;

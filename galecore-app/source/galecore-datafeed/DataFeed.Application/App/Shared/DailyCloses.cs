@@ -17,12 +17,12 @@ public record RegularCloses(DateTime At, IReadOnlyDictionary<string, double> ByD
 public static class DailyCloses
 {
     /// <summary>Diferencia normal entre la subasta y el último trade regular: mediana 1,3 pb y p99 11 pb (21.972 ruedas de 25 papeles).</summary>
-    public const double Tolerance = 0.0008;
-    private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(30), RetryAfter = TimeSpan.FromMinutes(2);
+    public const double Tolerance = 0.0012;
+    private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(30), RetryAfter = TimeSpan.FromMinutes(10);
     private static readonly ConcurrentDictionary<string, RegularCloses> Cache = new();
     private static readonly ConcurrentDictionary<string, DateTime> Failed = new();
     /// <summary>Índices: no pagan y su vela diaria tiene otro horario.</summary>
-    private static readonly HashSet<string> Indexes = new() { "VIX", "VIX9D", "VIX3M", "VIX6M", "VIX1D", "VVIX", "SKEW", "SPX", "XSP", "NDX", "XND", "RUT", "MRUT", "DJX", "OEX", "XEO" };
+    private static readonly HashSet<string> Indexes = new() { "VIX", "VIX9D", "VIX3M", "VIX6M", "VIX1D", "VVIX", "SKEW", "SPX", "XSP", "NDX", "XND", "RUT", "MRUT", "DJX", "OEX", "XEO", "RVX", "VXN", "VXD", "OVX", "GVZ", "MOVE", "COMP", "DJI" };
 
     /// <summary>Acciones y ETF: lo único que puede pagar una distribución.</summary>
     public static bool Pays(string symbol) => Regex.IsMatch(symbol, "^[A-Z]{1,5}(/[A-Z])?$") && !Indexes.Contains(symbol);
@@ -57,10 +57,12 @@ public static class DailyCloses
         if (ask.Count > 0)
         {
             IReadOnlyList<JObject> items = Array.Empty<JObject>();
+            // El límite cubre también la espera del turno de cada símbolo, que el pedido no cuenta: esto es una mejora, no puede demorar la pantalla.
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct); limit.CancelAfter(timeout + TimeSpan.FromSeconds(1));
             try
             {
                 items = await streaming.RequestSnapshotAsync(ask.Select(s => (s + "{=d,tho=true}", "Candle", (long?)new DateTimeOffset(DateTime.SpecifyKind(from, DateTimeKind.Utc)).ToUnixTimeMilliseconds())).ToList(),
-                    isSymbolComplete: Last, timeout: timeout, cancellationToken: ct);
+                    isSymbolComplete: Last, timeout: timeout, cancellationToken: limit.Token);
             }
             catch (Exception) when (!ct.IsCancellationRequested) { }
             ct.ThrowIfCancellationRequested();
@@ -77,7 +79,7 @@ public static class DailyCloses
             foreach (var old in Cache.Where(c => now - c.Value.At > TimeSpan.FromHours(6)).Select(c => c.Key).ToList()) Cache.TryRemove(old, out _);
         }
         var closesOf = new Dictionary<string, RegularCloses>();
-        foreach (var s in wanted) if (Cache.TryGetValue(Key(s, start), out var hit)) closesOf[s] = hit;
+        foreach (var s in wanted) if (Cache.TryGetValue(Key(s, start), out var hit) && NyDate(hit.At) == NyDate(now)) closesOf[s] = hit;
         return (closesOf, wanted.Where(s => !closesOf.ContainsKey(s)).ToList());
     }
 
