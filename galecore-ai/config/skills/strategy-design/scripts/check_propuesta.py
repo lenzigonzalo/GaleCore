@@ -122,14 +122,14 @@ def check_structure(s, chain, get_quote):
     out['corregidos'] = {} if credit_ok else {real_kind: round(abs(expected), 2)}
     if not kind_ok:
         out['corregidos']['tipo'] = real_kind   # las patas dadas cobran o pagan al revés de lo declarado
-    risk, why = max_risk(s, net if credit_ok else expected)   # el riesgo sigue al precio declarado si es válido
+    risk, why = max_risk(s, net if credit_ok else expected, chain.get('sharesPerContract'))   # el riesgo sigue al precio declarado si es válido
     declared = s.get('max_risk_usd')
     if risk is None:
         out['filas'].append({'campo': 'riesgo máximo', 'declarado': declared, 'galecore': None, 'estado': f'no verificable: {why}'})
         out['motivo'] = f'sin propuesta: riesgo máximo no verificable ({why})'
         risk_ok = False
     else:
-        risk_ok = number(declared) and abs(declared - risk) <= RISK_TOL
+        risk_ok = number(declared) and declared >= 0 and abs(declared - risk) <= RISK_TOL
         out['filas'].append(row('riesgo máximo (USD)', declared, round(risk, 2), risk_ok))
         if not risk_ok:
             out['corregidos']['riesgo'] = round(risk, 2)
@@ -146,9 +146,11 @@ def number(value):
 
 def malformed(s):
     """Por qué la estructura no se puede leer sin suponer nada, o None."""
-    if not s.get('legs'):
+    if not s.get('legs') or not isinstance(s['legs'], list):
         return 'sin patas'
     for leg in s['legs']:
+        if not isinstance(leg, dict):
+            return 'pata ilegible'
         if leg.get('side') not in ('buy', 'sell') or leg.get('right') not in ('put', 'call'):
             return f"pata no soportada: {leg.get('side')} {leg.get('right')}"
         qty = leg.get('qty')   # sin suponer 1: una cobertura sin cantidad no cubre nada
@@ -165,13 +167,15 @@ def malformed(s):
     return None
 
 
-def max_risk(s, net):
+def max_risk(s, net, shares):
     """(pérdida máxima al vencimiento en USD, None) o (None, motivo). `net` por spread: positivo cobra, negativo paga.
 
     El resultado es lineal entre strikes: el peor caso está en 0, en un strike o, si quedan más calls vendidas que
     compradas, no tiene tope.
     """
     legs = s['legs']
+    if isinstance(shares, bool) or not isinstance(shares, int) or shares <= 0:
+        return None, 'la cadena no informa cuántas acciones tiene cada contrato'
     if len({leg['expiration'] for leg in legs}) != 1:
         return None, 'patas de distinto vencimiento'
     sign = {'buy': 1, 'sell': -1}
@@ -183,7 +187,7 @@ def max_risk(s, net):
                    for leg in legs)
 
     worst = min(value(spot) for spot in {0.0, *(float(leg['strike']) for leg in legs)})
-    return max(0.0, -(worst + net)) * 100 * legs[0]['qty'], None
+    return max(0.0, -(worst + net)) * shares * legs[0]['qty'], None
 
 
 def run(payload, chain, get_quote, now):

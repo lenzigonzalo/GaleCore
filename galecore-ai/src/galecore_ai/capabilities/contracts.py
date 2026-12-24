@@ -107,7 +107,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         semantic_class=SemanticClass.PURE_QUERY,
         description="Option chain of an underlying: every expiration with its strikes and OCC symbols (~1 MB for SPY)",
         parameters=[CapabilityParameter(name="symbol", type="string", description="Underlying symbol")],
-        returns="symbol, expirations[expirationDate, daysToExpiration, settlementType, strikes[strikePrice, call, put]]",
+        returns="symbol, sharesPerContract, expirations[expirationDate, daysToExpiration, settlementType, strikes[strikePrice, call, put]]",
     ),
     CapabilityDefinition(
         capability_id="compute.iv_rank",

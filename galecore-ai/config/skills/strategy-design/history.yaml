@@ -5,7 +5,8 @@ versions:
     date: 2026-12-23
     changes: >
       BF-0037: check_propuesta calcula el riesgo máximo de cualquier estructura de un solo vencimiento (también cuatro patas) y
-      lo que no se puede verificar nunca sale ok; antes un iron condor pasaba con el riesgo declarado sin controlar.
+      lo que no se puede verificar nunca sale ok; antes un iron condor pasaba con el riesgo
+      declarado sin controlar. Exige las acciones por contrato, que ahora informa la cadena.
     feedback: []
   - version: "2.9.0"
     date: 2026-12-23

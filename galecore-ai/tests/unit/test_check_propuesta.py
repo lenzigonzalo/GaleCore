@@ -10,7 +10,7 @@ spec = importlib.util.spec_from_file_location("check_propuesta", SCRIPT)
 cp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cp)
 
-CHAIN = {"expirations": [{"expirationDate": "2026-11-20", "strikes": [
+CHAIN = {"sharesPerContract": 100, "expirations": [{"expirationDate": "2026-11-20", "strikes": [
     {"strikePrice": "700.0", "putStreamerSymbol": ".SPY261120P700", "callStreamerSymbol": ".SPY261120C700"},
     {"strikePrice": "695.0", "putStreamerSymbol": ".SPY261120P695", "callStreamerSymbol": ".SPY261120C695"}]}]}
 QUOTES = {".SPY261120P700": {"bidPrice": 1.86, "askPrice": 1.91, "retrieved_at": "2026-11-02T15:00:00+00:00"},
@@ -88,7 +88,7 @@ def test_cantidades_distintas_no_se_confirman():
 
 NEAR, FAR = "2027-01-15", "2027-01-29"
 MARKS = {("put", 690): 3.00, ("put", 710): 6.50, ("call", 750): 4.20, ("call", 770): 1.10, ("put", 730): 12.00, ("call", 730): 13.00}
-CHAIN4 = {"expirations": [{"expirationDate": e, "strikes": [
+CHAIN4 = {"sharesPerContract": 100, "expirations": [{"expirationDate": e, "strikes": [
     {"strikePrice": str(k), "putStreamerSymbol": f"{e}P{k}", "callStreamerSymbol": f"{e}C{k}"}
     for k in (690, 710, 730, 750, 770)]} for e in (NEAR, FAR)]}
 QUOTES4 = {f"{e}{right[0].upper()}{k}": {"bidPrice": m - 0.05, "askPrice": m + 0.05, "retrieved_at": "2026-12-28T15:00:00+00:00"}
@@ -138,7 +138,7 @@ def test_un_riesgo_no_verificable_nunca_da_ok(legs, kind, price, why):
     assert s["filas"][-1]["campo"] == "riesgo máximo" and s["filas"][-1]["galecore"] is None
 
 
-@pytest.mark.parametrize("risk", [None, float("nan"), "660"])
+@pytest.mark.parametrize("risk", [None, float("nan"), "660", -660])
 def test_un_riesgo_sin_declarar_no_da_ok_y_se_informa_el_calculado(risk):
     out = check4(structure(condor("sell", "buy"), "debit", 6.60, risk))
     assert not out["ok"] and out["estructuras"][0]["corregidos"]["riesgo"] == 660
@@ -177,8 +177,25 @@ def test_un_precio_negativo_no_se_aprueba(kind, risk):
     assert not out["ok"] and "precio declarado" in out["faltantes"][0]["motivo"]
 
 
-@pytest.mark.parametrize("change", [{"price": None}, {"kind": None}, {"legs": None}])
+@pytest.mark.parametrize("change", [{"price": None}, {"kind": None}, {"legs": None}, {"legs": [None]}, {"legs": "put"}])
 def test_una_estructura_incompleta_se_rechaza(change):
     payload = structure(condor("buy", "sell"), "credit", 6.60, 1340)
     payload["structures"][0].update(change)
     assert not check4(payload)["ok"]
+
+
+def test_un_contrato_ajustado_usa_sus_acciones_y_no_100():
+    payload = structure(condor("buy", "sell"), "credit", 6.60, 1340)
+    out = cp.run(payload, {**CHAIN4, "sharesPerContract": 10}, QUOTES4.get, MONDAY_OPEN)
+    assert not out["ok"] and out["estructuras"][0]["corregidos"]["riesgo"] == 134
+
+
+@pytest.mark.parametrize("shares", [None, 0, "100"])
+def test_sin_las_acciones_por_contrato_el_riesgo_no_se_verifica(shares):
+    out = cp.run(structure(condor("buy", "sell"), "credit", 6.60, 1340), {**CHAIN4, "sharesPerContract": shares}, QUOTES4.get, MONDAY_OPEN)
+    assert not out["ok"] and "acciones" in out["faltantes"][0]["motivo"]
+
+
+def test_un_riesgo_negativo_no_pasa_por_la_tolerancia():
+    flat = {".SPY261120P700": {"bidPrice": 4.995, "askPrice": 4.995}, ".SPY261120P695": {"bidPrice": 0.001, "askPrice": 0.001}}
+    assert not check(spread(price=4.994, risk=-0.4), flat)["ok"]
