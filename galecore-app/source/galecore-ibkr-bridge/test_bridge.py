@@ -426,6 +426,11 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         ib.alive = [NS(contract=NS(symbol="SPY"), order=t.order, log=[], fills=[], orderStatus=NS(status="Submitted", remaining=1, filled=0, avgFillPrice=0))]
         self.assertEqual((await b.refresh(REF))["state"], "working")   # IBKR la sigue mostrando viva
 
+    async def test_un_aviso_viejo_no_impide_reconocer_una_cancelacion(self):
+        ib, b = await self.working(); t = ib._trades[0]; t.orderStatus.status, t.orderStatus.filled = "Cancelled", Decimal(0)
+        t.log = [NS(errorCode=10349, message="se ajustó el plazo"), NS(errorCode=202, message="Order Canceled")]
+        b.read_trade(REF, t); self.assertEqual(b.ledger[REF]["state"], "cancelled")
+
     async def test_una_parcial_no_pierde_la_marca(self):
         ib, b = await self.working(); b.save(REF, state="partial"); ib._trades = ib.completed = [self.echo("Cancelled")]
         self.assertEqual((await b.refresh(REF))["state"], "partial"); b.ledger[REF]["sentAt"] = "2026-12-24T12:00:00+00:00"; self.assertIn("una parte", (await b.resolve(REF))["doubt"])

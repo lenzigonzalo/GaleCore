@@ -103,10 +103,10 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     private void Watch()
     {
         if (_watch != null || files.Folder("paper") is not { } d) return;
-        _watch = new FileSystemWatcher(d, "book.json") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
-        _watch.Changed += (_, _) => Nudge(); _watch.Created += (_, _) => Nudge(); _watch.Renamed += (_, _) => Nudge();
-        _watch.Error += (_, _) => { _watch?.Dispose(); _watch = null; Nudge(); };
-        _watch.EnableRaisingEvents = true;
+        var w = new FileSystemWatcher(d, "book.json") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
+        w.Changed += (_, _) => Nudge(); w.Created += (_, _) => Nudge(); w.Renamed += (_, _) => Nudge();
+        w.Error += (_, _) => { w.Dispose(); _watch = null; Nudge(); };
+        w.EnableRaisingEvents = true; _watch = w;   // recién ahora: si no se pudo activar, se vuelve a intentar
     }
     private void Nudge() { if (Changed.CurrentCount == 0) try { Changed.Release(); } catch (SemaphoreFullException) { } }
 

@@ -309,7 +309,7 @@ class Bridge:
             if fills or s.filled:
                 if not self.from_fills(ref, fills): self.save(ref, state="partial", message="se canceló con una parte ejecutada: revisá las patas en TWS")
             elif self.ledger[ref]["state"] == "partial": pass   # ya se sabía que se ejecutó una parte: una cancelación sin cantidades no lo borra
-            elif not refused and (s.filled is None or any(e.errorCode not in (0, 202, 399) for e in trade.log)): self.save(ref, state="unknown", message=errors[-1] if errors else None)
+            elif not refused and (s.filled is None or self.cause(trade)): self.save(ref, state="unknown", message=errors[-1] if errors else None)
             else: self.save(ref, state="rejected" if refused else "cancelled", message=errors[-1] if errors else None)
         elif s.status == "Inactive":
             if refused: self.save(ref, state="rejected", message=errors[-1])
@@ -317,6 +317,12 @@ class Bridge:
         elif s.status in ("Submitted", "PreSubmitted", "PendingCancel", "ValidationError"): self.save(ref, state="working", message=errors[-1] if errors and s.status == "ValidationError" else None)
         elif errors: self.save(ref, state="unknown", message=errors[-1])
         return self.ledger[ref]
+
+    @staticmethod
+    def cause(trade):
+        """El error que cortó la orden, si no fue un pedido de cancelación. Vale el último: un aviso anterior no explica cómo terminó."""
+        last = next((e for e in reversed(trade.log) if e.errorCode), None)
+        return last if last and last.errorCode not in (202, 399) else None
 
     @staticmethod
     def refused(trade) -> bool:
@@ -371,7 +377,7 @@ class Bridge:
                     if not self.by_positions(ref, *now): self.save(ref, state="unknown", message="IBKR la da por ejecutada y la cuenta no coincide: revisala en TWS")
                     return
             # IBKR la cortó con un error propio, no figura viva ni terminada y no hay ejecuciones: no entró.
-            why = trade is not None and trade.orderStatus.status in ("Cancelled", "ApiCancelled") and next((e for e in reversed(trade.log) if e.errorCode and e.errorCode not in (202, 399)), None)
+            why = trade is not None and trade.orderStatus.status in ("Cancelled", "ApiCancelled") and self.cause(trade)
             if why and self.ledger[ref]["state"] != "partial": self.save(ref, state="rejected", message=f"{why.errorCode}: {why.message}"[:200]); return
         except Exception as e: log.info("recuperación: %s", type(e).__name__)
         if self.ledger[ref]["state"] != "partial": self.save(ref, state="unknown", message=self.ledger[ref].get("message") or "IBKR no informa esa orden: revisala en TWS")
