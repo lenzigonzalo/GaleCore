@@ -3,6 +3,7 @@ import io
 import json
 import os
 import runpy
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -30,7 +31,7 @@ def context(listed):
             data = {"summary": "fixture", "now_ny": "2026-10-29T17:57:00-04:00"}
         else:
             data = {"data": []}
-        return SimpleNamespace(returncode=0, communicate=lambda: (json.dumps(data), ""))
+        return SimpleNamespace(returncode=0, communicate=lambda timeout=None: (json.dumps(data), ""))
 
     output = Output()
     with patch("subprocess.Popen", side_effect=start), patch.object(sys, "stdout", output), \
@@ -98,3 +99,32 @@ def test_space_context_cache_expired_runs_and_saves(tmp_path, monkeypatch):  # B
     text, calls = context({})
     assert ["space", "context"] in calls and "viejo" not in text
     assert cache.read_text(encoding="utf-8") == '{"data": []}'
+
+
+def test_a_hung_provider_does_not_take_the_rest_of_the_context():  # BF-0038
+    killed = []
+
+    def start(args, **kwargs):
+        command = args[4:]
+        if "market_data.candles" in command:
+            def communicate(timeout=None):
+                if command in killed:
+                    return "", ""
+                raise subprocess.TimeoutExpired(command, timeout)
+            return SimpleNamespace(returncode=None, communicate=communicate, kill=lambda: killed.append(command))
+        data = {"capabilities": []} if command == ["galecore", "list"] else {"data": []}
+        if command == ["clock"]:
+            data = {"summary": "fixture", "now_ny": "2026-10-29T17:57:00-04:00"}
+        text = "[espacio] demo" if command[0] == "space" else json.dumps(data)
+        return SimpleNamespace(returncode=0, communicate=lambda timeout=None: (text, ""))
+
+    output = Output()
+    with patch("subprocess.Popen", side_effect=start), patch.object(sys, "stdout", output), \
+            patch.object(sys, "stdin", io.StringIO('{"prompt":"Qué pasó hoy en el mercado?"}')), \
+            patch.dict(os.environ, {"GALECORE_KNOWLEDGE_DIR": ""}), \
+            patch.dict(sys.modules, {"concepto": SimpleNamespace(es_concepto=lambda *args: False)}):
+        runpy.run_path(str(Path(__file__).with_name("session_context.py")))
+    text = output.getvalue()
+    assert len(killed) == 1
+    assert "[reloj] fixture" in text and "[calendario NY]" in text and "[espacio] demo" in text
+    assert "SPY: consulta fallida" in text and "[mapa de GaleCore] Lo que GaleCore sirve" in text
