@@ -1,6 +1,6 @@
 ---
 name: strategy-design
-version: 2.8.1
+version: 2.9.0
 display_name: Diseño de una estrategia y su paso a SHADOW
 description: >
   Parte A (método): convierte una idea y su investigación en una estrategia completa (hipótesis, reglas por bloque,
@@ -16,7 +16,7 @@ instancia corriendo. Una estructura (un spread, una compra de acciones) no es un
 completas más la hipótesis que las justifica. Una idea linda no llega a SHADOW sin evidencia y crítica. Vos juzgás;
 el código chequea, calcula el hash, aprueba y despliega: nunca hagas a mano lo que hace un comando.
 
-El orden para entender una idea antes de armarla («Ideas y estrategias», «Mapa de la idea») está en
+El orden para entender una idea antes de armarla («Ideas y estrategias») está en
 [method.md](method.md); el Lab lo carga en los turnos de idea o de proyecto de estrategia.
 
 ## Cuándo se usa
@@ -42,20 +42,19 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
 ## Pasos
 
 ### Idea de trade (default; ficha por etapas)
-- **Primer turno:** un solo comando, `strategy save` en etapa `idea` (`stage`, `thesis` con sus palabras, `symbol`,
-  `horizon` si lo dijo; sin `--spec`; forma exacta en `schema proposal`). Decirlo en una línea («Lo anoto como idea:
-  <activo> · <nombre corto>») y seguir conversando la idea. Sin `kb search`, `analyze pack`, `story pack`, cadenas ni
-  tablas, salvo que pida un dato o la idea se apoye en uno que GaleCore mide («se estiró», «está barato», «viene
-  cayendo»): entonces un solo `galecore get` y la cifra que confirma o discute la premisa, en una o dos líneas.
-- **Una pregunta por turno, en orden:** tesis → por qué pasaría y qué la invalida (`hypothesis`) → qué dispara el aviso y
-  qué se vigila (`rules`). Antes de proponer una regla, decir si GaleCore la puede vigilar, con qué dato y cada cuánto; si
-  el trader no sabe, proponer con un dato y marcarlo como propuesta. Guardar una versión al cambiar de etapa.
+- **Primero la idea, con datos:** qué tiene que pasar, qué la sostiene hoy en GaleCore, el mejor argumento en contra y qué la
+  invalidaría. Traé en paralelo sólo lo que cambie esa respuesta. Preguntá lo que falte; lo que se puede averiguar, no se
+  pregunta.
+- **Anotarla:** `strategy save` en etapa `idea` (`stage`, `thesis` con sus palabras, `symbol`, `horizon` si lo dijo; sin
+  `--spec`; forma exacta en `schema proposal`) y decirlo en una línea. Una versión nueva sólo cuando cambia lo acordado.
+- **Reglas, cuando quiere seguirla o vigilarla:** qué dispara el aviso y qué la invalida. Decí qué puede vigilar GaleCore, con
+  qué dato y cada cuánto; si el trader no sabe, proponé con un dato y marcalo como propuesta.
 - **Cómo plantear la entrada:** elegí entre lo que da `catalog map` (planteos y vigila_solo): 2-3 opciones que sirvan
   para este activo y este pedido, cada una con su dato y si se vigila sola o cuesta modelo; para una empresa, mirar
   primero si hay balance dentro del plazo.
 
   Lo que no se vigila solo se dice así y queda en la ficha sin `watch`; no se cambia la tesis para que entre en lo que sí.
-- **Nunca** stop, tamaño, take profit, instrumento ni % de riesgo hasta que el trader los pida o quiera simular u operar.
+- Stop, tamaño, toma de ganancia e instrumento, cuando el trader los pide o quiere simular u operar; entonces sí, completos.
 - Mostrar la ficha entera sólo al cambiar de etapa o si la pide: pocas líneas, lo faltante como «sin definir».
 - **Reglas vigilables (etapa `rules`):** cada regla `entry` e `invalidation` se guarda en la ficha con su `watch`
   (`symbol`, `metric` price|gamma_zero|call_wall|put_wall|iv_rank, `condition` above|below, `threshold`) y
@@ -101,10 +100,10 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
   del Lab, su investigación es la que `kb search` muestra con ese `project`; guardarla con `--slug <tema>-<proyecto>`; la
   de otro proyecto se cita. Memoria del proyecto (`memory/`): pocas páginas por tema (hipotesis-y-reglas.md,
   decisiones-y-pendientes.md, datos-que-faltan.md), estado neto reescrito, una línea por página en `memory/README.md`. El
-  mapa (`memory/mapa-<tema>.md`, formato en method.md) se reescribe en cada turno que cambia la idea. La memoria orienta,
+  mapa se arma sólo a pedido (skill `mapa` del Lab). La memoria orienta,
   no decide. «Me quedo con la mejor» = la que recomendaste: registrarla.
 - **Nombre y proyecto del Lab.** Si al guardar la primera versión el nombre difiere del proyecto (SPY → SPX), vincularlo con
-  `python <raíz>/lab/mark_strategy.py <nombre>` desde su carpeta, y decirlo en una línea.
+  `python <raíz>/galecore-lab/mark_strategy.py <nombre>` desde su carpeta, y decirlo en una línea.
 - **Monto y límites propios.** Cada estrategia es distinta y declara los suyos al cerrar el diseño: `simulated_amount_usd` y
   `limits` (% de ese monto: `max_drawdown_pct`, que es su corte automático R2; `max_risk_per_trade_pct`,
   `max_open_risk_pct`, `reserve_pct`, `max_bet_pct`; y para evaluarla `target_annual_return_pct`,
@@ -157,7 +156,7 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
 
 ### Parte B — paso a SHADOW (deciden los comandos; vos sólo frenás y preguntás)
 - **B1. Aprobación:** sólo con las palabras explícitas del owner para ese nombre y versión → `strategy approve --ref
-  <ref> --owner-words "<su sí>"` (usa el hash guardado; nunca pedirlo ni mostrarlo). Cubre SHADOW en el GaleCore de este Lab.
+  <ref> --owner-words "<su sí>" --host-model <modelo>` (usa el hash guardado; nunca pedirlo ni mostrarlo). Cubre SHADOW en el GaleCore de este Lab.
   No hay que copiar la spec a ningún lado: el despliegue (B2) la registra por la API.
 - **B2. Despliegue:** si el owner pide desplegar esa versión aprobada en SHADOW → `strategy deploy --ref <ref>`: chequea
   la aprobación, sube la spec guardada y despliega en el GaleCore de este Lab, sin pasos a mano. Mostrá la instancia
@@ -171,17 +170,8 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
 - **B4.** Después de desplegar, mostrar una evaluación real (entrada, descarte o bloqueo legítimo) y explicarla;
   nunca cambiar un umbral para forzar una entrada.
 
-## Qué entrega
-- Idea de trade: la línea «Lo anoto como idea» y una pregunta; la ficha corta al cambiar de etapa; en Reglas, «¿La activo?».
-- Estructuras pedidas: veredicto en una línea («esperá: el FOMC del miércoles cae dentro del plazo») + tabla de 2-3
-  estructuras (crédito, riesgo máximo contra el tope, qué le pide a la tesis) + la oferta de diseñarla.
-- Diseño: la versión guardada (`strategy:<nombre>/<versión>`), su crítica, la ficha de una página, la tabla de
-  controles y las decisiones del owner, cada una con recomendación.
-- Aprobación: la pregunta exacta del owner («¿Activás <nombre> <versión> en SHADOW (simulado, sin dinero real)? sí /
-  no») y, tras el despliegue, una evaluación real explicada.
-
 ## Errores a evitar
-- Veredicto, tabla de estructuras, stop, tamaño o «te recomiendo 2 %» ante una idea de trade antes de entenderla.
+- Saltar a estructuras o tamaño ante una idea antes de entenderla, o interrogar en vez de analizar.
 - Abrir ficha en una charla, estudio o análisis, o terminarlos ofreciendo una.
 - Abrir con los parámetros (en opciones, delta, plazo o ancho; en acciones, la señal) antes de la tesis.
 - Usar la cadena de una investigación guardada como la de hoy, o dar veredicto de operar hoy en un diseño guiado.
@@ -190,6 +180,7 @@ El orden para entender una idea antes de armarla («Ideas y estrategias», «Map
 - Presentar fills de SHADOW como ejecuciones.
 
 ## Cómo responder
-Idea de trade: «Idea de trade» en Pasos. Estructuras pedidas: veredicto «armalo» o «esperá» con la cadena de hoy y 2-3
-estructuras contra el tope. Diseño: el método «Ideas y estrategias»; al cerrar cada paso, reescribir el mapa y la página
+Idea de trade: qué la sostiene, qué la contradice y qué la invalidaría, con datos de hoy; después, a lo sumo una pregunta.
+Estructuras pedidas: veredicto «armalo» o «esperá» con la cadena de hoy y 2-3
+estructuras contra el tope. Diseño: el método «Ideas y estrategias»; al cerrar cada paso, actualizar la página
 del tema en `memory/` y guardar lo formal (research save / strategy save / project add).

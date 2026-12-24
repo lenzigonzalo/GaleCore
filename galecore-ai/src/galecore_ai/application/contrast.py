@@ -89,7 +89,7 @@ def pack(kb: KnowledgeBase, *, symbol: str = "SPY", now: datetime | None = None)
     strategies = [_strategy(kb, s["name"], broken) for s in portfolio["strategies"]]
     missing = []
     if story is None:
-        missing.append(f"sin lectura de la historia de {symbol}: correr market_story primero")
+        missing.append(f"sin lectura de la historia de {symbol}")
     elif story["stale"]:
         missing.append(f"la historia tiene {story['age_hours']} h: puede no ser la de hoy")
     missing += [f"{s['name']}: no dice en qué historia funciona (project add {s['name']} --kind story)"

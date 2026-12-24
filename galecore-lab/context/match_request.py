@@ -143,7 +143,7 @@ def preload(text):
         print("[ya traído por código, no lo vuelvas a pedir]\n" + "\n".join(lines))
 
 
-PRELOAD_FOR = {"strategy_design", "company_research", "research"}
+PRELOAD_FOR = {"strategy_design", "research"}
 # Por la intención del turno, no por el lugar ni por una palabra suelta (revisión de Astra, 16/10): «armemos una
 # estrategia» es diseño; «¿por qué perdió esta estrategia?» no. En un proyecto de estrategia, diseño es el default
 # cuando el catálogo no reconoce otra cosa clara. Exige una estrategia nueva («una/otra/nueva»): «quiero ver cómo va
@@ -181,7 +181,8 @@ else:
     else:  # el cruce de palabras no alcanza: que el modelo elija por el sentido (WS-0037)
         if len(prompt.split()) < 3:  # «sí», «dale», «gracias»: respuesta dentro de la conversación, no un pedido nuevo
             sys.exit(0)
-        print("[capacidades] Ninguna coincide clara con el pedido. Elegí por el sentido (o ninguna: ofrecé crearla); "
+        print("[capacidades] Ninguna coincide clara con el pedido. Elegí por el sentido, o ninguna: respondé "
+              "con lo que ya tenés; "
               "después `catalog --match \"<el ejemplo de esa capacidad>\"` trae su flujo "
               "(no busques archivos de skills):")
         for o in found.get("options", []):

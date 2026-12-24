@@ -141,7 +141,7 @@ class TestCatalog:
     def test_every_entry_is_available_and_consistent(self):
         entries = describe(load_catalog())
         assert {e["id"] for e in entries} == {"capability_builder", "research", "strategy_design", "strategy_followup",
-                                              "alert_analysis", "market_story", "company_research", "scheduled_report",
+                                              "alert_analysis", "scheduled_report",
                                               "tablero", "html_board", "operaciones",
                                               "opciones"}
         assert all(e["available"] for e in entries), entries
@@ -329,7 +329,7 @@ class TestCli:
         code, data = self._run("catalog", env={KNOWLEDGE_DIR_ENV: str(kb.base)})
         assert code == 0 and data["knowledge_base"]["available"]
         assert [e["id"] for e in data["entries"]] == ["capability_builder", "research", "strategy_design",
-                                                    "strategy_followup", "market_story", "company_research",
+                                                    "strategy_followup",
                                                     "scheduled_report", "alert_analysis", "tablero", "html_board",
                                                     "operaciones", "opciones"]
 
