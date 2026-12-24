@@ -55,13 +55,16 @@ public class TradeFiles(IConfiguration config, ILogger<TradeFiles> logger)
                 f.Write(JsonSerializer.SerializeToUtf8Bytes(value, value.GetType(), Json));
                 f.Flush(true);   // en disco antes de reemplazar: un corte de luz deja el archivo anterior o el nuevo, nunca uno a medias
             }
-            File.Move(file + ".tmp", file, true);
+            // Windows no deja reemplazar un archivo mientras otro lo lee: las lecturas duran milisegundos, se reintenta hasta un cuarto de segundo.
+            for (int i = 0; ; i++)
+                try { File.Move(file + ".tmp", file, true); return; }
+                catch (Exception ex) when (i < 25 && ex is (UnauthorizedAccessException or IOException)) { Thread.Sleep(10); }
         }
     }
 
     public T? Read<T>(string file) where T : class => File.Exists(file) ? JsonSerializer.Deserialize<T>(Shared(file, long.MaxValue), Json) : null;
 
-    /// <summary>Lee sin trabar a quien escribe: en Windows un lector común haría fallar la escritura, y con ella una orden.</summary>
+    /// <summary>Lee dejando agregar renglones a la vez. Reemplazar el archivo sí choca con un lector: por eso <see cref="Write"/> reintenta.</summary>
     private static string Shared(string file, long lastBytes)
     {
         using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

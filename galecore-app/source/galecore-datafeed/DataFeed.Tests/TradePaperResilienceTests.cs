@@ -315,8 +315,9 @@ public sealed partial class TradePaperAccountTests
     public async Task Una_api_que_solo_miraba_toma_la_posta_si_la_duena_abre_y_se_cae()
     {
         var (first, broker, market, clock) = Live(Flat); market.Short = 1.50; Assert.False(first.HasWork); var second = Cycle(broker, null, market, clock).Cycle;
-        Assert.Null(first.NextWake(Now)); Assert.Equal(Now.AddMinutes(5), second.NextWake(Now));   // libro vacío y apagado: igual vuelve a mirar
+        Assert.Null(first.NextWake(Now)); Assert.Null(second.NextWake(Now)); Assert.False(await second.Changed.WaitAsync(300));   // libro vacío y apagado: ningún reloj
         broker.Next = new("filled", 1.08, null, null); await Prepare(first); await first.ConfirmAsync((await BookOf(first)).Ticket!.Id, default); first.Dispose();
+        Assert.True(await second.Changed.WaitAsync(5000));   // lo despierta el cambio del libro
         clock.At = Now.AddMinutes(5); broker.Account = new(true, null, Held); Assert.True(second.NextWake(Now) <= clock.At); await second.RunAsync(false, null, default);
         Assert.True(second.HasWork); Assert.NotNull((await BookOf(second)).Open!.Position.LastValuedAt); Assert.Equal(1, broker.Submitted);
     }
@@ -329,5 +330,35 @@ public sealed partial class TradePaperAccountTests
         var ticket = new PaperTicket("t1", kind, Now, Now.AddMinutes(3), Spread, Thesis, new(), "ibkr-paper", null, new());
         var (c, broker, _, _) = Live((kind == "close" ? OpenBook : Flat) with { Pending = Order("open"), Ticket = ticket }); broker.Account = new(true, null, kind == "close" ? Held : new());
         var ex = await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync("t1", default)); Assert.Contains("orden en curso", ex.Message); Assert.Equal(0, broker.Submitted);
+    }
+
+    // ── Tercera pasada del reviewer ──
+
+    [Fact]
+    public async Task Leer_el_libro_desde_otra_api_no_hace_fallar_el_guardado()
+    {
+        var files = Cycle(new FakeBroker()).Files; var file = Path.Combine(files.Folder("paper")!, "book.json"); files.Write(file, Flat); using var stop = new CancellationTokenSource();
+        var reader = Task.Run(() => { while (!stop.IsCancellationRequested) { using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); Thread.Sleep(2); f.Dispose(); Thread.Sleep(1); } });
+        for (int i = 1; i <= 100; i++) files.Write(file, Flat with { Seq = i });
+        stop.Cancel(); try { await reader; } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        Assert.Equal(100, files.Read<PaperBook>(file)!.Seq);
+    }
+
+    [Fact]
+    public async Task Una_orden_que_ya_esta_en_el_libro_no_se_anota_dos_veces()
+    {
+        var order = Order("open"); var closed = Position(Now.AddDays(-1)) with { OrderRef = order.Ref };
+        var (c, _, _, _) = Live(Flat with { Closed = new() { closed }, Blocked = new EntryBlock("parcial", "se ejecutó una parte", Now) { Order = order } });
+        var ex = await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default, true, -120, "la cerré ayer en TWS")); Assert.Contains("ya está en el libro", ex.Message);
+        Assert.Single((await BookOf(c)).Closed); await c.UnblockAsync(default, false); Assert.Null((await BookOf(c)).Blocked);
+    }
+
+    [Fact]
+    public async Task Plataforma_solo_cuenta_como_buena_una_corrida_que_hizo_su_trabajo()
+    {
+        var (c, broker, market, clock) = Live(OpenBook); broker.Account = new(true, null, Held); market.Down = true; await c.RunAsync(false, null, default);
+        var p = await c.ProcessAsync(default); Assert.Equal(1, p.Runs); Assert.Null(p.LastOkAt);
+        market.Down = false; await c.RunAsync(false, null, default); Assert.NotNull((await c.ProcessAsync(default)).LastOkAt);
+        var second = Cycle(broker, null, market, clock).Cycle; await second.RunAsync(false, null, default); p = await second.ProcessAsync(default); Assert.Equal(0, p.Runs); Assert.Null(p.LastOkAt);
     }
 }

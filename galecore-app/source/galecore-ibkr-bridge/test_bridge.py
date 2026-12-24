@@ -400,6 +400,33 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         async def drop(): b.on_error(-1, 1100, ""); return holding()
         with unittest.mock.patch.object(ib, "reqPositionsAsync", drop): self.assertEqual((await b.refresh(REF))["state"], "unknown")
 
+    # --- tercera pasada del reviewer ---
+    async def test_un_corte_que_vuelve_enseguida_tambien_invalida_lo_leido(self):
+        def blink(b, value):
+            async def f(*_): b.on_error(-1, 1100, ""); b.on_error(-1, 1102, ""); return value
+            return f
+        ib, b = await self.stuck()
+        for step in ("reqPositionsAsync", "reqAllOpenOrdersAsync"):
+            with unittest.mock.patch.object(ib, step, blink(b, [])): self.assertFalse((await b.account())["known"], step)
+        for step in ("reqAllOpenOrdersAsync", "reqExecutionsAsync", "reqPositionsAsync", "reqCompletedOrdersAsync"):
+            with unittest.mock.patch.object(ib, step, blink(b, [])): r = await b.resolve(REF)
+            self.assertEqual((r["state"], b.ledger[REF]["state"]), ("unknown", "unknown"), step)
+        self.assertEqual((await b.resolve(REF))["state"], "cancelled")   # sin corte, sí concluye
+        self.tearDown(); self.setUp(); ib, b = await self.working(); ib._trades = []; done = [self.echo("Cancelled")]
+        with unittest.mock.patch.object(ib, "reqCompletedOrdersAsync", blink(b, done)): self.assertEqual((await b.refresh(REF))["state"], "unknown")
+        self.tearDown(); self.setUp(); ib = FakeIB(); b = self.bridge(ib)
+        with unittest.mock.patch.object(ib, "reqAllOpenOrdersAsync", blink(b, [])): self.assertEqual(((await b.submit(order()))["state"], ib.sent), ("rejected", []))
+        seen = b.cuts; b.on_disconnect(); self.assertEqual(b.cuts, seen + 1)
+
+    async def test_un_error_desconocido_no_alcanza_para_dar_por_cancelada(self):
+        ib, b = await self.working(); t = ib._trades[0]; t.orderStatus.status, t.orderStatus.filled, t.log = "Cancelled", Decimal(0), [NS(errorCode=9999, message="aviso raro")]
+        ib.alive = [NS(contract=NS(symbol="SPY"), order=t.order, log=[], fills=[], orderStatus=NS(status="Submitted", remaining=1, filled=0, avgFillPrice=0))]
+        self.assertEqual((await b.refresh(REF))["state"], "working")   # IBKR la sigue mostrando viva
+
+    async def test_una_parcial_no_pierde_la_marca(self):
+        ib, b = await self.working(); b.save(REF, state="partial"); ib._trades = ib.completed = [self.echo("Cancelled")]
+        self.assertEqual((await b.refresh(REF))["state"], "partial"); b.ledger[REF]["sentAt"] = "2026-12-24T12:00:00+00:00"; self.assertIn("una parte", (await b.resolve(REF))["doubt"])
+
     async def test_precio_por_costo_medio_se_informa_como_estimado(self):
         ib, b = await self.stuck(); ib._positions = holding()
         for p, cost in zip(ib._positions, (411.35, 372.65, 291.35, 209.65)): p.avgCost = cost

@@ -53,7 +53,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             catch (IOException) { return false; }
         }
     }
-    public void Dispose() { _owner?.Dispose(); GC.SuppressFinalize(this); }
+    public void Dispose() { _watch?.Dispose(); _owner?.Dispose(); GC.SuppressFinalize(this); }
 
     private PaperBook Read()
     {
@@ -72,7 +72,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         if (changes.Count > 0 && !files.AppendArchiving(Path.Combine(Path.GetDirectoryName(file)!, "transitions.jsonl"), new PaperTransition(b.Seq, Now, Who, changes), Now)) throw new InvalidOperationException("El registro de transiciones no admite más: no se opera.");
         if (File.Exists(file)) File.Copy(file, file + ".bak", true);
         files.Write(file, b); _book = b;
-        if (Changed.CurrentCount == 0) try { Changed.Release(); } catch (SemaphoreFullException) { }
+        Nudge();
     }
 
     public static List<string> Transitions(PaperBook a, PaperBook b)
@@ -95,16 +95,27 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     public bool HasWork => files.Root != null && Owns() && (Book().Open != null || Book().Pending != null);
     public bool HasPending => files.Root != null && Owns() && Book().Pending != null;
 
+    private FileSystemWatcher? _watch;
+    /// <summary>
+    /// Si otra API maneja el libro, Windows avisa cuando cambia: no hay reloj que lo mire. Con una posición o una orden, ésta despierta con el horario del
+    /// libro y toma la posta si la dueña se cayó.
+    /// </summary>
+    private void Watch()
+    {
+        if (_watch != null || files.Folder("paper") is not { } d) return;
+        _watch = new FileSystemWatcher(d, "book.json") { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite };
+        _watch.Changed += (_, _) => Nudge(); _watch.Created += (_, _) => Nudge(); _watch.Renamed += (_, _) => Nudge();
+        _watch.Error += (_, _) => { _watch?.Dispose(); _watch = null; Nudge(); };
+        _watch.EnableRaisingEvents = true;
+    }
+    private void Nudge() { if (Changed.CurrentCount == 0) try { Changed.Release(); } catch (SemaphoreFullException) { } }
+
     /// <summary>Cuándo toca la próxima corrida; null si no hay nada que esperar.</summary>
     public DateTime? NextWake(DateTime lastRun)
     {
         if (files.Root == null) return null;
-        var due = NextWake(Book(), Now, lastRun);
-        if (Owns()) return due;
-        // Esta API sólo mira. La dueña puede abrir algo y caerse: con la bolsa abierta revisa cada cinco minutos si le toca tomar la posta; si no, en la apertura.
-        var soon = Now.AddMinutes(5); var check = TradeMarket.Phase(Now) == "abierto" ? soon : TradeMarket.NextOpen(Now);
-        if (due is DateTime own) { if (own < soon) own = soon; return check is DateTime c && c < own ? c : own; }
-        return check;
+        if (!Owns()) Watch();   // antes de leer el libro, para no perder un cambio entre medio
+        return NextWake(Book(), Now, lastRun);
     }
 
     /// <summary>
@@ -257,18 +268,19 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     public async Task RunAsync(bool manual, PaperThesis? proposal, CancellationToken ct)
     {
         await _lock.WaitAsync(ct);
-        string run = NewRun(); long start = System.Diagnostics.Stopwatch.GetTimestamp(); bool ok = true; _runs++;
+        string run = NewRun(); long start = System.Diagnostics.Stopwatch.GetTimestamp(); bool counts = false, ok = false;   // sólo cuenta la corrida de la dueña, y sólo es buena si terminó y tuvo lo que necesitaba
         try
         {
             if (files.Root == null) return;
             if (!Owns()) { if (manual) throw new PracticeException(NotOwner); return; }
+            counts = true; _runs++; bool priced = true;
             var now = Now;
             if (TradeMarket.Phase(now) != "abierto")
             {
                 // Una orden que quedó viva al cierre se sigue consultando: la decide el bróker, no el horario.
                 if (Book().Pending != null) await ResolveAsync(run, ct);
                 if (manual) Log(run, "Mercado", "no", "Mercado cerrado", "No se evalúa ni se opera con precios viejos.");
-                return;
+                ok = true; return;
             }
             Save(Book() with { LastRunAt = now });
             if (Book().Pending != null) await ResolveAsync(run, ct);
@@ -279,7 +291,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
                 try { await ManageAsync(run, manual, account, ct); }
                 catch (Exception ex) when (ex is not (OperationCanceledException or PracticeException) && Book().Open != null)
                 {
-                    logger.LogWarning(ex, "Ciclo paper: sin precios");
+                    priced = false; logger.LogWarning(ex, "Ciclo paper: sin precios");
                     const string problem = "no llegan precios de mercado"; var o = Book().Open!;
                     if (manual || o.Position.ValuationProblems?.FirstOrDefault() != problem) Log(run, "Seguimiento", "stop", "Sin precios para valuar", "La cuenta se sigue comparando con IBKR; no se puede valuar ni preparar un cierre.", position: o.Position.PositionId);
                     Save(Book() with { Open = o with { Position = o.Position with { ValuationProblems = new() { problem } } } });
@@ -291,13 +303,14 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             bool due = Book().Enabled && slotId != null && Book().LastSlot != slotId && TradeMarket.TimeNy(now) - slot < TimeSpan.FromMinutes(20);
             if (due) Save(Book() with { LastSlot = slotId });
             if ((due || manual) && Book().Enabled && Book().Pending == null && Book().Open == null) await EnterAsync(run, proposal, ct);
+            ok = priced;
         }
         catch (Exception ex) when (ex is not OperationCanceledException && Owns())
         {
-            ok = false; _failures++; logger.LogError(ex, "Ciclo paper: {Run}", run);
+            _failures++; logger.LogError(ex, "Ciclo paper: {Run}", run);
             try { Log(run, "Error", "error", "El ciclo se cortó", ex.Message); } catch (Exception inner) { logger.LogError(inner, "Ciclo paper: tampoco se pudo anotar"); }
         }
-        finally { if (ok) _lastOkAt = Now; _lastMs = (int)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds; _lock.Release(); }
+        finally { if (ok) _lastOkAt = Now; if (counts) _lastMs = (int)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds; _lock.Release(); }
     }
 
     private async Task EnterAsync(string run, PaperThesis? proposal, CancellationToken ct)
@@ -641,6 +654,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var b = Book();
         if (blocked.Order is { } o && resultMissing == true)
         {
+            if (b.Open?.OrderRef == o.Ref || b.Closed.Any(c => c.OrderRef == o.Ref)) throw new PracticeException("Esa orden ya está en el libro: no falta anotar su resultado.");
             if (o.Kind != "open") throw new PracticeException("Era un cierre: se registra con «cerrada desde TWS».");
             var p = TradeStructures.Open(o.Structure, o.SentAt, "paper:" + b.Broker);
             var lost = WithResult(new PaperPosition(Unpriced(p, "EXTERNAL", Now), o.Thesis, b.Broker, o.Ref, new(), o.Situations), pnlUsd, note?.Trim() ?? "", confirm);
