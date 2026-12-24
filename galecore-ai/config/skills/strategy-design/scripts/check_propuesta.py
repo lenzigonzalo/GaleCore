@@ -201,7 +201,9 @@ def check_structure(s, chain, get_quote, clock):
 
 
 def number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and abs(value) < 1e15 if isinstance(value, float) else abs(value) < 10**15
 
 
 def malformed(s):

@@ -284,3 +284,10 @@ def test_un_precio_que_no_es_numero_no_es_cotizacion(bad):
 def test_un_llenado_desconocido_no_se_toma_como_medio():
     out = check(spread(fill="bad"))
     assert not out["ok"] and "llenado no soportado" in out["faltantes"][0]["motivo"]
+
+
+@pytest.mark.parametrize("field", ["price", "max_risk_usd"])
+def test_un_numero_desmedido_no_corta_las_demas(field):
+    one = spread()["structures"][0]
+    out = check({"structures": [{**one, field: 10**309}, {**one, "id": "B"}]})
+    assert [s["ok"] for s in out["estructuras"]] == [False, True]
