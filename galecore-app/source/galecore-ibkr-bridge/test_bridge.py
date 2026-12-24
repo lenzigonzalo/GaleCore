@@ -399,6 +399,9 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         ib, b = await self.working(); ib._trades = ib.completed = [self.echo("Filled")]
         async def drop(): b.on_error(-1, 1100, ""); return holding()
         with unittest.mock.patch.object(ib, "reqPositionsAsync", drop): self.assertEqual((await b.refresh(REF))["state"], "unknown")
+        self.tearDown(); self.setUp(); ib, b = await self.working(); ib._trades = ib.completed = [self.echo("Filled")]
+        async def switch(): ib.accounts[:] = ["DU7654321"]; return holding()   # otra cuenta, sin aviso de corte
+        with unittest.mock.patch.object(ib, "reqPositionsAsync", switch): self.assertEqual((await b.refresh(REF))["state"], "unknown")
 
     # --- tercera pasada del reviewer ---
     async def test_un_corte_que_vuelve_enseguida_tambien_invalida_lo_leido(self):
