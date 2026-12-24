@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using System.IO;
 using System.Threading.Tasks;
+using DataFeed.Application.App.ChainSnapshot;
 using DataFeed.Application.App.GammaExposure;
 using DataFeed.Application.App.Gex;
 using DataFeed.Application.App.ImpliedVolatility;
@@ -1647,6 +1648,24 @@ namespace DataFeed.Controllers
             if (json == null) return false;
             var root = System.Text.Json.Nodes.JsonNode.Parse(json)?.AsObject();
             return (bool?)root?["state_machine"]?["enabled"] ?? false;
+        }
+
+        #endregion
+
+        #region ChainSnapshot (B-015a, sólo Dev)
+
+        /// <summary>
+        /// Prueba de factibilidad de la foto de la cadena (B-015a): barre todos los strikes de los
+        /// vencimientos &lt;= 60 días + mensuales hasta 1 año, escribe un Parquet local e informa
+        /// cobertura, tiempos y suscripciones. Sólo Development: fuera de Dev responde 404. Toma el
+        /// lock del GEX (un barrido a la vez). Tarda minutos.
+        /// </summary>
+        [Tags("App.Trading")]
+        [HttpPost("Trading/ChainSnapshot/Probe")]
+        public async Task<IActionResult> ChainSnapshotProbeAsync([FromQuery] ChainSnapshotProbeRequest request)
+        {
+            if (!_env.IsDevelopment()) return NotFound();
+            return await Handle(request);
         }
 
         #endregion

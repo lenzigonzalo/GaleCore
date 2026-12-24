@@ -44,6 +44,9 @@ namespace DataFeed.Application.App.Gex
         // de dos respuestas incompletas.
         private static readonly SemaphoreSlim _scanGate = new(1, 1);
 
+        /// <summary>El mismo lock, para quien más barra la cadena por DXLink (foto de la cadena, B-015a).</summary>
+        public static SemaphoreSlim ScanGate => _scanGate;
+
         // Símbolos con un recálculo en segundo plano en curso: un solo recálculo por símbolo.
         private static readonly ConcurrentDictionary<string, bool> _refreshing = new();
 
