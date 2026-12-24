@@ -130,9 +130,9 @@ entries:
       - strategy activate <name> --mode seguimiento --prompt "<pedido>" --text "<sí del trader>"   # ficha en etapa ready aceptada: crea los avisos de entrada e invalidación (regla en código, 0 tokens)
       - strategy explain <name>   # «¿por qué no entré?»: si se dio, qué tan cerca llegó, huecos y fallas, versiones
       - supervise watch --symbol <SYM> --metric <m> --below|--above <nivel> --thesis "<tesis>" --strategy <name> --text "<owner>" --prompt "<pedido>"   # qué invalida la tesis; lo vigila el supervisor
-      - strategy approve --ref strategy:<name>/<version> --spec-hash <hash> --owner-words "<owner>" --host-model <model>
-      - strategy deploy-check --ref strategy:<name>/<version> --galecore-hash <hash de App/Runtime/Specs/<name>>
-      - python galecore-app/dev/galecore_dev.py deploy --spec <name> --approval knowledge/strategies/<name>/<version>.approval.json   # sólo GaleCore Dev
+      - strategy approve --ref strategy:<name>/<version> --owner-words "<owner>" --host-model <model>
+      - strategy deploy-check --ref strategy:<name>/<version>
+      - strategy deploy --ref strategy:<name>/<version>   # sólo SHADOW, con la aprobación guardada
     stored_as: strategy
     controls:
       - Every block (entry, construction, sizing, monitoring, adjustment, exit, invalidation) has a rule or a not-applicable rule that says why
@@ -152,8 +152,8 @@ entries:
     serves: >-
       Mostrar la estrategia, qué está ejecutando GaleCore, qué pasó desde la última revisión (entradas,
       descartes, posiciones) y qué merece atención, con datos de GaleCore atados a la versión exacta, y
-      guardarlo como registro de seguimiento y revisión de su investigación. También cómo viene cada estrategia y la
-      cartera contra tu objetivo (performance por estrategia, versión y regla de salida; si es edge o suerte; la
+      guardarlo como registro de seguimiento y revisión de su investigación. También cómo viene cada estrategia contra
+      lo que declaró (performance por estrategia, versión y regla de salida; si es edge o suerte; la
       revisión de cada operación cerrada y tus decisiones) y el resumen de la semana.
     example_requests:
       - ¿Cómo le fue a mi estrategia en SHADOW?

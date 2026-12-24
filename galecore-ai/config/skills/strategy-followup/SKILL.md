@@ -80,4 +80,4 @@ Desde el lunes la estrategia (SHADOW) no entró: 4 evaluaciones bloqueadas por c
 ## Cómo responder
 Primero `followup run --strategy <nombre>` (rendimiento: `performance [--strategy <nombre>] [--since <lunes>]`).
 Conclusión en una línea (qué hizo y si cambia la hipótesis), después una tabla con los tres bloques (operativo,
-resultados SHADOW, evidencia económica) y la fuente de cada uno. Simulado se dice SHADOW.
+resultados SHADOW, evidencia económica) y la fuente de cada uno. Es simulado, y se dice.

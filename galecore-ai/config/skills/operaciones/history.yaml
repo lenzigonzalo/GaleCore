@@ -1,6 +1,11 @@
 # Qué cambió en cada versión de operaciones (WS-0107). La más nueva primero.
 skill_id: operaciones
 versions:
+  - version: "1.0.1"
+    date: 2026-12-23
+    changes: >
+      WS-0151: el comando pasa a «Cómo responder», que es lo que el Lab manda en el turno.
+    feedback: []
   - version: "1.0.0"
     date: 2026-12-04
     changes: >
