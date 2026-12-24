@@ -13,7 +13,7 @@ spec.loader.exec_module(cp)
 
 def quote(bid, ask, at):
     ms = int(datetime.fromisoformat(at).timestamp() * 1000)
-    return {"bidPrice": bid, "askPrice": ask, "bidTime": 0, "askTime": 0, "greeksTime": ms, "retrieved_at": at}   # así llega una opción
+    return {"bidPrice": bid, "askPrice": ask, "bidTime": 0, "askTime": 0, "greeksTime": ms, "greeksPrice": (bid + ask) / 2, "retrieved_at": at}   # así llega una opción
 
 
 CHAIN = {"sharesPerContract": 100, "expirations": [{"expirationDate": "2026-11-20", "strikes": [
@@ -38,7 +38,8 @@ def check(payload, quotes=QUOTES):
 def test_put_spread_correcto_es_ok():
     out = check(spread())
     assert out["ok"] and not out["faltantes"]
-    assert out["operable_ahora"] and out["mercado_abierto"] and out["hora_consulta_ny"] == "2026-11-02 10:00:00"
+    assert not out["operable_ahora"] and cp.run(spread(), CHAIN, QUOTES.get, MONDAY_OPEN, live=True)["operable_ahora"]   # sólo en vivo
+    assert out["mercado_abierto"] and out["hora_consulta_ny"] == "2026-11-02 10:00:00"
     assert out["estructuras"][0]["separacion_patas_s"] == 2.0
 
 
@@ -206,19 +207,22 @@ def test_sin_las_acciones_por_contrato_el_riesgo_no_se_verifica(shares):
 
 
 def test_un_riesgo_negativo_no_pasa_por_la_tolerancia():
-    flat = {".SPY261120P700": {"bidPrice": 4.995, "askPrice": 4.995}, ".SPY261120P695": {"bidPrice": 0.001, "askPrice": 0.001}}
-    assert not check(spread(price=4.994, risk=-0.4), flat)["ok"]
+    at = "2026-11-02T15:00:00+00:00"
+    s = check(spread(price=4.994, risk=-0.4), {".SPY261120P700": quote(4.995, 4.995, at), ".SPY261120P695": quote(0.001, 0.001, at)})["estructuras"][0]
+    assert not s["ok"] and s["filas"][-1] == {"campo": "riesgo máximo (USD)", "declarado": -0.4, "galecore": 0.6, "estado": "difiere"}
 
 
-def test_una_estructura_sin_id_no_corta_el_chequeo_de_las_demas():
+def test_una_estructura_sin_id_o_ilegible_se_rechaza_sin_cortar_las_demas():
     payload = structure(condor("buy", "sell"), "credit", 6.60, 1340)
-    bad = {**payload["structures"][0], "max_risk_usd": 500}
-    del bad["id"]
-    out = check4({**payload, "structures": [bad, *payload["structures"]]})
-    assert not out["ok"] and [s["ok"] for s in out["estructuras"]] == [False, True]
+    good = payload["structures"][0]
+    out = check4({**payload, "structures": [{k: v for k, v in good.items() if k != "id"}, None, good]})
+    assert not out["ok"] and [s["ok"] for s in out["estructuras"]] == [False, False, True]
+    assert all("sin id" in f["motivo"] for f in out["faltantes"])
 
 
 @pytest.mark.parametrize(("change", "why"), [
+    ({"greeksPrice": 2.40}, "no coincide"), ({"greeksPrice": None}, "no coincide"),
+    ({"bidTime": int((MONDAY_OPEN - timedelta(hours=2)).timestamp() * 1000), "askTime": int(MONDAY_OPEN.timestamp() * 1000)}, "vieja"),
     ({"greeksTime": 0}, "sin hora"), ({"greeksTime": None}, "sin hora"),
     ({"retrieved_at": None}, "sin hora"), ({"retrieved_at": "2026-11-02T15:00:00"}, "sin hora"),
     ({"bidTime": int((MONDAY_OPEN + timedelta(minutes=1)).timestamp() * 1000)}, "futura"),
@@ -227,7 +231,7 @@ def test_una_estructura_sin_id_no_corta_el_chequeo_de_las_demas():
     ({"greeksTime": int((MONDAY_OPEN - timedelta(minutes=16)).timestamp() * 1000)}, "vieja"),
 ])
 def test_una_cotizacion_sin_hora_futura_o_vieja_nunca_da_ok(change, why):   # BF-0039
-    out = check(spread(), {**QUOTES, ".SPY261120P700": {**QUOTES[".SPY261120P700"], **change}})
+    out = cp.run(spread(), CHAIN, {**QUOTES, ".SPY261120P700": {**QUOTES[".SPY261120P700"], **change}}.get, MONDAY_OPEN, live=True)
     assert not out["ok"] and not out["operable_ahora"] and why in out["faltantes"][0]["motivo"]
 
 
@@ -244,7 +248,7 @@ def test_feriado_y_dia_corto_cuentan_como_cerrado(moment):
 
 def test_la_hora_sale_de_las_griegas_si_la_cotizacion_no_la_trae(monkeypatch, tmp_path):
     at = "2026-11-02T15:00:00+00:00"
-    rows = {"market_data.quote": {"bidPrice": 1.0, "askPrice": 1.1, "bidTime": 0, "askTime": 0}, "market_data.option_greeks": {"time": 1793631600000}}
+    rows = {"market_data.quote": {"bidPrice": 1.0, "askPrice": 1.1, "bidTime": 0, "askTime": 0}, "market_data.option_greeks": {"time": 1793631600000, "price": 1.05}}
 
     def fake(capability, symbol, out):
         out.write_text(cp.json.dumps({"data": [rows[capability]]}), encoding="utf-8")
@@ -253,3 +257,9 @@ def test_la_hora_sale_de_las_griegas_si_la_cotizacion_no_la_trae(monkeypatch, tm
     monkeypatch.setattr(cp, "galecore", fake)
     got = cp.fetch_quote(".SPY261120P700", tmp_path)
     assert got["greeksTime"] == 1793631600000 and cp.stale(got, MONDAY_OPEN) is None
+
+
+def test_la_primera_pata_se_revisa_de_nuevo_al_final(monkeypatch):
+    times = iter([MONDAY_OPEN, MONDAY_OPEN, MONDAY_OPEN + timedelta(minutes=16)])
+    out = cp.check_structure(spread()["structures"][0], CHAIN, QUOTES.get, lambda: next(times))
+    assert not out["ok"] and "vieja" in out["motivo"]

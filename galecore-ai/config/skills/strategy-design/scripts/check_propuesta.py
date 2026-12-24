@@ -5,13 +5,13 @@ cotización de cada pata (market_data.quote, símbolo streamer). Sólo lee: no c
 Imprime JSON; `ok` es false si algún número no coincide, si una estructura no tiene cotización usable o si su riesgo máximo
 no se puede verificar (vencimientos distintos, pérdida sin tope, riesgo sin declarar): lo no verificable nunca se aprueba.
 Tampoco se aprueba una cotización sin hora, con hora futura o vieja (BF-0039). Con el mercado cerrado `ok` sólo confirma los
-números de la última rueda: `operable_ahora` dice si además se puede operar.
+números de la última rueda; `operable_ahora` dice si además se puede operar, y nunca es true con datos o reloj de prueba.
 
 Entrada:
   {"underlying": "SPY", "structures": [{"id": "A", "legs": [{"expiration": "2026-11-20", "strike": 700,
    "right": "put", "side": "sell", "qty": 1}, ...], "kind": "credit"|"debit", "price": 0.95,
    "fill": "natural"|"mid", "max_risk_usd": 405}]}
-Para pruebas sin red: --chain <cadena.json> --quotes <{streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, retrieved_at}}.json> [--now ISO].
+Para pruebas sin red: --chain <cadena.json> --quotes <{streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, greeksPrice, retrieved_at}}.json> [--now ISO].
 """
 import argparse
 import json
@@ -59,20 +59,28 @@ def fetch_quote(streamer, folder):
     rows = json.loads(out.read_text(encoding='utf-8-sig')).get('data') or []
     row = rows[0] if rows else {}
     quote = {**{k: row.get(k) for k in ('bidPrice', 'askPrice', 'bidTime', 'askTime')}, 'retrieved_at': retrieved}
-    if not market_ms(quote):   # Tastytrade no manda la hora en la cotización de una opción; sí en sus griegas
+    if not market_times(quote):   # Tastytrade no manda la hora en la cotización de una opción; sí en sus griegas
         out = Path(folder) / f'{streamer}.greeks.json'
         galecore('market_data.option_greeks', streamer, out)
         rows = (json.loads(out.read_text(encoding='utf-8-sig')).get('data') or []) if out.is_file() else []
-        quote['greeksTime'] = rows[0].get('time') if rows else None
+        quote |= {'greeksTime': rows[0].get('time'), 'greeksPrice': rows[0].get('price')} if rows else {}
     return quote
 
 
-def market_ms(quote):
-    """Hora del mercado en epoch ms: la de la compra o la venta o, si no vino, la de las griegas; None si no hay ninguna (0 = no vino)."""
-    for keys in (('bidTime', 'askTime'), ('greeksTime',)):
-        if times := [t for t in (quote.get(k) for k in keys) if number(t) and t > 0]:
-            return max(times)
-    return None
+def market_times(quote):
+    """Horas de mercado en epoch ms (0 = no vino): la de la compra y la de la venta o, si falta alguna, la de las griegas."""
+    sides = [t for t in (quote.get('bidTime'), quote.get('askTime')) if number(t) and t > 0]
+    if len(sides) == 2:
+        return sides
+    greeks = quote.get('greeksTime')
+    return [*sides, greeks] if number(greeks) and greeks > 0 else []
+
+
+def matches_greeks(quote):
+    """La hora de las griegas sólo vale para la cotización si su precio es el mismo: una compra-venta vieja no coincide. En la
+    foto del 18/12/2026 pasa el 99,9 % y, si SPY se movió 0,3 % desde ese precio, no pasa ninguna."""
+    price, bid, ask = quote.get('greeksPrice'), quote['bidPrice'], quote['askPrice']
+    return number(price) and max(bid - price, price - ask, 0) <= max(ask - bid, 0.05, 0.03 * price)
 
 
 def find_streamer(chain, leg):
@@ -114,16 +122,18 @@ def stale(quote, now):
     """Por qué la hora de la cotización no sirve, o None. Cuenta la hora del mercado, no sólo la de la consulta."""
     try:
         asked = datetime.fromisoformat(quote['retrieved_at'])
-        changed = datetime.fromtimestamp(market_ms(quote) / 1000, UTC)
-        if asked.tzinfo is None:
+        times = [datetime.fromtimestamp(t / 1000, UTC) for t in market_times(quote)]
+        if asked.tzinfo is None or not times:
             raise ValueError
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return 'cotización sin hora'
-    if max(asked, changed) > now + CLOCK_SKEW:
+    if max(asked, *times) > now + CLOCK_SKEW:
         return 'cotización con hora futura'
-    is_open = market_open(now)
-    if asked < now - MAX_AGE or changed < (now - MAX_AGE if is_open else last_open(now)):
-        return f"cotización vieja (hora de mercado {changed.astimezone(NY):%Y-%m-%d %H:%M} NY)"
+    oldest = min(times)   # las dos puntas entran en el precio: manda la más vieja
+    if asked < now - MAX_AGE or oldest < (now - MAX_AGE if market_open(now) else last_open(now)):
+        return f"cotización vieja (hora de mercado {oldest.astimezone(NY):%Y-%m-%d %H:%M} NY)"
+    if 'greeksTime' in quote and not matches_greeks(quote):
+        return 'cotización que no coincide con el precio de sus griegas'
     return None
 
 
@@ -132,7 +142,7 @@ def row(field, declared, galecore_value, ok):
 
 
 def check_structure(s, chain, get_quote, clock):
-    out = {'id': s.get('id'), 'filas': [], 'ok': False, 'motivo': None}
+    out = {'id': s.get('id') if isinstance(s, dict) else None, 'filas': [], 'ok': False, 'motivo': None}
     if why := malformed(s):
         out['motivo'] = f'sin propuesta: {why}'
         return out
@@ -182,6 +192,8 @@ def check_structure(s, chain, get_quote, clock):
     if len(stamps) > 1:
         out['separacion_patas_s'] = round((datetime.fromisoformat(stamps[-1]) - datetime.fromisoformat(stamps[0])).total_seconds(), 1)
     out['ok'] = credit_ok and risk_ok
+    if out['ok'] and (late := next((why for q in quotes if (why := stale(q, clock()))), None)):   # la primera pata envejece mientras se traen las otras
+        out['ok'], out['motivo'] = False, f'sin propuesta: {late}'
     return out
 
 
@@ -191,6 +203,8 @@ def number(value):
 
 def malformed(s):
     """Por qué la estructura no se puede leer sin suponer nada, o None."""
+    if not isinstance(s, dict) or not isinstance(s.get('id'), str) or not s['id']:
+        return 'estructura sin id'
     if not s.get('legs') or not isinstance(s['legs'], list):
         return 'sin patas'
     for leg in s['legs']:
@@ -235,11 +249,11 @@ def max_risk(s, net, shares):
     return max(0.0, -(worst + net)) * shares * legs[0]['qty'], None
 
 
-def run(payload, chain, get_quote, now=None):
+def run(payload, chain, get_quote, now=None, live=False):
     clock = (lambda: now) if now else (lambda: datetime.now(UTC))   # en vivo, la hora de cada pata: se consultan después de arrancar
     structures = [check_structure(s, chain, get_quote, clock) for s in payload['structures']]
     ok, end = bool(structures) and all(s['ok'] for s in structures), clock()
-    return {'ok': ok, 'operable_ahora': ok and market_open(end), 'estructuras': structures,
+    return {'ok': ok, 'operable_ahora': ok and live and market_open(end), 'en_vivo': live, 'estructuras': structures,
             'hora_consulta_ny': end.astimezone(NY).strftime('%Y-%m-%d %H:%M:%S'), 'mercado_abierto': market_open(end),
             'faltantes': [{'id': s['id'], 'motivo': s['motivo']} for s in structures if s['motivo']]}
 
@@ -247,7 +261,7 @@ def run(payload, chain, get_quote, now=None):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--chain', type=Path, help='prueba sin red: cadena ya traída')
-    p.add_argument('--quotes', type=Path, help='prueba sin red: {streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, retrieved_at}}')
+    p.add_argument('--quotes', type=Path, help='prueba sin red: {streamer: {bidPrice, askPrice, bidTime, askTime, greeksTime, greeksPrice, retrieved_at}}')
     p.add_argument('--now', help='prueba: hora ISO en lugar de la actual')
     a = p.parse_args()
     payload = json.loads(sys.stdin.read())
@@ -259,7 +273,7 @@ def main():
             chain = fetch_chain(payload['underlying'], folder)
         injected = json.loads(a.quotes.read_text(encoding='utf-8-sig')) if a.quotes else None
         get_quote = (lambda sym: injected.get(sym)) if injected is not None else (lambda sym: fetch_quote(sym, folder))
-        print(json.dumps(run(payload, chain, get_quote, now), ensure_ascii=False, indent=2))
+        print(json.dumps(run(payload, chain, get_quote, now, live=not (a.chain or a.quotes or a.now)), ensure_ascii=False, indent=2))
 
 
 if __name__ == '__main__':
