@@ -98,7 +98,8 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
             var next = _raw.ToDictionary(k => k.Key, k => k.Value.ToList());
             // Quien no tiene historia la pide entera; el resto, desde diez días antes de su última vela.
             var full = TradeUniverse.All.Where(s => !next.TryGetValue(s.Symbol, out var b) || b.Count < 300).ToList();
-            void Take(Dictionary<string, List<DailyBar>> fresh) { Merge(next, fresh); if (fresh.TryGetValue(TradeUniverse.Spy, out var spy)) foreach (var b in spy.Where(b => string.CompareOrdinal(b.Date, today) < 0)) _finalSpy.Add(b.Date); }
+            var final = new HashSet<string>(_finalSpy);
+            void Take(Dictionary<string, List<DailyBar>> fresh) { Merge(next, fresh); if (fresh.TryGetValue(TradeUniverse.Spy, out var spy)) foreach (var b in spy.Where(b => string.CompareOrdinal(b.Date, today) < 0)) final.Add(b.Date); }
             foreach (var chunk in full.Chunk(6)) Take(await CandlesAsync(chunk.Select(s => (s.Symbol, HistoryStart)), TimeSpan.FromSeconds(25), ct));
             var rest = TradeUniverse.All.Except(full).Select(s => (s.Symbol, Date(next[s.Symbol][^1].Date).AddDays(-10))).ToList();
             foreach (var chunk in rest.Chunk(17)) Take(await CandlesAsync(chunk, TimeSpan.FromSeconds(8), ct));
@@ -122,7 +123,8 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
                 fixedBars[symbol] = adjusted; doubts.AddRange(n.TakeLast(1));
             }
             foreach (var n in notes.Except(_barNotes)) logger.LogInformation("GaleCore Trade: {Note}", n);
-            _raw = next; _bars = fixedBars; _doubtful = doubtful;
+            _raw = next; _finalSpy = final; _bars = fixedBars;   // juntas: una lectura cortada no puede dejar la marca sin la vela
+            _doubtful = doubtful;
             // Lo descartado se recuerda; una duda dura lo que dure el problema.
             if (notes.Count > 0) _discarded = _discarded.Union(notes).ToList();
             _barNotes = _discarded.Concat(doubts).ToList();
@@ -133,7 +135,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         finally { _barsLock.Release(); }
     }
 
-    private readonly HashSet<string> _finalSpy = new();
+    private HashSet<string> _finalSpy = new();
     /// <summary>
     /// Si la vela de SPY de esa fecha llegó en una lectura de otro día, con su rueda terminada. Si DXLink falla se sigue mostrando la última que
     /// había, que puede ser de media rueda: sirve para mirar, no para liquidar.

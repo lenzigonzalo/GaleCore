@@ -180,8 +180,8 @@ public class TradeAdjustmentsTests
     }
     private sealed class NoCandles : IDxLinkStreamingService
     {
-        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => Task.FromResult<IReadOnlyList<JObject>>(Items);
-        public static List<JObject> Items = new();
+        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => ++Calls == CutAt ? throw new OperationCanceledException() : Task.FromResult<IReadOnlyList<JObject>>(Items);
+        public static List<JObject> Items = new(); public static int Calls, CutAt;
         public Task SubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
         public Task UnsubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
         public Task SubscribeBatchAsync(IEnumerable<string> symbols, string[] eventTypes) => throw new NotSupportedException();
@@ -241,8 +241,14 @@ public class TradeAdjustmentsTests
                 var today = TradeMarket.TodayNy(DateTime.UtcNow).ToString("yyyy-MM-dd"); NoCandles.Items = new() { Candle(day), Candle(today) };
                 await market.BarsAsync(CancellationToken.None); Assert.True(market.ReadAfterSession(day)); Assert.False(market.ReadAfterSession(today));
             });
+            // La lectura se corta después de recibir SPY: la vela no se guardó, la marca tampoco.
+            await WithMarket(none, async (market, _, _, day) =>
+            {
+                NoCandles.CutAt = NoCandles.Calls + 2; await Assert.ThrowsAsync<OperationCanceledException>(() => market.BarsAsync(CancellationToken.None)); Assert.False(market.ReadAfterSession(day));
+                NoCandles.Items = new(); await market.BarsAsync(CancellationToken.None); Assert.False(market.ReadAfterSession(day));
+            });
         }
-        finally { NoCandles.Items = new(); }
+        finally { NoCandles.Items = new(); NoCandles.CutAt = 0; }
     }
 
     [Fact]
