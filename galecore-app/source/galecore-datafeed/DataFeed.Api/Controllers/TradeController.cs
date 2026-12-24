@@ -155,6 +155,11 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     [HttpPost("Paper/Unblock")]
     public Task<IActionResult> PaperUnblock([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] UnblockBody? b, CancellationToken ct) => Run(async () => { await paper.UnblockAsync(CancellationToken.None, b?.ResultMissing, b?.PnlUsd, b?.Note, b?.Confirm ?? false); return await paper.ViewAsync(ct); }, true);
 
+    /// <summary>Confirma el precio de una entrada que IBKR informó sólo por costo medio.</summary>
+    [HttpPost("Paper/EntryPrice")]
+    public Task<IActionResult> PaperEntryPrice([FromBody] EntryBody b, CancellationToken ct) => Run(async () => { await paper.EntryPriceAsync(b.Credit, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+    public record EntryBody(double Credit);
+
     public record PriceBody(double? Debit, double? PnlUsd, string? Note, bool Confirm = false);
     public record UnblockBody(bool? ResultMissing, double? PnlUsd, string? Note, bool Confirm = false);
 

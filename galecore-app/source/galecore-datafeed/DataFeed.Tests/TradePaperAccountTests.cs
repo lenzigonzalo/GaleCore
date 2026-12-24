@@ -213,13 +213,10 @@ public sealed partial class TradePaperAccountTests : IDisposable
     public void Vencida_se_liquida_solo_si_la_cuenta_quedo_limpia_y_el_precio_se_conoce()
     {
         var p = Position(Now).Position; AccountCheck A(string s) => new(s, "x", Now);
-        Assert.Equal((true, 0.0), (PaperAccount.Settle(p, 710, A("vencida"), true).Close, PaperAccount.Settle(p, 710, A("vencida"), true).Debit));
-        Assert.Equal(5.0, PaperAccount.Settle(p, 690, A("vencida"), true).Debit);
-        Assert.True(PaperAccount.Settle(p, 697, A("vencida"), true) is { Close: true, Debit: null });   // entre strikes: no se inventa el resultado
-        Assert.Equal(3.0, PaperAccount.Settle(p, 697, A("no_aplica"), true).Debit);
-        foreach (var s in new[] { "igual", "acciones", "sin_confirmar", "distinta", "orden_ajena" }) Assert.False(PaperAccount.Settle(p, 710, A(s), true).Close, s);
-        Assert.False(PaperAccount.Settle(p, null, A("vencida"), true).Close);
-        Assert.True(PaperAccount.Settle(p, 710, A("vencida"), false) is { Close: true, Debit: null });   // nadie vio que siguiera abierta
+        foreach (var at in new double?[] { 710, 697, 690, null }) Assert.True(PaperAccount.Settle(p, at, A("vencida")) is { Close: true, Debit: null });   // desaparecer no prueba cómo terminó
+        Assert.Contains("teórico es 5.00", PaperAccount.Settle(p, 690, A("vencida")).Detail.Replace(",", "."));
+        Assert.Equal(3.0, PaperAccount.Settle(p, 697, A("no_aplica")).Debit); Assert.False(PaperAccount.Settle(p, null, A("no_aplica")).Close);
+        foreach (var s in new[] { "igual", "acciones", "sin_confirmar", "distinta", "orden_ajena" }) Assert.False(PaperAccount.Settle(p, 710, A(s)).Close, s);
     }
 
     [Fact]

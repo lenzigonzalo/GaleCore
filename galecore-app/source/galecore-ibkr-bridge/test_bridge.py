@@ -378,6 +378,28 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             for _ in range(80): await _sleep(0)
             self.assertEqual((ib.connects, set(pauses), b.idle), (4, {60}, True)); loop.cancel()
 
+    # --- revisión de Codex del 24/12 ---
+    async def test_parcial_de_otra_rueda_ya_desarmada_exige_anotar_el_resultado(self):
+        for day in ("2026-12-01", None):
+            self.tearDown(); self.setUp(); ib, b = await self.stuck(); ib.completed = [self.echo("Cancelled", Decimal(1))]
+            if day: b.ledger[REF]["day"] = day
+            r = await b.resolve(REF); self.assertEqual(r["state"], "cancelled"); self.assertIn("una parte", r["doubt"])
+
+    async def test_un_corte_durante_la_consulta_no_deja_una_cuenta_confirmada(self):
+        ib, b = await self.stuck()
+        for step in ("reqPositionsAsync", "reqAllOpenOrdersAsync"):
+            async def drop(): b.on_error(-1, 1100, ""); return []
+            with unittest.mock.patch.object(ib, step, drop): self.assertFalse((await b.account())["known"], step)
+            b.on_error(-1, 1102, "")
+        async def drop_completed(_): b.on_error(-1, 1100, ""); return []
+        with unittest.mock.patch.object(ib, "reqCompletedOrdersAsync", drop_completed): self.assertEqual((await b.resolve(REF))["state"], "unknown")
+        self.assertEqual(b.ledger[REF]["state"], "unknown")
+
+    async def test_precio_por_costo_medio_se_informa_como_estimado(self):
+        ib, b = await self.stuck(); ib._positions = holding()
+        for p, cost in zip(ib._positions, (411.35, 372.65, 291.35, 209.65)): p.avgCost = cost
+        self.assertTrue((await b.resolve(REF))["estimated"]); self.tearDown(); self.setUp(); self.assertFalse((await self.bridge(FakeIB()).submit(order()))["estimated"])
+
     async def test_sin_poder_anotar_no_manda(self):
         ib = FakeIB(); b = self.bridge(ib)
         with unittest.mock.patch("bridge.os.replace", side_effect=OSError("disco lleno")):

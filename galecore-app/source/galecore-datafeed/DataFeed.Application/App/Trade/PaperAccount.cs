@@ -116,17 +116,16 @@ public static class PaperAccount
     }
 
     /// <summary>
-    /// Cómo se cierra una posición vencida. Close=false: hay que esperar. Debit=null: se cierra sin resultado. Con cuenta, sólo si IBKR confirma que no
-    /// quedan opciones ni acciones y además confirmó la posición hasta el vencimiento (<paramref name="heldToExpiry"/>); y si SPY cerró entre los strikes, el precio teórico no dice qué entregó IBKR.
+    /// Cómo se cierra una posición vencida. Close=false: hay que esperar. Debit=null: se cierra sin resultado. Con cuenta, sólo cuando IBKR confirma que ya
+    /// no quedan opciones ni acciones, y siempre sin resultado: que haya desaparecido no prueba si venció, se cerró en TWS o se asignó. El valor teórico
+    /// queda escrito como referencia y el que vale lo carga el trader.
     /// </summary>
-    public static (bool Close, double? Debit, string Detail) Settle(ShadowPosition p, double? spyClose, AccountCheck account, bool heldToExpiry)
+    public static (bool Close, double? Debit, string Detail) Settle(ShadowPosition p, double? spyClose, AccountCheck account)
     {
         if (account.State is not ("no_aplica" or "vencida")) return (false, null, account.State == "igual" ? "Venció e IBKR todavía la muestra." : account.Detail);
-        if (account.State == "vencida" && !heldToExpiry) return (true, null, "Ya no está en IBKR y no se pudo confirmar que siguiera abierta hasta el vencimiento. Cargá el resultado que figura en TWS.");
-        if (spyClose is not double at) return (false, null, "Venció y falta el cierre de SPY de esa fecha.");
-        double debit = OptionPayoff.Debit(p.Legs.Select(l => (l.Side, l.Type, l.Strike)), at);
-        int shares = p.Legs.Where(l => l.Type == "CALL" ? at > l.Strike : at < l.Strike).Sum(l => (l.Side == "BUY" ? 1 : -1) * (l.Type == "CALL" ? 1 : -1));
-        return account.State == "vencida" && shares != 0 ? (true, null, $"SPY cerró en {at:0.00}, entre los strikes: el resultado depende de lo que hizo IBKR. Cargá el precio que figura en TWS.") : (true, debit, $"Cierre de SPY {at:0.00}.");
+        double? debit = spyClose is double at ? OptionPayoff.Debit(p.Legs.Select(l => (l.Side, l.Type, l.Strike)), at) : null;
+        if (account.State == "vencida") return (true, null, "Ya no está en IBKR. Cargá el resultado que figura en TWS." + (debit is double d ? $" Si llegó al vencimiento, con SPY en {spyClose:0.00} el cierre teórico es {d:0.00}." : ""));
+        return debit == null ? (false, null, "Venció y falta el cierre de SPY de esa fecha.") : (true, debit, $"Cierre de SPY {spyClose:0.00}.");
     }
 
     /// <summary>Un precio de cierre que la estructura puede tener, con cinco centavos de tolerancia por las puntas.</summary>

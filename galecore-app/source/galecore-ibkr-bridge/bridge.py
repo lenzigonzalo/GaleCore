@@ -160,10 +160,21 @@ class Bridge:
             else: shares += float(p.position)   # acciones: llegan por asignación o ejercicio. Cualquier otra cosa de SPY también frena.
         return out, shares
 
+    async def completed(self, ref: str):
+        """La orden terminada según IBKR, o None. Falla si la conexión se cortó mientras contestaba."""
+        rows = await ask(self.ib.reqCompletedOrdersAsync(False))
+        if bad := self.check_account(): raise Rejected(bad)
+        return next((t for t in rows or [] if t.order.orderRef == ref), None)
+
+    @staticmethod
+    def some_filled(trade) -> bool:
+        return any(q and 0 < float(q) < 1e6 for q in (getattr(trade.order, "filledQuantity", None), trade.orderStatus.filled))
+
     async def open_orders(self) -> list:
         """Órdenes vivas de SPY en la cuenta, también las cargadas a mano en TWS."""
         try: rows = await ask(self.ib.reqAllOpenOrdersAsync())
         except Exception as e: raise Rejected("IBKR no contestó las órdenes") from e
+        if bad := self.check_account(): raise Rejected(bad)   # un corte en el medio deja una foto que ya no prueba nada
         return [t for t in rows or [] if t.contract.symbol == "SPY" and t.order.account in ("", self.pinned()) and t.orderStatus.status not in DONE]
 
     async def account(self) -> dict:
@@ -186,7 +197,7 @@ class Bridge:
 
     def view(self, ref: str) -> dict:
         e = self.ledger[ref]
-        return {"state": e["state"], "credit": e.get("credit"), "message": e.get("message"), "altered": e.get("altered"), "doubt": e.get("doubt")}
+        return {"state": e["state"], "credit": e.get("credit"), "message": e.get("message"), "altered": e.get("altered"), "doubt": e.get("doubt"), "estimated": bool(e.get("estimated"))}
 
     @asynccontextmanager
     async def turn(self):
@@ -324,7 +335,7 @@ class Bridge:
         # El costo medio de IBKR ya descuenta comisiones y la API las resta aparte: se devuelven para no contarlas dos veces.
         credit = round(-sum(q * cost for q, cost in held.values()) / 100 + COST_PER_CONTRACT * len(o["legs"]) / 100, 4)
         if credit < o["limitCredit"] - 0.02: self.alter(ref, f"se ejecutó cerca de {credit:.2f}, peor que el límite confirmado de {o['limitCredit']:.2f}")
-        self.save(ref, state="filled", credit=credit, message="precio estimado con el costo medio de IBKR"); return True
+        self.save(ref, state="filled", credit=credit, estimated=True, message="precio estimado con el costo medio de IBKR: falta confirmarlo"); return True
 
     @staticmethod
     def whole(o: dict) -> dict:
@@ -339,11 +350,11 @@ class Bridge:
             alive = next((t for t in await self.open_orders() if t.order.orderRef == ref), None)
             if alive is not None: self.read_trade(ref, alive); return
             if fills: self.save(ref, state="partial", message="hay patas ejecutadas y otras no: revisalo en TWS"); return
-            done = next((t for t in await ask(self.ib.reqCompletedOrdersAsync(False)) if t.order.orderRef == ref), None)
+            done = await self.completed(ref)
             if done is not None:
-                self.compare(ref, done); some = getattr(done.order, "filledQuantity", None)
+                self.compare(ref, done)
                 if done.orderStatus.status in ("Cancelled", "ApiCancelled") and self.ledger[ref]["state"] != "partial":
-                    if some and 0 < float(some) < 1e6: self.save(ref, state="partial", message="se canceló con una parte ejecutada: revisá las patas en TWS")
+                    if self.some_filled(done): self.save(ref, state="partial", message="se canceló con una parte ejecutada: revisá las patas en TWS")
                     else: self.save(ref, state="cancelled", message=None)
                     return
                 if done.orderStatus.status == "Filled":
@@ -382,7 +393,7 @@ class Bridge:
         if fills and self.from_fills(ref, fills): return self.view(ref)   # el precio exacto, antes que el costo medio
         has_all, has_none = not shares and {k: v[0] for k, v in held.items()} == self.whole(o), not held
         if not has_all and not has_none: return stay("las posiciones de IBKR no coinciden con la orden: revisalas en TWS")
-        ended = next((t.orderStatus.status for t in await ask(self.ib.reqCompletedOrdersAsync(False)) if t.order.orderRef == ref), None)
+        done = await self.completed(ref); ended = done and done.orderStatus.status; partial = partial or bool(done and ended != "Filled" and self.some_filled(done))
         if has_all != o["closing"]: self.by_positions(ref, held, shares)
         elif ended == "Filled":
             if o["closing"]: return stay("IBKR la da por ejecutada y la posición sigue en la cuenta: revisala en TWS")

@@ -83,7 +83,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         string? T(PaperTicket? t) => t == null ? null : $"{t.Kind} {t.Id[..Math.Min(8, t.Id.Length)]} límite {t.Structure.Credit:0.00}";
         On("preparada", T(a.Ticket), T(b.Ticket));
         On("orden", a.Pending is { } p ? $"{p.Kind} {p.Ref} {p.State} límite {p.Structure.Credit:0.00}" : null, b.Pending is { } q ? $"{q.Kind} {q.Ref} {q.State} límite {q.Structure.Credit:0.00}" : null);
-        On("posición", a.Open?.Position.PositionId, b.Open?.Position.PositionId); On("cuenta", a.AccountState, b.AccountState); On("bloqueo", a.Blocked?.State, b.Blocked?.State);
+        On("posición", a.Open?.Position.PositionId, b.Open?.Position.PositionId); if (a.Open != null && b.Open != null) On("entrada", $"{a.Open.Position.EntryCredit:0.00##}", $"{b.Open.Position.EntryCredit:0.00##}"); On("cuenta", a.AccountState, b.AccountState); On("bloqueo", a.Blocked?.State, b.Blocked?.State);
         foreach (var c in b.Closed)
         {
             var was = a.Closed.FirstOrDefault(o => o.Position.PositionId == c.Position.PositionId);
@@ -100,8 +100,11 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     {
         if (files.Root == null) return null;
         var due = NextWake(Book(), Now, lastRun);
-        if (due is not DateTime at || Owns()) return due;
-        var later = Now.AddMinutes(5); return at > later ? at : later;   // sólo mira si la otra API sigue viva, y nunca antes de lo que le tocaría trabajar
+        if (Owns()) return due;
+        // Esta API sólo mira. La dueña puede abrir algo y caerse: con la bolsa abierta revisa cada cinco minutos si le toca tomar la posta; si no, en la apertura.
+        var soon = Now.AddMinutes(5); var check = TradeMarket.Phase(Now) == "abierto" ? soon : TradeMarket.NextOpen(Now);
+        if (due is DateTime own) { if (own < soon) own = soon; return check is DateTime c && c < own ? c : own; }
+        return check;
     }
 
     /// <summary>
@@ -225,13 +228,6 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     {
         var r = PaperAccount.Compare(Book(), await Broker(Book()).AccountAsync(ct), Now);
         if (r.Incident) Block(run, r.State, r.Detail);
-        if (Book().Open is { } open && r.State != "no_aplica")
-        {
-            // Con esto se decide, al vencer, si el resultado se puede deducir o hay que pedirlo.
-            var held = r.State == "igual" ? Now : open.HeldAt;
-            var doubt = r.State switch { "igual" => null, "acciones" or "distinta" or "cerrada_afuera" => r.State, _ => open.Doubt };
-            if (held != open.HeldAt || doubt != open.Doubt) Save(Book() with { Open = open with { HeldAt = held, Doubt = doubt } });
-        }
         if (r.State == Book().AccountState || r.State == "no_aplica") return r;
         Log(run, "Cuenta", r.Ok || r.State == "en_curso" ? "ok" : "stop", r.State switch { "igual" => "La cuenta coincide", "en_curso" => "Cuenta en actualización", "sin_confirmar" => "Cuenta sin confirmar", "cerrada_afuera" or "vencida" => "La posición ya no está en IBKR", "acciones" => "Hay acciones de SPY en la cuenta", "orden_ajena" => "Hay una orden que GaleCore no registra", _ => "La cuenta no coincide" }, r.Detail, position: Book().Open?.Position.PositionId);
         Save(Book() with { AccountState = r.State });
@@ -467,6 +463,13 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     private static ShadowPosition Unpriced(ShadowPosition p, string reason, DateTime now) =>
         p with { Status = "CLOSED", ExitAt = now, ExitReason = reason, ExitDebit = null, RealizedPnl = null, UnrealizedPnl = null, UpdatedAt = now };
 
+    /// <summary>Cierra a un precio. Si la entrada es estimada, el resultado también lo sería: queda sin informar hasta que el trader lo cargue.</summary>
+    private static ShadowPosition Closed(PaperPosition o, double? debit, string reason, DateTime now) =>
+        debit is double d && o.EstimatedEntry == null ? ShadowFillSimulator.Close(o.Position, d, reason, now) : Unpriced(o.Position, reason, now);
+
+    private static StructureView Filled(PaperOrder order, double credit) =>
+        order.Structure with { Credit = credit, MaxLoss = Math.Round(order.Structure.MaxLoss + (order.Structure.Credit - credit) * 100, 2) };
+
     private Task ApplyAsync(string run, PaperOrder order, OrderResult r)
     {
         if (r.State == "partial") Block(run, "parcial", $"Orden {order.Ref}: {r.Message}.", order);
@@ -478,16 +481,16 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             if (order.Kind == "open")
             {
                 // El riesgo se recalcula con el precio al que se ejecutó, no con el que se pidió.
-                var filled = order.Structure with { Credit = credit, MaxLoss = Math.Round(order.Structure.MaxLoss + (order.Structure.Credit - credit) * 100, 2) };
+                var filled = Filled(order, credit);
                 var p = TradeStructures.Open(filled, now, "paper:" + b.Broker) with { UnrealizedPnl = null, CurrentDte = filled.Dte };
-                Save(b with { Pending = null, Open = new PaperPosition(p, order.Thesis, b.Broker, order.Ref, new(), order.Situations), EntryDates = b.EntryDates.Append(TradeMarket.TodayNy(order.SentAt).ToString("yyyy-MM-dd")).TakeLast(60).ToList() });
-                Log(run, "Ejecución", "ok", "Posición abierta", $"{Describe(filled)} a {credit:0.00}.", position: p.PositionId);
+                Save(b with { Pending = null, Open = new PaperPosition(p, order.Thesis, b.Broker, order.Ref, new(), order.Situations) { EstimatedEntry = r.Estimated ? order : null }, EntryDates = b.EntryDates.Append(TradeMarket.TodayNy(order.SentAt).ToString("yyyy-MM-dd")).TakeLast(60).ToList() });
+                Log(run, "Ejecución", r.Estimated ? "stop" : "ok", "Posición abierta", $"{Describe(filled)} a {credit:0.00}." + (r.Estimated ? " Es un precio estimado: confirmalo con el de TWS." : ""), position: p.PositionId);
             }
             else if (b.Open is { } open)
             {
-                var closed = ShadowFillSimulator.Close(open.Position, -credit, order.Reason ?? "MANUAL", now);
+                var closed = Closed(open, -credit, order.Reason ?? "MANUAL", now);
                 Save(b with { Pending = null, Open = null, Closed = b.Closed.Append(open with { Position = closed }).TakeLast(500).ToList() });
-                Log(run, "Cierre", "ok", $"Posición cerrada: {closed.RealizedPnl:+0.00;−0.00} USD", ExitName(closed.ExitReason), position: closed.PositionId);
+                Log(run, "Cierre", closed.RealizedPnl == null ? "stop" : "ok", closed.RealizedPnl is double net ? $"Posición cerrada: {net:+0.00;−0.00} USD" : "Posición cerrada, sin resultado: la entrada era estimada", $"{ExitName(closed.ExitReason)} Cerró a {-credit:0.00}.", position: closed.PositionId);
             }
         }
         else if (r.State == "filled" && order.Kind == "close" && b.Open is { } gone)
@@ -536,14 +539,14 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         {
             var (bars, _, _) = await market.BarsAsync(ct);
             // Venció con la PC apagada: se liquida con el cierre de SPY de esa fecha, nunca con el precio de hoy.
-            var (done, settled, detail) = PaperAccount.Settle(p, OfficialCloseOf(bars[TradeUniverse.Spy], expiration), account, open.Doubt == null && HeldToExpiry(open, expiration));
+            var (done, settled, detail) = PaperAccount.Settle(p, OfficialCloseOf(bars[TradeUniverse.Spy], expiration), account);
             if (!done)
             {
                 if (manual || p.ValuationProblems?.FirstOrDefault() != detail) Log(run, "Seguimiento", "stop", "Venció y todavía no se puede liquidar", detail, position: p.PositionId);
                 Save(b with { Open = open with { Position = p with { CurrentDte = dte, ValuationProblems = new() { detail } } } });
                 return;
             }
-            var closed = settled is double at ? ShadowFillSimulator.Close(p, at, ShadowFillSimulator.ExpirationReason, now) : Unpriced(p, ShadowFillSimulator.ExpirationReason, now);
+            var closed = Closed(open, settled, ShadowFillSimulator.ExpirationReason, now);
             Save(b with { Open = null, Ticket = null, AccountState = null, Closed = b.Closed.Append(open with { Position = closed }).TakeLast(500).ToList() });
             Log(run, "Cierre", settled == null ? "stop" : "ok", closed.RealizedPnl is double end ? $"Venció: {end:+0.00;−0.00} USD" : "Venció, sin resultado", detail, position: p.PositionId);
             return;
@@ -575,6 +578,21 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         await CloseAsync(run, reason, value, chain, ct);
     }
 
+    /// <summary>El trader confirma, con lo que muestra TWS, el precio de una entrada estimada. Rehace la pérdida máxima y la valuación.</summary>
+    public Task EntryPriceAsync(double credit, CancellationToken ct) => ActAsync("Precio de entrada", () =>
+    {
+        var b = Book(); var open = b.Open ?? throw new PracticeException("No hay una posición abierta.");
+        if (b.Pending != null) throw new PracticeException("Hay una orden en curso: esperá su resultado.");
+        var order = open.EstimatedEntry ?? throw new PracticeException("El precio de entrada ya es definitivo: no se cambia.");
+        if (!(Math.Abs(credit - open.Position.EntryCredit) <= 0.10)) throw new PracticeException($"No coincide con el costo que informa IBKR, cerca de {open.Position.EntryCredit:0.00}. Revisalo en TWS.");
+        string run = NewRun();
+        var p = TradeStructures.Open(Filled(order, credit), open.Position.EntryAt, "paper:" + b.Broker) with { PositionId = open.Position.PositionId, CurrentDte = open.Position.CurrentDte, UnrealizedPnl = null };
+        Log(run, "Ejecución", "ok", "Precio de entrada confirmado por el trader", $"De {open.Position.EntryCredit:0.00} estimado a {credit:0.00}.", position: p.PositionId);
+        Save(b with { Open = open with { Position = p, EstimatedEntry = null }, Ticket = null });
+        if (credit < order.Structure.Credit - 0.005) Block(run, "orden_alterada", $"Orden {order.Ref}: se ejecutó a {credit:0.00}, peor que el límite confirmado de {order.Structure.Credit:0.00}.");
+        return Task.CompletedTask;
+    }, ct);
+
     /// <summary>
     /// Carga una sola vez el resultado de un cierre que quedó sin informar: el precio de cierre por acción o, si hubo asignación u otra cosa que un precio
     /// no explica, el resultado en dólares con costos y el motivo.
@@ -587,6 +605,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         string text = note?.Trim() ?? ""; PaperPosition priced;
         if (debit is double at)
         {
+            if (c.EstimatedEntry != null) throw new PracticeException("El precio de entrada era estimado: cargá el resultado en dólares que figura en TWS.");
             if (!PaperAccount.PossibleClose(c.Position, at)) throw new PracticeException("El precio de cierre no es posible para esta estructura. Si hubo una asignación, cargá el resultado en dólares con el motivo.");
             priced = c with { Position = ShadowFillSimulator.Close(c.Position, at, c.Position.ExitReason ?? "EXTERNAL", c.Position.ExitAt ?? Now) };
         }
@@ -661,9 +680,9 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         if (account.State != "cerrada_afuera") throw new PracticeException("IBKR no confirma que esté cerrada. " + account.Detail);
         if (debit is double d && !PaperAccount.PossibleClose(open.Position, d)) throw new PracticeException("El precio de cierre no es posible para esta estructura.");
         var b = Book(); var now = Now;
-        var closed = debit is double x ? ShadowFillSimulator.Close(open.Position, x, "EXTERNAL", now) : Unpriced(open.Position, "EXTERNAL", now);
+        var closed = Closed(open, debit, "EXTERNAL", now);
         Save(b with { Open = null, Ticket = null, AccountState = null, Closed = b.Closed.Append(open with { Position = closed }).TakeLast(500).ToList() });
-        Log(run, "Cierre", debit == null ? "stop" : "ok", "Cerrada desde TWS", closed.RealizedPnl is double pnl ? $"{pnl:+0.00;−0.00} USD, con el precio que cargó el trader." : "Sin precio de cierre: no se cuenta como resultado.", position: closed.PositionId);
+        Log(run, "Cierre", closed.RealizedPnl == null ? "stop" : "ok", "Cerrada desde TWS", closed.RealizedPnl is double pnl ? $"{pnl:+0.00;−0.00} USD, con el precio que cargó el trader." : "Sin precio de cierre: no se cuenta como resultado.", position: closed.PositionId);
     }, ct);
 
     /// <summary>Salidas según se haya cobrado o pagado: en crédito son % del crédito; en débito, % de lo pagado.</summary>
@@ -704,13 +723,6 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             return;
         }
         await SendAsync(run, "close", view, open.Thesis, open.Position.PositionId, reason, new(), ct);
-    }
-
-    /// <summary>Confirmada en el último cuarto de hora de la rueda del vencimiento, o después: antes pudo cerrarse en TWS sin que se viera.</summary>
-    private static bool HeldToExpiry(PaperPosition p, string expiration)
-    {
-        var day = DateOnly.Parse(expiration, System.Globalization.CultureInfo.InvariantCulture);
-        return p.HeldAt is DateTime at && at >= TradeMarket.Utc(day, TradeMarket.CloseNy(day)).AddMinutes(-15);
     }
 
     private static double? OfficialCloseOf(List<DailyBar> spy, string date) => spy.FirstOrDefault(x => x.Date == date)?.Close;

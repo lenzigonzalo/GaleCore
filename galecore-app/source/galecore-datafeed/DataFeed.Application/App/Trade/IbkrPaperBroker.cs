@@ -15,7 +15,7 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
     private const string Name = "IBKR Paper";
 
     private sealed record StatusDto(bool Ready, string Detail, string? Link, DateTime? LastTryAt);
-    private sealed record OrderDto(string State, double? Credit, string? Message, string? Altered, string? Doubt);
+    private sealed record OrderDto(string State, double? Credit, string? Message, string? Altered, string? Doubt, bool Estimated = false);
 
     private HttpRequestMessage Request(HttpMethod method, string path)
     {
@@ -64,7 +64,7 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
         catch (Exception ex) when (!ct.IsCancellationRequested) { return new(false, ex is InvalidOperationException ? ex.Message : "el puente no responde", new()); }
     }
 
-    private static OrderResult Map(string reference, OrderDto o) => Read(reference, o) with { Altered = o.Altered, Doubt = o.Doubt };
+    private static OrderResult Map(string reference, OrderDto o) => Read(reference, o) with { Altered = o.Altered, Doubt = o.Doubt, Estimated = o.Estimated };
     private static OrderResult Read(string reference, OrderDto o) => o.State switch
     {
         "filled" or "partial" or "working" or "cancelled" or "rejected" => new(o.State, o.Credit, reference, o.Message),

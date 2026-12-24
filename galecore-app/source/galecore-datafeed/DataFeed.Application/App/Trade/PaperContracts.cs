@@ -21,10 +21,11 @@ public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string 
     public string? Lesson { get; init; }
     /// <summary>Riesgos de vencimiento o asignación en el último seguimiento.</summary>
     public List<PaperAlert> Alerts { get; init; } = new();
-    /// <summary>Última vez que IBKR confirmó la posición pata por pata.</summary>
-    public DateTime? HeldAt { get; init; }
-    /// <summary>La cuenta mostró otra cosa (asignación, cierre afuera): el resultado ya no se puede deducir del cierre de SPY.</summary>
-    public string? Doubt { get; init; }
+    /// <summary>
+    /// IBKR confirmó la posición pero no el precio exacto: EntryCredit es una estimación. Guarda la orden para rehacer el riesgo al confirmarlo. Mientras
+    /// tanto ningún resultado se da por definitivo.
+    /// </summary>
+    public PaperOrder? EstimatedEntry { get; init; }
     /// <summary>Por qué el resultado lo cargó el trader en dólares y no sale de un precio de cierre.</summary>
     public string? ResultNote { get; init; }
 }
@@ -84,6 +85,8 @@ public record OrderResult(string State, double? Credit, string? Ref, string? Mes
 {
     /// <summary>La orden cambió fuera de GaleCore: otro límite, o una ejecución peor que el confirmado.</summary>
     public string? Altered { get; init; }
+    /// <summary>Credit sale del costo medio, no de las ejecuciones.</summary>
+    public bool Estimated { get; init; }
     /// <summary>Terminó, pero IBKR ya no puede probar cómo: lo tiene que comprobar el trader.</summary>
     public string? Doubt { get; init; }
 }
