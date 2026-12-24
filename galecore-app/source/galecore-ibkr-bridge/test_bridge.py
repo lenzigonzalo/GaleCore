@@ -457,9 +457,20 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read()["0001.01"]["commission"], 0.66); self.assertNotIn("DU1234567", (self.dir / "ibkr-fills.json").read_text("utf-8"))
 
     async def test_no_poder_guardar_ejecuciones_no_toca_la_orden(self):
-        ib = FakeIB(); f = self.fill(); ib.fills = lambda: [f]; b = self.bridge(ib); (self.dir / "ibkr-fills.json").write_text("{")
-        r = await b.submit(order()); self.assertEqual(r["state"], "filled"); b.keep_fills(); self.assertTrue((await b.account())["known"])
-        self.assertEqual((self.dir / "ibkr-fills.json").read_text(), "{")   # lo ilegible no se pisa
+        ib = FakeIB(); f = self.fill(); ib.fills = lambda: [f]; b = self.bridge(ib); real = b.write_json
+        def full(file, value):
+            if file == b.fills_file: raise OSError("disco lleno")
+            real(file, value)
+        b.write_json = full; r = await b.submit(order()); self.assertEqual(r["state"], "filled"); b.keep_fills(); self.assertTrue((await b.account())["known"])
+
+    async def test_un_archivo_de_ejecuciones_danado_se_aparta(self):
+        ib = FakeIB(); f = self.fill(); ib.fills = lambda: [f]; b = self.bridge(ib); b.ledger[REF] = {"state": "filled"}; b.fills_file.write_text("{"); b.keep_fills()
+        self.assertEqual([x.read_text() for x in self.dir.glob("ibkr-fills.danado-*.json")], ["{"]); self.assertIn("0001.01", json.loads(b.fills_file.read_text("utf-8")))
+
+    async def test_una_ejecucion_corregida_marca_la_anterior(self):
+        ib = FakeIB(); ib.fills = lambda: [self.fill(exec_id="0001.01.01"), self.fill(exec_id="0001.01.02"), self.fill(exec_id="0001.02.01")]
+        b = self.bridge(ib); b.ledger[REF] = {"state": "filled"}; b.keep_fills()
+        self.assertEqual({k: v.get("replacedBy") for k, v in json.loads(b.fills_file.read_text("utf-8")).items()}, {"0001.01.01": "0001.01.02", "0001.01.02": None, "0001.02.01": None})
 
     async def test_precio_por_costo_medio_se_informa_como_estimado(self):
         ib, b = await self.stuck(); ib._positions = holding()

@@ -23,7 +23,6 @@ import ctypes
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -47,6 +46,7 @@ BRIDGE_PORT, TWS_PORT = 8795, 7497
 API_PORT = int(dev.API_URL.rsplit(":", 1)[1])
 LOG_MAX = 5 * 2**20
 LOW_MB = 500
+CREATE_SUSPENDED = 0x4
 RETRY_AFTER, RETRY_WINDOW = (5, 15, 60), 600
 NAMES = {"puente": "Puente con IBKR", "api": "API de GaleCore", "pantalla": "Pantalla"}
 FINAL = {"filled", "cancelled", "rejected"}
@@ -100,12 +100,6 @@ def listener(port: int) -> int | None:
     return next((c.pid for c in psutil.net_connections("tcp") if c.status == "LISTEN" and c.laddr.port == port), None)
 
 
-def open_port(port: int) -> bool:
-    with socket.socket() as s:
-        s.settimeout(0.3)
-        return s.connect_ex(("127.0.0.1", port)) == 0
-
-
 def readable(line: bytes) -> str:
     """La API escribe los acentos con el código de la consola y los demás en UTF-8."""
     try:
@@ -118,7 +112,19 @@ def write_json(path: Path, value: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    patiently(lambda: os.replace(tmp, path))
+
+
+def patiently(action: Callable[[], object]) -> object:
+    """Windows niega un archivo que otro tiene abierto en ese instante: se insiste hasta un segundo."""
+    for i in range(40):
+        try:
+            return action()
+        except PermissionError:
+            if i == 39:
+                raise
+            time.sleep(0.025)
+    return None
 
 
 class Launcher:
@@ -165,10 +171,14 @@ class Launcher:
     # --- quién está vivo ----------------------------------------------------------------------------------------------
 
     def state(self) -> dict:
+        """Lo que arrancó GaleCore. Que no exista es «nada»; que no se pueda leer es un problema y se dice."""
         try:
-            return json.loads(self.state_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            with self.lock:
+                return json.loads(str(patiently(lambda: self.state_file.read_text(encoding="utf-8"))))
+        except FileNotFoundError:
             return {}
+        except (OSError, json.JSONDecodeError) as e:
+            raise Problem(f"No se pudo leer {self.state_file}: no se sabe qué está abierto ({type(e).__name__}).") from e
 
     def mark(self, name: str, **change: object) -> None:
         with self.lock:
@@ -192,7 +202,8 @@ class Launcher:
         return []
 
     def status(self) -> list[dict]:
-        rows = [{"name": "tws", "title": "TWS (lo abrís vos)", "state": "abierto" if open_port(TWS_PORT) else "cerrado"}]
+        up = {c.laddr.port for c in psutil.net_connections("tcp") if c.status == "LISTEN"}
+        rows = [{"name": "tws", "title": "TWS (lo abrís vos)", "state": "abierto" if TWS_PORT in up else "cerrado"}]
         saved = self.state()
         for p in self.programs():
             row = {"name": p.name, "title": NAMES[p.name], "state": "detenido", "mb": None, "since": None}
@@ -201,15 +212,14 @@ class Launcher:
                 for x in self.family(proc):
                     with contextlib.suppress(psutil.Error):
                         mb += x.memory_info().private
-                up = open_port(p.port)
                 late = time.time() - proc.create_time() > 90
-                row |= {"state": "funcionando" if up else "no responde" if late else "arrancando", "mb": mb // 2**20,
-                        "since": datetime.fromtimestamp(proc.create_time())}
+                row |= {"state": "funcionando" if p.port in up else "no responde" if late else "arrancando",
+                        "mb": mb // 2**20, "since": datetime.fromtimestamp(proc.create_time())}
             elif p.name in self.timers:
                 row["state"] = "se cayó: vuelve a arrancar"
             elif saved.get(p.name, {}).get("wanted"):
                 row["state"] = "caído"
-            elif open_port(p.port):
+            elif p.port in up:
                 row["state"] = "abierto por otro programa"
             rows.append(row)
         return rows
@@ -237,14 +247,15 @@ class Launcher:
             self.rotate(log)
             with log.open("a", encoding="utf-8") as out:
                 proc = subprocess.Popen(p.command, cwd=p.cwd, env={**os.environ, **p.env}, stdin=subprocess.DEVNULL,
-                                        stdout=out, stderr=out, creationflags=subprocess.CREATE_NO_WINDOW)
-            try:
+                                        stdout=out, stderr=out, creationflags=subprocess.CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            try:  # nace detenido: recién corre con su tope puesto y anotado, así no queda ninguno suelto
                 cap_memory(proc, p.limit_mb)
-                created = psutil.Process(proc.pid).create_time()
-            except (Problem, psutil.Error) as e:
+                p_new = psutil.Process(proc.pid)
+                self.mark(p.name, pid=proc.pid, created=p_new.create_time(), wanted=True)
+                p_new.resume()
+            except (Problem, psutil.Error, OSError) as e:
                 proc.kill()
                 raise Problem(f"{NAMES[p.name]} no arrancó: {e}") from e
-            self.mark(p.name, pid=proc.pid, created=created, wanted=True)
             self.note(f"{NAMES[p.name]}: iniciado")
             self.watch(p.name)
 
@@ -280,15 +291,15 @@ class Launcher:
             return
 
         def again() -> None:
-            self.timers.pop(name, None)
-            if not self.state().get(name, {}).get("wanted"):
-                return
-            try:
-                self.start(name)
-            except Problem as e:
-                self.note(f"{e} Se reintenta.")
-                self.fails[name].append(time.time())
-                self.retry(name, len(self.fails[name]))
+            with self.lock:  # mirar si se quiere y arrancar es un solo paso: Detener no puede meterse en el medio
+                self.timers.pop(name, None)
+                try:
+                    if self.state().get(name, {}).get("wanted"):
+                        self.start(name)
+                except (Problem, OSError) as e:
+                    self.note(f"{e} Se reintenta.")
+                    self.fails[name].append(time.time())
+                    self.retry(name, len(self.fails[name]))
 
         self.timers[name] = t = threading.Timer(RETRY_AFTER[count - 1], again)
         t.daemon = True
@@ -368,12 +379,12 @@ class Launcher:
             out.append("No se pudo leer el registro de órdenes del puente: mirá TWS.")
         account = self.account() if self.process("puente") else None
         if account is None or not account.get("known"):
-            if order or position:
-                out.append("No se pudo confirmar en IBKR: comprobalo en TWS.")
+            out.append("No se pudo consultar la cuenta de IBKR: comprobá en TWS si hay órdenes o posiciones.")
             return out
-        if account["orders"] and not order:
+        if account["orders"] and not (order and book.get("broker") != "simulado"):
             out.append(f"IBKR tiene {len(account['orders'])} orden(es) viva(s) de SPY que GaleCore no registra.")
-        if (account["legs"] or account["shares"]) and not position:
+        real = position and (position.get("broker") or book.get("broker")) != "simulado"
+        if (account["legs"] or account["shares"]) and not real:
             out.append("IBKR tiene opciones o acciones de SPY que GaleCore no registra.")
         return out
 
@@ -412,9 +423,10 @@ def git(*args: str) -> str:
                           creationflags=subprocess.CREATE_NO_WINDOW).stdout.strip()
 
 
-def current() -> Path | None:
+def current(which: str = "version.txt") -> Path | None:
+    """La versión preparada; con «en-uso.txt», la que está corriendo: una caída vuelve con la misma."""
     try:
-        folder = HOME / "versiones" / (HOME / "version.txt").read_text(encoding="utf-8").strip()
+        folder = HOME / "versiones" / (HOME / which).read_text(encoding="utf-8").strip()
     except OSError:
         return None
     return folder if (folder / "lista.txt").exists() else None
@@ -423,7 +435,31 @@ def current() -> Path | None:
 def newer() -> bool:
     """Hay código confirmado más nuevo que la versión preparada."""
     now = current()
-    return now is None or git("log", "-1", "--format=%h", "--", "source", "dev") != now.name
+    try:
+        return now is None or git("log", "-1", "--format=%h", "--", "source", "dev") != now.name
+    except (OSError, subprocess.SubprocessError):
+        return False  # sin git se usa la versión que ya está
+
+
+def screen(folder: Path) -> None:
+    """La pantalla de este commit: la de la versión anterior si no cambió; si no, se compila."""
+    before = current()
+    same = before and (before / "pantalla-verificada").exists() and not git(
+        "diff", "--name-only", before.name, "HEAD", "--", "source/galecore-monitor")
+    if same:
+        shutil.copytree(before / "pantalla", folder / "pantalla")
+    else:
+        with (HOME / "preparar.log").open("a", encoding="utf-8") as log:
+            code = subprocess.run([PYTHON, "dev/galecore_dev.py", "build"], cwd=dev.ROOT, stdin=subprocess.DEVNULL,
+                                  stdout=log, stderr=log, check=False, creationflags=subprocess.CREATE_NO_WINDOW).returncode
+        if code:
+            raise Problem(f"La pantalla no compiló: el detalle está en {HOME / 'preparar.log'}")
+        shutil.copytree(dev.MONITOR / "build", folder / "pantalla")
+    dev.check_bundle(folder / "pantalla")
+    if not any(dev.API_URL in f.read_text(encoding="utf-8", errors="replace")
+               for f in (folder / "pantalla" / "static" / "js").glob("*.js")):
+        raise Problem(f"La pantalla no apunta a la API de esta instalación ({dev.API_URL}).")
+    (folder / "pantalla-verificada").touch()
 
 
 def prepare() -> str:
@@ -443,25 +479,31 @@ def prepare() -> str:
                                   creationflags=subprocess.CREATE_NO_WINDOW).returncode
         if code:
             raise Problem(f"No compiló: el detalle está en {HOME / 'preparar.log'}")
-        build = dev.MONITOR / "build"
-        if not (build / "index.html").exists():
-            raise Problem("Falta compilar la pantalla: python dev/galecore_dev.py build")
-        dev.check_bundle(build)
-        shutil.copytree(build, folder / "pantalla")
+        screen(folder)
         (folder / "puente").mkdir()
         shutil.copy2(dev.ROOT / "source" / "galecore-ibkr-bridge" / "bridge.py", folder / "puente")
         (folder / "lista.txt").write_text(f"{commit} {datetime.now():%d/%m/%Y %H:%M}", encoding="utf-8")
     before = current()
     (HOME / "version.txt").write_text(commit, encoding="utf-8")
-    keep = {commit, before.name if before else commit}
+    using = current("en-uso.txt")
+    keep = {commit, *(x.name for x in (before, using) if x)}
     for old in (HOME / "versiones").iterdir():
         if old.name not in keep:
             shutil.rmtree(old, ignore_errors=True)  # la anterior queda para volver atrás
     return commit
 
 
+def begin(app: Launcher) -> None:
+    """Iniciar: si no hay nada abierto, pasa a la última versión preparada."""
+    if current() is None:
+        prepare()
+    if not any(app.process(n) for n in NAMES):
+        (HOME / "en-uso.txt").write_text(current().name, encoding="utf-8")
+    app.start()
+
+
 def programs() -> list[Program]:
-    folder = current() or HOME / "versiones" / "ninguna"
+    folder = current("en-uso.txt") or current() or HOME / "versiones" / "ninguna"
     api_env = {
         **dev.api_env(dev.load_env()),
         "Logging__LogLevel__Default": "Warning",  # con todo a la vista el registro crecía 70 KB por minuto
@@ -485,10 +527,10 @@ def programs() -> list[Program]:
 # --- ventana --------------------------------------------------------------------------------------------------------------
 
 TITLE = "GaleCore Trade · IBKR Paper"
-KEEP = "La orden o la posición siguen en IBKR. Con GaleCore detenido nadie las sigue ni prepara el cierre."
+KEEP = "Lo que haya en IBKR sigue ahí. Con GaleCore detenido nadie lo sigue ni prepara el cierre."
 
 
-def window(app: Launcher, begin: bool = False) -> None:
+def window(app: Launcher, start_now: bool = False) -> None:
     import tkinter as tk
     from tkinter import messagebox, scrolledtext, ttk
 
@@ -523,7 +565,7 @@ def window(app: Launcher, begin: bool = False) -> None:
         def run() -> None:
             try:
                 box_result.append((None, job()))
-            except Exception as e:  # noqa: BLE001 - se muestra; una ventana que se cierra sola no ayuda
+            except (Exception, SystemExit) as e:  # noqa: BLE001 - se muestra; galecore_dev corta con sys.exit
                 box_result.append((e, None))
 
         t = threading.Thread(target=run, daemon=True)
@@ -546,17 +588,12 @@ def window(app: Launcher, begin: bool = False) -> None:
         paint()
 
     def start() -> None:
-        def job() -> None:
-            if current() is None:
-                prepare()
-            app.start()
-
-        work("Iniciando…" if current() else "Preparando la primera versión: tarda unos minutos…", job)
+        work("Iniciando…" if current() else "Preparando la primera versión: tarda unos minutos…", lambda: begin(app))
 
     def ask_stop(then: Callable[[], None] = lambda: None) -> None:
         def decide(found: list[str]) -> None:
             if found and not messagebox.askyesno(
-                    TITLE, "Hay cosas en curso:\n\n• " + "\n• ".join(found) + f"\n\n{KEEP}\n\n¿Detener igual?",
+                    TITLE, "Antes de detener:\n\n• " + "\n• ".join(found) + f"\n\n{KEEP}\n\n¿Detener igual?",
                     icon="warning", default="no", parent=root):
                 return
             if found:
@@ -618,14 +655,20 @@ def window(app: Launcher, begin: bool = False) -> None:
 
     def tick() -> None:
         if root.state() == "normal":  # minimizada no hace nada
-            paint()
+            try:
+                paint()
+            except (Problem, psutil.Error, OSError) as e:
+                alert.configure(text=str(e))
         root.after(3000, tick)
 
     def close() -> None:
         if busy["text"]:
             return
         if not any(app.process(n) for n in NAMES):
-            root.destroy()
+            if any(x.get("wanted") for x in app.state().values()):  # se cayó todo: lo que haya en IBKR quedó sin seguimiento
+                ask_stop(root.destroy)
+            else:
+                root.destroy()
             return
         answer = messagebox.askyesnocancel(
             TITLE, "GaleCore sigue funcionando.\n\nSí: detenerlo y cerrar.\nNo: cerrar sólo esta ventana. Sigue "
@@ -638,7 +681,7 @@ def window(app: Launcher, begin: bool = False) -> None:
 
     root.protocol("WM_DELETE_WINDOW", close)
     tick()
-    if begin:
+    if start_now:
         root.after(200, start)
     root.mainloop()
 
@@ -666,20 +709,26 @@ def main() -> int:
     app = Launcher(HOME, dev.LAB_DATA / "trade", programs)
     if args.accion == "ventana":
         if single():
-            app.adopt()
-            window(app, args.iniciar)
+            try:
+                app.programs()  # si falta la configuración, se dice; sin consola, un error acá no se vería
+                app.adopt()
+                window(app, args.iniciar)
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                app.note(f"No abrió: {e}")
+                ctypes.windll.user32.MessageBoxW(None, f"GaleCore Trade no pudo abrir.\n\n{e}", TITLE, 0x10)
+                return 1
         return 0
     if args.accion == "preparar":
         try:
             print("versión lista:", prepare())
-        except Problem as e:
+        except (Problem, subprocess.SubprocessError) as e:
             sys.exit(str(e))
         return 0
     if args.accion == "estado":
         for r in app.status():
             print(f"{r['title']}: {r['state']}" + (f", {r['mb']} MB" if r.get("mb") else ""))
     found = app.pending()
-    print("\n".join(f"AVISO: {x}" for x in found) or "Sin órdenes ni posiciones.")
+    print("\n".join(f"AVISO: {x}" for x in found) or "Sin órdenes ni posiciones, en GaleCore y en IBKR.")
     if args.accion == "detener":
         if found and not args.confirmo:
             sys.exit(f"{KEEP} Para detener igual: --confirmo")

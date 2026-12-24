@@ -112,7 +112,10 @@ class Bridge:
         try:
             seen = [f for f in self.ib.fills() if f.contract.secType == "OPT" and f.execution.orderRef in self.ledger] if hasattr(self.ib, "fills") else []
             if not seen: return
-            was = json.loads(self.fills_file.read_text("utf-8")) if self.fills_file.exists() else {}
+            try: was = json.loads(self.fills_file.read_text("utf-8")) if self.fills_file.exists() else {}
+            except ValueError:   # dañado: se aparta sin borrarlo y se sigue con las de hoy, que IBKR no vuelve a dar mañana
+                os.replace(self.fills_file, self.fills_file.with_name(f"ibkr-fills.danado-{datetime.now():%Y%m%d-%H%M%S}.json")); was = {}
+                log.warning("el archivo de ejecuciones estaba dañado: se apartó")
             now = dict(was)
             for f in seen:
                 c, x, paid = f.contract, f.execution, f.commissionReport
@@ -120,6 +123,10 @@ class Bridge:
                 now[x.execId] = {"ref": x.orderRef, "execId": x.execId, "occ": f"{c.symbol:<6}{c.lastTradeDateOrContractMonth[2:8]}{c.right[:1]}{round(float(c.strike) * 1000):08d}",
                                  "side": "SELL" if x.side == "SLD" else "BUY", "price": float(x.price), "quantity": float(x.shares), "executedAt": x.time.astimezone(timezone.utc).isoformat(),
                                  "commission": fee, "currency": paid.currency or None}
+            for x in now.values():   # IBKR corrige con otro execId, que sólo cambia el final: la anterior no se suma
+                root, _, n = x["execId"].rpartition(".")
+                newer = [i for i in now if root and i.rpartition(".")[0] == root and i.rpartition(".")[2] > n]
+                if newer: x["replacedBy"] = max(newer)
             if now != was: self.write_json(self.fills_file, now)
         except Exception as e: log.warning("ejecuciones sin guardar: %s", type(e).__name__)
 
