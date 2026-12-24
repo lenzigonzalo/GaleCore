@@ -18,7 +18,7 @@ public static class DailyCloses
 {
     /// <summary>Diferencia normal entre la subasta y el último trade regular: mediana 1,3 pb y p99 11 pb (21.972 ruedas de 25 papeles).</summary>
     public const double Tolerance = 0.0012;
-    private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(30), RetryAfter = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(30), RetryAfter = TimeSpan.FromMinutes(10), TurnRetry = TimeSpan.FromSeconds(30);
     private static readonly ConcurrentDictionary<string, RegularCloses> Cache = new();
     private static readonly ConcurrentDictionary<string, DateTime> Failed = new();
     /// <summary>Índices: no pagan y su vela diaria tiene otro horario.</summary>
@@ -73,7 +73,7 @@ public static class DailyCloses
                     .GroupBy(x => DateTimeOffset.FromUnixTimeMilliseconds(x.Time).UtcDateTime.ToString("yyyy-MM-dd")).ToDictionary(g => g.Key, g => g.Last().Close!.Value);
                 // Una respuesta cortada no sirve: podría faltar justo la víspera.
                 bool whole = (found.GetValueOrDefault(s) ?? new()).Any(Last);
-                if (closes.Count == 0 || !whole) { Failed[Key(s, start)] = now; continue; }
+                if (closes.Count == 0 || !whole) { Failed[Key(s, start)] = limit.IsCancellationRequested ? now - RetryAfter + TurnRetry : now; continue; }   // sin turno no es una falla de la fuente: se reintenta enseguida
                 Failed.TryRemove(Key(s, start), out _); Cache[Key(s, start)] = new(now, closes);
             }
             foreach (var old in Cache.Where(c => now - c.Value.At > TimeSpan.FromHours(6)).Select(c => c.Key).ToList()) Cache.TryRemove(old, out _);

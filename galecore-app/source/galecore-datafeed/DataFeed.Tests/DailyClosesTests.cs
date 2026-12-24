@@ -64,8 +64,9 @@ public class DailyClosesTests
         var night = new DateTime(2026, 12, 24, 0, 30, 0, DateTimeKind.Utc);   // 19:30 de Nueva York del 23
         var (_, missing) = await DailyCloses.ReadAsync(feed, new[] { "HYG" }, from, TimeSpan.FromMilliseconds(50), default, night);
         Assert.Equal(new[] { "HYG" }, missing); Assert.True(clock.Elapsed < TimeSpan.FromSeconds(6));
-        DailyCloses.Clear(); feed.Hang = false;
-        Assert.Empty((await DailyCloses.ReadAsync(feed, new[] { "HYG" }, from, TimeSpan.FromSeconds(1), default, night)).Missing);
+        // No llegó el turno: a los 30 segundos se vuelve a preguntar, no a los 10 minutos.
+        feed.Hang = false;
+        Assert.Empty((await DailyCloses.ReadAsync(feed, new[] { "HYG" }, from, TimeSpan.FromSeconds(1), default, night.AddSeconds(31))).Missing);
         feed.Fail = true;   // cinco horas después ya es otra fecha en Nueva York y la renovación falla
         Assert.Equal(new[] { "HYG" }, (await DailyCloses.ReadAsync(feed, new[] { "HYG" }, from, TimeSpan.FromSeconds(1), default, night.AddHours(5))).Missing);
         DailyCloses.Clear();
