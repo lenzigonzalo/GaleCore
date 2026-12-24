@@ -196,6 +196,18 @@ public static class PaperAccount
             Of(readOnly ?? (b.Pending == null ? "No hay ninguna orden en curso." : b.Pending.State == "partial" ? "Se ejecutó una parte: resolvela en TWS." : link)));
     }
 
+    /// <summary>Lo realizado y lo reservado, por separado. La reserva no es un resultado: se libera al cargar el que dice TWS.</summary>
+    public static PaperResults Results(PaperBook b, DateTime now)
+    {
+        var known = b.Closed.Where(c => c.Position.RealizedPnl != null).ToList(); var open = b.Closed.Where(c => c.Position.RealizedPnl == null).ToList();
+        bool Month(PaperPosition c) => c.Position.ExitAt >= now.AddDays(-30);
+        double realized = known.Where(Month).Sum(c => c.Position.RealizedPnl!.Value), reserved = open.Where(Month).Sum(c => c.Position.MaxRisk);
+        return new(Math.Round(known.Sum(c => c.Position.RealizedPnl!.Value), 2), known.Count, open.Count == 0, Math.Round(open.Sum(c => c.Position.MaxRisk), 2),
+            open.Select(c => new PaperReserve(c.Position.PositionId, c.Position.ExitAt, Math.Round(c.Position.MaxRisk, 2),
+                c.Settlement?.Detail ?? "El cierre no tiene precio cargado.", c.EstimatedEntry != null)).ToList(),
+            Math.Round(realized, 2), Math.Round(reserved, 2), Math.Round(realized - reserved, 2), PaperLimits.MonthlyLossUsd);
+    }
+
     public static PaperOpenState OpenState(PaperPosition o, PaperBook b, BrokerStatus broker, AccountCheck account, string phase, DateTime now, string? noPrices = null)
     {
         int? age = o.Position.LastValuedAt is DateTime v ? (int)(now - v).TotalSeconds : null;

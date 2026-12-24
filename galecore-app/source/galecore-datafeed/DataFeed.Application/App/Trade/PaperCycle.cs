@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 namespace DataFeed.Application.App.Trade;
 
 public record PaperView(PaperBook Book, List<BrokerStatus> Brokers, List<PaperEvent> Events, double Realized, string Phase, string? NextRun, object Limits,
-    AccountCheck Account, PaperTicketState? TicketState, PaperOpenState? OpenState, int UnpricedCloses, string? ReadOnly, string? EntryBlocked, PaperCapabilities Capabilities, PaperProcess Process);
+    AccountCheck Account, PaperTicketState? TicketState, PaperOpenState? OpenState, int UnpricedCloses, string? ReadOnly, string? EntryBlocked, PaperCapabilities Capabilities, PaperProcess Process, PaperResults Results);
 
 /// <summary>El ciclo como proceso, para Configuración → Plataforma: encendido, última corrida y cómo terminó, próximo despertar y espacio que ocupa.</summary>
 public record PaperProcess(bool Enabled, DateTime? LastRunAt, string? LastProblem, DateTime? NextWakeAt, long RecordsBytes)
@@ -192,10 +192,11 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         string? entry = readOnly ?? b.Blocked?.Detail ?? SettlementPending(b) ?? (Unpriced(b) > 0 ? "Hay un cierre sin precio cargado." : !active.Ready ? $"{active.Name}: {active.Detail}." : !account.Ok ? account.Detail : b.Pending != null ? "Hay una orden en curso." : b.Open != null ? "Ya hay una posición abierta." : noPrices);
         if (b.Ticket is { } ticket) b = b with { Ticket = PaperAccount.AsOf(ticket, now) };
         var openState = b.Open is { } o ? PaperAccount.OpenState(o, b, active, account, phase, now, noPrices) : null;
-        return new(b, status, events, Math.Round(b.Closed.Sum(c => c.Position.RealizedPnl ?? 0), 2), phase, b.Enabled ? next : null,
+        var results = PaperAccount.Results(b, now);
+        return new(b, status, events, results.RealizedUsd, phase, b.Enabled ? next : null,
             new { PaperLimits.MaxLossUsd, PaperLimits.MaxOpen, PaperLimits.EntriesPerDay, PaperLimits.MonthlyLossUsd, PaperLimits.ExitDte, PaperLimits.TakeProfitPct, PaperLimits.StopLossPct },
             account, b.Ticket is { } t ? PaperAccount.TicketState(t, b, active, account, phase, now) : null, openState,
-            Unpriced(b), readOnly, entry, PaperAccount.Capabilities(b, active, account, openState, entry, phase, readOnly), Process(b, events));
+            Unpriced(b), readOnly, entry, PaperAccount.Capabilities(b, active, account, openState, entry, phase, readOnly), Process(b, events), results);
     }
 
     /// <summary>Mientras haya una liquidación sin verificar no entra nada nuevo: no se sabe cuánto se ganó o perdió.</summary>
@@ -451,7 +452,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     {
         double worst = v.MaxLoss + v.Costs, slip = (v.MidCredit - v.Credit) * 100;
         var today = TradeMarket.TodayNy(now).ToString("yyyy-MM-dd");
-        double month = b.Closed.Where(c => c.Position.ExitAt >= now.AddDays(-30)).Sum(c => c.Position.RealizedPnl ?? -c.Position.MaxRisk);   // un cierre sin precio cuenta como la pérdida máxima
+        var results = PaperAccount.Results(b, now); double month = results.MonthCountedUsd;   // un cierre sin resultado reserva su pérdida máxima
         double age = chain.AsOf is DateTime t ? (now - t).TotalSeconds : double.PositiveInfinity;
         bool sameLegs = v.Legs.Count is 2 or 4 && v.Legs.Count(l => l.Side == "SELL") == v.Legs.Count(l => l.Side == "BUY") && v.Legs.All(l => l.Quantity == PaperLimits.Contracts);
         return new()
@@ -464,7 +465,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             new("Liquidación verificada", SettlementPending(b) == null, SettlementPending(b) ?? "ninguna pendiente"),
             new("Resultados completos", Unpriced(b) == 0, Unpriced(b) == 0 ? "todos los cierres tienen precio" : "hay un cierre sin precio cargado"),
             new("Una entrada por día", b.EntryDates.Count(d => d == today) < PaperLimits.EntriesPerDay, $"{b.EntryDates.Count(d => d == today)} hoy"),
-            new("Pérdida del mes", month > -PaperLimits.MonthlyLossUsd, $"{month:0} USD en 30 días, freno en −{PaperLimits.MonthlyLossUsd:0}"),
+            new("Pérdida del mes", month > -PaperLimits.MonthlyLossUsd, $"{month:0} USD en 30 días" + (results.MonthReservedUsd > 0 ? $" ({results.MonthRealizedUsd:0} realizados y {results.MonthReservedUsd:0} reservados por cierres sin resultado)" : "") + $", freno en −{PaperLimits.MonthlyLossUsd:0}"),
             new(PaperAccount.PriceCheck, age <= PaperLimits.MaxQuoteAgeSeconds && age >= 0, $"leído hace {age:0} s, máximo {PaperLimits.MaxQuoteAgeSeconds}"),
             new("Costo de entrar", slip <= v.MaxLoss * PaperLimits.MaxSlippageShare, $"cede {slip:0} USD entre el precio medio y el ejecutable"),
             new("Plazo", v.Dte is >= PaperLimits.MinDte and <= PaperLimits.MaxDte, $"{v.Dte} días"),

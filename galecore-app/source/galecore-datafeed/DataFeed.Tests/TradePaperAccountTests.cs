@@ -151,6 +151,20 @@ public sealed partial class TradePaperAccountTests : IDisposable
         Assert.Null(v.Book.Open); Assert.Null(v.Book.Closed.Single().Position.RealizedPnl); Assert.Equal(1, v.UnpricedCloses);
         Assert.Contains("-363", PaperCycle.Risk(Spread, new TradeChain(new ExpirySummary("2027-01-29", 37, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), 700, Now, new(), null, null, null, new()), v.Book, new("x", "x", true, ""), DateTime.UtcNow)
             .Single(x => x.Name == "Pérdida del mes").Detail);
+        // Lo reservado se ve aparte: no es un resultado.
+        Assert.Equal((0, 0, false), (v.Results.RealizedUsd, v.Results.RealizedCloses, v.Results.Complete)); Assert.Equal((363.2, -363.2, 0), (v.Results.ReservedUsd, v.Results.MonthCountedUsd, v.Realized)); Assert.Single(v.Results.Reserves);
+    }
+
+    [Fact]
+    public void Reserva_y_realizado_no_se_mezclan_y_la_reserva_se_libera_al_cargar_el_resultado()
+    {
+        PaperPosition Closed(string id, double? pnl, int daysAgo) { var o = Position(Now.AddDays(-30)); return o with { Position = o.Position with { PositionId = id, Status = "CLOSED", ExitAt = Now.AddDays(-daysAgo), RealizedPnl = pnl } }; }
+        var book = new PaperBook { Closed = new() { Closed("gana", 80, 5), Closed("vieja", -200, 45), Closed("sin", null, 2), Closed("sin-vieja", null, 40) } };
+        var r = PaperAccount.Results(book, Now);
+        Assert.Equal((-120, 2, false), (r.RealizedUsd, r.RealizedCloses, r.Complete)); Assert.Equal(726.4, r.ReservedUsd); Assert.Equal(new[] { "sin", "sin-vieja" }, r.Reserves.Select(x => x.PositionId));
+        Assert.Equal((80, 363.2, -283.2), (r.MonthRealizedUsd, r.MonthReservedUsd, r.MonthCountedUsd));
+        r = PaperAccount.Results(book with { Closed = book.Closed.Select(c => c.Position.RealizedPnl == null ? c with { Position = c.Position with { RealizedPnl = -50 } } : c).ToList() }, Now);
+        Assert.True(r.Complete); Assert.Equal((0, -220, 30), (r.ReservedUsd, r.RealizedUsd, r.MonthCountedUsd));
     }
 
     [Fact]

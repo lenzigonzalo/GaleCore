@@ -84,6 +84,16 @@ public record PaperBook
     public List<string> EntryDates { get; init; } = new();
 }
 
+/// <summary>Una operación cerrada cuyo resultado todavía no se conoce, y lo que se reserva por ella.</summary>
+public record PaperReserve(string PositionId, DateTime? ClosedAt, double ReservedUsd, string Reason, bool Estimated);
+
+/// <summary>
+/// Dos cosas que nunca se suman a la vista sin decirlo: lo realizado, que es dinero, y lo reservado, que es la pérdida máxima de los cierres sin
+/// resultado. El freno mensual usa <c>MonthCountedUsd</c>: lo realizado menos lo reservado en 30 días.
+/// </summary>
+public record PaperResults(double RealizedUsd, int RealizedCloses, bool Complete, double ReservedUsd, List<PaperReserve> Reserves,
+    double MonthRealizedUsd, double MonthReservedUsd, double MonthCountedUsd, double MonthLimitUsd);
+
 /// <summary>Límites del ciclo, aprobados por el owner el 24/12/2026 (USD 500 por operación, una posición) o más estrictos.</summary>
 public static class PaperLimits
 {
