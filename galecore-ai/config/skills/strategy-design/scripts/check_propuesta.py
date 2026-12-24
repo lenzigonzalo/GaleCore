@@ -2,7 +2,8 @@
 
 Entra por stdin un JSON con las estructuras de la propuesta; trae de GaleCore la cadena (market_data.option_chains) y la
 cotización de cada pata (market_data.quote, símbolo streamer). Sólo lee: no consulta otras fuentes ni toca la cuenta.
-Imprime JSON; `ok` es false si algún número no coincide o una estructura no tiene cotización usable.
+Imprime JSON; `ok` es false si algún número no coincide, si una estructura no tiene cotización usable o si su riesgo máximo
+no se puede verificar (vencimientos distintos, pérdida sin tope, riesgo sin declarar): lo no verificable nunca se aprueba.
 
 Entrada:
   {"underlying": "SPY", "structures": [{"id": "A", "legs": [{"expiration": "2026-11-20", "strike": 700,
@@ -12,6 +13,7 @@ Para pruebas sin red: --chain <cadena.json> --quotes <{streamer: {bidPrice, askP
 """
 import argparse
 import json
+import math
 import subprocess
 import sys
 import tempfile
@@ -86,6 +88,9 @@ def row(field, declared, galecore_value, ok):
 
 def check_structure(s, chain, get_quote):
     out = {'id': s['id'], 'filas': [], 'ok': False, 'motivo': None}
+    if why := malformed(s):
+        out['motivo'] = f'sin propuesta: {why}'
+        return out
     if len({leg.get('qty', 1) for leg in s['legs']}) > 1:   # el precio por spread no se puede comparar con patas de distinta cantidad
         out['motivo'] = 'sin propuesta: cantidades distintas entre patas, no se verifica'
         return out
@@ -117,14 +122,15 @@ def check_structure(s, chain, get_quote):
     out['corregidos'] = {} if credit_ok else {real_kind: round(abs(expected), 2)}
     if not kind_ok:
         out['corregidos']['tipo'] = real_kind   # las patas dadas cobran o pagan al revés de lo declarado
-    risk = max_risk(s, real_kind, abs(net) if credit_ok else abs(expected))   # el riesgo sigue al precio declarado si es válido
+    risk, why = max_risk(s, net if credit_ok else expected)   # el riesgo sigue al precio declarado si es válido
+    declared = s.get('max_risk_usd')
     if risk is None:
-        out['filas'].append({'campo': 'riesgo máximo', 'declarado': s.get('max_risk_usd'), 'galecore': None,
-                             'estado': 'no verificable (sólo verticales de dos patas con la misma cantidad)'})
-        risk_ok = True
+        out['filas'].append({'campo': 'riesgo máximo', 'declarado': declared, 'galecore': None, 'estado': f'no verificable: {why}'})
+        out['motivo'] = f'sin propuesta: riesgo máximo no verificable ({why})'
+        risk_ok = False
     else:
-        risk_ok = abs(s['max_risk_usd'] - risk) <= RISK_TOL
-        out['filas'].append(row('riesgo máximo (USD)', s['max_risk_usd'], round(risk, 2), risk_ok))
+        risk_ok = number(declared) and abs(declared - risk) <= RISK_TOL
+        out['filas'].append(row('riesgo máximo (USD)', declared, round(risk, 2), risk_ok))
         if not risk_ok:
             out['corregidos']['riesgo'] = round(risk, 2)
     stamps = sorted(t for t in times if t)
@@ -134,21 +140,47 @@ def check_structure(s, chain, get_quote):
     return out
 
 
-def max_risk(s, kind, price):
+def number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def malformed(s):
+    """Por qué la estructura no se puede leer sin suponer nada, o None."""
+    if not s.get('legs'):
+        return 'sin patas'
+    for leg in s['legs']:
+        if leg.get('side') not in ('buy', 'sell') or leg.get('right') not in ('put', 'call'):
+            return f"pata no soportada: {leg.get('side')} {leg.get('right')}"
+        qty = leg.get('qty', 1)
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty <= 0:
+            return f'cantidad inválida: {qty}'
+    return None if number(s.get('price')) else 'sin precio declarado'
+
+
+def max_risk(s, net):
+    """(pérdida máxima al vencimiento en USD, None) o (None, motivo). `net` por spread: positivo cobra, negativo paga.
+
+    El resultado es lineal entre strikes: el peor caso está en 0, en un strike o, si quedan más calls vendidas que
+    compradas, no tiene tope.
+    """
     legs = s['legs']
-    if len(legs) != 2 or legs[0]['right'] != legs[1]['right'] or legs[0]['expiration'] != legs[1]['expiration'] \
-            or {legs[0]['side'], legs[1]['side']} != {'sell', 'buy'}:
-        return None
-    qty = legs[0].get('qty', 1)
-    if kind == 'debit':
-        return price * 100 * qty
-    width = abs(float(legs[0]['strike']) - float(legs[1]['strike']))
-    return (width - price) * 100 * qty
+    if len({leg['expiration'] for leg in legs}) != 1:
+        return None, 'patas de distinto vencimiento'
+    sign = {'buy': 1, 'sell': -1}
+    if sum(sign[leg['side']] for leg in legs if leg['right'] == 'call') < 0:
+        return None, 'pérdida sin tope: más calls vendidas que compradas'
+
+    def value(spot):
+        return sum(sign[leg['side']] * max(0.0, spot - float(leg['strike']) if leg['right'] == 'call' else float(leg['strike']) - spot)
+                   for leg in legs)
+
+    worst = min(value(spot) for spot in {0.0, *(float(leg['strike']) for leg in legs)})
+    return max(0.0, -(worst + net)) * 100 * legs[0].get('qty', 1), None
 
 
 def run(payload, chain, get_quote, now):
     structures = [check_structure(s, chain, get_quote) for s in payload['structures']]
-    return {'ok': all(s['ok'] for s in structures), 'estructuras': structures,
+    return {'ok': bool(structures) and all(s['ok'] for s in structures), 'estructuras': structures,
             'hora_consulta_ny': now.astimezone(NY).strftime('%Y-%m-%d %H:%M:%S'), 'mercado_abierto': market_open(now),
             'faltantes': [{'id': s['id'], 'motivo': s['motivo']} for s in structures if s['motivo']]}
 

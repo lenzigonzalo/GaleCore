@@ -3,6 +3,8 @@ import importlib.util
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[2] / "config" / "skills" / "strategy-design" / "scripts" / "check_propuesta.py"
 spec = importlib.util.spec_from_file_location("check_propuesta", SCRIPT)
 cp = importlib.util.module_from_spec(spec)
@@ -80,3 +82,76 @@ def test_cantidades_distintas_no_se_confirman():
     payload["structures"][0]["legs"][1]["qty"] = 2   # 1 vendido contra 2 comprados: el crédito declarado no se puede confirmar
     out = check(payload)
     assert not out["ok"] and "cantidades distintas" in out["faltantes"][0]["motivo"]
+
+
+# ── BF-0037: el riesgo se verifica en cualquier estructura de un vencimiento, y lo no verificable nunca da ok ──
+
+NEAR, FAR = "2027-01-15", "2027-01-29"
+MARKS = {("put", 690): 3.00, ("put", 710): 6.50, ("call", 750): 4.20, ("call", 770): 1.10, ("put", 730): 12.00, ("call", 730): 13.00}
+CHAIN4 = {"expirations": [{"expirationDate": e, "strikes": [
+    {"strikePrice": str(k), "putStreamerSymbol": f"{e}P{k}", "callStreamerSymbol": f"{e}C{k}"}
+    for k in (690, 710, 730, 750, 770)]} for e in (NEAR, FAR)]}
+QUOTES4 = {f"{e}{right[0].upper()}{k}": {"bidPrice": m - 0.05, "askPrice": m + 0.05, "retrieved_at": "2026-12-28T15:00:00+00:00"}
+           for e in (NEAR, FAR) for (right, k), m in MARKS.items()}
+
+
+def structure(legs, kind, price, risk, qty=1):
+    return {"underlying": "SPY", "structures": [{"id": "A", "kind": kind, "price": price, "fill": "mid", "max_risk_usd": risk,
+            "legs": [{"side": s, "right": r, "strike": k, "expiration": e, "qty": qty} for s, r, k, e in legs]}]}
+
+
+def check4(payload):
+    return cp.run(payload, CHAIN4, QUOTES4.get, datetime(2026, 12, 28, 15, 0, tzinfo=UTC))
+
+
+def condor(outer, inner, exp=NEAR):
+    return [(inner, "put", 710, exp), (outer, "put", 690, exp), (inner, "call", 750, exp), (outer, "call", 770, exp)]
+
+
+# medio: 6,50 − 3,00 + 4,20 − 1,10 = 6,60 por spread, alas de 20
+@pytest.mark.parametrize("legs, kind, price, risk, qty", [
+    ([("buy", "put", 710, NEAR), ("sell", "put", 690, NEAR)], "debit", 3.50, 350, 1),
+    ([("sell", "put", 710, NEAR), ("buy", "put", 690, NEAR)], "credit", 3.50, 1650, 1),
+    ([("sell", "call", 750, NEAR), ("buy", "call", 770, NEAR)], "credit", 3.10, 1690, 1),
+    (condor("sell", "buy"), "debit", 6.60, 660, 1),        # iron condor comprado: arriesga lo que paga
+    (condor("buy", "sell"), "credit", 6.60, 1340, 1),      # vendido: un ala menos el crédito, no las dos
+    (condor("buy", "sell"), "credit", 6.60, 2680, 2),
+    ([("buy", "put", 730, NEAR), ("buy", "call", 730, NEAR)], "debit", 25.00, 2500, 1),
+])
+def test_riesgo_de_dos_y_cuatro_patas_se_calcula_y_se_exige(legs, kind, price, risk, qty):
+    assert check4(structure(legs, kind, price, risk, qty))["ok"]
+    wrong = check4(structure(legs, kind, price, risk - 100, qty))
+    assert not wrong["ok"] and wrong["estructuras"][0]["corregidos"]["riesgo"] == risk
+
+
+@pytest.mark.parametrize("legs, kind, price, why", [
+    ([("sell", "call", 750, NEAR)], "credit", 4.20, "sin tope"),
+    ([("sell", "put", 730, NEAR), ("sell", "call", 730, NEAR)], "credit", 25.00, "sin tope"),
+    ([("sell", "put", 710, NEAR), ("buy", "put", 690, FAR)], "credit", 3.50, "distinto vencimiento"),
+    (condor("buy", "sell")[:2] + condor("buy", "sell", FAR)[2:], "credit", 6.60, "distinto vencimiento"),
+])
+def test_un_riesgo_no_verificable_nunca_da_ok(legs, kind, price, why):
+    out = check4(structure(legs, kind, price, 500))
+    s = out["estructuras"][0]
+    assert not out["ok"] and not s["ok"]
+    assert why in out["faltantes"][0]["motivo"]
+    assert s["filas"][-1]["campo"] == "riesgo máximo" and s["filas"][-1]["galecore"] is None
+
+
+@pytest.mark.parametrize("risk", [None, float("nan"), "660"])
+def test_un_riesgo_sin_declarar_no_da_ok_y_se_informa_el_calculado(risk):
+    out = check4(structure(condor("sell", "buy"), "debit", 6.60, risk))
+    assert not out["ok"] and out["estructuras"][0]["corregidos"]["riesgo"] == 660
+
+
+@pytest.mark.parametrize("change", [{"side": "short"}, {"right": "stock"}, {"qty": 0}, {"qty": -1}, {"qty": 1.5}])
+def test_una_pata_no_soportada_no_se_interpreta(change):
+    payload = structure(condor("sell", "buy"), "debit", 6.60, 660)
+    payload["structures"][0]["legs"][0].update(change)
+    out = check4(payload)
+    assert not out["ok"] and out["faltantes"]
+
+
+def test_sin_estructuras_o_sin_patas_no_hay_ok():
+    assert not check4({"underlying": "SPY", "structures": []})["ok"]
+    assert not check4(structure([], "debit", 1.0, 100))["ok"]
