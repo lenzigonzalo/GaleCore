@@ -13,6 +13,7 @@ namespace DataFeed.Application.Data.Tastytrade.OptionChains
             // Mapeo principal Item -> OptionChainsResponse
             CreateMap<Item, OptionChainsResponse>()
                 .ForMember(dest => dest.Symbol, opt => opt.MapFrom(src => src.UnderlyingSymbol))
+                .ForMember(dest => dest.SharesPerContract, opt => opt.MapFrom(src => src.SharesPerContract))
                 .ForMember(dest => dest.expirations, opt => opt.MapFrom(src => src.expirations));
 
             // Mapeos explícitos para tipos anidados

@@ -1,6 +1,15 @@
 # Qué cambió en cada versión de strategy_design y qué feedback lo originó (GC-AI-0016). La más nueva primero.
 skill_id: strategy_design
 versions:
+  - version: "2.9.1"
+    date: 2026-12-23
+    changes: >
+      BF-0037: check_propuesta calcula el riesgo máximo de cualquier estructura de un solo vencimiento (también cuatro patas) y
+      lo que no se puede verificar nunca sale ok; antes un iron condor pasaba con el riesgo
+      declarado sin controlar. Exige las acciones por contrato, que ahora informa la cadena. BF-0039: tampoco sale ok una
+      cotización sin hora de mercado, futura o vieja (15 min con el mercado abierto;
+      cerrado, de la última rueda); la API anota cuándo recibió cada precio (`receivedAt`).
+    feedback: []
   - version: "2.9.0"
     date: 2026-12-23
     changes: >

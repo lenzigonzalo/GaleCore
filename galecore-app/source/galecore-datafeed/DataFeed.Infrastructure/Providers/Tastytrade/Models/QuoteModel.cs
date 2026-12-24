@@ -32,6 +32,10 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade.Models
         [JsonProperty("eventTime")]
         public long EventTime { get; set; }
 
+        /// <summary>Epoch ms en que GaleCore recibió este precio; 0 = sin dato (BF-0039).</summary>
+        [JsonProperty("receivedAt")]
+        public long ReceivedAt { get; set; }
+
         [JsonProperty("sequence")]
         public long Sequence { get; set; }
 
