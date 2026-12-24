@@ -167,7 +167,8 @@ Las estrategias son ciudadanos de primera, no parte del núcleo. Hoy hay dos: **
     `RulesJsonTests.cs` (config de app: `strategies[]` completo, prefijo ↔ rutas ↔ carpeta,
     nodo `monitor`, y que no vuelvan a entrar nodos de estrategia), `RpfRulesJsonTests.cs` y
     `GexRulesJsonTests.cs`. Correr: `dotnet test DataFeed.Tests/DataFeed.Tests.csproj`.
-  * CI: `.github/workflows/ci.yml` corre restore + build (Release) + test en cada push/PR a master.
+  * CI: `.github/workflows/ci.yml` corre en cada PR a `development` sólo la parte que cambió (app, ai o monitor;
+    documentos, ninguna) y en el PR a `main`, todo. Al mergear no se repite (WS-0152).
 
 - Origen de datos
   El principal origen de datos actualmente es la api de Tastytrade, cuya documentación esta disponible en https://developer.tastytrade.com/
