@@ -87,7 +87,7 @@ def row(field, declared, galecore_value, ok):
 
 
 def check_structure(s, chain, get_quote):
-    out = {'id': s['id'], 'filas': [], 'ok': False, 'motivo': None}
+    out = {'id': s.get('id'), 'filas': [], 'ok': False, 'motivo': None}
     if why := malformed(s):
         out['motivo'] = f'sin propuesta: {why}'
         return out

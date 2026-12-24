@@ -199,3 +199,11 @@ def test_sin_las_acciones_por_contrato_el_riesgo_no_se_verifica(shares):
 def test_un_riesgo_negativo_no_pasa_por_la_tolerancia():
     flat = {".SPY261120P700": {"bidPrice": 4.995, "askPrice": 4.995}, ".SPY261120P695": {"bidPrice": 0.001, "askPrice": 0.001}}
     assert not check(spread(price=4.994, risk=-0.4), flat)["ok"]
+
+
+def test_una_estructura_sin_id_no_corta_el_chequeo_de_las_demas():
+    payload = structure(condor("buy", "sell"), "credit", 6.60, 1340)
+    bad = {**payload["structures"][0], "max_risk_usd": 500}
+    del bad["id"]
+    out = check4({**payload, "structures": [bad, *payload["structures"]]})
+    assert not out["ok"] and [s["ok"] for s in out["estructuras"]] == [False, True]
