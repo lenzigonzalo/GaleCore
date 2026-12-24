@@ -180,7 +180,8 @@ public class TradeAdjustmentsTests
     }
     private sealed class NoCandles : IDxLinkStreamingService
     {
-        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => Task.FromResult<IReadOnlyList<JObject>>(new List<JObject>());
+        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => Task.FromResult<IReadOnlyList<JObject>>(Items);
+        public static List<JObject> Items = new();
         public Task SubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
         public Task UnsubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
         public Task SubscribeBatchAsync(IEnumerable<string> symbols, string[] eventTypes) => throw new NotSupportedException();
@@ -224,6 +225,24 @@ public class TradeAdjustmentsTests
             Assert.Contains("29.77676", await File.ReadAllTextAsync(Path.Combine(dir, "history", "daily.json")));
             Assert.True(File.Exists(Path.Combine(dir, "history", "dividends.json")));
         });
+    }
+
+    [Fact]
+    public async Task Para_liquidar_la_vela_tiene_que_haber_llegado_despues_de_su_rueda()
+    {
+        Func<string, CancellationToken, Task<List<DividendHistoryItem>>> none = (s, _) => Task.FromResult(TradeAdjustments.NoDistributions.Contains(s) ? new() : Paid("2023-01-03", 0.5));
+        // DXLink no contesta: lo guardado se muestra, pero no se sabe si es de media rueda.
+        await WithMarket(none, async (market, _, _, day) => { await market.BarsAsync(CancellationToken.None); Assert.False(market.ReadAfterSession(day)); });
+        try
+        {
+            await WithMarket(none, async (market, _, _, day) =>
+            {
+                JObject Candle(string d) => new() { ["eventSymbol"] = "SPY{=d}", ["time"] = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Parse(d), DateTimeKind.Utc)).ToUnixTimeMilliseconds(), ["open"] = 30, ["high"] = 31, ["low"] = 29, ["close"] = 30.2, ["volume"] = 1 };
+                var today = TradeMarket.TodayNy(DateTime.UtcNow).ToString("yyyy-MM-dd"); NoCandles.Items = new() { Candle(day), Candle(today) };
+                await market.BarsAsync(CancellationToken.None); Assert.True(market.ReadAfterSession(day)); Assert.False(market.ReadAfterSession(today));
+            });
+        }
+        finally { NoCandles.Items = new(); }
     }
 
     [Fact]

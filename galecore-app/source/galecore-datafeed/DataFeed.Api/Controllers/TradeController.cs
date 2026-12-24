@@ -151,6 +151,11 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     [HttpPost("Paper/Closed/{positionId}/Price")]
     public Task<IActionResult> PaperClosedPrice(string positionId, [FromBody] PriceBody b, CancellationToken ct) => Run(async () => { await paper.PriceCloseAsync(positionId, b.Debit, CancellationToken.None, b.PnlUsd, b.Note, b.Confirm); return await paper.ViewAsync(ct); }, true);
 
+    /// <summary>Carga el cierre de SPY verificado de un vencimiento simulado que quedó pendiente.</summary>
+    [HttpPost("Paper/Settlement/Verify")]
+    public Task<IActionResult> PaperVerifySettlement([FromBody] SettlementBody b, CancellationToken ct) => Run(async () => { await paper.VerifySettlementAsync(b.SpyClose, b.Source, CancellationToken.None, b.Confirm); return await paper.ViewAsync(ct); }, true);
+    public record SettlementBody(double SpyClose, string Source, bool Confirm = false);
+
     /// <summary>El trader revisó una inconsistencia con la cuenta. No se levanta si la cuenta no coincide.</summary>
     [HttpPost("Paper/Unblock")]
     public Task<IActionResult> PaperUnblock([FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] UnblockBody? b, CancellationToken ct) => Run(async () => { await paper.UnblockAsync(CancellationToken.None, b?.ResultMissing, b?.PnlUsd, b?.Note, b?.Confirm ?? false); return await paper.ViewAsync(ct); }, true);

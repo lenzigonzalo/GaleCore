@@ -1,5 +1,6 @@
 using DataFeed.Application.App.Runtime;
 using DataFeed.Application.App.Runtime.Contracts;
+using DataFeed.Application.App.Shared;
 
 namespace DataFeed.Application.App.Trade;
 
@@ -113,6 +114,35 @@ public static class PaperAccount
             else if (call && ex <= expiration && ex.DayNumber - today.DayNumber <= 5 && time <= AssumedDividend) alerts.Add(new("dividendo_" + leg, "alta", $"SPY suele pagar dividendo el {ex:dd/MM}: la {leg} vendida puede ser asignada el día antes."));
         }
         return alerts;
+    }
+
+    /// <summary>El cierre de SPY con que se liquida un vencimiento, o por qué no sirve. <c>Reason</c> null: es confiable.</summary>
+    public record SettlementPrice(double? Close, double? Seen, string? Reason, string Detail);
+
+    /// <summary>
+    /// Sólo sirve un cierre sin ninguna duda. SPY tiene su fecha ex el tercer viernes del último mes del trimestre (52 de 52 desde 2014, corrida un día por
+    /// feriado): si venció la víspera y ninguna fuente informó la distribución, el cierre puede venir restado sin que se note.
+    /// </summary>
+    public static SettlementPrice PriceFor(IReadOnlyList<DailyBar>? spy, string expiration, bool readAfter = true)
+    {
+        if (spy?.FirstOrDefault(x => x.Date == expiration) is not { } bar) return new(null, null, "sin_cierre", "Venció y falta el cierre de SPY de esa fecha.");
+        SettlementPrice No(string reason, string why) => new(null, bar.Close, reason, $"Venció y el cierre de SPY de esa fecha no está verificado: {why}.");
+        if (!readAfter) return No("lectura_vieja", "la última lectura es anterior a que terminara esa rueda");
+        if (bar.Doubtful) return No("cierre_en_duda", "no cierra con los precios de su propia rueda");
+        if (bar.Unconfirmed) return No("sin_confirmar", "no se pudo confirmar si hubo una distribución");
+        var day = DateOnly.ParseExact(expiration, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture); var ex = NextExDividend(day);
+        while (NyseCalendar.Kind(ex) == NyseDay.Closed) ex = ex.AddDays(-1);
+        if (ex > day && TradeAdjustments.Adjacent(expiration, ex.ToString("yyyy-MM-dd")) && !spy.Any(x => x.Dividend > 0 && x.Date == ex.ToString("yyyy-MM-dd")))
+            return No("falta_distribucion", $"era víspera de la fecha ex habitual ({ex:dd/MM}) y la distribución todavía no figura");
+        return new(bar.Close, bar.Close, null, "");
+    }
+
+    /// <summary>Con la bolsa abierta: seis intentos, uno por hora; después uno por rueda, cinco más. Si no alcanza, queda para el trader y no despierta más.</summary>
+    public static DateTime? NextSettlementCheck(int checks, DateTime now)
+    {
+        if (checks >= 11) return null;
+        var hour = now.AddHours(1);
+        return checks < 6 && TradeMarket.Phase(hour) == "abierto" ? hour : TradeMarket.NextOpen(now);
     }
 
     /// <summary>

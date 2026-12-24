@@ -83,7 +83,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         string? T(PaperTicket? t) => t == null ? null : $"{t.Kind} {t.Id[..Math.Min(8, t.Id.Length)]} límite {t.Structure.Credit:0.00}";
         On("preparada", T(a.Ticket), T(b.Ticket));
         On("orden", a.Pending is { } p ? $"{p.Kind} {p.Ref} {p.State} límite {p.Structure.Credit:0.00}" : null, b.Pending is { } q ? $"{q.Kind} {q.Ref} {q.State} límite {q.Structure.Credit:0.00}" : null);
-        On("posición", a.Open?.Position.PositionId, b.Open?.Position.PositionId); if (a.Open != null && b.Open != null) On("entrada", $"{a.Open.Position.EntryCredit:0.00##}", $"{b.Open.Position.EntryCredit:0.00##}"); On("cuenta", a.AccountState, b.AccountState); On("bloqueo", a.Blocked?.State, b.Blocked?.State);
+        On("posición", a.Open?.Position.PositionId, b.Open?.Position.PositionId); if (a.Open != null && b.Open != null) On("entrada", $"{a.Open.Position.EntryCredit:0.00##}", $"{b.Open.Position.EntryCredit:0.00##}"); On("cuenta", a.AccountState, b.AccountState); On("bloqueo", a.Blocked?.State, b.Blocked?.State); On("liquidación", a.Open?.Settlement?.Reason, b.Open?.Settlement?.Reason);
         foreach (var c in b.Closed)
         {
             var was = a.Closed.FirstOrDefault(o => o.Position.PositionId == c.Position.PositionId);
@@ -126,6 +126,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     {
         bool open = TradeMarket.Phase(now) == "abierto"; var today = TradeMarket.TodayNy(now); DateTime? due = null;
         if (b.Pending != null) due = open ? lastRun.AddMinutes(1) : TradeMarket.Phase(now) == "después" && now < TradeMarket.Utc(today, TradeMarket.CloseNy(today)).AddHours(1) ? lastRun.AddMinutes(5) : TradeMarket.NextOpen(now);
+        else if (b.Open?.Settlement is { State: SettlementHold.Pending } hold) due = hold.NextCheckAt is not { } check ? null : open ? check : TradeMarket.NextOpen(now) is { } reopen && reopen > check ? reopen : check;
         else if (b.Open != null) due = open ? lastRun.AddMinutes(5) : TradeMarket.NextOpen(now);
         else if (b.Enabled)
         {
@@ -188,7 +189,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var account = PaperAccount.Compare(b, await Broker(b).AccountAsync(ct), now);
         string? noPrices = _pricesFailedAt is DateTime failed && now - failed < TimeSpan.FromMinutes(2) ? PricesDown : null; var events = Events();
         string? readOnly = files.Root != null && !Owns() ? NotOwner : null;
-        string? entry = readOnly ?? b.Blocked?.Detail ?? (Unpriced(b) > 0 ? "Hay un cierre sin precio cargado." : !active.Ready ? $"{active.Name}: {active.Detail}." : !account.Ok ? account.Detail : b.Pending != null ? "Hay una orden en curso." : b.Open != null ? "Ya hay una posición abierta." : noPrices);
+        string? entry = readOnly ?? b.Blocked?.Detail ?? SettlementPending(b) ?? (Unpriced(b) > 0 ? "Hay un cierre sin precio cargado." : !active.Ready ? $"{active.Name}: {active.Detail}." : !account.Ok ? account.Detail : b.Pending != null ? "Hay una orden en curso." : b.Open != null ? "Ya hay una posición abierta." : noPrices);
         if (b.Ticket is { } ticket) b = b with { Ticket = PaperAccount.AsOf(ticket, now) };
         var openState = b.Open is { } o ? PaperAccount.OpenState(o, b, active, account, phase, now, noPrices) : null;
         return new(b, status, events, Math.Round(b.Closed.Sum(c => c.Position.RealizedPnl ?? 0), 2), phase, b.Enabled ? next : null,
@@ -196,6 +197,10 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             account, b.Ticket is { } t ? PaperAccount.TicketState(t, b, active, account, phase, now) : null, openState,
             Unpriced(b), readOnly, entry, PaperAccount.Capabilities(b, active, account, openState, entry, phase, readOnly), Process(b, events));
     }
+
+    /// <summary>Mientras haya una liquidación sin verificar no entra nada nuevo: no se sabe cuánto se ganó o perdió.</summary>
+    private static string? SettlementPending(PaperBook b) => b.Open?.Settlement is { State: SettlementHold.Pending } h ? "Liquidación pendiente de verificación. " + h.Detail
+        : b.Closed.FirstOrDefault(c => c.Position.RealizedPnl == null && c.Settlement?.State == SettlementHold.PendingBroker)?.Settlement!.Detail;
 
     private static int Unpriced(PaperBook b) => b.Closed.Count(c => c.Position.RealizedPnl == null);
 
@@ -456,6 +461,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             new("Ganancia posible", v.MaxGain is not double g || g > v.Costs * 2, v.MaxGain is double gg ? $"hasta {gg:0} USD contra {v.Costs:0.00} de costos" : "sin tope"),
             new("Una sola posición", b.Open == null && b.Pending == null, b.Open == null && b.Pending == null ? "no hay otra abierta" : "ya hay una posición u orden viva"),
             new("Sin inconsistencias", b.Blocked == null, b.Blocked == null ? "ninguna pendiente de revisar" : b.Blocked.Detail),
+            new("Liquidación verificada", SettlementPending(b) == null, SettlementPending(b) ?? "ninguna pendiente"),
             new("Resultados completos", Unpriced(b) == 0, Unpriced(b) == 0 ? "todos los cierres tienen precio" : "hay un cierre sin precio cargado"),
             new("Una entrada por día", b.EntryDates.Count(d => d == today) < PaperLimits.EntriesPerDay, $"{b.EntryDates.Count(d => d == today)} hoy"),
             new("Pérdida del mes", month > -PaperLimits.MonthlyLossUsd, $"{month:0} USD en 30 días, freno en −{PaperLimits.MonthlyLossUsd:0}"),
@@ -543,6 +549,58 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         await ApplyAsync(run, o, r);
     }
 
+    /// <summary>
+    /// Simulado y sin un cierre confiable: la posición sigue abierta, con su riesgo y sin resultado, hasta que el dato se confirme solo o el trader lo
+    /// verifique (<see cref="VerifySettlementAsync"/>). Se anota al empezar y cuando cambia el motivo.
+    /// </summary>
+    private void Hold(string run, PaperPosition open, PaperAccount.SettlementPrice price, int dte, bool manual)
+    {
+        var now = Now; var was = open.Settlement; int checks = (was?.Checks ?? 0) + (manual && was != null ? 0 : 1);
+        var next = PaperAccount.NextSettlementCheck(checks, now);
+        var hold = new SettlementHold(SettlementHold.Pending, price.Reason!, price.Detail, was?.Since ?? now, now, checks) { SeenClose = price.Seen, NextCheckAt = next };
+        if (manual || was?.Reason != hold.Reason) Log(run, "Seguimiento", "stop", "Liquidación pendiente de verificación", $"{price.Detail} No se registra resultado, el riesgo sigue ocupado y no se abre nada nuevo.", position: open.Position.PositionId);
+        if (next == null && was?.NextCheckAt != null) Log(run, "Seguimiento", "stop", "La liquidación espera al trader", "Se dejó de reintentar sola: hay que cargar el cierre de SPY verificado.", position: open.Position.PositionId);
+        Save(Book() with { Ticket = null, Open = open with { Settlement = hold, Position = open.Position with { CurrentDte = dte, UnrealizedPnl = null, ValuationProblems = new() { "liquidación pendiente de verificación" }, UpdatedAt = now } } });
+    }
+
+    /// <summary>Cierra una vencida. Con resultado queda verificada; en IBKR queda pendiente del que figura en TWS, y mientras tanto cuenta como pérdida máxima.</summary>
+    private void Settled(string run, PaperPosition open, double? debit, string detail, string? evidence, DateTime now)
+    {
+        var b = Book(); var was = open.Settlement;
+        var closed = Closed(open, debit, ShadowFillSimulator.ExpirationReason, now); bool known = closed.RealizedPnl != null;
+        // «Verificada» sin nada previo no aporta: sólo se guarda si estuvo pendiente o si queda pendiente.
+        var mark = known ? was == null ? null : was with { State = SettlementHold.Verified, ResolvedAt = now, NextCheckAt = null, Evidence = evidence }
+            : new SettlementHold(SettlementHold.PendingBroker, "resultado_de_tws", "Venció y falta el resultado que figura en TWS.", was?.Since ?? now, now, was?.Checks ?? 0);
+        Save(b with { Open = null, Ticket = null, AccountState = null, Closed = b.Closed.Append(open with { Position = closed, Settlement = mark }).TakeLast(500).ToList() });
+        Log(run, "Cierre", known ? "ok" : "stop", closed.RealizedPnl is double end ? $"Venció: {end:+0.00;−0.00} USD" : "Venció, sin resultado", detail, position: closed.PositionId);
+    }
+
+    /// <summary>
+    /// El trader verificó en otra fuente el cierre de SPY del vencimiento. Sólo para el simulado: en IBKR manda lo que diga el bróker. Si no cabe en la rueda
+    /// de esa fecha, si no hay con qué contrastarlo o si es el mismo que quedó en duda, hay que confirmarlo aparte; nunca queda sin salida.
+    /// </summary>
+    public Task VerifySettlementAsync(double spyClose, string source, CancellationToken ct, bool confirm = false) => ActAsync("Verificar liquidación", async () =>
+    {
+        var b = Book(); var open = b.Open; var text = source?.Trim() ?? "";
+        if (open?.Settlement is not { State: SettlementHold.Pending }) throw new PracticeException("No hay una liquidación pendiente de verificación.");
+        if (Broker(b).NeedsConfirmation) throw new PracticeException("En IBKR el resultado sale de la cuenta, no de un cierre cargado a mano.");
+        if (text.Length is < 5 or > 300) throw new PracticeException("Indicá de dónde sale ese cierre.");
+        if (!double.IsFinite(spyClose) || spyClose <= 0) throw new PracticeException("El cierre no es válido.");
+        var expiration = open.Position.Legs[0].Expiration!; List<DailyBar>? spy = null;
+        try { (await market.BarsAsync(ct)).Bars.TryGetValue(TradeUniverse.Spy, out spy); } catch (Exception ex) when (!ct.IsCancellationRequested) { logger.LogWarning(ex, "Ciclo paper: sin velas para contrastar"); }
+        // La rueda más cercana acota un error de tipeo aunque falte la de esa fecha.
+        static int Day(string d) => DateOnly.Parse(d, System.Globalization.CultureInfo.InvariantCulture).DayNumber;
+        var near = spy?.Where(x => x.Close > 0).OrderBy(x => Math.Abs(Day(x.Date) - Day(expiration))).FirstOrDefault();
+        if (near != null && Math.Abs(spyClose / near.Close - 1) > 0.25) throw new PracticeException($"Está a más de 25 % del cierre del {near.Date} ({near.Close:0.00}): revisalo.");
+        var bar = near?.Date == expiration ? near : null;
+        string? doubt = bar == null ? "no hay vela de SPY de esa fecha para contrastarlo" : spyClose < bar.Low - 0.01 || spyClose > bar.High + 0.01 ? $"ese día SPY se movió entre {bar.Low:0.00} y {bar.High:0.00}"
+            : open.Settlement.SeenClose is double seen && Math.Abs(seen - spyClose) < 0.005 ? "es el mismo cierre que quedó en duda" : null;
+        if (doubt != null && !confirm) throw new PracticeException($"Revisalo y confirmalo: {doubt}.");
+        if (doubt != null) text += $" (confirmado aunque {doubt})";
+        var debit = OptionPayoff.Debit(open.Position.Legs.Select(l => (l.Side, l.Type, l.Strike)), spyClose);
+        Settled(NewRun(), open, debit, $"Cierre de SPY {spyClose:0.00}, verificado por el trader: {text}", $"{spyClose:0.00}: {text}", Now);
+    }, ct);
+
     private async Task ManageAsync(string run, bool manual, AccountCheck account, CancellationToken ct)
     {
         var b = Book(); var open = b.Open!; var p = open.Position; var now = Now;
@@ -550,18 +608,23 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         int dte = DateOnly.Parse(expiration, System.Globalization.CultureInfo.InvariantCulture).DayNumber - TradeMarket.TodayNy(now).DayNumber;
         if (dte < 0)
         {
-            var (bars, _, _) = await market.BarsAsync(ct);
-            // Venció con la PC apagada: se liquida con el cierre de SPY de esa fecha, nunca con el precio de hoy.
-            var (done, settled, detail) = PaperAccount.Settle(p, OfficialCloseOf(bars[TradeUniverse.Spy], expiration), account);
+            // Venció con la PC apagada: se liquida con el cierre de SPY de esa fecha, nunca con el precio de hoy, y sólo si ese cierre es confiable.
+            bool simulated = account.State == "no_aplica";
+            if (simulated && !manual && open.Settlement is { State: SettlementHold.Pending } waiting && !(waiting.NextCheckAt <= now)) return;
+            List<DailyBar>? spy = null;
+            try { (await market.BarsAsync(ct)).Bars.TryGetValue(TradeUniverse.Spy, out spy); }
+            catch (Exception ex) when (!ct.IsCancellationRequested) { logger.LogWarning(ex, "Ciclo paper: sin cierres para liquidar"); }
+            var price = PaperAccount.PriceFor(spy, expiration, market.ReadAfterSession(expiration));
+            if (simulated && price.Reason != null) { Hold(run, open, price, dte, manual); return; }
+            var (done, settled, detail) = PaperAccount.Settle(p, price.Close, account);
+            if (!simulated && price.Reason != null) detail += price.Seen is double seen ? $" El cierre de SPY que llega ({seen:0.00}) está en duda: no lo uses de referencia." : "";
             if (!done)
             {
                 if (manual || p.ValuationProblems?.FirstOrDefault() != detail) Log(run, "Seguimiento", "stop", "Venció y todavía no se puede liquidar", detail, position: p.PositionId);
                 Save(b with { Open = open with { Position = p with { CurrentDte = dte, ValuationProblems = new() { detail } } } });
                 return;
             }
-            var closed = Closed(open, settled, ShadowFillSimulator.ExpirationReason, now);
-            Save(b with { Open = null, Ticket = null, AccountState = null, Closed = b.Closed.Append(open with { Position = closed }).TakeLast(500).ToList() });
-            Log(run, "Cierre", settled == null ? "stop" : "ok", closed.RealizedPnl is double end ? $"Venció: {end:+0.00;−0.00} USD" : "Venció, sin resultado", detail, position: p.PositionId);
+            Settled(run, open, settled, detail, simulated ? "Cierre diario de SPY" : null, now);
             return;
         }
         var chain = await PricesAsync(() => market.LegsAsync(expiration, p.Legs.Select(l => l.Strike), ct));
@@ -615,6 +678,13 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var b = Book(); var c = b.Closed.FirstOrDefault(x => x.Position.PositionId == positionId) ?? throw new PracticeException("Esa operación no está cerrada.");
         if (c.Position.RealizedPnl != null) throw new PracticeException("Esa operación ya tiene resultado: no se cambia.");
         if ((debit == null) == (pnlUsd == null)) throw new PracticeException("Cargá el precio de cierre o el resultado en dólares, uno solo.");
+        // Una vencida en IBKR no tiene resultado definitivo mientras la cuenta muestre opciones, acciones de una asignación u órdenes, o no conteste.
+        if (c.Position.ExitReason == ShadowFillSimulator.ExpirationReason && c.Broker != SimulatedBroker.Id)
+        {
+            if (b.Broker != c.Broker) throw new PracticeException("Esa operación es de otro destino: volvé a elegirlo para reconciliarla.");
+            if (await ReconcileAsync(NewRun(), ct) is { Ok: false } off) throw new PracticeException("Todavía no se puede dar por cerrada: " + (off.State == "sin_confirmar" ? "conectá IBKR Paper y probá de nuevo. " : "dejá la cuenta sin opciones, acciones ni órdenes ajenas y probá de nuevo. ") + off.Detail);
+            b = Book();
+        }
         string text = note?.Trim() ?? ""; PaperPosition priced;
         if (debit is double at)
         {
@@ -626,6 +696,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         {
             priced = WithResult(c, pnlUsd, text, confirm);
         }
+        if (c.Settlement is { } pending) priced = priced with { Settlement = pending with { State = SettlementHold.Verified, ResolvedAt = Now, Evidence = "Cuenta de IBKR reconciliada y resultado de TWS cargado por el trader" } };
         Log(NewRun(), "Cierre", "ok", $"Resultado cargado por el trader: {priced.Position.RealizedPnl:+0.00;−0.00} USD", debit is double d ? $"Cerró a {d:0.00}." : text, position: positionId);
         Save(b with { Closed = b.Closed.Select(x => x.Position.PositionId == positionId ? priced : x).ToList() });
     }, ct);
@@ -711,6 +782,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     {
         var b = Book();
         if (b.Open == null) throw new PracticeException("No hay una posición abierta.");
+        if (b.Open.Settlement is { State: SettlementHold.Pending }) throw new PracticeException("Ya venció: falta verificar su liquidación.");
         if (b.Pending != null) throw new PracticeException("Hay una orden en curso: esperá su resultado.");
         if (TradeMarket.Phase(Now) != "abierto") throw new PracticeException("El mercado está cerrado: no hay precio para cerrar.");
         var run = NewRun(); var status = await Broker(b).StatusAsync(ct);
@@ -738,8 +810,6 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         }
         await SendAsync(run, "close", view, open.Thesis, open.Position.PositionId, reason, new(), ct);
     }
-
-    private static double? OfficialCloseOf(List<DailyBar> spy, string date) => spy.FirstOrDefault(x => x.Date == date)?.Close;
 
     private static string ExitName(string? r) => r switch
     {

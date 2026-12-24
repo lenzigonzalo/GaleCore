@@ -26,8 +26,26 @@ public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string 
     /// tanto ningún resultado se da por definitivo.
     /// </summary>
     public PaperOrder? EstimatedEntry { get; init; }
+    /// <summary>Venció y su resultado no está verificado, o cómo se verificó. Null: nunca hizo falta.</summary>
+    public SettlementHold? Settlement { get; init; }
     /// <summary>Por qué el resultado lo cargó el trader en dólares y no sale de un precio de cierre.</summary>
     public string? ResultNote { get; init; }
+}
+
+/// <summary>
+/// Liquidación pendiente de verificación (BF-0040). State: pendiente_de_verificacion (simulado: falta un cierre confiable de SPY; la posición sigue abierta y
+/// ocupa su riesgo), pendiente_de_broker (IBKR ya no la muestra y falta el resultado que figura en TWS), verificada. Reason: cierre_en_duda,
+/// sin_confirmar, falta_distribucion, sin_cierre, lectura_vieja, resultado_de_tws. <c>SeenClose</c> es el cierre que no se usó.
+/// </summary>
+public record SettlementHold(string State, string Reason, string Detail, DateTime Since, DateTime LastCheckAt, int Checks)
+{
+    public const string Pending = "pendiente_de_verificacion", PendingBroker = "pendiente_de_broker", Verified = "verificada";
+    public double? SeenClose { get; init; }
+    /// <summary>Cuándo se vuelve a mirar sola; null si ya sólo se revisa a pedido.</summary>
+    public DateTime? NextCheckAt { get; init; }
+    public DateTime? ResolvedAt { get; init; }
+    /// <summary>Con qué se verificó.</summary>
+    public string? Evidence { get; init; }
 }
 
 /// <summary>Orden enviada y todavía sin resultado definitivo. Mientras exista no se manda otra.</summary>

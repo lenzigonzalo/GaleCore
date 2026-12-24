@@ -88,7 +88,7 @@ public static class TradeAdjustments
     public static DailyBar WithOwnClose(DailyBar own, DailyBar market) => own with { Dividend = market.Dividend, Doubtful = false, Unconfirmed = market.Unconfirmed || market.Doubtful };
 
     /// <summary>Sin ruedas en el medio. En años que el calendario no cubre alcanza con que no falte más que un fin de semana largo.</summary>
-    private static bool Adjacent(string eve, string ex)
+    internal static bool Adjacent(string eve, string ex)
     {
         DateOnly D(string s) => DateOnly.ParseExact(s, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         var a = D(eve); var b = D(ex);
