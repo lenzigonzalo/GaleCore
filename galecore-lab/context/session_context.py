@@ -55,10 +55,20 @@ if not _LIGHT:
                         "--param", "ReleaseIds=50,10,46,53,54,9")}
 
 
+# BF-0038: un proveedor caído no se lleva el resto. Pasado el tope, lo que no contestó se corta y sale como no disponible;
+# el Lab descarta el script entero a los 60 s.
+_DEADLINE = time.monotonic() + 15
+
+
 class _Out:
     def __init__(self, proc):
-        self.stdout, self.stderr = proc.communicate()
-        self.returncode = proc.returncode
+        try:
+            self.stdout, self.stderr = proc.communicate(timeout=max(0.1, _DEADLINE - time.monotonic()))
+            self.returncode = proc.returncode
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            self.stdout, self.stderr, self.returncode = "", "sin respuesta a tiempo", 1
 
 
 _DONE = {}
