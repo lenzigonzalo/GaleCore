@@ -89,6 +89,9 @@ class Bridge:
         self.idle, self.last_try, self.cuts = False, None, 0
         if hasattr(ib, "errorEvent"): ib.errorEvent += self.on_error
         if hasattr(ib, "disconnectedEvent"): ib.disconnectedEvent += self.on_disconnect
+        self.fills_file = folder / "ibkr-fills.json"
+        for event in ("execDetailsEvent", "commissionReportEvent"):
+            if hasattr(ib, event): setattr(ib, event, getattr(ib, event).connect(lambda *_: self.keep_fills()))
 
     def on_disconnect(self): self.cuts += 1; self.nudge.set()
 
@@ -100,6 +103,25 @@ class Bridge:
         """TWS puede seguir abierto sin conexión con IBKR: la sesión local contesta, pero con datos viejos."""
         if code in LINK_LOST: self.link = False; self.cuts += 1; log.info("TWS perdió la conexión con IBKR")
         elif code in LINK_BACK: self.link = True; log.info("TWS recuperó la conexión con IBKR")
+
+    def keep_fills(self):
+        """
+        Cada pata ejecutada con su precio, hora y comisión: IBKR sólo las informa en el día. La comisión llega después; hasta entonces es null.
+        Es un registro aparte: si falla, no toca la orden. Sin número de cuenta.
+        """
+        try:
+            seen = [f for f in self.ib.fills() if f.contract.secType == "OPT" and f.execution.orderRef in self.ledger] if hasattr(self.ib, "fills") else []
+            if not seen: return
+            was = json.loads(self.fills_file.read_text("utf-8")) if self.fills_file.exists() else {}
+            now = dict(was)
+            for f in seen:
+                c, x, paid = f.contract, f.execution, f.commissionReport
+                fee = float(paid.commissionAndFees) if paid.execId and paid.commissionAndFees is not None else was.get(x.execId, {}).get("commission")
+                now[x.execId] = {"ref": x.orderRef, "execId": x.execId, "occ": f"{c.symbol:<6}{c.lastTradeDateOrContractMonth[2:8]}{c.right[:1]}{round(float(c.strike) * 1000):08d}",
+                                 "side": "SELL" if x.side == "SLD" else "BUY", "price": float(x.price), "quantity": float(x.shares), "executedAt": x.time.astimezone(timezone.utc).isoformat(),
+                                 "commission": fee, "currency": paid.currency or None}
+            if now != was: self.write_json(self.fills_file, now)
+        except Exception as e: log.warning("ejecuciones sin guardar: %s", type(e).__name__)
 
     # --- cuenta -----------------------------------------------------------------------------------------------------------------------
     def pinned(self) -> str | None:
@@ -132,7 +154,7 @@ class Bridge:
                     bad = self.check_account()
                     log.info("conectado a %s: %s", PAPER_PORTS[self.port], bad or "cuenta paper verificada")
                     if bad and "no es paper" in bad: self.ib.disconnect(); self.problem, refused = bad, True
-                    else: wait = 15
+                    else: wait = 15; self.keep_fills()   # al conectar IBKR vuelve a informar las del día
                 except Exception as e:
                     self.last_try = datetime.now(timezone.utc); self.problem = f"{PAPER_PORTS[self.port]} paper no está abierto o no tiene la API habilitada"
                     log.info("sin conexión: %s", type(e).__name__)
@@ -187,6 +209,7 @@ class Bridge:
         seen = self.cuts
         try: (held, shares), orders = await self.holdings(), await self.open_orders(); self.unbroken(seen)
         except Rejected as e: return {"known": False, "problem": str(e), "legs": [], "shares": 0, "orders": []}
+        self.keep_fills()   # una comisión que llegó tarde o tras reconectar
         return {"known": True, "problem": None, "shares": shares, "orders": [t.order.orderRef or "sin referencia" for t in orders],
                 "legs": [{"expiration": e, "right": r, "strike": k, "quantity": q} for (e, r, k), (q, _) in sorted(held.items())]}
 
@@ -197,10 +220,15 @@ class Bridge:
             with open(self.folder / "ibkr-orders-history.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "ref": ref, **{k: now.get(k) for k in ("state", "credit", "message", "altered", "doubt")}}, ensure_ascii=False) + "\n")
         self.ledger[ref] = now
-        tmp = self.ledger_file.with_suffix(".tmp")
+        self.write_json(self.ledger_file, self.ledger)
+
+    @staticmethod
+    def write_json(file: Path, value: dict):
+        """En disco antes de reemplazar: un corte deja el archivo anterior o el nuevo, nunca uno a medias."""
+        tmp = file.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.ledger, f, ensure_ascii=False, indent=1); f.flush(); os.fsync(f.fileno())
-        os.replace(tmp, self.ledger_file)
+            json.dump(value, f, ensure_ascii=False, indent=1); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, file)
 
     def view(self, ref: str) -> dict:
         e = self.ledger[ref]
@@ -360,7 +388,7 @@ class Bridge:
         """Tras un corte: ejecuciones de cada pata, órdenes vivas, órdenes terminadas y posiciones, en ese orden."""
         seen = self.cuts
         try:
-            fills = [f for f in await ask(self.ib.reqExecutionsAsync()) if f.execution.orderRef == ref]
+            fills = [f for f in await ask(self.ib.reqExecutionsAsync()) if f.execution.orderRef == ref]; self.keep_fills()
             if self.from_fills(ref, fills): return
             alive = next((t for t in await self.open_orders() if t.order.orderRef == ref), None)
             if alive is not None: self.read_trade(ref, alive); return
@@ -398,7 +426,7 @@ class Bridge:
         sent, seen = e and e.get("sentAt"), self.cuts
         if sent and datetime.now(timezone.utc) - datetime.fromisoformat(sent) < RESOLVE_AFTER: return stay("se envió hace menos de dos minutos: esperá")
         if any(t.order.orderRef == ref for t in await self.open_orders()): return stay("la orden sigue viva en IBKR: cancelala")
-        fills = [f for f in await ask(self.ib.reqExecutionsAsync()) if f.execution.orderRef == ref]
+        fills = [f for f in await ask(self.ib.reqExecutionsAsync()) if f.execution.orderRef == ref]; self.keep_fills()
         held, shares = await self.holdings(); self.unbroken(seen)
         if shares: return stay(f"la cuenta tiene {shares:g} acciones de SPY: revisalo en TWS")
         if e is None:

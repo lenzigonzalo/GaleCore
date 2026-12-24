@@ -1,5 +1,6 @@
 """Pruebas del puente con un IBKR de mentira. No abre ninguna conexión: python -m unittest test_bridge"""
 import asyncio, json, tempfile, unittest
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -434,6 +435,31 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
     async def test_una_parcial_no_pierde_la_marca(self):
         ib, b = await self.working(); b.save(REF, state="partial"); ib._trades = ib.completed = [self.echo("Cancelled")]
         self.assertEqual((await b.refresh(REF))["state"], "partial"); b.ledger[REF]["sentAt"] = "2026-12-24T12:00:00+00:00"; self.assertIn("una parte", (await b.resolve(REF))["doubt"])
+
+    # --- ejecuciones por pata ---
+    def fill(self, right="P", strike=700, side="SLD", fee=None, exec_id="0001.01", ref=REF, sec="OPT"):
+        from ib_async import CommissionReport, Contract, Execution, Fill
+        at = datetime(2026, 12, 28, 15, 5, tzinfo=timezone.utc)
+        return Fill(Contract(secType=sec, symbol="SPY", right=right, strike=float(strike), lastTradeDateOrContractMonth="20270129"),
+                    Execution(execId=exec_id, time=at, acctNumber="DU1234567", side=side, shares=Decimal(1), price=Decimal("2.41"), orderRef=ref),
+                    CommissionReport() if fee is None else CommissionReport(execId=exec_id, commissionAndFees=Decimal(fee), currency="USD"), at)
+
+    async def test_guarda_cada_ejecucion_y_completa_la_comision(self):
+        from ib_async import IB
+        ib = IB(); b = self.bridge(ib); b.ledger[REF] = {"state": "filled"}; f = self.fill(); ib.wrapper.fills[f.execution.execId] = f
+        ib.wrapper.fills.update(x=self.fill(exec_id="x", ref="otra"), y=self.fill(exec_id="y", sec="BAG"))
+        ib.execDetailsEvent.emit(None, f); read = lambda: json.loads((self.dir / "ibkr-fills.json").read_text("utf-8"))
+        self.assertEqual(read(), {"0001.01": {"ref": REF, "execId": "0001.01", "occ": "SPY   270129P00700000", "side": "SELL", "price": 2.41, "quantity": 1.0,
+                                              "executedAt": "2026-12-28T15:05:00+00:00", "commission": None, "currency": None}})
+        f.commissionReport.execId, f.commissionReport.commissionAndFees, f.commissionReport.currency = "0001.01", Decimal("0.66"), "USD"
+        ib.commissionReportEvent.emit(None, f, f.commissionReport); self.assertEqual(read()["0001.01"]["commission"], 0.66)
+        ib.wrapper.fills.clear(); again = self.fill(); ib.wrapper.fills["0001.01"] = again; b.keep_fills()   # tras reiniciar, sin comisión todavía
+        self.assertEqual(read()["0001.01"]["commission"], 0.66); self.assertNotIn("DU1234567", (self.dir / "ibkr-fills.json").read_text("utf-8"))
+
+    async def test_no_poder_guardar_ejecuciones_no_toca_la_orden(self):
+        ib = FakeIB(); f = self.fill(); ib.fills = lambda: [f]; b = self.bridge(ib); (self.dir / "ibkr-fills.json").write_text("{")
+        r = await b.submit(order()); self.assertEqual(r["state"], "filled"); b.keep_fills(); self.assertTrue((await b.account())["known"])
+        self.assertEqual((self.dir / "ibkr-fills.json").read_text(), "{")   # lo ilegible no se pisa
 
     async def test_precio_por_costo_medio_se_informa_como_estimado(self):
         ib, b = await self.stuck(); ib._positions = holding()
