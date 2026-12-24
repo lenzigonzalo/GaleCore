@@ -8,7 +8,16 @@ public record PaperView(PaperBook Book, List<BrokerStatus> Brokers, List<PaperEv
     AccountCheck Account, PaperTicketState? TicketState, PaperOpenState? OpenState, int UnpricedCloses, string? ReadOnly, string? EntryBlocked, PaperCapabilities Capabilities, PaperProcess Process);
 
 /// <summary>El ciclo como proceso, para Configuración → Plataforma: encendido, última corrida y cómo terminó, próximo despertar y espacio que ocupa.</summary>
-public record PaperProcess(bool Enabled, DateTime? LastRunAt, string? LastProblem, DateTime? NextWakeAt, long RecordsBytes);
+public record PaperProcess(bool Enabled, DateTime? LastRunAt, string? LastProblem, DateTime? NextWakeAt, long RecordsBytes)
+{
+    /// <summary>Desde que arrancó la API.</summary>
+    public int Runs { get; init; }
+    public int Failures { get; init; }
+    public DateTime? LastOkAt { get; init; }
+    public int? LastDurationMs { get; init; }
+    /// <summary>El puente con IBKR, que es otro proceso.</summary>
+    public BrokerStatus? Bridge { get; init; }
+}
 
 /// <summary>
 /// El ciclo automático en paper (WS-0157): mirar, decidir, controlar, ejecutar, seguir y cerrar. Cada paso queda en la bitácora, también
@@ -46,13 +55,6 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     }
     public void Dispose() { _owner?.Dispose(); GC.SuppressFinalize(this); }
 
-    /// <summary>Un registro lleno no puede impedir un cierre: se archiva con su fecha, sin borrar nada, y se sigue en uno nuevo.</summary>
-    private bool Append(string file, object value)
-    {
-        if (File.Exists(file) && new FileInfo(file).Length > 19_000_000) File.Move(file, Path.ChangeExtension(file, null) + $"-{Now:yyyyMMddHHmmss}.jsonl");
-        return files.Append(file, value);
-    }
-
     private PaperBook Read()
     {
         // Un libro ilegible no es un libro vacío: arrancar de cero perdería una orden o una posición.
@@ -67,7 +69,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var file = BookFile ?? throw new InvalidOperationException("Sin carpeta de datos.");
         var changes = Transitions(Book(), b);
         if (changes.Count > 0) b = b with { Seq = Book().Seq + 1 };
-        if (changes.Count > 0 && !Append(Path.Combine(Path.GetDirectoryName(file)!, "transitions.jsonl"), new PaperTransition(b.Seq, Now, Who, changes))) throw new InvalidOperationException("El registro de transiciones no admite más: no se opera.");
+        if (changes.Count > 0 && !files.AppendArchiving(Path.Combine(Path.GetDirectoryName(file)!, "transitions.jsonl"), new PaperTransition(b.Seq, Now, Who, changes), Now)) throw new InvalidOperationException("El registro de transiciones no admite más: no se opera.");
         if (File.Exists(file)) File.Copy(file, file + ".bak", true);
         files.Write(file, b); _book = b;
         if (Changed.CurrentCount == 0) try { Changed.Release(); } catch (SemaphoreFullException) { }
@@ -125,12 +127,11 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     private void Log(string run, string step, string outcome, string title, string? detail = null, List<PaperCheck>? checks = null, string? position = null)
     {
         // Sin bitácora no hay ciclo: si no se puede escribir se corta antes de operar.
-        if (JournalFile is not { } f || !Append(f, new PaperEvent(Now, run, step, outcome, title, detail, checks, position, Who)))
+        if (JournalFile is not { } f || !files.AppendArchiving(f, new PaperEvent(Now, run, step, outcome, title, detail, checks, position, Who), Now))
             throw new InvalidOperationException("La bitácora no admite más registros.");
     }
 
-    public List<PaperEvent> Events(int take = 120) => JournalFile is { } f && File.Exists(f)
-        ? File.ReadLines(f).TakeLast(take).Select(ReadEvent).Reverse().ToList() : new();
+    public List<PaperEvent> Events(int take = 120) => JournalFile is { } f ? files.Tail(f, take).Select(ReadEvent).Reverse().ToList() : new();
 
     /// <summary>Una línea cortada por un apagón se muestra como tal; no puede tapar el resto.</summary>
     private static PaperEvent ReadEvent(string line)
@@ -145,13 +146,22 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     private async Task<T> PricesAsync<T>(Func<Task<T>> read)
     {
         try { var x = await read(); _pricesFailedAt = null; return x; }
-        catch (Exception ex) when (ex is not OperationCanceledException) { _pricesFailedAt = Now; throw; }
+        catch (Exception ex) when (ex is not (OperationCanceledException or NoExpirationException)) { _pricesFailedAt = Now; throw; }
     }
 
     private PaperProcess Process(PaperBook b, List<PaperEvent> events)
     {
         long bytes = files.Folder("paper") is { } d ? new DirectoryInfo(d).EnumerateFiles().Sum(x => x.Length) : 0;
-        return new(b.Enabled, b.LastRunAt, events.FirstOrDefault() is { Outcome: "error" } e ? e.Detail : null, files.Root == null ? null : NextWake(b.LastRunAt ?? DateTime.MinValue), bytes);
+        return new(b.Enabled, b.LastRunAt, events.FirstOrDefault() is { Outcome: "error" } e ? e.Detail : null, files.Root == null ? null : NextWake(b.LastRunAt ?? DateTime.MinValue), bytes) { Runs = _runs, Failures = _failures, LastOkAt = _lastOkAt, LastDurationMs = _lastMs };
+    }
+    private int _runs, _failures; private int? _lastMs; private DateTime? _lastOkAt;
+
+    /// <summary>Estado del proceso para Plataforma: no lee la cuenta ni las órdenes de IBKR.</summary>
+    public async Task<PaperProcess> ProcessAsync(CancellationToken ct)
+    {
+        var b = Book(); BrokerStatus? bridge = null;
+        if (brokers.FirstOrDefault(x => x.NeedsConfirmation) is { } x) bridge = await x.StatusAsync(ct);
+        return Process(b, Events()) with { Bridge = bridge };
     }
 
     public async Task<PaperView> ViewAsync(CancellationToken ct)
@@ -218,9 +228,9 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         if (Book().Open is { } open && r.State != "no_aplica")
         {
             // Con esto se decide, al vencer, si el resultado se puede deducir o hay que pedirlo.
-            var held = r.State == "igual" ? TradeMarket.TodayNy(Now).ToString("yyyy-MM-dd") : open.HeldOn;
+            var held = r.State == "igual" ? Now : open.HeldAt;
             var doubt = r.State switch { "igual" => null, "acciones" or "distinta" or "cerrada_afuera" => r.State, _ => open.Doubt };
-            if (held != open.HeldOn || doubt != open.Doubt) Save(Book() with { Open = open with { HeldOn = held, Doubt = doubt } });
+            if (held != open.HeldAt || doubt != open.Doubt) Save(Book() with { Open = open with { HeldAt = held, Doubt = doubt } });
         }
         if (r.State == Book().AccountState || r.State == "no_aplica") return r;
         Log(run, "Cuenta", r.Ok || r.State == "en_curso" ? "ok" : "stop", r.State switch { "igual" => "La cuenta coincide", "en_curso" => "Cuenta en actualización", "sin_confirmar" => "Cuenta sin confirmar", "cerrada_afuera" or "vencida" => "La posición ya no está en IBKR", "acciones" => "Hay acciones de SPY en la cuenta", "orden_ajena" => "Hay una orden que GaleCore no registra", _ => "La cuenta no coincide" }, r.Detail, position: Book().Open?.Position.PositionId);
@@ -229,10 +239,10 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     }
 
     /// <summary>Frena las entradas. No se levanta solo: hace falta <see cref="UnblockAsync"/>.</summary>
-    private void Block(string run, string state, string detail)
+    private void Block(string run, string state, string detail, PaperOrder? order = null)
     {
         if (Book().Blocked is { } was && was.State == state && was.Detail == detail) return;
-        Save(Book() with { Blocked = new(state, detail, Now), Ticket = null });
+        Save(Book() with { Blocked = new(state, detail, Now) { Order = order ?? Book().Blocked?.Order }, Ticket = null });
         Log(run, "Control", "stop", "Entradas frenadas por una inconsistencia", detail + " Se levanta cuando el trader la revise y la cuenta coincida.");
     }
 
@@ -251,7 +261,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     public async Task RunAsync(bool manual, PaperThesis? proposal, CancellationToken ct)
     {
         await _lock.WaitAsync(ct);
-        string run = NewRun();
+        string run = NewRun(); long start = System.Diagnostics.Stopwatch.GetTimestamp(); bool ok = true; _runs++;
         try
         {
             if (files.Root == null) return;
@@ -288,10 +298,10 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         }
         catch (Exception ex) when (ex is not OperationCanceledException && Owns())
         {
-            logger.LogError(ex, "Ciclo paper: {Run}", run);
+            ok = false; _failures++; logger.LogError(ex, "Ciclo paper: {Run}", run);
             try { Log(run, "Error", "error", "El ciclo se cortó", ex.Message); } catch (Exception inner) { logger.LogError(inner, "Ciclo paper: tampoco se pudo anotar"); }
         }
-        finally { _lock.Release(); }
+        finally { if (ok) _lastOkAt = Now; _lastMs = (int)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds; _lock.Release(); }
     }
 
     private async Task EnterAsync(string run, PaperThesis? proposal, CancellationToken ct)
@@ -340,7 +350,8 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var b = Book(); var broker = Broker(b);
         var order = new PaperOrder("GCT-" + Guid.NewGuid().ToString("N")[..12], kind, Now, view, thesis, positionId, "sending", reason) { Situations = situations };
         Save(b with { Pending = order, Ticket = null });
-        Log(run, "Orden", "ok", kind == "open" ? "Orden enviada" : "Orden de cierre enviada", $"{Describe(view)}, límite {view.Credit:0.00}. Destino: {b.Broker}. Referencia {order.Ref}." + (reason == null ? "" : " " + ExitName(reason)), position: positionId);
+        try { Log(run, "Orden", "ok", kind == "open" ? "Orden enviada" : "Orden de cierre enviada", $"{Describe(view)}, límite {view.Credit:0.00}. Destino: {b.Broker}. Referencia {order.Ref}." + (reason == null ? "" : " " + ExitName(reason)), position: positionId); }
+        catch { Save(Book() with { Pending = null }); throw; }   // todavía no salió nada: no puede quedar como orden en curso
         await ApplyAsync(run, order, await SafeAsync(() => broker.SubmitAsync(order.Ref, view, kind == "close", ct), order.Ref));
     }
 
@@ -458,8 +469,8 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
 
     private Task ApplyAsync(string run, PaperOrder order, OrderResult r)
     {
-        if (r.State == "partial") Block(run, "parcial", $"Orden {order.Ref}: {r.Message}.");
-        if (r.Doubt != null) Block(run, "sin_comprobar", $"Orden {order.Ref}: {r.Doubt}.");
+        if (r.State == "partial") Block(run, "parcial", $"Orden {order.Ref}: {r.Message}.", order);
+        if (r.Doubt != null) Block(run, "sin_comprobar", $"Orden {order.Ref}: {r.Doubt}.", order);
         if (r.Altered != null) Block(run, "orden_alterada", $"Orden {order.Ref}: {r.Altered}.");
         var b = Book(); var now = Now;
         if (r.State == "filled" && r.Credit is double credit)
@@ -525,7 +536,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         {
             var (bars, _, _) = await market.BarsAsync(ct);
             // Venció con la PC apagada: se liquida con el cierre de SPY de esa fecha, nunca con el precio de hoy.
-            var (done, settled, detail) = PaperAccount.Settle(p, OfficialCloseOf(bars[TradeUniverse.Spy], expiration), account, open.Doubt == null && string.CompareOrdinal(open.HeldOn, expiration) >= 0);
+            var (done, settled, detail) = PaperAccount.Settle(p, OfficialCloseOf(bars[TradeUniverse.Spy], expiration), account, open.Doubt == null && HeldToExpiry(open, expiration));
             if (!done)
             {
                 if (manual || p.ValuationProblems?.FirstOrDefault() != detail) Log(run, "Seguimiento", "stop", "Venció y todavía no se puede liquidar", detail, position: p.PositionId);
@@ -568,7 +579,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     /// Carga una sola vez el resultado de un cierre que quedó sin informar: el precio de cierre por acción o, si hubo asignación u otra cosa que un precio
     /// no explica, el resultado en dólares con costos y el motivo.
     /// </summary>
-    public Task PriceCloseAsync(string positionId, double? debit, CancellationToken ct, double? pnlUsd = null, string? note = null) => ActAsync("Precio de cierre", async () =>
+    public Task PriceCloseAsync(string positionId, double? debit, CancellationToken ct, double? pnlUsd = null, string? note = null, bool confirm = false) => ActAsync("Precio de cierre", async () =>
     {
         var b = Book(); var c = b.Closed.FirstOrDefault(x => x.Position.PositionId == positionId) ?? throw new PracticeException("Esa operación no está cerrada.");
         if (c.Position.RealizedPnl != null) throw new PracticeException("Esa operación ya tiene resultado: no se cambia.");
@@ -581,20 +592,43 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         }
         else
         {
-            if (!double.IsFinite(pnlUsd!.Value) || Math.Abs(pnlUsd.Value) > 100_000) throw new PracticeException("El resultado no es válido.");
-            if (text.Length is < 10 or > 500) throw new PracticeException("Explicá en una línea de dónde sale ese resultado.");
-            priced = c with { Position = c.Position with { RealizedPnl = Math.Round(pnlUsd.Value, 2) }, ResultNote = text };
+            priced = WithResult(c, pnlUsd, text, confirm);
         }
         Log(NewRun(), "Cierre", "ok", $"Resultado cargado por el trader: {priced.Position.RealizedPnl:+0.00;−0.00} USD", debit is double d ? $"Cerró a {d:0.00}." : text, position: positionId);
         Save(b with { Closed = b.Closed.Select(x => x.Position.PositionId == positionId ? priced : x).ToList() });
     }, ct);
 
-    /// <summary>El trader revisó la inconsistencia. Sólo se levanta si en este momento la cuenta coincide.</summary>
-    public Task UnblockAsync(CancellationToken ct) => ActAsync("Revisar inconsistencia", async () =>
+    /// <summary>Un resultado en dólares, con motivo. Fuera de lo que la estructura puede dar hay que confirmarlo: sólo lo explica una asignación.</summary>
+    private static PaperPosition WithResult(PaperPosition c, double? pnlUsd, string note, bool confirm)
+    {
+        if (pnlUsd is not double usd || !double.IsFinite(usd) || Math.Abs(usd) > 100_000) throw new PracticeException("Falta el resultado en dólares, o no es válido.");
+        if (note.Length is < 10 or > 500) throw new PracticeException("Explicá en una línea de dónde sale ese resultado.");
+        var (min, max) = OptionPayoff.DebitRange(c.Position.Legs.Select(l => (l.Side, l.Type, l.Strike)).ToList());
+        double worst = ShadowFillSimulator.Pnl(c.Position, max) - 10, best = ShadowFillSimulator.Pnl(c.Position, min) + 10;
+        if (!confirm && !(usd >= worst && usd <= best)) throw new PracticeException($"Esa estructura da entre {worst:0} y {best:0} USD. Si fue por una asignación, confirmá el resultado.");
+        return c with { Position = c.Position with { RealizedPnl = Math.Round(usd, 2) }, ResultNote = note };
+    }
+
+    /// <summary>
+    /// El trader revisó la inconsistencia. Sólo se levanta si en este momento la cuenta coincide. Si quedó en duda una orden, tiene que decir si falta
+    /// anotar su resultado (<paramref name="resultMissing"/>) y, si falta, cargarlo: una pérdida no puede quedar fuera del libro.
+    /// </summary>
+    public Task UnblockAsync(CancellationToken ct, bool? resultMissing = null, double? pnlUsd = null, string? note = null, bool confirm = false) => ActAsync("Revisar inconsistencia", async () =>
     {
         string run = NewRun(); var blocked = Book().Blocked ?? throw new PracticeException("No hay nada frenado.");
+        if (Book().Pending != null) throw new PracticeException("Hay una orden en curso: primero hay que resolverla.");
         if (await ReconcileAsync(run, ct) is { Ok: false } off) throw new PracticeException("Sigue frenado. " + off.Detail);
-        Save(Book() with { Blocked = null });
+        if (blocked.Order != null && resultMissing == null) throw new PracticeException("Mirá en TWS si esa orden se ejecutó y si falta anotar su resultado.");
+        var b = Book();
+        if (blocked.Order is { } o && resultMissing == true)
+        {
+            if (o.Kind != "open") throw new PracticeException("Era un cierre: se registra con «cerrada desde TWS».");
+            var p = TradeStructures.Open(o.Structure, o.SentAt, "paper:" + b.Broker);
+            var lost = WithResult(new PaperPosition(Unpriced(p, "EXTERNAL", Now), o.Thesis, b.Broker, o.Ref, new(), o.Situations), pnlUsd, note?.Trim() ?? "", confirm);
+            Log(run, "Cierre", "ok", $"Resultado cargado por el trader: {lost.Position.RealizedPnl:+0.00;−0.00} USD", lost.ResultNote, position: p.PositionId);
+            b = b with { Closed = b.Closed.Append(lost).TakeLast(500).ToList(), EntryDates = b.EntryDates.Append(TradeMarket.TodayNy(o.SentAt).ToString("yyyy-MM-dd")).TakeLast(60).ToList() };
+        }
+        Save(b with { Blocked = null });
         Log(run, "Control", "ok", "Inconsistencia revisada por el trader", $"Era: {blocked.Detail}");
     }, ct);
 
@@ -670,6 +704,13 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             return;
         }
         await SendAsync(run, "close", view, open.Thesis, open.Position.PositionId, reason, new(), ct);
+    }
+
+    /// <summary>Confirmada en el último cuarto de hora de la rueda del vencimiento, o después: antes pudo cerrarse en TWS sin que se viera.</summary>
+    private static bool HeldToExpiry(PaperPosition p, string expiration)
+    {
+        var day = DateOnly.Parse(expiration, System.Globalization.CultureInfo.InvariantCulture);
+        return p.HeldAt is DateTime at && at >= TradeMarket.Utc(day, TradeMarket.CloseNy(day)).AddMinutes(-15);
     }
 
     private static double? OfficialCloseOf(List<DailyBar> spy, string date) => spy.FirstOrDefault(x => x.Date == date)?.Close;

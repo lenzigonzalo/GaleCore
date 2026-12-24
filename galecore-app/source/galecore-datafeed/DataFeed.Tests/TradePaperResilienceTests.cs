@@ -69,7 +69,7 @@ public sealed partial class TradePaperAccountTests
         await c.RunAsync(false, null, default); var b = await BookOf(c); Assert.Equal(("partial", "parcial"), (b.Pending!.State, b.Blocked!.State)); Assert.Null(b.Open);
         await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default));
         clock.At = Now.AddMinutes(5); broker.Next = new("cancelled", null, null, "deshecha en TWS"); broker.Account = new(true, null, new());
-        await c.ResolvePendingAsync(default); Assert.Equal("parcial", (await BookOf(c)).Blocked!.State); await c.UnblockAsync(default); Assert.True((await c.ViewAsync(default)).Capabilities.Open.Can);
+        await c.ResolvePendingAsync(default); Assert.Equal("parcial", (await BookOf(c)).Blocked!.State); await c.UnblockAsync(default, false); Assert.True((await c.ViewAsync(default)).Capabilities.Open.Can);
     }
 
     [Fact]
@@ -189,8 +189,8 @@ public sealed partial class TradePaperAccountTests
     [Fact]
     public async Task Vencida_usa_el_cierre_de_spy_solo_si_ibkr_la_confirmo_hasta_el_final()
     {
-        var (c, broker, market, clock) = Live(OpenBook, new DateTime(2027, 1, 29, 15, 30, 0, DateTimeKind.Utc)); market.Closes["2027-01-29"] = 710; broker.Account = new(true, null, Held);
-        await c.RunAsync(false, null, default); Assert.Equal("2027-01-29", (await BookOf(c)).Open!.HeldOn);
+        var (c, broker, market, clock) = Live(OpenBook, new DateTime(2027, 1, 29, 20, 55, 0, DateTimeKind.Utc)); market.Closes["2027-01-29"] = 710; broker.Account = new(true, null, Held);
+        await c.RunAsync(false, null, default); Assert.Equal(clock.At, (await BookOf(c)).Open!.HeldAt);
         clock.At = AfterExpiry; broker.Account = new(true, null, new()); await c.RunAsync(false, null, default); Assert.True((await BookOf(c)).Closed.Single().Position.RealizedPnl > 0);
     }
 
@@ -208,7 +208,7 @@ public sealed partial class TradePaperAccountTests
         var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, new()); await c.ClosedOutsideAsync(null, default); var id = (await BookOf(c)).Closed.Single().Position.PositionId;
         foreach (var (d, usd, note) in new (double?, double?, string?)[] { (6.10, null, null), (null, -473.2, "corto"), (null, null, "asignada y vendida en TWS"), (1, -473.2, "asignada y vendida en TWS"), (null, double.NaN, "asignada y vendida en TWS") })
             await Assert.ThrowsAsync<PracticeException>(() => c.PriceCloseAsync(id, d, default, usd, note));
-        await c.PriceCloseAsync(id, null, default, -473.2, "asignada y vendida en TWS"); var v = await c.ViewAsync(default);
+        await Assert.ThrowsAsync<PracticeException>(() => c.PriceCloseAsync(id, null, default, -473.2, "asignada y vendida en TWS")); await c.PriceCloseAsync(id, null, default, -473.2, "asignada y vendida en TWS", true); var v = await c.ViewAsync(default);
         Assert.Equal(-473.2, v.Realized); Assert.Null(v.EntryBlocked); Assert.NotNull(v.Book.Closed.Single().ResultNote); Assert.Contains("resultado -473", Transitions().Replace(",", "."));
         await Assert.ThrowsAsync<PracticeException>(() => c.PriceCloseAsync(id, null, default, 10, "otro resultado distinto"));
     }
@@ -218,7 +218,8 @@ public sealed partial class TradePaperAccountTests
     {
         var (c, broker, _, _) = Live(Flat with { Pending = Order("open") }); broker.Next = new OrderResult("cancelled", null, null, "sin datos") { Doubt = "es de una rueda anterior" };
         await c.RunAsync(false, null, default); var v = await c.ViewAsync(default); Assert.Null(v.Book.Pending); Assert.Equal("sin_comprobar", v.Book.Blocked!.State); Assert.False(v.Capabilities.Open.Can);
-        await Assert.ThrowsAsync<PracticeException>(() => c.SwitchAsync(false, SimulatedBroker.Id, default)); await c.UnblockAsync(default); Assert.True((await c.ViewAsync(default)).Capabilities.Open.Can);
+        await Assert.ThrowsAsync<PracticeException>(() => c.SwitchAsync(false, SimulatedBroker.Id, default)); await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default)); await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default, true, null, "la cerré ayer en TWS"));
+        await c.UnblockAsync(default, true, -120, "la cerré ayer en TWS"); v = await c.ViewAsync(default); Assert.Equal(-120, v.Realized); Assert.Single(v.Book.EntryDates); Assert.False(v.Book.Blocked != null);
     }
 
     [Theory]
@@ -253,7 +254,7 @@ public sealed partial class TradePaperAccountTests
     {
         var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.RunAsync(false, null, default); var file = Path.Combine(_dir, "paper", "journal.jsonl");
         File.AppendAllText(file, "{\"at\":\"2026\n"); Assert.Contains((await c.ViewAsync(default)).Events, e => e.Outcome == "error" && e.Step == "Bitácora");
-        File.WriteAllText(file, new string(' ', 19_500_000) + "\n"); await c.CloseNowAsync(default); Assert.Equal("close", (await BookOf(c)).Ticket!.Kind); Assert.Single(Directory.GetFiles(Path.Combine(_dir, "paper"), "journal-*.jsonl"));
+        File.WriteAllText(file, new string(' ', 20_200_000) + "\n"); await c.CloseNowAsync(default); Assert.Equal("close", (await BookOf(c)).Ticket!.Kind); Assert.Single(Directory.GetFiles(Path.Combine(_dir, "paper"), "journal-*.jsonl"));
     }
 
     [Fact]
@@ -262,5 +263,38 @@ public sealed partial class TradePaperAccountTests
         var night = new DateTime(2026, 12, 24, 2, 0, 0, DateTimeKind.Utc); var (first, broker, _, clock) = Live(OpenBook, night); Assert.True(first.HasWork);
         var second = Cycle(broker, null, null, clock).Cycle; Assert.Equal(new DateTime(2026, 12, 24, 14, 30, 0, DateTimeKind.Utc), second.NextWake(night)); Assert.Equal(second.NextWake(night), first.NextWake(night));
         var p = (await first.ViewAsync(default)).Process; Assert.False(p.Enabled); Assert.NotNull(p.NextWakeAt); Assert.True(p.RecordsBytes > 0);
+    }
+
+    [Fact]
+    public async Task Vista_a_la_manana_del_vencimiento_no_alcanza_para_deducir_el_resultado()
+    {
+        var (c, broker, market, clock) = Live(OpenBook, new DateTime(2027, 1, 29, 14, 31, 0, DateTimeKind.Utc)); market.Closes["2027-01-29"] = 710; broker.Account = new(true, null, Held); await c.RunAsync(false, null, default);
+        clock.At = AfterExpiry; broker.Account = new(true, null, new()); await c.RunAsync(false, null, default); Assert.Null((await BookOf(c)).Closed.Single().Position.RealizedPnl);
+    }
+
+    [Fact]
+    public async Task Mirar_la_pantalla_no_traba_la_escritura()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.RunAsync(false, null, default); using var stop = new CancellationTokenSource();
+        var watch = Enumerable.Range(0, 3).Select(_ => Task.Run(async () => { while (!stop.IsCancellationRequested) await c.ViewAsync(default); })).ToList();
+        for (int i = 0; i < 60; i++) { await c.CloseNowAsync(default); await c.DiscardAsync(default); }
+        stop.Cancel(); await Task.WhenAll(watch); Assert.Null((await BookOf(c)).Ticket);
+        using var other = new FileStream(Path.Combine(_dir, "paper", "journal.jsonl"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); await c.CloseNowAsync(default);
+    }
+
+    [Fact]
+    public async Task Si_no_se_puede_anotar_el_envio_no_queda_una_orden_en_curso()
+    {
+        var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.CloseNowAsync(default); var id = (await BookOf(c)).Ticket!.Id;
+        using (new FileStream(Path.Combine(_dir, "paper", "journal.jsonl"), FileMode.Open, FileAccess.Read, FileShare.Read)) await Assert.ThrowsAnyAsync<IOException>(() => c.ConfirmAsync(id, default));
+        Assert.Equal(0, broker.Submitted); Assert.False(c.HasPending);
+    }
+
+    [Fact]
+    public async Task Vencimiento_inexistente_no_se_informa_como_falta_de_precios_y_el_proceso_se_mide()
+    {
+        var (c, broker, market, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.RunAsync(false, null, default); market.Missing = true;
+        await Assert.ThrowsAsync<NoExpirationException>(() => c.CloseNowAsync(default)); Assert.True((await c.ViewAsync(default)).Capabilities.Close.Can);
+        var p = await c.ProcessAsync(default); Assert.Equal((1, 0), (p.Runs, p.Failures)); Assert.NotNull(p.LastOkAt); Assert.NotNull(p.LastDurationMs); Assert.True(p.Bridge!.Ready);
     }
 }

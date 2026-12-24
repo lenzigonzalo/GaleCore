@@ -12,7 +12,11 @@ public record BrokerLeg(string Expiration, string Right, double Strike, double Q
 public record BrokerAccount(bool Known, string? Problem, List<BrokerLeg> Legs, double Shares = 0, List<string>? Orders = null);
 
 /// <summary>Una inconsistencia con la cuenta. Frena las entradas hasta que el trader la revise, aunque la cuenta vuelva a coincidir sola.</summary>
-public record EntryBlock(string State, string Detail, DateTime At);
+public record EntryBlock(string State, string Detail, DateTime At)
+{
+    /// <summary>La orden cuyo resultado quedó en duda: para levantar el freno hay que decir si falta anotarlo.</summary>
+    public PaperOrder? Order { get; init; }
+}
 
 /// <summary>Riesgo de vencimiento o asignación de una posición abierta. Severity: alta, media.</summary>
 public record PaperAlert(string Id, string Severity, string Text);

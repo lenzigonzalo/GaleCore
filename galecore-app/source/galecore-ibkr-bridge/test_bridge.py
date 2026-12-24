@@ -338,7 +338,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_sin_tws_deja_de_reintentar_hasta_que_se_lo_pidan(self):
         ib = FakeIB(); ib.up, ib.fail = False, True; b = self.bridge(ib); waits = []
-        async def wait_for(aw, t): waits.append(t); aw.close() if t else None; (await aw) if t is None else (_ for _ in ()).throw(asyncio.TimeoutError()); 
+        async def wait_for(aw, t): waits.append(t); aw.close() if t else None; (await aw) if t is None else (_ for _ in ()).throw(asyncio.TimeoutError());
         with unittest.mock.patch("asyncio.sleep", new=fast), unittest.mock.patch("asyncio.wait_for", new=wait_for), unittest.mock.patch.object(module.log, "info"):
             b.connects = 0; loop = asyncio.create_task(b.connect_loop())
             async def failing(*_, **__): ib.connects += 1; raise ConnectionRefusedError()
@@ -348,6 +348,35 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
             b.status()
             for _ in range(20): await _sleep(0)
             self.assertEqual(ib.connects, 5); loop.cancel()
+
+    async def test_rechazo_inmediato_conserva_el_motivo(self):
+        """Como lo deja ib_async: cancelada, sin cantidades y con el error en el registro de la orden."""
+        for code in (110, 200, 201):
+            self.tearDown(); self.setUp(); ib = FakeIB(status="Cancelled"); real = ib.placeOrder; b = self.bridge(ib)
+            def refuse(c, o, code=code): t = real(c, o); t.log = [NS(errorCode=code, message="precio inválido")]; t.orderStatus.filled = t.orderStatus.remaining = None; return t
+            ib.placeOrder = refuse; r = await b.submit(order()); self.assertEqual(r["state"], "rejected", code); self.assertIn("precio inválido", r["message"])
+        self.tearDown(); self.setUp(); ib = FakeIB(status="Cancelled"); real = ib.placeOrder; ib.placeOrder = refuse; ib.executions = execs(); code = 110; b = self.bridge(ib)
+        ib.placeOrder = lambda c, o: refuse(c, o, 110); self.assertEqual((await b.submit(order()))["state"], "filled")   # si hay ejecuciones, mandan
+
+    async def test_destrabar_no_niega_lo_que_ibkr_da_por_ejecutado(self):
+        ib, b = await self.stuck(); ib.completed = [self.echo("Filled")]; r = await b.resolve(REF); self.assertEqual(r["state"], "cancelled"); self.assertIn("anotá el resultado", r["doubt"])
+
+    async def test_dos_cambios_se_informan_juntos_y_una_vez(self):
+        ib, b = await self.working(); o = ib._trades[0].order; o.lmtPrice, o.totalQuantity = -1.10, Decimal(2)
+        for _ in range(5): r = await b.refresh(REF)
+        self.assertIn("límite", r["altered"]); self.assertIn("cantidad", r["altered"]); self.assertLessEqual(len((self.dir / "ibkr-orders-history.jsonl").read_text("utf-8").splitlines()), 4)
+
+    async def test_sesion_que_no_es_paper_no_se_insiste(self):
+        ib = FakeIB(accounts=("U1234567",)); ib.up = False; b = self.bridge(ib); pauses = []
+        ib.disconnect = lambda: (setattr(ib, "up", False), b.nudge.set())
+        async def pause(t): pauses.append(t); await _sleep(0)
+        async def expired(aw, t):
+            if t is None: return await aw
+            aw.close(); raise asyncio.TimeoutError()
+        with unittest.mock.patch("asyncio.sleep", new=pause), unittest.mock.patch("asyncio.wait_for", new=expired):
+            loop = asyncio.create_task(b.connect_loop())
+            for _ in range(80): await _sleep(0)
+            self.assertEqual((ib.connects, set(pauses), b.idle), (4, {60}, True)); loop.cancel()
 
     async def test_sin_poder_anotar_no_manda(self):
         ib = FakeIB(); b = self.bridge(ib)

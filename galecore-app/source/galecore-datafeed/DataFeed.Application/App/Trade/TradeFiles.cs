@@ -59,7 +59,39 @@ public class TradeFiles(IConfiguration config, ILogger<TradeFiles> logger)
         }
     }
 
-    public T? Read<T>(string file) where T : class => File.Exists(file) ? JsonSerializer.Deserialize<T>(File.ReadAllText(file), Json) : null;
+    public T? Read<T>(string file) where T : class => File.Exists(file) ? JsonSerializer.Deserialize<T>(Shared(file, long.MaxValue), Json) : null;
+
+    /// <summary>Lee sin trabar a quien escribe: en Windows un lector común haría fallar la escritura, y con ella una orden.</summary>
+    private static string Shared(string file, long lastBytes)
+    {
+        using var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (f.Length > lastBytes) f.Seek(-lastBytes, SeekOrigin.End);
+        using var r = new StreamReader(f, Encoding.UTF8);
+        if (f.Position > 0) r.ReadLine();   // el primer renglón puede estar cortado
+        return r.ReadToEnd();
+    }
+
+    /// <summary>Los últimos renglones de una bitácora. Lee sólo el final y, si recién se archivó, completa con el archivo anterior.</summary>
+    public List<string> Tail(string file, int take)
+    {
+        List<string> Of(string f) => Shared(f, 512 * 1024).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).TakeLast(take).ToList();
+        lock (_lock)
+        {
+            var lines = File.Exists(file) ? Of(file) : new();
+            if (lines.Count < take && Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + "-*.jsonl").Max() is { } old) lines = Of(old).Concat(lines).TakeLast(take).ToList();
+            return lines;
+        }
+    }
+
+    /// <summary>Un registro lleno no puede impedir un cierre: se archiva con su fecha, sin borrar nada, y se sigue en uno nuevo.</summary>
+    public bool AppendArchiving(string file, object value, DateTime now)
+    {
+        lock (_lock)
+        {
+            if (File.Exists(file) && new FileInfo(file).Length > JournalMaxBytes - 1_000_000) File.Move(file, Path.ChangeExtension(file, null) + $"-{now:yyyyMMddHHmmss}.jsonl");
+            return Append(file, value);
+        }
+    }
 
     /// <summary>Agrega una línea a un archivo que nunca se reescribe; false si llegó al tope.</summary>
     public bool Append(string file, object value)

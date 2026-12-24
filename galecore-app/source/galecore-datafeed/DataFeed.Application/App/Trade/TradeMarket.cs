@@ -244,7 +244,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         var all = await ExpirationsAsync(ct);
         var (exp, dte) = expiration != null ? all.FirstOrDefault(e => e.Exp.ExpirationDate == expiration)
             : all.Where(e => e.Dte is >= 30 and <= 45).OrderBy(e => Math.Abs(e.Dte - 37)).FirstOrDefault();
-        if (exp == null) throw new InvalidOperationException(expiration == null ? "No hay vencimientos de 30 a 45 días." : $"No existe el vencimiento {expiration}.");
+        if (exp == null) throw new NoExpirationException(expiration == null ? "No hay vencimientos de 30 a 45 días." : $"No existe el vencimiento {expiration}.");
         var key = exp.ExpirationDate;
         if (!fresh && _chains.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < ChainTtl) return hit.Chain;
         await _chainLock.WaitAsync(ct);
@@ -292,7 +292,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     public virtual async Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
     {
         var (exp, dte) = (await ExpirationsAsync(ct)).FirstOrDefault(e => e.Exp.ExpirationDate == expiration);
-        if (exp == null) throw new InvalidOperationException($"No existe el vencimiento {expiration}.");
+        if (exp == null) throw new NoExpirationException($"No existe el vencimiento {expiration}.");
         var wanted = strikes.ToHashSet();
         var found = exp.strikes.Select(s => (K: double.Parse(s.StrikePrice, CultureInfo.InvariantCulture), S: s)).Where(s => wanted.Contains(s.K) && s.S.CallStreamerSymbol != null && s.S.PutStreamerSymbol != null).ToList();
         var live = await LiveAsync(found.SelectMany(s => new[] { s.S.CallStreamerSymbol, s.S.PutStreamerSymbol }).Append(TradeUniverse.Spy).ToList(), new[] { "Quote" }, TimeSpan.FromSeconds(3), ct);
@@ -353,3 +353,6 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         return (events.OrderBy(e => e.Days).ThenBy(e => e.Time ?? "").ToList(), missing);
     }
 }
+
+/// <summary>Ese vencimiento no está en la cadena. No es una falla de los precios.</summary>
+public class NoExpirationException(string message) : InvalidOperationException(message);

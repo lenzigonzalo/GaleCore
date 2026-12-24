@@ -21,8 +21,8 @@ public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string 
     public string? Lesson { get; init; }
     /// <summary>Riesgos de vencimiento o asignación en el último seguimiento.</summary>
     public List<PaperAlert> Alerts { get; init; } = new();
-    /// <summary>Último día (Nueva York) en que IBKR confirmó la posición pata por pata.</summary>
-    public string? HeldOn { get; init; }
+    /// <summary>Última vez que IBKR confirmó la posición pata por pata.</summary>
+    public DateTime? HeldAt { get; init; }
     /// <summary>La cuenta mostró otra cosa (asignación, cierre afuera): el resultado ya no se puede deducir del cierre de SPY.</summary>
     public string? Doubt { get; init; }
     /// <summary>Por qué el resultado lo cargó el trader en dólares y no sale de un precio de cierre.</summary>
@@ -88,7 +88,12 @@ public record OrderResult(string State, double? Credit, string? Ref, string? Mes
     public string? Doubt { get; init; }
 }
 
-public record BrokerStatus(string Id, string Name, bool Ready, string Detail);
+public record BrokerStatus(string Id, string Name, bool Ready, string Detail)
+{
+    /// <summary>La conexión como proceso: conectado, reintentando o en espera.</summary>
+    public string? Link { get; init; }
+    public DateTime? LastTryAt { get; init; }
+}
 
 /// <summary>
 /// Dónde se ejecuta. Estados de una orden: filled, working, partial, cancelled, rejected, unknown. «unknown» nunca se reenvía: se consulta hasta saber.

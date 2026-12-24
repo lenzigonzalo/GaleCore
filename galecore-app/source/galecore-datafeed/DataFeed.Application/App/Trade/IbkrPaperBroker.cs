@@ -14,7 +14,7 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
     public bool NeedsConfirmation => true;
     private const string Name = "IBKR Paper";
 
-    private sealed record StatusDto(bool Ready, string Detail);
+    private sealed record StatusDto(bool Ready, string Detail, string? Link, DateTime? LastTryAt);
     private sealed record OrderDto(string State, double? Credit, string? Message, string? Altered, string? Doubt);
 
     private HttpRequestMessage Request(HttpMethod method, string path)
@@ -39,8 +39,8 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
 
     public async Task<BrokerStatus> StatusAsync(CancellationToken ct)
     {
-        try { var s = await SendAsync<StatusDto>(Request(HttpMethod.Get, "/status"), 3, ct); return new(BrokerId, Name, s.Ready, s.Detail); }
-        catch (Exception ex) when (!ct.IsCancellationRequested) { return new(BrokerId, Name, false, ex is InvalidOperationException ? ex.Message : "el puente no responde"); }
+        try { var s = await SendAsync<StatusDto>(Request(HttpMethod.Get, "/status"), 3, ct); return new(BrokerId, Name, s.Ready, s.Detail) { Link = s.Link, LastTryAt = s.LastTryAt }; }
+        catch (Exception ex) when (!ct.IsCancellationRequested) { return new(BrokerId, Name, false, ex is InvalidOperationException ? ex.Message : "el puente no responde") { Link = "apagado" }; }
     }
 
     public async Task<OrderResult> SubmitAsync(string reference, StructureView s, bool closing, CancellationToken ct)

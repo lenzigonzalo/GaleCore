@@ -36,9 +36,10 @@ public sealed partial class TradePaperAccountTests : IDisposable
     /// <summary>Mercado de mentira: put 700 y put 695 con sus puntas, y el cierre de SPY.</summary>
     private sealed class FakeMarket(Clock clock) : TradeMarket(null!, null!, null!, null!)
     {
-        public bool Down; public double Short = 1.00, Long = 0.40, Spot = 710; public Dictionary<string, double> Closes = new();
+        public bool Down, Missing; public double Short = 1.00, Long = 0.40, Spot = 710; public Dictionary<string, double> Closes = new();
         public override Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
         {
+            if (Missing) throw new NoExpirationException("No existe el vencimiento.");
             if (Down) throw new InvalidOperationException("Tastytrade no responde");
             OptionRow R(double k, double mid) => new(k, "P", mid - 0.01, mid + 0.01, 0.15, -0.2, 0.01, null, null, 1, 1);
             int dte = DateOnly.Parse(expiration).DayNumber - TodayNy(clock.At).DayNumber;

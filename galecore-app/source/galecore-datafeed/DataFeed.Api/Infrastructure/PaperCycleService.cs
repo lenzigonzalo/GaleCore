@@ -29,8 +29,8 @@ namespace DataFeed.Api.Infrastructure
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
                         logger.LogError(ex, "Reloj del ciclo en paper");
-                        // Con el libro ilegible no hay nada que hacer hasta que alguien lo arregle: 1, 5, 25 minutos y después cada dos horas.
-                        await cycle.Changed.WaitAsync(TimeSpan.FromMinutes(Math.Min(120, Math.Pow(5, failures++))), stoppingToken);
+                        // Con el libro ilegible no hay nada que hacer hasta que alguien lo arregle: 1, 5 y después cada 15 minutos.
+                        await cycle.Changed.WaitAsync(TimeSpan.FromMinutes(Math.Min(15, Math.Pow(5, failures++))), stoppingToken);
                     }
                 }
             }
