@@ -1,6 +1,6 @@
 ---
 name: strategy-design
-version: 2.9.1
+version: 2.10.0
 display_name: Diseño de una estrategia y su paso a SHADOW
 description: >
   Parte A (método): convierte una idea y su investigación en una estrategia completa (hipótesis, reglas por bloque,
@@ -36,8 +36,9 @@ El orden para entender una idea antes de armarla («Ideas y estrategias») está
   --kind technical|fundamental|macro` y `story pack --symbol <SYM>`.
 - El archivo de la spec en el proyecto (`.scratch/<nombre>.json`, `content_hash` null) para `strategy check` y
   `strategy save`; sólo el despliegue la pone en la carpeta del runtime de GaleCore.
-- No hay backtest en GaleCore: con velas diarias, una lectura descriptiva de la historia (cuántas veces, cuánto; sin
-  entradas, salidas ni costos simulados); sin datos, decirlo y proponer observar hacia adelante en SHADOW.
+- Historia para descartar o ver si algo aguanta («Probar una idea» en method.md). GaleCore no tiene motor para probar
+  estrategias de opciones: con velas diarias, una lectura descriptiva (cuántas veces, cuánto; sin entradas, salidas ni costos
+  simulados); sin datos aptos, decirlo y proponer paper o SHADOW.
 
 ## Pasos
 
