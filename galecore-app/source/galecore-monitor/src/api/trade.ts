@@ -12,6 +12,7 @@ export interface Health { name: string; state: 'ok' | 'delayed' | 'stale' | 'mis
 export interface Level { name: string; price: number; distancePct: number; kind: string }
 export interface Move { label: string; dte: number; sessions: number; impliedPct: number; insideShare: number | null; medianAbsPct: number | null; independent: number }
 export interface TradeState {
+  volatility?: { iv30?: { value: number | null; missing: string | null } | null };
   mode: 'live' | 'practice'; session: string | null; generatedAt: string; marketPhase: string; partial: boolean; spot: number;
   prices: PricePoint[]; averages: Record<string, (number | null)[]>; levels: Level[]; metrics: Metric[]; relations: Relation[]; markets: MarketRow[];
   situations: Situation[]; extremeChanges: number; measuredChanges: number; term: Expiry[]; move: Move | null; events: TradeEvent[]; health: Health[]; missing: string[];
@@ -75,7 +76,7 @@ export interface Paper {
   book: { blocked?: { state: string; detail: string; at: string; order?: PaperOrder | null } | null;
     enabled: boolean; broker: string; lastRunAt: string | null; open: PaperPosition | null; pending: PaperOrder | null; ticket: PaperTicket | null; closed: PaperPosition[] };
   brokers: { link?: string | null; lastTryAt?: string | null; id: string; name: string; ready: boolean; detail: string }[]; events: PaperEvent[]; realized: number; phase: string; nextRun: string | null;
-  limits: { maxLossUsd: number; maxOpen: number; entriesPerDay: number; monthlyLossUsd: number; exitDte: number; takeProfitPct: number; stopLossPct: number };
+  limits: { maxLossUsd: number; maxOpen: number; entriesPerDay: number; monthlyLossUsd: number; exitDte: number; takeProfitPct: number; stopLossPct: number; debitStopPct?: number };
 }
 
 const SLOW = { timeout: 120_000 };   // el primer pedido del día arma historia, cadena y griegas

@@ -1,37 +1,42 @@
 import React, { useState } from 'react';
 import { Button } from '../common/Button';
-import { HelpTip } from '../common/HelpTip';
-import { EXIT, legText, num, structureName, tone, usd } from './format';
-import type { Practice, StructureBody, StructureView } from '../../api/trade';
+import type { Paper, Practice, PracticePosition, StructureView, TradeChain } from '../../api/trade';
+import { deskName, DeskFocus, exitsOf, Fig, LegsTable, strikesOf, toShort } from './Desk';
+import { EXIT, num, tone, usd } from './format';
 
-/** Decidir sobre una rueda histórica sin saber cuál es: abrir (desde Opciones), no operar, avanzar, cerrar y revelar. */
-export function PracticePanel({ practice: p, busy, error, onPass, onAdvance, onClose, onReveal, onNew }: {
-  practice: Practice; busy: string; error: string; onPass: (note: string) => void; onAdvance: (days: number) => void; onClose: (note: string) => void; onReveal: () => void; onNew: () => void;
-}) {
-  const [note, setNote] = useState('');
-  const send = (f: (n: string) => void) => { f(note); setNote(''); };
-  return <section className="tr-practice"><h2>{p.revealed ? `Era el ${date(p.startDate)}` : p.day === 0 ? 'Rueda sorteada' : `${p.day} ${p.day === 1 ? 'rueda' : 'ruedas'} después`}{!p.revealed && <HelpTip term="Rueda sorteada">Las fechas quedan ocultas hasta que reveles. El precio es el real: si reconocés la época, contalo como repaso.</HelpTip>}</h2>
-    {p.revealed ? <p>Terminaste el {date(p.date)}. {p.result == null ? 'No operaste.' : <>Resultado: <b className={tone(p.result)}>{usd(p.result, 0, true)}</b>.</>}</p>
-      : null}
-    {p.position ? <div className="tr-pos"><strong>{structureName(p.position.structure)}</strong><p className="tr-legs">{p.position.legs.map(l => <span key={l.type + l.strike}>{legText(l)}</span>)}</p>
-      <p className={'tr-big' + tone(p.position.pnl)}>{p.position.pnl == null ? 'Sin valuar' : usd(p.position.pnl, 0, true)}</p>
-      <p className="tr-muted">{p.position.problem ? `Hoy no se pudo valuar: ${p.position.problem}. ` : ''}Quedan {p.position.dte} días. Puede perder {usd(p.position.maxRisk)}.</p></div>
-      : !p.revealed && <p>Sin posición. Para abrir una, armala en Opciones.</p>}
-    {error && <p className="tr-note warn" role="alert">{error}</p>}
-    {!p.revealed && <><div className="tr-decide"><label className="tr-field block">{p.position ? 'Por qué cerrar' : 'Por qué no operar'}<textarea rows={2} maxLength={600} value={note} onChange={e => setNote(e.target.value)}/></label>
-      {p.position ? <Button compact pending={busy === 'close'} disabled={!!busy} onClick={() => send(onClose)}>Cerrar posición</Button> : <Button compact pending={busy === 'pass'} disabled={!!busy} onClick={() => send(onPass)}>Anotar que no opero</Button>}</div>
-      <h3>Avanzar el tiempo</h3><div className="tr-row"><Button compact variant="primary" pending={busy === 'advance1'} disabled={!!busy || p.atEnd} onClick={() => onAdvance(1)}>1 rueda</Button><Button compact pending={busy === 'advance5'} disabled={!!busy || p.atEnd} onClick={() => onAdvance(5)}>5 ruedas</Button></div></>}
-    <div className="tr-row">{!p.revealed && <Button compact variant="ghost" pending={busy === 'reveal'} disabled={!!busy} onClick={onReveal}>Terminar y revelar</Button>}<Button compact variant={p.revealed ? 'primary' : 'ghost'} pending={busy === 'new'} disabled={!!busy} onClick={onNew}>Otra rueda</Button></div>
-    {p.closed.length > 0 && <ul className="tr-list">{p.closed.map((c, i) => <li key={i}>{structureName(c.structure)}: <b className={tone(c.pnl)}>{usd(c.pnl, 0, true)}</b>. {EXIT[c.exitReason ?? ''] ?? ''}</li>)}</ul>}
-    {p.steps.length > 0 && <details><summary>Lo que hiciste ({p.steps.length})</summary><ol className="tr-steps">{p.steps.map((s, i) => <li key={i}><b>{s.day === 0 ? 'Inicio' : `Rueda ${s.day}`}</b> {s.action}, SPY {num(s.spot)}{s.pnl != null && `, ${usd(s.pnl, 0, true)}`}{s.note && <q>{s.note}</q>}</li>)}</ol></details>}
-  </section>;
+const date = (d: string | null) => d ? new Date(d + 'T12:00:00').toLocaleDateString('es-AR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+
+/** El tiempo de la práctica: avanzar ruedas, terminar y revelar, o sortear otra. Las fechas quedan ocultas hasta revelar. */
+export function PracticeBar({ practice: p, busy, onAdvance, onReveal, onNew }: { practice: Practice; busy: string; onAdvance: (days: number) => void; onReveal: () => void; onNew: () => void }) {
+  return <div className="dk-time"><b>{p.revealed ? `${date(p.startDate)} – ${date(p.date)}` : p.day === 0 ? 'Rueda sorteada' : `Rueda +${p.day}`}</b>{p.result != null && !(p.position && p.position.pnl == null) && <b className={'num' + tone(p.result)}>{usd(p.result, 0, true)}</b>}<span/>
+    {!p.revealed && <><Button compact pending={busy === 'advance1'} disabled={!!busy || p.atEnd} onClick={() => onAdvance(1)}>+1 rueda</Button><Button compact pending={busy === 'advance5'} disabled={!!busy || p.atEnd} onClick={() => onAdvance(5)}>+5</Button><Button compact variant="ghost" pending={busy === 'reveal'} disabled={!!busy} onClick={onReveal}>Revelar</Button></>}
+    {p.revealed && <Button compact variant="primary" pending={busy === 'new'} disabled={!!busy} onClick={onNew}>Otra rueda</Button>}</div>;
 }
-const date = (d: string | null) => d ? new Date(d + 'T12:00:00').toLocaleDateString('es-AR', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
 
-/** Lo que sigue a armar una estructura en la práctica. */
-export function PracticeOpen({ view, body, practice, busy, onOpen }: { view: StructureView; body: StructureBody; practice: Practice; busy: string; onOpen: (b: StructureBody) => void }) {
+/** Lo decidido hasta acá y la nota para dejar anotado que no se opera. */
+export function PracticeLog({ practice: p, busy, onPass, onNew, onList }: { practice: Practice; busy: string; onPass: (note: string) => Promise<boolean>; onList: () => void; onNew: () => void }) {
   const [note, setNote] = useState('');
-  const reason = practice.revealed ? 'Esta práctica ya terminó.' : practice.position ? 'Ya hay una posición abierta.' : view.maxLoss + view.costs > 500 ? `Puede perder ${usd(view.maxLoss + view.costs)}; el máximo es 500 USD.` : '';
-  return <div className="tr-action"><label className="tr-field block">Por qué<textarea rows={2} maxLength={600} value={note} onChange={e => setNote(e.target.value)} placeholder="Qué ves y qué esperás"/></label>
-    <Button variant="primary" pending={busy === 'open'} disabled={!!busy || !!reason} onClick={() => onOpen({ ...body, note })}>Abrir en la práctica</Button>{reason && <p className="tr-note warn">{reason}</p>}</div>;
+  return <div className="dk-log">{p.closed.length > 0 && <table className="dk-table"><thead><tr><th>Cerradas</th><th>Salida</th><th>P&L neto</th></tr></thead><tbody>{p.closed.map((c, i) => <tr key={i}><td>{deskName(c.structure)} {strikesOf(c.legs)}</td><td>{EXIT[c.exitReason ?? ''] ?? '—'}</td><td className={tone(c.pnl).trim()}>{num(c.pnl, 0, true)}</td></tr>)}</tbody></table>}
+    {p.steps.length > 0 && <details><summary>Decisiones · {p.steps.length}</summary><ol className="tr-steps">{p.steps.map((s, i) => <li key={i}><b>{s.day === 0 ? 'Inicio' : `Rueda +${s.day}`}</b> {s.action}, SPY {num(s.spot)}{s.pnl != null && `, ${usd(s.pnl, 0, true)}`}{s.note && <q>{s.note}</q>}</li>)}</ol></details>}
+    {!p.revealed && !p.position && <details><summary>No operar</summary><div className="dk-pass"><input aria-label="Motivo" placeholder="Motivo" maxLength={600} value={note} onChange={e => setNote(e.target.value)}/><Button compact pending={busy === 'pass'} disabled={!!busy} onClick={() => onPass(note).then(ok => { if (ok) setNote(''); })}>Anotar</Button></div></details>}
+    <div className="dk-links">{!p.revealed && <Button compact variant="ghost" pending={busy === 'new'} disabled={!!busy} onClick={onNew}>Sortear otra rueda</Button>}<Button compact variant="ghost" disabled={!!busy} onClick={onList}>Prácticas anteriores</Button></div></div>;
+}
+
+function CloseAction({ busy, onClose }: { busy: string; onClose: (note: string) => void }) {
+  const [note, setNote] = useState(''), [sure, setSure] = useState(false);
+  return sure ? <div className="dk-review"><label>Motivo<input autoFocus maxLength={600} value={note} onChange={e => setNote(e.target.value)}/></label><div><Button disabled={!!busy} onClick={() => setSure(false)}>Volver</Button><Button variant="primary" pending={busy === 'close'} disabled={!!busy} onClick={() => onClose(note)}>Confirmar cierre</Button></div></div>
+    : <div className="dk-buttons"><Button disabled={!!busy} onClick={() => setSure(true)}>Cerrar posición</Button></div>;
+}
+
+/** La posición de la práctica con el mismo formato que la de Paper. */
+export function practiceFocus(p: PracticePosition, revealed: boolean, limits: Paper['limits'], spot: number, busy: string, onClose: (note: string) => void): DeskFocus {
+  return { structure: p.structure, legs: p.legs, expiration: null, dte: p.dte, credit: p.credit,
+    body: (chain: TradeChain | null, v: StructureView | null) => { const e = v && exitsOf(p.credit, limits, v.costs);
+      return <section aria-label="Posición de la práctica"><h2 className="dk-title">{deskName(p.structure)} {strikesOf(p.legs)}<span>{p.dte} DTE</span></h2>
+        <div className="dk-big"><Fig label="P&L neto" value={p.pnl == null ? '—' : usd(p.pnl, 0, true)} cls={tone(p.pnl)}/><Fig label="Riesgo" value={num(p.maxRisk, 0)}/><Fig label="A strike corto" {...toShort(p.legs, spot)}/></div>
+        {p.problem && <p className="dk-warn">Sin valuar: {p.problem}.</p>}
+        <div className="dk-grid4"><Fig label="Entrada" value={num(p.credit, 2, true)}/><Fig label="Take profit" value={e ? num(Math.abs(e.tp)) : '—'} sub={e && num(e.tpNet, 0, true)}/><Fig label="Stop loss" value={e?.sl == null ? '—' : num(Math.abs(e.sl))} sub={e?.slNet == null ? undefined : num(e.slNet, 0, true)}/><Fig label="Salida" value={`${limits.exitDte} DTE`}/>
+          <Fig label="Delta" value={num(v?.greeks?.delta, 1)}/><Fig label="Gamma" value={num(v?.greeks?.gamma)}/><Fig label="Theta/día" value={num(v?.greeks?.thetaPerDay, 2, true)}/><Fig label="Vega" value={num(v?.greeks?.vegaPerVolPoint, 1)}/></div>
+        <LegsTable legs={p.legs} chain={chain}/></section>; },
+    actions: revealed ? undefined : <CloseAction busy={busy} onClose={onClose}/> };
 }

@@ -194,7 +194,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var openState = b.Open is { } o ? PaperAccount.OpenState(o, b, active, account, phase, now, noPrices) : null;
         var results = PaperAccount.Results(b, now);
         return new(b, status, events, results.RealizedUsd, phase, b.Enabled ? next : null,
-            new { PaperLimits.MaxLossUsd, PaperLimits.MaxOpen, PaperLimits.EntriesPerDay, PaperLimits.MonthlyLossUsd, PaperLimits.ExitDte, PaperLimits.TakeProfitPct, PaperLimits.StopLossPct },
+            new { PaperLimits.MaxLossUsd, PaperLimits.MaxOpen, PaperLimits.EntriesPerDay, PaperLimits.MonthlyLossUsd, PaperLimits.ExitDte, PaperLimits.TakeProfitPct, PaperLimits.StopLossPct, PaperLimits.DebitStopPct },
             account, b.Ticket is { } t ? PaperAccount.TicketState(t, b, active, account, phase, now) : null, openState,
             Unpriced(b), readOnly, entry, PaperAccount.Capabilities(b, active, account, openState, entry, phase, readOnly), Process(b, events), results);
     }

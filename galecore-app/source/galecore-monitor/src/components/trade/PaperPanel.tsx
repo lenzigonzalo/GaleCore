@@ -5,7 +5,7 @@ import { Button } from '../common/Button';
 import { FigureStrip } from '../common/FigureStrip';
 import { Status } from '../common/Status';
 import { Switch } from '../common/Switch';
-import type { Paper, PaperEvent, PaperPosition, PaperTicket, StructureBody, StructureView } from '../../api/trade';
+import type { Paper, PaperEvent, PaperPosition, PaperTicket } from '../../api/trade';
 import { XYChart } from './charts';
 import { StructureResult } from './OptionsPanel';
 import { clock, day, EXIT, legText, num, structureName, tone, usd } from './format';
@@ -13,15 +13,29 @@ import { clock, day, EXIT, legText, num, structureName, tone, usd } from './form
 const STEPS = ['Datos', 'Idea', 'Estructura', 'Riesgo', 'Orden', 'Ejecución'];
 const OUTCOME: Record<PaperEvent['outcome'], ['ok' | 'info' | 'warning' | 'error', string]> = { ok: ['ok', 'Hecho'], no: ['info', 'No opera'], stop: ['warning', 'Frenado'], error: ['error', 'Error'] };
 
-function Checks({ checks }: { checks: { name: string; ok: boolean; detail: string }[] }) {
+export function Checks({ checks }: { checks: { name: string; ok: boolean; detail: string }[] }) {
   return <ul className="tr-checks">{checks.map(c => <li key={c.name}><Status tone={c.ok ? 'ok' : 'warning'}>{c.name}</Status><span>{c.detail}</span></li>)}</ul>;
 }
 
+/** Por qué no se puede confirmar la orden preparada; vacío si se puede. La mesa y el libro usan la misma regla. */
+export function ticketBlock(paper: Paper, t: PaperTicket): string {
+  const status = paper.ticketState, permission = t.kind === 'open' ? paper.capabilities?.open : paper.capabilities?.close;
+  return paper.book.pending ? 'Hay una orden en curso.' : t.broker !== paper.book.broker ? 'El destino cambió.' : status?.blocked ||
+    (!status?.canConfirm || status.expired ? 'Sin autorización para confirmar.' : permission?.can === false ? permission.why || 'Operación bloqueada' : '');
+}
+/** Por qué no se puede cerrar la posición; vacío si se puede. */
+export function closeBlock(paper: Paper, p: PaperPosition): string {
+  const info = paper.openState;
+  return info?.closeBlocked || paper.capabilities?.close.why ||
+    (!info?.canClose || paper.capabilities?.close.can === false || paper.book.pending || paper.book.ticket || p.settlement?.state === 'pendiente_de_verificacion' ? 'Cierre no habilitado' : '');
+}
+/** El libro y la posición no coinciden en el destino: sólo lectura. */
+export const originConflict = ({ book }: Paper) => book.open && book.open.broker !== book.broker
+  ? 'Destino de la posición (' + book.open.broker + ') distinto del libro (' + book.broker + '). Revisá el origen antes de operar.' : '';
+
 function Ticket({ t, paper, broker, spot, busy, onConfirm, onDiscard }: { t: PaperTicket; paper: Paper; broker: string; spot: number | null; busy: string; onConfirm: () => void; onDiscard: () => void }) {
   const s = t.structure, status = paper.ticketState;
-  const permission = t.kind === 'open' ? paper.capabilities?.open : paper.capabilities?.close;
-  const reason = paper.book.pending ? 'Hay una orden en curso.' : t.broker !== paper.book.broker ? 'El destino cambió.' : status?.blocked ||
-    (!status?.canConfirm || status.expired ? 'Sin autorización para confirmar.' : permission?.can === false ? permission.why || 'Operación bloqueada' : '');
+  const reason = ticketBlock(paper, t);
   return <section className="tr-ticket" aria-label="Orden preparada"><h2>{t.kind === 'open' ? 'Orden preparada' : 'Cierre preparado'}: {structureName(s.structure)}, {day(s.expiration, true)}</h2>
     {t.kind === 'open' ? <StructureResult view={s} spot={spot} height={180}/> : <><p className="tr-legs">{s.legs.map(l => <span key={l.type + l.strike}>{legText(l)}</span>)}</p><p>{s.credit >= 0 ? 'Cobra' : 'Paga'} {usd(Math.abs(s.credit) * 100)} por cerrar. {EXIT[t.reason ?? ''] ?? ''}.</p></>}
     <p>{t.thesis.summary} <span className="tr-muted">Se da por equivocada si: {t.thesis.invalidIf}</span></p>
@@ -51,8 +65,7 @@ function StrikeAxis({ p }: { p: PaperPosition }) {
 function Open({ p, busy, paper, onClose }: { p: PaperPosition; busy: string; paper: Paper; onClose: () => void }) {
   const [sure, setSure] = useState(false), x = p.position, pnl = x.unrealizedPnl;
   const info = paper.openState, local = paper.book.broker === 'simulado';
-  const reason = info?.closeBlocked || paper.capabilities?.close.why ||
-    (!info?.canClose || paper.capabilities?.close.can === false || paper.book.pending || paper.book.ticket || p.settlement?.state === 'pendiente_de_verificacion' ? 'Cierre no habilitado' : '');
+  const reason = closeBlock(paper, p);
   return <section className="tr-open" data-sign={tone(pnl).trim()} aria-label="Posición abierta"><div className="tr-row spread"><h2>{structureName(x.structure)}</h2><span className="tr-muted">{p.thesis.author === 'trader' ? 'Tuya' : `Propuesta de ${p.thesis.author}`} · abierta {day(x.entryAt.slice(0, 10))}, {clock(x.entryAt)} ARG</span></div>
     {p.alerts?.map(a => <p role="alert" key={a.id} className={a.severity === 'alta' ? 'neg' : 'tr-note warn'}>{a.text}</p>)}
     <FigureStrip label="Exposición" figures={[
@@ -103,8 +116,7 @@ export function PaperPanel({ synced, refresh, syncError, repair, paper, spot, bu
   const last = events.find(e => e.step === 'Datos'), run = last ? events.filter(e => e.runId === last.runId) : [];
   const steps = STEPS.flatMap(s => run.find(x => x.step === s && x.outcome !== 'ok') ?? run.find(x => x.step === s) ?? []), verdict = steps[steps.length - 1];
   const local = book.broker === 'simulado', { account, capabilities, limits } = paper;
-  const conflict = book.open && book.open.broker !== book.broker
-    ? 'Destino de la posición (' + book.open.broker + ') distinto del libro (' + book.broker + '). Revisá el origen antes de operar.' : '';
+  const conflict = originConflict(paper);
   const frozen = syncError || paper.readOnly || conflict;
   const results = paper.results;
   const guard = frozen ? 'readonly' : busy;
@@ -181,14 +193,4 @@ export function PaperPanel({ synced, refresh, syncError, repair, paper, spot, bu
       </section>
       <section><h2>Bitácora</h2>{events.length === 0 ? <p className="tr-muted">Sin registros.</p> : <ol className="tr-log">{events.map((e, i) => <li key={i}><time>{day(e.at.slice(0, 10))} {clock(e.at)} ARG {e.actor}</time><Status tone={OUTCOME[e.outcome][0]}>{e.title}</Status>{(e.detail || e.checks) && <details><summary>{e.step}</summary>{e.detail && <p>{e.detail}</p>}{e.checks && <Checks checks={e.checks}/>}</details>}</li>)}</ol>}</section></aside>
   </div>;
-}
-
-/** Lo que sigue a armar una estructura con el mercado de hoy: escribir el plan y dejar la orden preparada. */
-export function PaperPrepare({ blocked, view, busy, phase, error, onPrepare }: { blocked: string; view: StructureView; body: StructureBody; busy: string; phase: string; error: string; onPrepare: (summary: string, invalidIf: string) => void }) {
-  const [summary, setSummary] = useState(''), [invalid, setInvalid] = useState('');
-  const missing = blocked || (phase !== 'abierto' ? 'El mercado está cerrado: podés armarla, pero no preparar la orden.' : !summary.trim() || !invalid.trim() ? 'Escribí la idea y qué la daría por equivocada.' : '');
-  return <div className="tr-action"><label className="tr-field block">Idea<textarea rows={2} maxLength={600} value={summary} onChange={e => setSummary(e.target.value)} placeholder="Qué esperás que pase y por qué se paga mal"/></label>
-    <label className="tr-field block">La doy por equivocada si<input maxLength={300} value={invalid} onChange={e => setInvalid(e.target.value)} placeholder="Por ejemplo: SPY cierra bajo 716"/></label>
-    <div className="tr-row"><Button variant="primary" pending={busy === 'prepare'} disabled={!!busy || !!missing} onClick={() => onPrepare(summary, invalid)}>Preparar orden</Button><span className="tr-muted">{missing || `No se envía hasta que la confirmes. Puede perder ${usd(view.maxLoss + view.costs)}.`}</span></div>
-    {error && <p className="tr-note warn" role="alert">{error}</p>}</div>;
 }

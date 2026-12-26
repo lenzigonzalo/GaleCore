@@ -1,0 +1,143 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { StructureView, TradeChain, TradeState } from '../../api/trade';
+import { day, num, usd } from './format';
+
+export type DeskView = 'precio' | 'volatilidad' | 'payoff';
+export interface DeskLeg { side: string; type: string; strike: number }
+/** Hasta dónde mira el gráfico: el vencimiento elegido o el de la posición abierta. */
+export interface Horizon { label: string; dte: number; impliedPct: number | null }
+
+const EVENTS: [RegExp, string, number][] = [[/^Empleo/, 'NFP', 0], [/CPI/, 'CPI', 1], [/Fed/, 'FOMC', 0]];
+const strikeText = (k: number) => num(k, Number.isInteger(k) ? 0 : 1);
+
+function useSize() {
+  const ref = useRef<HTMLDivElement>(null), [size, set] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const watch = new ResizeObserver(() => set({ w: el.clientWidth, h: el.clientHeight }));
+    watch.observe(el); return () => watch.disconnect();
+  }, []);
+  return { ref, ...size };
+}
+
+/** El gráfico grande de la mesa: precio con las patas encima, volatilidad o payoff. Dibuja lo que llega de la API; no valúa. */
+export function DeskChart(p: { view: DeskView; state: TradeState; price: number; range: number; levels: boolean; chain: TradeChain | null; structure: StructureView | null;
+  legs: DeskLeg[]; horizon: Horizon | null; onMove?: (leg: number, strike: number) => void }) {
+  const { ref, w, h } = useSize();
+  return <div className="dk-chart" ref={ref}>{w > 200 && h > 120 && (p.view === 'precio' ? <Price {...p} w={w} h={h}/> : p.view === 'volatilidad' ? <Vol {...p} w={w} h={h}/> : <Payoff {...p} w={w} h={h}/>)}</div>;
+}
+type Drawn = Parameters<typeof DeskChart>[0] & { w: number; h: number };
+
+function Price({ state, price, range, levels, chain, structure, legs, horizon, onMove, w, h }: Drawn) {
+  const svg = useRef<SVGSVGElement>(null);
+  const [drag, setDrag] = useState<{ i: number; strike: number } | null>(null), [at, setAt] = useState<number | null>(null);
+  const shown = drag ? legs.map((l, i) => i === drag.i ? { ...l, strike: drag.strike } : l) : legs;
+  // Con la rueda en curso, la última vela sigue al precio que muestra la cabecera.
+  const bars = state.prices.slice(-range).map((b, i, all) => state.partial && i === all.length - 1 ? { ...b, c: price, h: Math.max(b.h, price), l: Math.min(b.l, price) } : b), offset = state.prices.length - bars.length, n = bars.length;
+  const ratio = state.move && state.move.dte ? state.move.sessions / state.move.dte : 5 / 7;
+  const ahead = horizon ? Math.max(1, Math.round(horizon.dte * ratio)) : 1;
+  const right = w - 158, bottom = h - 60, step = right / (n + ahead + 1), x = (i: number) => (i + .5) * step, now = x(n - 1), end = x(n - 1 + ahead);
+  const implied = horizon?.impliedPct == null ? null : horizon.impliedPct / 100;
+  // La escala no se mueve mientras se arrastra: usa las patas confirmadas.
+  const values = [...bars.flatMap(b => [b.l, b.h]), price, ...legs.map(l => l.strike), ...(implied == null ? [] : [price * (1 + implied), price * (1 - implied)])];
+  const pad = (Math.max(...values) - Math.min(...values)) * .04 || 1, lo = Math.min(...values) - pad, hi = Math.max(...values) + pad;
+  const y = (v: number) => (hi - v) / (hi - lo) * bottom;
+  const gap = hi - lo > 110 ? 20 : 10, ticks: number[] = []; for (let v = Math.ceil(lo / gap) * gap; v < hi; v += gap) ticks.push(v);
+  const cone = (sign: number) => Array.from({ length: 41 }, (_, i) => `${now + (end - now) * i / 40},${y(price * (1 + sign * Math.sqrt(i / 40) * implied!))}`).join(' ');
+  const averages = (['50', '200'] as const).map(k => ({ k, color: k === '50' ? 'var(--series-1)' : 'var(--series-2)', values: (state.averages[k] ?? []).slice(offset) }));
+  const same = chain && horizon && chain.expiry.label === horizon.label;
+  const walls = levels && same ? ([['Call wall', chain!.callWall], ['Gamma 0', chain!.gammaZero], ['Put wall', chain!.putWall]] as [string, number | null][]).filter(l => l[1] != null && l[1]! > lo && l[1]! < hi) as [string, number][] : [];
+  const marks = [
+    { text: 'SPY', v: price, color: 'var(--canvas)', bold: true, spot: true },
+    ...(implied == null ? [] : [{ text: 'Straddle +', v: price * (1 + implied), color: 'var(--interaction)' }, { text: 'Straddle −', v: price * (1 - implied), color: 'var(--interaction)' }]),
+    ...walls.map(([text, v]) => ({ text, v, color: 'var(--series-3)' })),
+    ...(levels ? averages.flatMap(a => { const v = a.values[a.values.length - 1]; return v == null ? [] : [{ text: 'MM' + a.k, v, color: a.color }]; }) : []),
+    ...shown.map(l => ({ text: `${l.side === 'SELL' ? '−1' : '+1'} ${l.type[0]}`, v: l.strike, color: 'var(--text-1)', bold: true, leg: true })),
+  ].map(m => ({ spot: false, leg: false, bold: false, ...m, py: y(m.v) })).sort((a, b) => a.py - b.py);
+  for (let k = 0; k < 40; k++) for (let i = 1; i < marks.length; i++) { const d = 20 - (marks[i].py - marks[i - 1].py); if (d > 0) { marks[i].py += d / 2; marks[i - 1].py -= d / 2; } }
+  const cuts = structure && structure.payoff.length > 1 && !drag ? [lo, ...[...structure.breakevens].sort((a, b) => a - b).filter(b => b > lo && b < hi), hi] : [];
+  const result = (v: number) => structure!.payoff.reduce((a, b) => Math.abs(b.price - v) < Math.abs(a.price - v) ? b : a).atExpiry;
+  const allowed = (i: number, clientY: number) => {
+    const v = hi - (clientY - svg.current!.getBoundingClientRect().top) / bottom * (hi - lo), type = legs[i].type[0];
+    const rows = (chain?.rows ?? []).filter(r => r.type === type); if (!rows.length) return null;
+    return rows.reduce((a, b) => Math.abs(b.strike - v) < Math.abs(a.strike - v) ? b : a).strike;
+  };
+  const bar = at == null ? null : bars[at];
+  return <><div className="dk-read">{bar ? `${day(bar.t)}  A ${num(bar.o)}  M ${num(bar.h)}  m ${num(bar.l)}  C ${num(bar.c)}` : ''}</div>
+    <svg ref={svg} width={w} height={h} role="img" aria-label={`SPY y ${shown.length ? 'las patas elegidas' : 'su movimiento implícito'}${horizon ? ` hasta ${day(horizon.label)}` : ''}`}
+      onPointerMove={e => { if (drag) { const k = allowed(drag.i, e.clientY); if (k != null && k !== drag.strike) setDrag({ ...drag, strike: k }); return; } const i = Math.floor((e.clientX - svg.current!.getBoundingClientRect().left) / step); setAt(i >= 0 && i < n ? i : null); }}
+      onPointerLeave={() => { if (!drag) setAt(null); }} onPointerCancel={() => setDrag(null)}
+      onPointerUp={() => { if (!drag) return; const d = drag; setDrag(null); if (d.strike !== legs[d.i].strike) onMove?.(d.i, d.strike); }}>
+      {ticks.map(v => <g key={v}><line x1={0} x2={right} y1={y(v)} y2={y(v)} className="dk-grid"/>{y(v) > 8 && marks.every(m => Math.abs(m.py - y(v)) > 19) && <text x={w - 14} y={y(v) + 5} textAnchor="end">{v}</text>}</g>)}
+      {bars.map((b, i) => i > 0 && b.t.slice(0, 7) !== bars[i - 1].t.slice(0, 7) && /^\d{4}-/.test(b.t) && x(i) < now - 40 ? <text key={b.t} x={x(i)} y={bottom + 20} textAnchor="middle">{day(b.t).split(' ')[1]}</text> : null)}
+      {horizon && <text x={end} y={bottom + 20} textAnchor="middle" className="strong">{day(horizon.label)}</text>}
+      {horizon && EVENTS.map(([name, text, row]) => { const e = state.events.find(q => name.test(q.name) && q.days >= 0 && q.days <= horizon.dte); if (!e) return null; const z = now + e.days / horizon.dte * (end - now); return <g key={text}><line x1={z} x2={z} y1={0} y2={bottom} className="dk-event"/><text x={z} y={bottom + (row ? 54 : 38)} textAnchor={w < 600 && text === 'FOMC' ? 'start' : 'middle'} className="event">{text}</text></g>; })}
+      {walls.map(([text, v]) => <line key={text} x1={0} x2={right} y1={y(v)} y2={y(v)} stroke="var(--series-3)" strokeDasharray="1 5"/>)}
+      {levels && averages.map(a => <polyline key={a.k} fill="none" stroke={a.color} strokeWidth={1.5} points={a.values.flatMap((v, i) => v == null || v < lo || v > hi ? [] : [`${x(i)},${y(v)}`]).join(' ')}/>)}
+      {bars.map((b, i) => { const color = b.c >= b.o ? 'var(--positive)' : 'var(--negative)', bw = Math.max(1.5, step * .62); return <g key={i}><line x1={x(i)} x2={x(i)} y1={y(b.h)} y2={y(b.l)} stroke={color}/><rect x={x(i) - bw / 2} width={bw} y={y(Math.max(b.o, b.c))} height={Math.max(1, Math.abs(y(b.o) - y(b.c)))} fill={color}/></g>; })}
+      {implied != null && [1, -1].map(s => <polyline key={s} fill="none" stroke="var(--interaction)" strokeWidth={1.5} points={cone(s)}/>)}
+      <line x1={now} x2={right} y1={y(price)} y2={y(price)} stroke="var(--text-1)" strokeDasharray="2 4"/>
+      {cuts.slice(1).map((v, i) => <rect key={i} x={right - 8} width={8} y={y(v)} height={y(cuts[i]) - y(v)} fill={result(i === 0 ? cuts[1] - 1 : i === cuts.length - 2 ? cuts[i] + 1 : (cuts[i] + v) / 2) > 0 ? 'var(--positive)' : 'var(--negative)'} opacity={.75}/>)}
+      {shown.map((l, i) => <g key={i}><line x1={now + step / 2} x2={right} y1={y(l.strike)} y2={y(l.strike)} stroke="var(--text-1)" strokeWidth={l.side === 'SELL' ? 2 : 1} strokeDasharray={l.side === 'SELL' ? undefined : '5 4'}/>
+        {onMove && <g className="dk-handle" data-leg={i} onPointerDown={e => { e.preventDefault(); svg.current!.setPointerCapture?.(e.pointerId); setDrag({ i, strike: l.strike }); }}><rect x={right - 50} y={y(l.strike) - 12} width={38} height={24} fill="transparent"/><rect x={right - 44} y={y(l.strike) - 8} width={26} height={16} rx={4} fill="var(--text-1)"/><path d={`M${right - 37} ${y(l.strike) - 2.5}h12M${right - 37} ${y(l.strike) + 2.5}h12`} stroke="var(--canvas)" strokeWidth={1.5}/></g>}</g>)}
+      {marks.map((m, i) => <g key={i}>{m.spot && <rect x={right + 4} y={m.py - 10} width={148} height={20} rx={3} fill="var(--text-1)"/>}<text x={right + 10} y={m.py + 5} style={{ fill: m.color, fontWeight: m.bold ? 600 : 400 }}>{m.text}</text><text x={w - 14} y={m.py + 5} textAnchor="end" style={{ fill: m.color, fontWeight: 600 }}>{m.leg ? strikeText(m.v) : num(m.v)}</text></g>)}
+      {at != null && at < n && <line x1={x(at)} x2={x(at)} y1={0} y2={bottom} className="dk-cursor"/>}
+    </svg></>;
+}
+
+const spread = (values: number[], size: number) => { const lo = Math.floor(Math.min(...values) / size) * size, hi = Math.ceil(Math.max(...values) / size) * size; return { lo, hi: hi === lo ? lo + size : hi }; };
+function Axes({ left, top, w, h, xs, ys, x, y, xText }: { left: number; top: number; w: number; h: number; xs: number[]; ys: number[]; x: (v: number) => number; y: (v: number) => number; xText: (v: number) => string }) {
+  return <>{ys.map(v => <g key={'y' + v}><line x1={left} x2={left + w} y1={y(v)} y2={y(v)} className="dk-grid"/><text x={left - 8} y={y(v) + 5} textAnchor="end">{num(v, 0)}</text></g>)}{xs.map(v => <text key={'x' + v} x={x(v)} y={top + h + 20} textAnchor="middle">{xText(v)}</text>)}</>;
+}
+
+function Vol({ state, chain, legs, horizon, w, h }: Drawn) {
+  const top = 32, ph = h - top - 34, pw = (w - 130) / 2, left = 40, second = pw + 110;
+  const term = state.term.filter(t => t.atmIv != null), rv = state.metrics.find(m => m.id === 'vol.rv21')?.value ?? null;
+  const curves = useMemo(() => (['P', 'C'] as const).map(type => (chain?.rows ?? []).filter(r => r.type === type && r.iv != null && Math.abs(r.strike / chain!.spot - 1) < .08 && (type === 'P' ? r.strike <= chain!.spot : r.strike >= chain!.spot)).sort((a, b) => a.strike - b.strike)), [chain]);
+  const all = curves.flat();
+  if (term.length < 2) return <p className="dk-empty">Sin volatilidad por vencimiento.</p>;
+  const max = Math.max(...term.map(t => t.dte)), t = spread([...term.map(q => q.atmIv!), ...(rv == null ? [] : [rv])], 2);
+  const x = (d: number) => left + Math.sqrt(d / max) * pw, y = (v: number) => top + (t.hi - v) / (t.hi - t.lo) * ph;
+  const range = (a: number, b: number, s: number) => { const out = []; for (let v = a; v <= b; v += s) out.push(v); return out; };
+  const days: number[] = []; term.forEach(q => { if (!days.length || x(q.dte) - x(days[days.length - 1]) > 42) days.push(q.dte); });
+  const s = all.length ? spread(all.map(r => r.iv! * 100), 2) : { lo: 0, hi: 1 }, k0 = Math.min(...all.map(r => r.strike)), k1 = Math.max(...all.map(r => r.strike));
+  const X = (k: number) => second + (k - k0) / (k1 - k0) * pw, Y = (v: number) => top + (s.hi - v) / (s.hi - s.lo) * ph;
+  return <svg width={w} height={h} role="img" aria-label="Estructura temporal y skew">
+    <text x={left} y={16} className="title">Estructura temporal · IV ATM</text>
+    <Axes left={left} top={top} w={pw} h={ph} xs={days} ys={range(t.lo, t.hi, t.hi - t.lo > 14 ? 4 : 2)} x={x} y={y} xText={v => v + 'd'}/>
+    {rv != null && <><line x1={left} x2={left + pw} y1={y(rv)} y2={y(rv)} stroke="var(--series-3)" strokeDasharray="5 4"/><text x={left + 6} y={y(rv) + (y(rv) < top + 20 ? 18 : -6)} style={{ fill: 'var(--series-3)' }}>RV 21r {num(rv)}</text></>}
+    {EVENTS.map(([name, text, row]) => { const e = state.events.find(q => name.test(q.name) && q.days > 0 && q.days <= max); return e && <g key={text}><line x1={x(e.days)} x2={x(e.days)} y1={top} y2={top + ph} className="dk-event"/><text x={x(e.days)} y={top + ph - (row ? 24 : 6)} textAnchor="middle" className="event">{text}</text></g>; })}
+    <polyline fill="none" stroke="var(--series-1)" strokeWidth={2} points={term.map(q => `${x(q.dte)},${y(q.atmIv!)}`).join(' ')}/>
+    {term.map(q => { const on = q.label === horizon?.label; return <g key={q.label}><circle cx={x(q.dte)} cy={y(q.atmIv!)} r={on ? 6 : 4} fill={on ? 'var(--interaction)' : 'var(--series-1)'}/>{on && <text x={x(q.dte)} y={y(q.atmIv!) - 12} textAnchor="middle" style={{ fill: 'var(--interaction)', fontWeight: 600 }}>{num(q.atmIv)}</text>}</g>; })}
+    <text x={second} y={16} className="title">Skew{chain ? ' ' + day(chain.expiry.label) : ''} · IV por strike</text>
+    {all.length < 4 ? <text x={second} y={top + 30}>{chain ? 'Sin IV en este vencimiento' : 'Leyendo la cadena'}</text> : <>
+      <Axes left={second} top={top} w={pw} h={ph} xs={range(Math.ceil(k0 / 20) * 20, k1, 20)} ys={range(s.lo, s.hi, 2)} x={X} y={Y} xText={v => String(v)}/>
+      <line x1={X(chain!.spot)} x2={X(chain!.spot)} y1={top} y2={top + ph} stroke="var(--text-1)" strokeDasharray="2 4"/>
+      {curves.map((rows, i) => <polyline key={i} fill="none" stroke={i ? 'var(--series-1)' : 'var(--series-2)'} strokeWidth={2} points={rows.map(r => `${X(r.strike)},${Y(r.iv! * 100)}`).join(' ')}/>)}
+      {legs.map((l, i) => { const r = all.find(q => q.type === l.type[0] && q.strike === l.strike); return r && <circle key={i} cx={X(r.strike)} cy={Y(r.iv! * 100)} r={6} fill={l.side === 'SELL' ? 'var(--text-1)' : 'var(--canvas)'} stroke="var(--text-1)" strokeWidth={2}/>; })}
+      <text x={second + pw} y={top + 18} textAnchor="end" style={{ fill: 'var(--series-2)' }}>Put 25Δ {num(chain!.expiry.putIv25)}</text><text x={second + pw} y={top + 38} textAnchor="end" style={{ fill: 'var(--series-1)' }}>Call 25Δ {num(chain!.expiry.callIv25)}</text></>}
+  </svg>;
+}
+
+function Payoff({ structure: v, price, horizon, w, h }: Drawn) {
+  const [at, setAt] = useState<number | null>(null);
+  if (!v || v.payoff.length < 2) return <p className="dk-empty">Sin estructura para valuar.</p>;
+  const left = 60, top = 28, pw = w - left - 20, ph = h - top - 34, pts = v.payoff.map(q => ({ x: q.price, end: q.atExpiry, now: q.today }));
+  const move = horizon?.impliedPct == null ? .035 : horizon.impliedPct / 100, a = Math.max(pts[0].x, Math.min(price * (1 - move * 2.2), ...v.legs.map(l => l.strike - 5))), b = Math.min(pts[pts.length - 1].x, Math.max(price * (1 + move * 2.2), ...v.legs.map(l => l.strike + 5)));
+  const inside = pts.filter(q => q.x >= a && q.x <= b), ys = inside.flatMap(q => q.now == null ? [q.end] : [q.end, q.now]), m = (Math.max(...ys) - Math.min(...ys)) * .1 || 10, lo = Math.min(...ys, 0) - m, hi = Math.max(...ys, 0) + m;
+  const x = (p: number) => left + (p - a) / (b - a) * pw, y = (q: number) => top + (hi - q) / (hi - lo) * ph, s = b - a > 110 ? 20 : 10, xs: number[] = [], yt: number[] = [], ystep = hi - lo > 900 ? 200 : 100;
+  for (let q = Math.ceil(a / s) * s; q <= b; q += s) xs.push(q); for (let q = Math.ceil(lo / ystep) * ystep; q <= hi; q += ystep) yt.push(q);
+  const near = at == null ? null : inside.reduce((c, q) => Math.abs(q.x - at) < Math.abs(c.x - at) ? q : c);
+  return <><div className="dk-read">{near ? `SPY ${num(near.x)}  Venc. ${usd(near.end, 0, true)}  T+0 ${usd(near.now, 0, true)}` : ''}</div>
+    <svg width={w} height={h} role="img" aria-label="Resultado neto según el precio de SPY" onPointerLeave={() => setAt(null)} onPointerMove={e => { const q = a + (e.clientX - e.currentTarget.getBoundingClientRect().left - left) / pw * (b - a); setAt(q >= a && q <= b ? q : null); }}>
+      {horizon?.impliedPct != null && <><rect x={x(price * (1 - move))} width={x(price * (1 + move)) - x(price * (1 - move))} y={top} height={ph} fill="var(--interaction)" opacity={.07}/><text x={x(price * (1 - move)) + 8} y={top + 18} style={{ fill: 'var(--interaction)' }}>± Straddle ATM</text></>}
+      <Axes left={left} top={top} w={pw} h={ph} xs={xs} ys={yt} x={x} y={y} xText={q => String(q)}/>
+      {[1, -1].map(q => <polygon key={q} fill={q > 0 ? 'var(--positive)' : 'var(--negative)'} opacity={.16} points={`${x(inside[0].x)},${y(0)} ${inside.map(z => `${x(z.x)},${y(q * Math.max(0, q * z.end))}`).join(' ')} ${x(inside[inside.length - 1].x)},${y(0)}`}/>)}
+      <line x1={left} x2={left + pw} y1={y(0)} y2={y(0)} stroke="var(--text-2)"/><line x1={x(price)} x2={x(price)} y1={top} y2={top + ph} stroke="var(--text-1)" strokeDasharray="2 4"/>
+      <polyline fill="none" stroke="var(--text-1)" strokeWidth={2} points={inside.map(q => `${x(q.x)},${y(q.end)}`).join(' ')}/>
+      <polyline fill="none" stroke="var(--series-1)" strokeWidth={2} strokeDasharray="6 4" points={inside.flatMap(q => q.now == null ? [] : [`${x(q.x)},${y(q.now)}`]).join(' ')}/>
+      {v.breakevens.map(q => <text key={q} x={x(q)} y={y(0) - 8} textAnchor="middle" className="strong">{num(q, 1)}</text>)}
+      <text x={left + pw - 70} y={16} textAnchor="end" className="strong">— Vencimiento, neto</text><text x={left + pw} y={16} textAnchor="end" style={{ fill: 'var(--series-1)' }}>- - T+0</text>
+      {near && <line x1={x(near.x)} x2={x(near.x)} y1={top} y2={top + ph} className="dk-cursor"/>}
+    </svg></>;
+}
