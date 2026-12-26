@@ -37,12 +37,44 @@ export interface PracticeSummary { available: boolean; reason: string | null; da
 
 export interface PaperThesis { author: string; structure: string; summary: string; for: string[]; against: string[]; invalidIf: string }
 export interface ShadowPosition { positionId: string; structure: string; status: string; entryCredit: number; maxRisk: number; entryAt: string; exitAt: string | null; exitReason: string | null; exitDebit: number | null; realizedPnl: number | null; unrealizedPnl: number | null; lastSpreadValue: number | null; currentDte: number | null; entryDte: number; lastValuedAt: string | null; valuationProblems: string[] | null; legs: { side: string; type: string; strike: number; expiration: string | null; entryPrice: number }[] }
-export interface PaperPosition { position: ShadowPosition; thesis: PaperThesis; broker: string; orderRef: string | null; marks: { at: string; pnl: number; spot: number }[]; lesson?: string | null }
-export interface PaperEvent { at: string; runId: string; step: string; outcome: 'ok' | 'no' | 'stop' | 'error'; title: string; detail: string | null; checks: { name: string; ok: boolean; detail: string }[] | null; positionId: string | null }
+export interface PaperOrder {
+  ref: string; kind: string; sentAt: string; state: string; structure?: StructureView;
+  cancelAskedAt?: string | null; reason?: string | null;
+}
+export interface Settlement {
+  state: 'pendiente_de_verificacion' | 'pendiente_de_broker' | 'verificada';
+  reason: string; detail: string; since: string; lastCheckAt: string; checks: number;
+  seenClose?: number | null; nextCheckAt?: string | null; evidence?: string | null;
+}
+export type Capability = { can: boolean; why: string | null };
+export type PaperRepair =
+  | { kind: 'cancel' | 'resolve' }
+  | { kind: 'outside'; debit?: number }
+  | { kind: 'entry'; credit: number }
+  | { kind: 'verify'; spyClose: number; source: string; confirm?: boolean }
+  | { kind: 'unblock'; resultMissing?: boolean; pnlUsd?: number; note?: string; confirm?: boolean }
+  | { kind: 'price'; positionId: string; debit?: number; pnlUsd?: number; note?: string; confirm?: boolean };
+export interface PaperPosition {
+  alerts?: { id: string; severity: string; text: string }[]; estimatedEntry?: PaperOrder | null;
+  resultNote?: string | null; settlement?: Settlement | null;
+  position: ShadowPosition; thesis: PaperThesis; broker: string; orderRef: string | null; marks: { at: string; pnl: number; spot: number }[]; lesson?: string | null }
+export interface PaperEvent { actor?: string; at: string; runId: string; step: string; outcome: 'ok' | 'no' | 'stop' | 'error'; title: string; detail: string | null; checks: { name: string; ok: boolean; detail: string }[] | null; positionId: string | null }
 export interface PaperTicket { id: string; kind: 'open' | 'close'; createdAt: string; expiresAt: string; structure: StructureView; thesis: PaperThesis; checks: { name: string; ok: boolean; detail: string }[]; broker: string; reason: string | null; allowed: boolean }
 export interface Paper {
-  book: { enabled: boolean; broker: string; lastRunAt: string | null; open: PaperPosition | null; pending: { ref: string; kind: string; sentAt: string; state: string } | null; ticket: PaperTicket | null; closed: PaperPosition[] };
-  brokers: { id: string; name: string; ready: boolean; detail: string }[]; events: PaperEvent[]; realized: number; phase: string; nextRun: string | null;
+  results?: {
+    realizedUsd: number; realizedCloses: number; complete: boolean; reservedUsd: number;
+    reserves: { positionId: string; closedAt: string | null; reservedUsd: number; reason: string; estimated: boolean }[];
+    monthRealizedUsd: number; monthReservedUsd: number; monthCountedUsd: number; monthLimitUsd: number;
+  };
+  account?: { state: string; ok: boolean; at: string; detail: string };
+  openState?: { riskUsd: number; priceSource: string; valuedAgeSeconds: number | null; valuationStale: boolean; canClose: boolean; closeBlocked: string | null } | null;
+  ticketState?: { canConfirm: boolean; blocked: string | null; expired: boolean } | null;
+  entryBlocked?: string | null; readOnly?: string | null; unpricedCloses?: number;
+  capabilities?: Record<'value' | 'monitor' | 'open' | 'close' | 'cancel', Capability>;
+  process?: { enabled: boolean; lastRunAt: string | null; lastProblem: string | null; nextWakeAt: string | null; recordsBytes: number };
+  book: { blocked?: { state: string; detail: string; at: string; order?: PaperOrder | null } | null;
+    enabled: boolean; broker: string; lastRunAt: string | null; open: PaperPosition | null; pending: PaperOrder | null; ticket: PaperTicket | null; closed: PaperPosition[] };
+  brokers: { link?: string | null; lastTryAt?: string | null; id: string; name: string; ready: boolean; detail: string }[]; events: PaperEvent[]; realized: number; phase: string; nextRun: string | null;
   limits: { maxLossUsd: number; maxOpen: number; entriesPerDay: number; monthlyLossUsd: number; exitDte: number; takeProfitPct: number; stopLossPct: number };
 }
 
@@ -77,6 +109,16 @@ export const practiceApi = {
 };
 export const paperApi = {
   get: () => get<Paper>('Paper'),
+  repair: (action: PaperRepair) => {
+    if (action.kind === 'price') {
+      const { positionId, kind, ...fields } = action;
+      return post<Paper>('Paper/Closed/' + encodeURIComponent(positionId) + '/Price', fields);
+    }
+    const paths = { cancel: 'Order/Cancel', resolve: 'Order/Resolve', outside: 'ClosedOutside',
+      verify: 'Settlement/Verify', entry: 'EntryPrice', unblock: 'Unblock' };
+    const { kind, ...fields } = action;
+    return post<Paper>('Paper/' + paths[kind], fields);
+  },
   switch: (enabled: boolean, broker?: string) => post<Paper>('Paper/Switch', { enabled, broker }),
   run: () => post<Paper>('Paper/Run'),
   close: () => post<Paper>('Paper/Close'),
