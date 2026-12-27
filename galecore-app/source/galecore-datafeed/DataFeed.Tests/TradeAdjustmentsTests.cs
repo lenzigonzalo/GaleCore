@@ -180,8 +180,8 @@ public class TradeAdjustmentsTests
     }
     private sealed class NoCandles : IDxLinkStreamingService
     {
-        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => ++Calls == CutAt ? throw new OperationCanceledException() : Task.FromResult<IReadOnlyList<JObject>>(Items);
-        public static List<JObject> Items = new(); public static int Calls, CutAt;
+        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => ++Calls > 0 && Hang ? new TaskCompletionSource<IReadOnlyList<JObject>>().Task : Calls == CutAt ? throw new OperationCanceledException() : Task.FromResult<IReadOnlyList<JObject>>(Items);
+        public static List<JObject> Items = new(); public static int Calls, CutAt; public static bool Hang;
         public Task SubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
         public Task UnsubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
         public Task SubscribeBatchAsync(IEnumerable<string> symbols, string[] eventTypes) => throw new NotSupportedException();
@@ -202,12 +202,28 @@ public class TradeAdjustmentsTests
             var mediator = new Dividends(answer);
             using var services = new ServiceCollection().AddSingleton<IMediator>(mediator).BuildServiceProvider();
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Trade:DataDirectory"] = dir }).Build();
-            var market = new TradeMarket(services.GetRequiredService<IServiceScopeFactory>(), new NoCandles(), config, NullLogger<TradeMarket>.Instance) { DividendsTimeout = TimeSpan.FromSeconds(3) };
+            var market = new TradeMarket(services.GetRequiredService<IServiceScopeFactory>(), new NoCandles(), config, NullLogger<TradeMarket>.Instance) { DividendsTimeout = TimeSpan.FromSeconds(3), ConnectGrace = TimeSpan.FromSeconds(-7.8) };
             await check(market, mediator, dir, days[310]);
         }
         finally { Directory.Delete(dir, true); }
     }
     private static List<DividendHistoryItem> Paid(string ex, double amount) => new() { new(ex, (decimal)amount) };
+
+    [Fact]
+    public async Task Con_el_proveedor_caido_la_historia_guardada_responde_y_no_se_insiste()
+    {
+        NoCandles.Hang = true;
+        try
+        {
+            await WithMarket((_, _) => Task.FromResult(new List<DividendHistoryItem>()), async (market, _, _, _) =>
+            {
+                int before = NoCandles.Calls; var clock = System.Diagnostics.Stopwatch.StartNew();
+                var (bars, _, _) = await market.BarsAsync(default);
+                Assert.True(bars["SPY"].Count >= 300); Assert.Equal(1, NoCandles.Calls - before); Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), clock.Elapsed.ToString());
+            });
+        }
+        finally { NoCandles.Hang = false; }
+    }
 
     [Fact]
     public async Task El_mercado_repone_al_leer_y_guarda_lo_que_mando_el_proveedor()

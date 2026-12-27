@@ -36,6 +36,13 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private Dictionary<string, TradeDividendList> _dividends = new();
     private DateTime _dividendsTriedAt = DateTime.MinValue;
     private HashSet<string> _doubtful = new();
+    /// <summary>
+    /// Con el proveedor caído, conectar se reintenta sin fin y el pedido no vence solo: acá se corta. Después de un corte no se vuelve a pedir historia
+    /// por un rato, así lo que sale de disco (Práctica) no espera en cada consulta.
+    /// </summary>
+    internal TimeSpan ConnectGrace { get; init; } = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SilentFor = TimeSpan.FromSeconds(90);
+    private DateTime _silentUntil;
     internal TimeSpan DividendsTimeout { get; init; } = TimeSpan.FromSeconds(20);
     private List<string> _barNotes = new(), _discarded = new();
     private DateTime _barsAt = DateTime.MinValue;
@@ -160,7 +167,9 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         var subs = wanted.Select(w => (w.Symbol + "{=d}", "Candle", (long?)new DateTimeOffset(w.From).ToUnixTimeMilliseconds())).ToList();
         if (subs.Count == 0) return new();
         IReadOnlyList<JObject> items;
-        try { items = await streaming.RequestSnapshotAsync(subs, it => (((int?)it["eventFlags"] ?? 0) & 0x18) != 0, timeout, ct); }
+        if (DateTime.UtcNow < _silentUntil) return new();
+        try { items = await streaming.RequestSnapshotAsync(subs, it => (((int?)it["eventFlags"] ?? 0) & 0x18) != 0, timeout, ct).WaitAsync(timeout + ConnectGrace, ct); }
+        catch (TimeoutException) { _silentUntil = DateTime.UtcNow + SilentFor; logger.LogWarning("GaleCore Trade: DXLink no conecta; se sigue con la historia guardada"); return new(); }
         catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning(ex, "GaleCore Trade: DXLink no devolvió velas"); return new(); }
         return items.GroupBy(i => ((string?)i["eventSymbol"] ?? "").Split('{')[0]).Where(g => g.Key.Length > 0).ToDictionary(g => g.Key, g => g
             .Select(i => (Time: (long?)i["time"] ?? 0, O: Num(i["open"]), H: Num(i["high"]), L: Num(i["low"]), C: Num(i["close"]), V: Num(i["volume"])))
@@ -300,7 +309,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private async Task<Dictionary<(string, string), JObject>> LiveAsync(IReadOnlyList<string> symbols, string[] types, TimeSpan timeout, CancellationToken ct)
     {
         var subs = symbols.SelectMany(s => types.Select(t => (s, t, (long?)null))).ToList();
-        var items = await streaming.RequestSnapshotAsync(subs, _ => true, timeout, ct);
+        var items = await streaming.RequestSnapshotAsync(subs, _ => true, timeout, ct).WaitAsync(timeout + ConnectGrace * 2, ct);   // una cadena entera tarda más en suscribirse
         var map = new Dictionary<(string, string), JObject>();
         foreach (var i in items) map[((string?)i["eventSymbol"] ?? "", (string?)i["eventType"] ?? "")] = i;
         return map;
