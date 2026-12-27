@@ -42,7 +42,8 @@ public class TradePractice(TradeMarket market, TradeFiles files)
 {
     /// <summary>Lo aprobado por el owner para paper vale también acá: así se practica con el mismo límite.</summary>
     public const double MaxLossUsd = 500;
-    private const int MaxSessions = 500, MinHistory = 400, MinForward = 32;
+    internal const int MinHistory = 400;
+    private const int MaxSessions = 500, MinForward = 32;
     private readonly ConcurrentDictionary<string, (List<OptionRow> Rows, string Expiration, int Dte)[]> _days = new();
     private readonly SemaphoreSlim _lock = new(1, 1);
     private Dictionary<string, DailyBar>? _spy;
@@ -138,8 +139,13 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         var (events, missing) = await market.EventsAsync(from, from.AddDays(60), false, ct);
         double spot = Spot(s.Date);
         var term = Day(s.Date).Where(e => e.Dte >= 3).Select(e => TradeChainMath.Summarize(Blind(e.Dte), e.Dte, spot, e.Rows)).Where(e => e.AtmIv != null).ToList();
+        // Cuántas ruedas faltan para cada vencimiento, contadas en la historia de SPY. Viaja la cantidad, nunca la fecha.
+        var sessions = (await market.BarsAsync(ct)).Item1.TryGetValue(TradeUniverse.Spy, out var spy) ? spy.Select(b => b.Date).ToList() : new();
+        var ahead = Day(s.Date).Where(e => sessions.Count > 0 && string.CompareOrdinal(e.Expiration, sessions[^1]) <= 0).GroupBy(e => Blind(e.Dte))
+            .ToDictionary(g => g.Key, g => sessions.Count(d => string.CompareOrdinal(d, s.Date) > 0 && string.CompareOrdinal(d, g.First().Expiration) <= 0));
         return TradeStateBuilder.Build(new TradeInput
         {
+            TermSessions = ahead,
             Bars = bars, GeneratedAt = DateTime.UtcNow, Blind = true, MarketPhase = "cierre histórico", Chain = Chain(s.Date, null), Term = term,
             Events = events.Select(e => e with { Date = null }).ToList(), Missing = missing,
             // Sin decir cuál: el nombre de la serie y la fecha del aviso darían pistas de la rueda.

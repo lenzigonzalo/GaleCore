@@ -59,8 +59,18 @@ public record SituationView(string Id, string Family, string Title, string Fact,
 
 public record MoveComparison(string Label, int Dte, int Sessions, double ImpliedPct, double? InsideShare, double? MedianAbsPct, int Independent);
 
+/// <summary>Una medida con toda su historia y el percentil que tuvo cada rueda contra las 252 previas a ella.</summary>
+public record MetricSeries(string Id, string Family, string Name, string Unit, double[] X, double[] P);
+
+/// <summary>Las series enteras con que se armó el tablero, para quien necesita más que el último valor. No viajan en la respuesta.</summary>
+public record TradeSeries(string[] Labels, double[] Spy, IReadOnlyDictionary<string, MetricSeries> Metrics, IReadOnlyDictionary<string, double[]> Close, Func<string, int, double[]> Returns);
+
 public record TradeState
 {
+    [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore] public TradeSeries? Series { get; init; }
+    /// <summary>El vencimiento elegido, para la asimetría. Tampoco viaja: la pantalla lo pide con la cadena.</summary>
+    [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore] public ExpirySummary? Chain { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore] public IReadOnlyDictionary<string, int>? TermSessions { get; init; }
     public string Mode { get; init; } = "live";
     /// <summary>Fecha de la rueda que se está viendo; null en la práctica a ciegas.</summary>
     public string? Session { get; init; }

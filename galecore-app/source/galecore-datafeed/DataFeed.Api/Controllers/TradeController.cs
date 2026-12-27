@@ -32,6 +32,14 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     [HttpGet("State")]
     public Task<IActionResult> State(CancellationToken ct) => Run(() => states.LiveAsync(ct));
 
+    /// <summary>Qué cambió y qué lo apoya o lo contradice, con el estado de cada dato (WS-0159). Cuentas fijas sobre el tablero; no hay ningún modelo.</summary>
+    [HttpGet("Intelligence")]
+    public Task<IActionResult> Intelligence(CancellationToken ct) => Run(() => states.IntelligenceAsync(ct));
+
+    /// <summary>La misma lectura en la práctica a ciegas: sin ninguna fecha.</summary>
+    [HttpGet("Practice/{id}/Intelligence")]
+    public Task<IActionResult> PracticeIntelligence(string id, CancellationToken ct) => Run(async () => TradeIntelligence.Build(await practice.StateAsync(id, ct), Array.Empty<(string, double?, double?)>()), true);
+
     /// <summary>La cadena de un vencimiento, con cotización, griegas, volumen del día y OI.</summary>
     [HttpGet("Chain")]
     public Task<IActionResult> Chain([FromQuery] string? expiration, CancellationToken ct) => Run(async () => await market.ChainAsync((await states.LiveAsync(ct)).Spot, expiration, ct));

@@ -46,6 +46,23 @@ public class TradeFiles(IConfiguration config, ILogger<TradeFiles> logger)
         catch (Exception ex) { logger.LogWarning(ex, "GaleCore Trade: no se guardó el estado del día"); }
     }
 
+    /// <summary>Asimetría a delta 25 del vencimiento de 30 a 45 días en cada rueda guardada: la historia propia, que el proveedor no da.</summary>
+    public List<(string Session, double? Put, double? Call)> SkewHistory()
+    {
+        var r = new List<(string, double?, double?)>();
+        if (Root == null || Folder("daily") is not { } dir) return r;
+        foreach (var file in Directory.EnumerateFiles(dir, "*.json").OrderBy(f => f, StringComparer.Ordinal))
+            try
+            {
+                using var d = JsonDocument.Parse(Shared(file, long.MaxValue));
+                if (!d.RootElement.TryGetProperty("chain", out var c) || c.ValueKind != JsonValueKind.Object) continue;
+                double? V(string n) => c.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+                r.Add((Path.GetFileNameWithoutExtension(file), V("putSkew"), V("callSkew")));
+            }
+            catch (Exception ex) when (ex is JsonException or IOException) { logger.LogWarning(ex, "GaleCore Trade: rueda guardada ilegible {File}", Path.GetFileName(file)); }
+        return r;
+    }
+
     public void Write(string file, object value)
     {
         lock (_lock)
