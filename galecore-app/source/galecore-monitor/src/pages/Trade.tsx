@@ -109,8 +109,8 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol:
   const blocked = frozen || paper?.entryBlocked || (paper?.capabilities?.open.can === false ? paper.capabilities.open.why || 'Apertura bloqueada.' : '') || (state?.marketPhase !== 'abierto' ? 'Mercado cerrado.' : '');
   const { ticket, open } = paper?.book ?? { ticket: null, open: null };
   const focus = training ? practice?.position && paper && past ? practiceFocus(practice.position, practice.revealed, paper.limits, past.spot, busy, n => act('close', () => practiceApi.close(practice.id, n))) : null
-    : !paper || !price ? null : ticket ? ticketFocus(ticket, paper, frozen, busy, () => trade('confirm', () => paperApi.confirm(ticket.id)), () => trade('discard', paperApi.discard))
-      : open ? positionFocus(open, paper, price, frozen, busy, () => trade('close', paperApi.close)) : null;
+    : !paper || !price ? null : ticket ? ticketFocus(ticket, paper, frozen, busy, () => trade('confirm', () => paperApi.confirm(ticket.id)), () => trade('discard', () => paperApi.discard(ticket.id)))
+      : open ? positionFocus(open, paper, price, frozen, busy, () => trade('close', () => paperApi.close(open.position.positionId))) : null;
   const legs = (b: StructureBody) => b.legs ?? [];
   const review = (view: StructureView, body: StructureBody, back: () => void) => training
     ? <ReviewForm view={view} busy={!!busy} pending={busy === 'open'} blocked={practice?.revealed ? 'Esta práctica ya terminó.' : ''} action="Abrir en práctica" back={back} onSubmit={note => act('open', () => practiceApi.open(practice!.id, { ...body, note }))}/>
@@ -134,7 +134,7 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol:
     {problem && <div className="dk-problem" role="alert"><span>{problem}</span><Button compact variant="ghost" onClick={() => training ? setPracticeError('') : setPaperError('')}>Cerrar</Button></div>}
     {place !== 'mesa' && <div className="dk-back"><Button compact icon={<ArrowLeft size={16}/>} onClick={() => setPlace('mesa')}>Volver a la mesa</Button></div>}
     <div className="tr-body">
-      {place === 'libro' && !training && paper ? <PaperPanel paper={paper} synced={synced} syncError={syncError} refresh={loadPaper} repair={repair} spot={live || state?.spot || null} busy={busy} error={paperError} onSwitch={on => trade('switch', () => paperApi.switch(on))} onBroker={id => trade('switch', () => paperApi.switch(paper.book.enabled, id))} onRun={() => trade('run', paperApi.run)} onConfirm={id => trade('confirm', () => paperApi.confirm(id))} onDiscard={() => trade('discard', paperApi.discard)} onClose={() => trade('close', paperApi.close)} onLesson={(id, t) => trade('lesson', () => paperApi.lesson(id, t))}/>
+      {place === 'libro' && !training && paper ? <PaperPanel paper={paper} synced={synced} syncError={syncError} refresh={loadPaper} repair={repair} spot={live || state?.spot || null} busy={busy} error={paperError} onSwitch={on => trade('switch', () => paperApi.switch(on))} onBroker={id => trade('switch', () => paperApi.switch(paper.book.enabled, id))} onRun={() => trade('run', paperApi.run)} onConfirm={id => trade('confirm', () => paperApi.confirm(id))} onDiscard={id => trade('discard', () => paperApi.discard(id))} onClose={id => trade('close', () => paperApi.close(id))} onLesson={(id, t) => trade('lesson', () => paperApi.lesson(id, t))}/>
         : place === 'datos' && shown ? <TradeBoard key={mode} state={shown} source={training ? source : liveSource} livePrice={training ? null : live || null} action={() => null}/>
           : null}
       {/* La mesa sigue armada mientras se miran los datos o el libro: volver no borra strikes ni lo escrito. */}

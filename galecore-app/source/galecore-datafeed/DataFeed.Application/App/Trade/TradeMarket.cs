@@ -316,8 +316,14 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         double? volume = Num(t?["dayVolume"]);
         if (volume != null && (long?)t!["dayId"] is long day && day != (TodayNy(DateTime.UtcNow).DayNumber - new DateOnly(1970, 1, 1).DayNumber)) volume = 0;
         return new OptionRow(strike, type, Num(q?["bidPrice"]), Num(q?["askPrice"]), iv is > 0 ? iv : null, iv is > 0 ? delta : null, Num(k?["gamma"]) ?? (type == "C" ? g?.CallGamma : g?.PutGamma),
-            Num(k?["theta"]), Num(k?["vega"]), volume, oi is > 0 ? oi : null, streamer, occ);
+            Num(k?["theta"]), Num(k?["vega"]), volume, oi is > 0 ? oi : null, streamer, occ) { BidSize = Num(q?["bidSize"]), AskSize = Num(q?["askSize"]), QuotedAt = QuotedAt(q) };
     }
+
+    private static DateTime? QuotedAt(JObject? q) => q == null ? null : DataFreshness.QuoteTime((long)(Num(q["bidTime"]) ?? 0), (long)(Num(q["askTime"]) ?? 0), (long)(Num(q["eventTime"]) ?? 0));
+
+    /// <summary>La cotización de SPY; null si falta una punta o están cruzadas.</summary>
+    internal static SpotQuote? SpotOf(JObject? q) =>
+        Num(q?["bidPrice"]) is double bid && Num(q?["askPrice"]) is double ask && bid > 0 && ask >= bid ? new(bid, ask, Num(q!["bidSize"]), Num(q["askSize"]), QuotedAt(q)) : null;
 
     /// <summary>
     /// La cadena de un vencimiento (por defecto, el de 30 a 45 días más cercano a 37): cotización y volumen del momento, griegas y OI
@@ -371,7 +377,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
 
     /// <summary>
     /// Precio de ahora de unas pocas opciones, para preparar, confirmar, seguir o cerrar una operación. No pide la cadena entera: responde en
-    /// segundos, cuesta una docena de suscripciones y no toca el caché. SPY sale de su propia cotización; sin ella, del último precio diario.
+    /// segundos, cuesta una docena de suscripciones y no toca el caché. SPY sale de su propia cotización; sin ella va el último cierre, marcado con <c>SpotIsClose</c>.
     /// </summary>
     public virtual async Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
     {
@@ -383,10 +389,10 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         var at = DateTime.UtcNow;
         // Las griegas no deciden nada acá: si no llegan rápido, la estructura se muestra sin ellas.
         foreach (var (k, v) in await LiveAsync(found.SelectMany(s => new[] { s.S.CallStreamerSymbol, s.S.PutStreamerSymbol }).ToList(), new[] { "Greeks" }, TimeSpan.FromSeconds(2), ct)) live[k] = v;
-        double? spot = live.TryGetValue((TradeUniverse.Spy, "Quote"), out var q) && Num(q["bidPrice"]) is double bid && Num(q["askPrice"]) is double ask && bid > 0 && ask >= bid ? (bid + ask) / 2 : null;
-        spot ??= (await BarsAsync(ct)).Bars[TradeUniverse.Spy][^1].Close;
+        var quote = SpotOf(live.GetValueOrDefault((TradeUniverse.Spy, "Quote")));
+        double spot = quote != null ? (quote.Bid + quote.Ask) / 2 : (await BarsAsync(ct)).Bars[TradeUniverse.Spy][^1].Close;
         var rows = found.SelectMany(s => new[] { Row(s.K, "C", s.S.CallStreamerSymbol, s.S.call, live), Row(s.K, "P", s.S.PutStreamerSymbol, s.S.put, live) }).ToList();
-        return new TradeChain(TradeChainMath.Summarize(expiration, dte, spot.Value, rows), spot.Value, at, rows, null, null, null, new());
+        return new TradeChain(TradeChainMath.Summarize(expiration, dte, spot, rows), spot, at, rows, null, null, null, new()) { SpotQuote = quote, SpotIsClose = quote == null };
     }
 
     // ── Eventos ──

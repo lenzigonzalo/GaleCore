@@ -109,7 +109,7 @@ const ACCOUNT: Record<string, string> = {
 const CAPABILITIES = { monitor: 'Supervisar', value: 'Valuar', open: 'Abrir', close: 'Cerrar', cancel: 'Cancelar' } as const;
 
 export function PaperPanel({ synced, refresh, syncError, repair, paper, spot, busy, error, onSwitch, onBroker, onRun, onConfirm, onDiscard, onClose, onLesson }: {
-  synced: string; refresh: () => void; syncError: string; repair: RepairProps['repair']; paper: Paper; spot: number | null; busy: string; error: string; onSwitch: (on: boolean) => void; onBroker: (id: string) => void; onRun: () => void; onConfirm: (id: string) => void; onDiscard: () => void; onClose: () => void; onLesson: (id: string, text: string) => void;
+  synced: string; refresh: () => void; syncError: string; repair: RepairProps['repair']; paper: Paper; spot: number | null; busy: string; error: string; onSwitch: (on: boolean) => void; onBroker: (id: string) => void; onRun: () => void; onConfirm: (id: string) => void; onDiscard: (id: string) => void; onClose: (id: string) => void; onLesson: (id: string, text: string) => void;
 }) {
   const { book, events, brokers } = paper, broker = brokers.find(b => b.id === book.broker), open = paper.phase === 'abierto', locked = !!(book.blocked || book.open || book.pending || book.ticket);
   // La última evaluación de entrada: los pasos que comparten corrida con el «Datos» más nuevo.
@@ -138,8 +138,8 @@ export function PaperPanel({ synced, refresh, syncError, repair, paper, spot, bu
       {(frozen || error) && <div className="pp-alert" role="alert">{frozen && <p>{syncError ? 'Sin sincronización · ' : 'Solo lectura · '}{frozen}</p>}{error && <p>{error}</p>}</div>}
       <Recovery paper={paper} repair={repair} error={error} disabled={!!frozen} busy={busy}/>
       {paper.entryBlocked && !book.open && (book.pending || book.ticket) && <p className="pp-alert">{paper.entryBlocked}</p>}
-      {book.ticket && <Ticket key={book.ticket.id} t={book.ticket} paper={paper} broker={name} spot={spot} busy={guard} onConfirm={() => onConfirm(book.ticket!.id)} onDiscard={onDiscard}/>}
-      {book.open && <Open key={book.open.position.positionId} paper={paper} p={book.open} busy={guard} onClose={onClose}/>}
+      {book.ticket && <Ticket key={book.ticket.id} t={book.ticket} paper={paper} broker={name} spot={spot} busy={guard} onConfirm={() => onConfirm(book.ticket!.id)} onDiscard={() => onDiscard(book.ticket!.id)}/>}
+      {book.open && <Open key={book.open.position.positionId} paper={paper} p={book.open} busy={guard} onClose={() => onClose(book.open!.position.positionId)}/>}
       {!book.open && !book.pending && !book.ticket && <section className="pp-flat">
         <h2>SPY · Sin posición abierta</h2>
         <FigureStrip label="Libro" figures={[

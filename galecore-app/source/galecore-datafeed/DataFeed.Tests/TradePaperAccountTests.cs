@@ -37,14 +37,14 @@ public sealed partial class TradePaperAccountTests : IDisposable
     private sealed class FakeMarket(Clock clock) : TradeMarket(null!, null!, null!, null!)
     {
         public override bool ReadAfterSession(string date) => true;
-        public bool Down, Missing; public double Short = 1.00, Long = 0.40, Spot = 710; public Dictionary<string, double> Closes = new();
+        public bool Down, Missing, SpotIsClose; public double Short = 1.00, Long = 0.40, Spot = 710; public Dictionary<string, double> Closes = new();
         public override Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
         {
             if (Missing) throw new NoExpirationException("No existe el vencimiento.");
             if (Down) throw new InvalidOperationException("Tastytrade no responde");
             OptionRow R(double k, double mid) => new(k, "P", mid - 0.01, mid + 0.01, 0.15, -0.2, 0.01, null, null, 1, 1);
             int dte = DateOnly.Parse(expiration).DayNumber - TodayNy(clock.At).DayNumber;
-            return Task.FromResult(new TradeChain(new ExpirySummary(expiration, dte, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), Spot, clock.At, new() { R(700, Short), R(695, Long) }, null, null, null, new()));
+            return Task.FromResult(new TradeChain(new ExpirySummary(expiration, dte, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), Spot, clock.At, new() { R(700, Short), R(695, Long) }, null, null, null, new()) { SpotIsClose = SpotIsClose });
         }
         public override Task<(Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)> BarsAsync(CancellationToken ct) =>
             Task.FromResult((new Dictionary<string, List<DailyBar>> { ["SPY"] = Closes.Append(new("9999", Spot)).Select(c => new DailyBar(c.Key, c.Value, c.Value, c.Value, c.Value, 1)).ToList() }, clock.At, new List<string>()));
@@ -214,7 +214,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
         var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, new() { Held[1] }, 100);
         await c.RunAsync(true, null, default);
         Assert.Equal("acciones", (await c.ViewAsync(default)).Book.Blocked!.State);
-        await Assert.ThrowsAsync<PracticeException>(() => c.CloseNowAsync(default));
+        await Assert.ThrowsAsync<PracticeException>(() => CloseNow(c));
         await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default));
         broker.Account = new(true, null, new()); await c.ClosedOutsideAsync(5, default);   // el trader resolvió todo en TWS
         var v = await c.ViewAsync(default); Assert.True(v.Account.Ok); Assert.NotNull(v.EntryBlocked);
@@ -274,7 +274,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
     public async Task Cierre_con_peor_precio_no_sale_y_se_vuelve_a_mostrar()
     {
         var (c, broker, market, clock) = Live(OpenBook); broker.Account = new(true, null, Held);
-        await c.CloseNowAsync(default); var first = (await c.ViewAsync(default)).Book.Ticket!;
+        await CloseNow(c); var first = (await c.ViewAsync(default)).Book.Ticket!;
         clock.At = Now.AddMinutes(2); market.Short = 1.40;
         await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(first.Id, default)); Assert.Equal(0, broker.Submitted);
         var second = (await c.ViewAsync(default)).Book.Ticket!; Assert.NotEqual(first.Id, second.Id); Assert.True(second.Structure.Credit < first.Structure.Credit);
@@ -301,7 +301,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
     [Fact]
     public async Task Corte_al_enviar_y_reinicio_recuperan_la_ejecucion_sin_reenviar()
     {
-        var (c, broker, _, clock) = Live(OpenBook); broker.Account = new(true, null, Held); await c.CloseNowAsync(default);
+        var (c, broker, _, clock) = Live(OpenBook); broker.Account = new(true, null, Held); await CloseNow(c);
         broker.Crash = true; await c.ConfirmAsync((await c.ViewAsync(default)).Book.Ticket!.Id, default);
         Assert.Equal("unknown", (await c.ViewAsync(default)).Book.Pending!.State); c.Dispose();
         broker.Crash = false; broker.Account = new(true, null, new());
@@ -314,9 +314,9 @@ public sealed partial class TradePaperAccountTests : IDisposable
     [Fact]
     public async Task Desconectada_no_prepara_ni_confirma_cierres_y_no_supone_que_cerro()
     {
-        var (c, broker, market, _) = Live(OpenBook); broker.Account = new(true, null, Held); await c.CloseNowAsync(default); var id = (await c.ViewAsync(default)).Book.Ticket!.Id;
+        var (c, broker, market, _) = Live(OpenBook); broker.Account = new(true, null, Held); await CloseNow(c); var id = (await c.ViewAsync(default)).Book.Ticket!.Id;
         broker.Up = false; broker.Account = new(false, "sin conexión", new());
-        await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(id, default)); await Assert.ThrowsAsync<PracticeException>(() => c.CloseNowAsync(default));
+        await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(id, default)); await Assert.ThrowsAsync<PracticeException>(() => CloseNow(c));
         market.Short = 4; await c.RunAsync(false, null, default); Assert.True(c.HasWork); Assert.Equal(0, broker.Submitted);
         var v = await c.ViewAsync(default); Assert.False(v.OpenState!.CanClose); Assert.Null(v.Book.Blocked); Assert.NotNull(v.Book.Open!.Position.UnrealizedPnl);
     }

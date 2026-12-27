@@ -62,7 +62,7 @@ export type PaperRepair =
 export interface PaperPosition {
   alerts?: { id: string; severity: string; text: string }[]; estimatedEntry?: PaperOrder | null;
   resultNote?: string | null; settlement?: Settlement | null;
-  position: ShadowPosition; thesis: PaperThesis; broker: string; orderRef: string | null; marks: { at: string; pnl: number; spot: number }[]; lesson?: string | null }
+  position: ShadowPosition; thesis: PaperThesis; broker: string; orderRef: string | null; marks: { at: string; pnl: number; spot: number | null }[]; lesson?: string | null }
 export interface PaperEvent { actor?: string; at: string; runId: string; step: string; outcome: 'ok' | 'no' | 'stop' | 'error'; title: string; detail: string | null; checks: { name: string; ok: boolean; detail: string }[] | null; positionId: string | null }
 export interface PaperTicket { id: string; kind: 'open' | 'close'; createdAt: string; expiresAt: string; structure: StructureView; thesis: PaperThesis; checks: { name: string; ok: boolean; detail: string }[]; broker: string; reason: string | null; allowed: boolean }
 export interface Paper {
@@ -127,10 +127,10 @@ export const paperApi = {
   },
   switch: (enabled: boolean, broker?: string) => post<Paper>('Paper/Switch', { enabled, broker }),
   run: () => post<Paper>('Paper/Run'),
-  close: () => post<Paper>('Paper/Close'),
+  close: (positionId: string) => post<Paper>(`Paper/Position/${encodeURIComponent(positionId)}/Close`),
   prepare: (b: { structure: string; expiration: string; legs: Leg[]; summary: string; invalidIf: string }) => post<Paper>('Paper/Ticket', b),
   confirm: (id: string) => post<Paper>(`Paper/Ticket/${id}/Confirm`),
-  discard: () => post<Paper>('Paper/Ticket/Discard'),
+  discard: (id: string) => post<Paper>(`Paper/Ticket/${id}/Discard`),
   lesson: (positionId: string, text: string) => post<Paper>('Paper/Lesson', { positionId, text }),
 };
 

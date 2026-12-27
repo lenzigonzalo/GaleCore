@@ -170,6 +170,18 @@ public static class TradeStructures
         return Math.Round(sum, 4);
     }
 
+    /// <summary>El punto medio de cerrar ahora (débito por acción), para medir cuánto se cede; null si falta una punta.</summary>
+    public static double? CloseMid(IEnumerable<ShadowLeg> legs, IReadOnlyList<OptionRow> rows)
+    {
+        double sum = 0;
+        foreach (var l in legs)
+        {
+            if (rows.FirstOrDefault(r => r.Strike == l.Strike && r.Type == (l.Type == "PUT" ? "P" : "C"))?.Mid is not double mid) return null;
+            sum += l.Side == "SELL" ? mid : -mid;
+        }
+        return Math.Round(sum, 4);
+    }
+
     public static ShadowPosition Open(StructureView s, DateTime now, string instanceId) => ShadowFillSimulator.Fill(new TradeCandidate
     {
         CandidateId = Guid.NewGuid().ToString(), InstanceId = instanceId, Symbol = TradeUniverse.Spy, Structure = s.Structure, Legs = s.Legs,

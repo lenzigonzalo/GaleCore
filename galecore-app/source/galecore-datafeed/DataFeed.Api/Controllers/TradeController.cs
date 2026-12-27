@@ -116,8 +116,9 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
         return await paper.ViewAsync(ct);
     }, true);
 
-    [HttpPost("Paper/Close")]
-    public Task<IActionResult> PaperClose(CancellationToken ct) => Run(async () => { await paper.CloseNowAsync(CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+    /// <summary>Pide cerrar esa posición, y sólo ésa.</summary>
+    [HttpPost("Paper/Position/{id}/Close")]
+    public Task<IActionResult> PaperClose(string id, CancellationToken ct) => Run(async () => { await paper.CloseNowAsync(id, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Prepara una orden armada por el trader, con su plan. No envía nada.</summary>
     [HttpPost("Paper/Ticket")]
@@ -132,8 +133,8 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     [HttpPost("Paper/Ticket/{id}/Confirm")]
     public Task<IActionResult> PaperConfirm(string id, CancellationToken ct) => Run(async () => { await paper.ConfirmAsync(id, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
 
-    [HttpPost("Paper/Ticket/Discard")]
-    public Task<IActionResult> PaperDiscard(CancellationToken ct) => Run(async () => { await paper.DiscardAsync(ct); return await paper.ViewAsync(ct); }, true);
+    [HttpPost("Paper/Ticket/{id}/Discard")]
+    public Task<IActionResult> PaperDiscard(string id, CancellationToken ct) => Run(async () => { await paper.DiscardAsync(id, ct); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Cancela la orden viva. No envía ninguna otra.</summary>
     [HttpPost("Paper/Order/Cancel")]

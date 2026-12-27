@@ -49,7 +49,7 @@ public sealed partial class TradePaperAccountTests
         Assert.Null(v.Book.Open.Position.RealizedPnl); Assert.Null(v.Book.Open.Position.UnrealizedPnl); Assert.StartsWith("Liquidación pendiente", v.EntryBlocked);
         var risk = PaperCycle.Risk(Spread, await new FakeMarket(clock).LegsAsync("2027-01-29", new double[0], default), v.Book, new("x", "x", true, ""), clock.At);
         Assert.Contains(risk, x => x.Name == "Liquidación verificada" && !x.Ok); Assert.Contains(risk, x => x.Name == "Una sola posición" && !x.Ok);
-        await Assert.ThrowsAsync<PracticeException>(() => c.CloseNowAsync(default));
+        await Assert.ThrowsAsync<PracticeException>(() => CloseNow(c));
         // No vuelve a mirar antes de tiempo, no repite el renglón y sobrevive a un reinicio.
         int reads = market.Reads; clock.At = clock.At.AddMinutes(10); await c.RunAsync(false, null, default); Assert.Equal(reads, market.Reads);
         clock.At = clock.At.AddMinutes(51); await c.RunAsync(false, null, default); Assert.Equal(1, Held_(c.Events())); Assert.Equal(2, (await BookOf(c)).Open!.Settlement!.Checks);

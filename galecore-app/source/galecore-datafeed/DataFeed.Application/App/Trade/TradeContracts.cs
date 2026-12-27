@@ -4,6 +4,10 @@ namespace DataFeed.Application.App.Trade;
 public record OptionRow(double Strike, string Type, double? Bid, double? Ask, double? Iv, double? Delta, double? Gamma,
     double? Theta, double? Vega, double? Volume, double? OpenInterest, string? Streamer = null, string? Occ = null)
 {
+    /// <summary>Contratos en cada punta y hora de la cotización según el proveedor. Null: no los informó.</summary>
+    public double? BidSize { get; init; }
+    public double? AskSize { get; init; }
+    public DateTime? QuotedAt { get; init; }
     public bool Quoted => Bid is >= 0 && Ask is > 0 && Ask >= Bid;
     public double? Mid => Quoted ? (Bid!.Value + Ask!.Value) / 2 : null;
 }
@@ -14,7 +18,15 @@ public record ExpirySummary(string Label, int Dte, double? AtmStrike, double? At
     double? PutOi, double? CallOi);
 
 public record TradeChain(ExpirySummary Expiry, double Spot, DateTime? AsOf, List<OptionRow> Rows, double? CallWall, double? PutWall,
-    double? GammaZero, List<string> Notes);
+    double? GammaZero, List<string> Notes)
+{
+    /// <summary>La cotización de SPY leída junto con las patas. Null: no llegó o no se pidió.</summary>
+    public SpotQuote? SpotQuote { get; init; }
+    /// <summary>SPY no cotizó en esta lectura: <c>Spot</c> es el último cierre diario y no sirve como precio del momento.</summary>
+    public bool SpotIsClose { get; init; }
+}
+
+public record SpotQuote(double Bid, double Ask, double? BidSize, double? AskSize, DateTime? QuotedAt);
 
 /// <summary>Un evento con fecha conocida. <c>Sessions</c> = ruedas que faltan; <c>Date</c> es null en la práctica a ciegas.</summary>
 public record TradeEvent(string Name, string Kind, string? Date, string? Time, int Days, string Source);

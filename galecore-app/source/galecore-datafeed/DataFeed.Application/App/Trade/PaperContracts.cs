@@ -13,7 +13,8 @@ public record PaperEvent(DateTime At, string RunId, string Step, string Outcome,
 /// <summary>Una transición del libro. Seq la numera: está aplicada si el libro llegó a ese número; si se repite, vale la última. Qué cambió, quién lo pidió («ciclo» si fue el reloj) y cuándo. Se escribe antes que el libro.</summary>
 public record PaperTransition(long Seq, DateTime At, string Actor, List<string> Changes);
 
-public record PaperMark(DateTime At, double Pnl, double Spot);
+/// <summary><c>Spot</c> null: SPY no cotizó en esa lectura.</summary>
+public record PaperMark(DateTime At, double Pnl, double? Spot);
 
 public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string Broker, string? OrderRef, List<PaperMark> Marks, List<string> Situations)
 {
