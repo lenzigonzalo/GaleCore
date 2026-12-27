@@ -128,6 +128,50 @@ public class TradeTests
         Assert.Null(TradeComparison.Compare(Chain(Open), spy.Take(200).ToArray())[0].History);
     }
 
+    [Fact]
+    public void Condor_inverso_es_el_condor_dado_vuelta_y_solo_existe_en_practica()
+    {
+        var rows = Rows(); var condor = View("iron_condor");
+        Assert.Null(TradeStructures.Pick(PracticePlan.Inverse, rows, 0.2, 5).Legs);
+        Assert.DoesNotContain(TradeComparison.Compare(Chain(Open), Array.Empty<double>()), r => r.View.Structure == PracticePlan.Inverse);
+        Assert.Contains(TradeComparison.Compare(Chain(Open), Array.Empty<double>(), practice: true), r => r.View.Structure == PracticePlan.Inverse);
+        var v = TradeStructures.Evaluate(PracticePlan.Inverse, "2027-01-29", 37, 700, rows, PracticePlan.Pick(PracticePlan.Inverse, rows, 0.2, 5).Legs!);
+        Assert.Equal(-condor.MidCredit, v.MidCredit, 4);
+        Assert.True(v.Credit < 0);
+        Assert.Equal(-v.MaxLoss, v.Payoff.Min(p => p.AtExpiry), 1);
+        Assert.Equal(v.MaxGain!.Value, v.Payoff.Max(p => p.AtExpiry), 1);
+        Assert.Equal(500, v.MaxLoss + v.MaxGain!.Value, 1);
+    }
+
+    [Theory]
+    [InlineData("iron_condor")]
+    [InlineData("reverse_iron_condor")]
+    [InlineData("call_debit_spread")]
+    public void Salida_al_vencer_es_el_payoff_y_salir_enseguida_cuesta_las_puntas(string structure)
+    {
+        var rows = Rows(); var v = TradeStructures.Evaluate(structure, "2027-01-29", 37, 700, rows, PracticePlan.Pick(structure, rows, 0.2, 5).Legs!);
+        var end = PracticePlan.Exit(v, rows, 700, 37, v.Credit);
+        for (int i = 0; i < v.Payoff.Count; i++) Assert.Equal(v.Payoff[i].AtExpiry - v.Costs, end.Curve[i].Pnl, 0);
+        Assert.All(end.AtExit, row => Assert.Equal(end.AtExpiry, row));
+        // Un día después, con SPY y volatilidad quietos: puntas de ida y vuelta, costos y un día de theta.
+        var soon = PracticePlan.Exit(v, rows, 700, 1, v.Credit);
+        double still = soon.AtExit[1][4], theta = v.Greeks!.ThetaPerDay;
+        Assert.InRange(still, -v.Costs - 2 * v.Legs.Count * 1.0 + theta - 2, -v.Costs - 2 * v.Legs.Count * 1.0 + theta + 2);
+        Assert.NotNull(PracticePlan.Exit(v, rows, 700, 38, v.Credit).Problem);
+        Assert.NotNull(PracticePlan.Exit(v, rows, 700, 0, v.Credit).Problem);
+    }
+
+    [Fact]
+    public void A_mitad_de_plazo_la_volatilidad_ayuda_al_que_compra_movimiento_y_golpea_al_que_lo_vende()
+    {
+        var rows = Rows();
+        ExitView X(string s) { var v = TradeStructures.Evaluate(s, "2027-01-29", 37, 700, rows, PracticePlan.Pick(s, rows, 0.2, 5).Legs!); return PracticePlan.Exit(v, rows, 700, 18, v.Credit); }
+        var sell = X("iron_condor"); var buy = X(PracticePlan.Inverse);
+        Assert.True(sell.AtExit[0][4] > sell.AtExit[1][4] && sell.AtExit[1][4] > sell.AtExit[2][4]);
+        Assert.True(buy.AtExit[0][4] < buy.AtExit[1][4] && buy.AtExit[1][4] < buy.AtExit[2][4]);
+        Assert.True(sell.AtExit[1][4] > 0 && buy.AtExit[1][4] < 0);
+    }
+
     private static TradeChain Chain(DateTime asOf) => new(new ExpirySummary("2027-01-29", 37, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), 700, asOf, Rows(), null, null, null, new());
     private static readonly BrokerStatus Ready = new("simulado", "Simulado", true, "");
     private static List<string> Failed(StructureView v, PaperBook? b = null, DateTime? at = null, DateTime? asOf = null, BrokerStatus? broker = null) =>

@@ -116,6 +116,7 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol:
     ? <ReviewForm view={view} busy={!!busy} pending={busy === 'open'} blocked={practice?.revealed ? 'Esta práctica ya terminó.' : ''} action="Abrir en práctica" back={back} onSubmit={note => act('open', () => practiceApi.open(practice!.id, { ...body, note }))}/>
     : <ReviewForm view={view} busy={!!busy} pending={busy === 'prepare'} blocked={blocked} action="Preparar orden" invalidation back={back} onSubmit={(s, i) => trade('prepare', () => paperApi.prepare({ structure: view.structure, expiration: view.expiration, legs: legs(body), summary: s.trim(), invalidIf: i.trim() }))}/>;
 
+  const steps = practice?.steps ?? [];
   const problem = training ? practiceError : place === 'libro' ? '' : paperError;
   const go = (m: Mode) => { setMode(m); setPlace('mesa'); };
   return <div className={'tr-page' + (full ? ' full' : '')}>
@@ -141,9 +142,10 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol:
             : training && practice && !past && !busy ? <p className="dk-warn" role="alert">No se pudo leer esta rueda. <Button compact onClick={() => act('open-saved', () => practiceApi.get(practice.id))}>Reintentar</Button></p>
             : !shown || !price || !paper ? error || (!paper && syncError) ? <p className="dk-warn" role="alert">{error || syncError} <Button compact onClick={() => { loadState(); loadPaper(); }}>Reintentar</Button></p> : <Loading/>
               : <Desk key={training ? practice!.id : 'paper'} state={shown} source={training ? source : liveSource} price={price} limits={paper.limits} focus={focus} blocked={training ? '' : blocked} review={review}
+                plan={training ? { day: practice!.day, sessions: practice!.sessions ?? [], heldDays: practice!.position?.exitDays ?? null, busy, passed: steps.length > 0 && steps[steps.length - 1].action === 'no opera', onPass: practice!.revealed ? undefined : (n, dte, exitDays) => act('pass', () => practiceApi.pass(practice!.id, n, dte, exitDays)) } : undefined}
                 top={training ? <PracticeBar practice={practice!} busy={busy} onAdvance={d => act('advance' + d, () => practiceApi.advance(practice!.id, d))} onReveal={() => act('reveal', () => practiceApi.reveal(practice!.id))} onNew={() => act('new', practiceApi.start)}/>
                   : <>{error && <p className="dk-warn" role="alert">{error} <Button compact onClick={loadState}>Reintentar</Button></p>}<div className="dk-attention"><Recovery paper={paper} repair={repair} error={paperError} disabled={!!frozen} busy={busy}/></div></>}
-                bottom={training ? <PracticeLog practice={practice!} busy={busy} onPass={n => act('pass', () => practiceApi.pass(practice!.id, n))} onNew={() => act('new', practiceApi.start)} onList={() => { entry.current++; keep(PRACTICE_KEY, ''); setPractice(null); setPast(null); }}/> : null}/>}</div>
+                bottom={training ? <PracticeLog practice={practice!} busy={busy} onNew={() => act('new', practiceApi.start)} onList={() => { entry.current++; keep(PRACTICE_KEY, ''); setPractice(null); setPast(null); }}/> : null}/>}</div>
     </div>
   </div>;
 }

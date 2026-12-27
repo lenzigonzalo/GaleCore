@@ -13,8 +13,8 @@ namespace DataFeed.Controllers;
 [Tags("App.Trade")]
 public class TradeController(TradeStateService states, TradeMarket market, TradePractice practice, PaperCycle paper, TradeFiles files, ICurrentUser user, ILogger<TradeController> logger) : ControllerBase
 {
-    public record LegsBody(string Structure, int Dte, double Delta, double Width, List<StructureLeg>? Legs, string? Expiration, string? Note);
-    public record NoteBody(string? Note);
+    public record LegsBody(string Structure, int Dte, double Delta, double Width, List<StructureLeg>? Legs, string? Expiration, string? Note, int? ExitDays = null);
+    public record NoteBody(string? Note, int? Dte = null, int? ExitDays = null);
     public record SwitchBody(bool Enabled, string? Broker);
     public record ThesisBody(string Author, string Structure, double Delta, double Width, string Summary, List<string>? For, List<string>? Against, string? InvalidIf);
 
@@ -77,10 +77,14 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     public Task<IActionResult> PracticeStructure(string id, [FromBody] LegsBody b) => Run(() => Task.FromResult(practice.Preview(id, b.Structure, b.Dte, b.Delta, b.Width, b.Legs)), true);
 
     [HttpPost("Practice/{id}/Open")]
-    public Task<IActionResult> PracticeOpen(string id, [FromBody] LegsBody b, CancellationToken ct) => Run(() => practice.OpenAsync(id, b.Structure, b.Dte, b.Delta, b.Width, b.Legs, b.Note, ct), true);
+    public Task<IActionResult> PracticeOpen(string id, [FromBody] LegsBody b, CancellationToken ct) => Run(() => practice.OpenAsync(id, b.Structure, b.Dte, b.Delta, b.Width, b.Legs, b.Note, ct, b.ExitDays), true);
+
+    /// <summary>Práctica: el resultado el día que se planea salir, según SPY y la volatilidad.</summary>
+    [HttpPost("Practice/{id}/Exit")]
+    public Task<IActionResult> PracticeExit(string id, [FromBody] LegsBody b) => Run(() => Task.FromResult(practice.Exit(id, b.Structure, b.Dte, b.Legs, b.ExitDays ?? b.Dte)), true);
 
     [HttpPost("Practice/{id}/Pass")]
-    public Task<IActionResult> PracticePass(string id, [FromBody] NoteBody b, CancellationToken ct) => Run(() => practice.PassAsync(id, b.Note, ct), true);
+    public Task<IActionResult> PracticePass(string id, [FromBody] NoteBody b, CancellationToken ct) => Run(() => practice.PassAsync(id, b.Note, ct, b.Dte, b.ExitDays), true);
 
     [HttpPost("Practice/{id}/Close")]
     public Task<IActionResult> PracticeClose(string id, [FromBody] NoteBody b, CancellationToken ct) => Run(() => practice.CloseAsync(id, b.Note, ct), true);

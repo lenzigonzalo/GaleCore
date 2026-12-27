@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../common/Button';
-import type { ComparisonRow, Expiry, Leg, Paper, StructureBody, StructureView, TradeChain, TradeSource, TradeState } from '../../api/trade';
+import type { ComparisonRow, ExitView, Expiry, Leg, Paper, StructureBody, StructureView, TradeChain, TradeSource, TradeState } from '../../api/trade';
 import { tradeError } from '../../api/trade';
-import { DeskChart, DeskLeg, DeskView, Horizon } from './DeskChart';
+import { DeskChart, DeskLeg, DeskView, Horizon, planned } from './DeskChart';
 import { clock, compact, day, num, tone, usd } from './format';
 import './Desk.css';
 
-const NAMES: Record<string, string> = { iron_condor: 'Iron condor', put_credit_spread: 'Bull put', call_credit_spread: 'Bear call', call_debit_spread: 'Bull call', put_debit_spread: 'Bear put' };
+const NAMES: Record<string, string> = { iron_condor: 'Iron condor', put_credit_spread: 'Bull put', call_credit_spread: 'Bear call', call_debit_spread: 'Bull call', put_debit_spread: 'Bear put', reverse_iron_condor: 'Condor inverso' };
 export const deskName = (s: string) => NAMES[s] ?? s;
 const strike = (k: number) => num(k, Number.isInteger(k) ? 0 : 1);
 export const strikesOf = (legs: { type: string; strike: number }[]) => ['P', 'C'].map(t => legs.filter(l => l.type[0] === t).map(l => l.strike).sort((a, b) => a - b).map(strike).join('/')).filter(Boolean).join(' · ');
@@ -55,12 +55,15 @@ const saved = (): { view: DeskView; range: number; levels: boolean } => { try { 
 /** Lo que ocupa el panel cuando hay algo en marcha (orden preparada, posición) en lugar del armado. */
 export interface DeskFocus { structure: string; legs: DeskLeg[]; expiration: string | null; dte: number; credit: number; body: (chain: TradeChain | null, view: StructureView | null) => React.ReactNode; actions?: React.ReactNode }
 
+/** Sólo en Práctica: se elige cuándo salir aparte del vencimiento, y no operar es una decisión más. */
+export interface DeskPlan { day: number; sessions: number[]; heldDays: number | null; busy: string; onPass?: (note: string, dte: number, exitDays?: number) => Promise<boolean>; passed: boolean }
+
 /**
  * La mesa: un gráfico grande y un panel. Se compara, se ajustan los strikes (también arrastrando) y se revisa; `review` es lo que
  * sigue en cada modo. Las cuentas las hace la API: cada cambio de strike se vuelve a pedir.
  */
-export function Desk({ state, source, price, limits, focus, top, bottom, blocked, review }: {
-  state: TradeState; source: TradeSource; price: number; limits: Limits; focus?: DeskFocus | null; top?: React.ReactNode; bottom?: React.ReactNode; blocked: string;
+export function Desk({ state, source, price, limits, focus, top, bottom, blocked, review, plan: practice }: {
+  state: TradeState; source: TradeSource; price: number; limits: Limits; focus?: DeskFocus | null; top?: React.ReactNode; bottom?: React.ReactNode; blocked: string; plan?: DeskPlan;
   review: (view: StructureView, body: StructureBody, back: () => void) => React.ReactNode;
 }) {
   const live = state.mode === 'live';
@@ -73,7 +76,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
   const fixed = useMemo<Expiry | undefined>(() => !held0 ? undefined : state.term.find(t => t.label === held0) ?? { label: held0, dte: heldDte, atmStrike: null, atmIv: null, straddle: null, straddlePct: null, putIv25: null, callIv25: null, putSkew: null, callSkew: null, putVolume: null, callVolume: null, putOi: null, callOi: null }, [held0, heldDte, state.term]);
   const wanted = fixed ?? choices.find(t => t.label === picked) ?? choices.find(t => t.label === state.move?.label) ?? choices[0];
   const [chain, setChain] = useState<TradeChain | null>(null), [rows, setRows] = useState<ComparisonRow[] | null>(null), [error, setError] = useState('');
-  const [selected, setSelected] = useState('iron_condor');
+  const [selected, setSelected] = useState(practice ? '' : 'iron_condor');
   const [draft, setDraft] = useState<Leg[] | null>(null), [custom, setCustom] = useState<StructureView | null>(null), [building, setBuilding] = useState(false), [buildError, setBuildError] = useState('');
   const [reviewing, setReviewing] = useState(false);
   const asked = useRef(0), built = useRef(0), timer = useRef(0), held = useRef(false); held.current = reviewing;
@@ -114,9 +117,24 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
     return () => { current = false; };
   }, [focusKey, chain, source, base]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const inMotion = !!focus; useEffect(() => { if (inMotion) clear(); }, [inMotion, clear]);
-  const row = rows?.find(r => r.view.structure === selected) ?? rows?.[0] ?? null;
+  const free = !!practice, inMotion = !!focus; useEffect(() => { if (inMotion) { clear(); if (free) setSelected(''); } }, [inMotion, clear, free]);
+  // En Práctica no hay nada elegido de entrada: la pantalla no sugiere una estructura.
+  const row = rows?.find(r => r.view.structure === selected) ?? (free ? null : rows?.[0]) ?? null;
   const raw = draft ? custom : row?.view ?? null, view = useMemo(() => raw && !raw.problem ? netted(raw) : raw, [raw]), legs: DeskLeg[] = focus ? focus.legs : draft ?? row?.view.legs ?? [];
+  // La salida se guarda como rueda de la práctica: al avanzar, lo que falta baja solo.
+  const [exitAt, setExitAt] = useState<number | 'venc' | null>(null), dte = wanted?.dte ?? 0, sessions = practice?.sessions ?? [];
+  const ahead = typeof exitAt === 'number' ? exitAt - practice!.day : 0, chosen = exitAt === 'venc' ? dte : ahead > 0 && sessions[ahead - 1] <= dte ? sessions[ahead - 1] : null;
+  const exitDays = !practice ? null : focus ? practice.heldDays : chosen;
+  const pickExit = (days: number) => { if (!practice || focus || reviewing) return; const i = sessions.indexOf(days); setExitAt(days >= dte ? 'venc' : i < 0 ? null : i + 1 + practice.day); };
+  const [outcome, setOutcome] = useState<ExitView | null>(null), [outcomeError, setOutcomeError] = useState(''), wants = practice && source.exit && chain && !building && exitDays != null && exitDays > 0 ? focus?.structure ?? (view && !view.problem ? view.structure : '') : '';
+  const outcomeKey = wants ? `${wants}|${strikesOf(legs)}|${exitDays}|${dte}|${focus?.credit ?? view?.credit}` : '';
+  useEffect(() => {
+    setOutcomeError(''); if (!outcomeKey || !chain) { setOutcome(null); return; } let current = true;
+    const wait = window.setTimeout(() => source.exit!({ ...base(chain, wants, legs.map(plan)), exitDays: exitDays! }).then(v => { if (!current) return; setOutcome(v.problem ? null : v); setOutcomeError(v.problem ? `Sin escenarios: ${v.problem}.` : ''); }, e => { if (current) { setOutcome(null); setOutcomeError(tradeError(e)); } }), 150);
+    return () => { current = false; window.clearTimeout(wait); };
+  }, [outcomeKey, chain, source, base]); // eslint-disable-line react-hooks/exhaustive-deps
+  const crossed = practice && exitDays != null ? planned(state, dte).map(e => ({ ...e, inside: e.days <= exitDays })) : [];
+  const [note, setNote] = useState(''), passing = practice?.onPass && !focus && !row && !!wanted;
   const move = (i: number, k: number) => {
     if (!chain || !row || reviewing || focus) return;
     const now = legs.map(plan), leg = now[i], quote = chain.rows.find(r => r.type === leg.type && r.strike === k), next = now.map((l, j) => j === i ? { ...l, strike: k } : l);
@@ -131,36 +149,42 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
 
   const risk = view ? view.maxLoss + view.costs : null, gain = view?.maxGain == null ? null : view.maxGain - view.costs, exits = view ? exitsOf(view.credit, limits, view.costs) : null;
   const fits = risk != null && risk <= limits.maxLossUsd, history = draft ? null : row?.history;
-  const debit = (row?.view.structure ?? '').includes('debit'), sane = !!view && !view.problem && (debit ? view.credit < 0 : view.credit > 0) && (gain ?? 0) > 0 && exits!.tpNet > 0;
-  const stop = !view ? '' : view.problem ? `No se puede armar: ${view.problem}.` : !sane ? 'Precio no operable: la salida con ganancia no cubre los costos.' : !fits ? `Riesgo sobre ${usd(limits.maxLossUsd)}.` : '';
+  // El condor inverso no tiene objetivo ni corte definidos: se están investigando, y no se muestran los de otra estructura.
+  const inverse = row?.view.structure === 'reverse_iron_condor';
+  const debit = inverse || (row?.view.structure ?? '').includes('debit'), sane = !!view && !view.problem && (debit ? view.credit < 0 : view.credit > 0) && (gain ?? 0) > 0 && (inverse || exits!.tpNet > 0);
+  const stop = !view ? '' : view.problem ? `No se puede armar: ${view.problem}.` : !sane ? 'Precio no operable: la salida con ganancia no cubre los costos.' : !fits ? `Riesgo sobre ${usd(limits.maxLossUsd)}.` : practice && exitDays == null ? 'Elegí la salida.' : '';
   const horizon: Horizon | null = wanted ? { label: wanted.label, dte: wanted.dte, impliedPct: wanted.straddlePct ?? chain?.expiry.straddlePct ?? null } : null;
-  const read = clock(chain?.asOf);
+  const read = clock(chain?.asOf), shownView: DeskView = ui.view === 'escenarios' && !practice ? 'precio' : ui.view;
 
   return <div className="dk">
     <section className="dk-left" aria-label="Gráfico">
-      <div className="dk-bar"><div role="group" aria-label="Vista">{([['precio', 'Precio'], ['volatilidad', 'Volatilidad'], ['payoff', 'Payoff']] as const).map(([v, t]) => <button key={v} type="button" aria-pressed={ui.view === v} onClick={() => setUi({ ...ui, view: v })}>{t}</button>)}</div>
-        {ui.view === 'precio' && <><div role="group" aria-label="Período">{([[63, '3M'], [126, '6M'], [252, '1A']] as const).map(([v, t]) => <button key={v} type="button" aria-pressed={ui.range === v} onClick={() => setUi({ ...ui, range: v })}>{t}</button>)}</div>
-          <button type="button" aria-pressed={ui.levels} onClick={() => setUi({ ...ui, levels: !ui.levels })}>Niveles</button></>}</div>
-      <DeskChart view={ui.view} state={state} price={price} range={ui.range} levels={ui.levels} chain={chain} structure={focus ? running : building ? null : view} legs={legs} horizon={horizon} onMove={focus || reviewing || !chain ? undefined : move}/>
+      <div className="dk-bar"><div role="group" aria-label="Vista">{([['precio', 'Precio'], ['volatilidad', 'Volatilidad'], ['payoff', 'Payoff'], ...(practice ? [['escenarios', 'Escenarios']] as const : [])] as const).map(([v, t]) => <button key={v} type="button" aria-pressed={shownView === v} onClick={() => setUi({ ...ui, view: v })}>{t}</button>)}</div>
+        {shownView === 'precio' && <><div role="group" aria-label="Período">{([[63, '3M'], [126, '6M'], [252, '1A']] as const).map(([v, t]) => <button key={v} type="button" aria-pressed={ui.range === v} onClick={() => setUi({ ...ui, range: v })}>{t}</button>)}</div>
+          <button type="button" aria-pressed={ui.levels} onClick={() => setUi({ ...ui, levels: !ui.levels })}>Niveles</button></>}
+        {practice && wanted && <span className="dk-exit">{shownView !== 'precio' && crossed.map(e => <i key={e.text} className={e.inside ? 'in' : ''} title={e.inside ? 'Antes de salir' : 'Después de salir'}>{e.text}</i>)}
+          <label>Salida<select value={exitDays == null ? '' : String(exitDays)} disabled={!!focus || reviewing} onChange={e => pickExit(Number(e.target.value))}>{exitDays == null && <option value="">Elegir</option>}{focus && exitDays != null && !sessions.includes(exitDays) && exitDays !== dte && <option value={exitDays}>{exitDays <= 0 ? 'Cumplida' : `${exitDays} d`}</option>}{sessions.map((d, i) => d < dte && <option key={d} value={d}>{i + 1} {i ? 'ruedas' : 'rueda'} · {d} d</option>)}<option value={dte}>Al vencer · {dte} d</option></select></label></span>}</div>
+      <DeskChart view={shownView} exitDays={exitDays} sessions={sessions} outcome={outcome} outcomeError={outcomeError} onExit={practice && !focus && !reviewing ? pickExit : undefined} state={state} price={price} range={ui.range} levels={ui.levels} chain={chain} structure={focus ? running : building ? null : view} legs={legs} horizon={horizon} onMove={focus || reviewing || !chain ? undefined : move}/>
     </section>
     <aside className="dk-panel" aria-label={focus ? 'Operación en marcha' : 'Armado'}>
       <div className="dk-scroll">{top}
         {focus ? focus.body(chain, running) : <>
           <table className={'dk-table dk-pick' + (reviewing ? ' held' : '')}><thead><tr><th><select aria-label="Vencimiento" value={label} disabled={reviewing} onChange={e => setPicked(e.target.value)}>{choices.map(c => <option key={c.label} value={c.label}>{live ? `${day(c.label)} · ` : ''}{c.dte}d</option>)}</select></th><th>Strikes</th><th>Prima</th><th>Riesgo</th><th>Δ</th><th>Θ</th></tr></thead>
-            <tbody>{rows?.map(r => { const on = r === row, v = on && draft ? custom : r.view, pick = () => { if (reviewing || on) return; clear(); setSelected(r.view.structure); }, loss = v ? v.maxLoss + v.costs : null; return <tr key={r.view.structure} tabIndex={0} aria-selected={on} onClick={pick} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }}>
+            <tbody>{rows?.map(r => { const on = r === row, v = on && draft ? custom : r.view, pick = () => { if (reviewing || (on && !free)) return; clear(); setSelected(on ? '' : r.view.structure); }, loss = v ? v.maxLoss + v.costs : null; return <tr key={r.view.structure} tabIndex={0} aria-selected={on} onClick={pick} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }}>
               <td>{deskName(r.view.structure)}</td><td>{strikesOf(on ? legs : r.view.legs)}</td><td>{num(v?.credit, 2, true)}</td><td className={loss != null && loss > limits.maxLossUsd ? 'neg' : ''}>{num(loss, 0)}</td><td>{num(v?.greeks?.delta, 1)}</td><td>{num(v?.greeks?.thetaPerDay, 1)}</td></tr>; })}</tbody></table>
           {error ? <p className="dk-warn" role="alert">{error} <Button compact onClick={() => load(wanted, true)}>Reintentar</Button></p> : !rows ? <div className="skeleton dk-wait" role="status" aria-label="Leyendo la cadena"/> : rows.length === 0 && <p className="dk-warn">Ninguna estructura tiene todas sus patas cotizadas.</p>}
           {row && <div className={building ? 'dk-busy' : ''} aria-busy={building}>
             <div className="dk-big"><Fig label={(view?.credit ?? 0) >= 0 ? 'Cobrás' : 'Pagás'} value={view ? usd(Math.abs(view.credit) * 100) : '—'}/><Fig label="Máx. pérdida" value={risk == null ? '—' : num(-risk, 0)} cls="neg"/><Fig label="Máx. ganancia" value={num(gain, 0)} cls="pos"/></div>
             <LegsTable legs={legs} chain={chain} quoted={view?.legs} onStep={reviewing ? undefined : step}/>
-            <div className="dk-grid4"><Fig wide label="Break-even" value={view?.breakevens.map(b => num(b, 1)).join(' / ') || '—'}/><Fig label="Take profit" value={exits ? num(Math.abs(exits.tp)) : '—'} sub={exits && num(exits.tpNet, 0, true)}/><Fig label="Stop loss" value={exits?.sl == null ? '—' : num(Math.abs(exits.sl))} sub={exits?.slNet == null ? undefined : num(exits.slNet, 0, true)}/>
+            <div className="dk-grid4"><Fig wide label="Break-even" value={view?.breakevens.map(b => num(b, 1)).join(' / ') || '—'}/><Fig label="Take profit" value={exits && !inverse ? num(Math.abs(exits.tp)) : '—'} sub={exits && !inverse && num(exits.tpNet, 0, true)}/><Fig label="Stop loss" value={exits?.sl == null || inverse ? '—' : num(Math.abs(exits.sl))} sub={exits?.slNet == null || inverse ? undefined : num(exits.slNet, 0, true)}/>
               <Fig label="Delta" value={num(view?.greeks?.delta, 1)}/><Fig label="Gamma" value={num(view?.greeks?.gamma)}/><Fig label="Theta/día" value={num(view?.greeks?.thetaPerDay, 2, true)}/><Fig label="Vega" value={num(view?.greeks?.vegaPerVolPoint, 1)}/>
               {draft ? <div className="dk-edited"><button type="button" disabled={reviewing} onClick={clear}>Restablecer strikes</button><span>Sin histórico comparable</span></div>
                 : <><Fig label="Prom. hist." value={num(history?.averageUsd, 0, true)} cls={tone(history?.averageUsd)}/><Fig label="Peor 10 %" value={num(history?.worstTenthUsd, 0)}/><Fig label="Aciertos" value={history ? `${num(history.winShare, 0)} %` : '—'}/><Fig label="Ventanas" value={num(history?.independent, 0)}/></>}</div></div>}
         </>}{bottom}</div>
-      {focus ? focus.actions && <div className="dk-actions">{focus.actions}</div> : row && <div className="dk-actions">{reviewing && view ? <>
+      {focus ? focus.actions && <div className="dk-actions">{focus.actions}</div> : passing ? <form className="dk-actions dk-nogo" onSubmit={e => { e.preventDefault(); if (!practice!.busy) practice!.onPass!(note, dte, exitDays ?? undefined).then(ok => { if (ok) setNote(''); }); }}>
+        <input aria-label="Motivo del pase" placeholder="Motivo del pase" maxLength={600} value={note} onChange={e => setNote(e.target.value)}/><Button type="submit" pending={practice!.busy === 'pass'} disabled={!!practice!.busy || !note.trim()}>No operar</Button>
+        {practice!.passed && <p role="status" className="dk-foot">Pase registrado.</p>}</form> : row && <div className="dk-actions">{reviewing && view ? <>
         <p className="dk-order"><b>1 {deskName(row.view.structure)} {strikesOf(legs)}</b><span>{live ? day(chain?.expiry.label, true) : `${chain?.expiry.dte} días`} · límite {num(view.credit, 2, true)} · riesgo {num(risk, 0)} / {usd(limits.maxLossUsd)}</span></p>
-        {review(view, base(chain!, row.view.structure, legs.map(plan)), () => setReviewing(false))}</>
+        {review(view, { ...base(chain!, row.view.structure, legs.map(plan)), ...(exitDays != null ? { exitDays } : {}) }, () => setReviewing(false))}</>
         : <><Fig label="Riesgo" value={`${num(risk, 0)} / ${num(limits.maxLossUsd, 0)}`} cls={fits ? '' : 'neg'}/><Fig label="Natural · mid" value={num(view?.credit, 2, true)} sub={num(view?.midCredit, 2, true)}/>
           <Button variant="primary" disabled={!view || building || !!stop} onClick={() => setReviewing(true)}>Revisar orden</Button><p role="status" className={'dk-foot' + (buildError || stop ? ' neg' : '')}>{buildError || stop || blocked || (read !== '—' && live ? `Cadena de las ${read} ARG` : '')}</p></>}</div>}
     </aside>

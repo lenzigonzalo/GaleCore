@@ -27,12 +27,16 @@ export interface StructureView {
   payoff: { price: number; atExpiry: number; today: number | null }[]; problem: string | null;
 }
 export interface ComparisonRow { view: StructureView; width: number; riskUsd: number; rewardUsd: number | null; fits: boolean; history: { winShare: number; averageUsd: number; worstTenthUsd: number; windows: number; independent: number } | null }
-export interface StructureBody { structure: string; dte: number; delta: number; width: number; legs?: Leg[]; expiration?: string; note?: string }
+export interface StructureBody { structure: string; dte: number; delta: number; width: number; legs?: Leg[]; expiration?: string; note?: string; exitDays?: number }
+/** El resultado el día que se planea salir: columnas, movimiento de SPY; filas, cambio de volatilidad en puntos. Es un modelo. */
+export interface ExitView { exitDays: number; dte: number; spot: number; moves: number[]; volShifts: number[]; atExit: number[][]; atExpiry: number[]; curve: { price: number; pnl: number }[]; exitSpreadUsd: number; problem: string | null }
 
-export interface PracticePosition { structure: string; legs: Leg[]; credit: number; maxRisk: number; dte: number; pnl: number | null; problem: string | null; status: string; exitReason: string | null }
+export interface PracticePosition { structure: string; legs: Leg[]; credit: number; maxRisk: number; dte: number; pnl: number | null; problem: string | null; status: string; exitReason: string | null; exitDays?: number | null }
 export interface Practice {
   id: string; day: number; revealed: boolean; startDate: string | null; date: string | null; atEnd: boolean; position: PracticePosition | null; closed: PracticePosition[];
-  steps: { day: number; action: string; note: string | null; spot: number; pnl: number | null }[]; result: number | null;
+  steps: { day: number; action: string; note: string | null; spot: number; pnl: number | null; dte?: number | null; exitDays?: number | null }[]; result: number | null;
+  /** A cuántos días corridos cae cada rueda que viene. */
+  sessions?: number[] | null;
 }
 export interface PracticeSummary { available: boolean; reason: string | null; days: number; sessions: number; recent: Practice[] }
 
@@ -84,7 +88,7 @@ const get = <T>(path: string, params?: object) => apiClient.get<T>('/App/Trade/'
 const post = <T>(path: string, body: object = {}) => apiClient.post<T>('/App/Trade/' + path, body, SLOW).then(r => r.data);
 
 /** De dónde salen la cadena y las cuentas: el mercado de hoy o una práctica. */
-export interface TradeSource { chain(expiry?: Expiry | null): Promise<TradeChain>; structure(body: StructureBody): Promise<StructureView>; compare(expiry: Expiry): Promise<ComparisonRow[]> }
+export interface TradeSource { chain(expiry?: Expiry | null): Promise<TradeChain>; structure(body: StructureBody): Promise<StructureView>; compare(expiry: Expiry): Promise<ComparisonRow[]>; exit?(body: StructureBody): Promise<ExitView> }
 export const liveSource: TradeSource = {
   chain: e => get('Chain', { expiration: e?.label }),
   structure: b => post('Structure', b),
@@ -94,6 +98,7 @@ export const practiceSource = (id: string): TradeSource => ({
   chain: e => get(`Practice/${id}/Chain`, { dte: e?.dte }),
   structure: b => post(`Practice/${id}/Structure`, b),
   compare: e => get(`Practice/${id}/Compare`, { dte: e.dte }),
+  exit: b => post(`Practice/${id}/Exit`, b),
 });
 
 export const fetchTradeState = () => get<TradeState>('State');
@@ -103,7 +108,7 @@ export const practiceApi = {
   get: (id: string) => get<Practice>(`Practice/${id}`),
   state: (id: string) => get<TradeState>(`Practice/${id}/State`),
   open: (id: string, b: StructureBody) => post<Practice>(`Practice/${id}/Open`, b),
-  pass: (id: string, note: string) => post<Practice>(`Practice/${id}/Pass`, { note }),
+  pass: (id: string, note: string, dte?: number, exitDays?: number) => post<Practice>(`Practice/${id}/Pass`, { note, dte, exitDays }),
   close: (id: string, note: string) => post<Practice>(`Practice/${id}/Close`, { note }),
   advance: (id: string, days: number) => post<Practice>(`Practice/${id}/Advance?days=${days}`),
   reveal: (id: string) => post<Practice>(`Practice/${id}/Reveal`),

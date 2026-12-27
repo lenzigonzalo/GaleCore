@@ -6,7 +6,7 @@ using DataFeed.Application.App.Runtime.Contracts;
 
 namespace DataFeed.Application.App.Trade;
 
-public record PracticeStep(int Day, string Action, string? Note, double Spot, double? Pnl);
+public record PracticeStep(int Day, string Action, string? Note, double Spot, double? Pnl, int? Dte = null, int? ExitDays = null);
 
 /// <summary>Una práctica: arranca en una rueda histórica sorteada. Las fechas quedan en el servidor hasta que se revela.</summary>
 public record PracticeSession
@@ -18,15 +18,17 @@ public record PracticeSession
     public int Day { get; init; }
     public bool Revealed { get; init; }
     public ShadowPosition? Position { get; init; }
+    /// <summary>La rueda en que se planeó salir de la posición abierta. Avisa; no cierra sola.</summary>
+    public string? ExitDate { get; init; }
     public List<ShadowPosition> Closed { get; init; } = new();
     public List<PracticeStep> Steps { get; init; } = new();
 }
 
-public record PracticePositionView(string Structure, List<StructureLeg> Legs, double Credit, double MaxRisk, int Dte, double? Pnl, string? Problem, string Status, string? ExitReason);
+public record PracticePositionView(string Structure, List<StructureLeg> Legs, double Credit, double MaxRisk, int Dte, double? Pnl, string? Problem, string Status, string? ExitReason, int? ExitDays = null);
 
 /// <summary>Lo que ve el trader: sin fechas mientras no se revele.</summary>
 public record PracticeView(string Id, int Day, bool Revealed, string? StartDate, string? Date, bool AtEnd, PracticePositionView? Position,
-    List<PracticePositionView> Closed, List<PracticeStep> Steps, double? Result);
+    List<PracticePositionView> Closed, List<PracticeStep> Steps, double? Result, List<int>? Sessions = null);
 
 public record PracticeSummary(bool Available, string? Reason, int Days, int Sessions, List<PracticeView> Recent);
 
@@ -125,7 +127,7 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         var pick = fresh[Random.Shared.Next(fresh.Count)];
         var s = new PracticeSession { Id = Guid.NewGuid().ToString("N"), CreatedAt = DateTime.UtcNow, StartDate = pick, Date = pick };
         files.Write(SessionFile(s.Id), s);
-        return View(s, null);
+        return View(s, dates);
     }
 
     public async Task<TradeState> StateAsync(string id, CancellationToken ct)
@@ -157,7 +159,7 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         var s = Load(id);
         var chain = Chain(s.Date, dte) ?? throw new PracticeException("No hay un vencimiento con ese plazo en esta rueda.");
         var spy = (await BarsUntilAsync(s.Date, ct))[TradeUniverse.Spy].Select(b => b.Close).ToArray();
-        return TradeComparison.Compare(chain, spy).Select(r => r with { View = r.View with { Expiration = Blind(r.View.Dte), Legs = r.View.Legs.Select(l => l with { Expiration = null, OccSymbol = null, StreamerSymbol = null }).ToList() } }).ToList();
+        return TradeComparison.Compare(chain, spy, practice: true).Select(r => r with { View = r.View with { Expiration = Blind(r.View.Dte), Legs = r.View.Legs.Select(l => l with { Expiration = null, OccSymbol = null, StreamerSymbol = null }).ToList() } }).ToList();
     }
 
     private StructureView Preview(PracticeSession s, string structure, int dte, double delta, double width, List<StructureLeg>? legs)
@@ -165,25 +167,48 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         var chain = Chain(s.Date, dte);
         if (legs is not { Count: > 0 })
         {
-            (legs, var problem) = TradeStructures.Pick(structure, chain.Rows, delta, width);
+            (legs, var problem) = PracticePlan.Pick(structure, chain.Rows, delta, width);
             if (legs == null) return new StructureView { Structure = structure, Dte = dte, Problem = problem };
         }
         var expiration = DateOnly.ParseExact(s.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).AddDays(dte).ToString("yyyy-MM-dd");
         return TradeStructures.Evaluate(structure, expiration, dte, chain.Spot, chain.Rows, legs);
     }
 
-    public async Task<PracticeView> OpenAsync(string id, string structure, int dte, double delta, double width, List<StructureLeg>? legs, string? thesis, CancellationToken ct) => await ChangeAsync(id, s =>
+    public async Task<PracticeView> OpenAsync(string id, string structure, int dte, double delta, double width, List<StructureLeg>? legs, string? thesis, CancellationToken ct, int? exitDays = null) => await ChangeAsync(id, s =>
     {
         if (s.Position != null) throw new PracticeException("Ya hay una posición abierta.");
         var view = Preview(s, structure, dte, delta, width, legs);
         if (view.Problem != null) throw new PracticeException("No se abrió: " + view.Problem + ".");
         if (view.MaxLoss + view.Costs > MaxLossUsd) throw new PracticeException($"No se abrió: puede perder {view.MaxLoss + view.Costs:0} USD y el máximo es {MaxLossUsd:0}.");
         var p = TradeStructures.Open(view, DateTime.UtcNow, "practice:" + s.Id);
-        var valued = Value(s with { Position = p });
-        return valued with { Steps = Add(valued, "abre", thesis) };
+        var valued = Value(s with { Position = p, ExitDate = ExitDate(s, dte, exitDays) });
+        return valued with { Steps = Add(valued, "abre", thesis, dte, exitDays) };
     }, ct);
 
-    public async Task<PracticeView> PassAsync(string id, string? note, CancellationToken ct) => await ChangeAsync(id, s => s with { Steps = Add(s, "no opera", note) }, ct);
+    /// <summary>El pase guarda el plazo y la salida que se miraban: sin eso después no se puede comparar con lo que se dejó pasar.</summary>
+    public async Task<PracticeView> PassAsync(string id, string? note, CancellationToken ct, int? dte = null, int? exitDays = null) => await ChangeAsync(id, s =>
+    {
+        if (s.Position != null) throw new PracticeException("Hay una posición abierta.");
+        if (dte is int d) { Chain(s.Date, d); ExitDate(s, d, exitDays); }
+        return s with { Steps = Add(s, "no opera", note, dte, exitDays) };
+    }, ct);
+
+    /// <summary>La cuenta a la fecha de salida. Con una posición abierta usa sus patas y el precio al que entró.</summary>
+    public ExitView Exit(string id, string structure, int dte, List<StructureLeg>? legs, int exitDays)
+    {
+        var s = Load(id);
+        if (s.Position is { } p) { structure = p.Structure; dte = p.CurrentDte ?? p.EntryDte; legs = P(p).Legs; }
+        var v = Preview(s, structure, dte, 0.20, 5, legs);
+        return PracticePlan.Exit(v, v.Problem == null ? Chain(s.Date, dte).Rows : new List<OptionRow>(), Spot(s.Date), exitDays, s.Position?.EntryCredit ?? v.Credit);
+    }
+
+    private string? ExitDate(PracticeSession s, int dte, int? exitDays)
+    {
+        if (exitDays is not int n) return null;
+        var date = DateOnly.ParseExact(s.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture).AddDays(n).ToString("yyyy-MM-dd");
+        if (n < 1 || n > dte || (n < dte && !Dates().Contains(date))) throw new PracticeException("La salida tiene que ser una rueda anterior o igual al vencimiento.");
+        return date;
+    }
 
     public async Task<PracticeView> CloseAsync(string id, string? note, CancellationToken ct) => await ChangeAsync(id, s =>
     {
@@ -202,6 +227,8 @@ public class TradePractice(TradeMarket market, TradeFiles files)
             var before = s.Position;
             s = Value(s with { Date = dates[next], Day = s.Day + 1 });
             if (before != null && s.Position == null) break;   // venció: se frena para que se vea
+            // Llegó la salida planeada: también se frena, y decide el trader. Después de ese día se puede seguir.
+            if (s.ExitDate is { } exit && string.CompareOrdinal(s.Date, exit) >= 0 && string.CompareOrdinal(dates[next - 1], exit) < 0) break;
         }
         return s with { Steps = Add(s, "avanza", null) };
     }, ct);
@@ -224,8 +251,8 @@ public class TradePractice(TradeMarket market, TradeFiles files)
 
     public PracticeView Get(string id) => View(Load(id), Dates());
 
-    private List<PracticeStep> Add(PracticeSession s, string action, string? note) =>
-        s.Steps.Append(new PracticeStep(s.Day, action, string.IsNullOrWhiteSpace(note) ? null : note.Trim()[..Math.Min(note.Trim().Length, 600)], Spot(s.Date), s.Position?.UnrealizedPnl)).ToList();
+    private List<PracticeStep> Add(PracticeSession s, string action, string? note, int? dte = null, int? exitDays = null) =>
+        s.Steps.Append(new PracticeStep(s.Day, action, string.IsNullOrWhiteSpace(note) ? null : note.Trim()[..Math.Min(note.Trim().Length, 600)], Spot(s.Date), s.Position?.UnrealizedPnl, dte, exitDays)).ToList();
 
     private double? CloseDebit(PracticeSession s, ShadowPosition p) =>
         Day(s.Date).FirstOrDefault(e => e.Expiration == p.Legs[0].Expiration).Rows is { } rows ? TradeStructures.CloseDebit(p.Legs, rows) : null;
@@ -255,7 +282,7 @@ public class TradePractice(TradeMarket market, TradeFiles files)
     private PracticeSession Finish(PracticeSession s, double debit, string reason, string? note)
     {
         var closed = ShadowFillSimulator.Close(s.Position!, debit, reason, DateTime.UtcNow);
-        var next = s with { Position = null, Closed = s.Closed.Append(closed).ToList() };
+        var next = s with { Position = null, ExitDate = null, Closed = s.Closed.Append(closed).ToList() };
         return next with { Steps = next.Steps.Append(new PracticeStep(s.Day, reason == "MANUAL" ? "cierra" : "vence", note, Spot(s.Date), closed.RealizedPnl)).ToList() };
     }
 
@@ -263,6 +290,10 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         p.CurrentDte ?? p.EntryDte, p.Status == "CLOSED" ? p.RealizedPnl : p.UnrealizedPnl, p.ValuationProblems?.FirstOrDefault(), p.Status, p.ExitReason);
 
     private static PracticeView View(PracticeSession s, List<string>? dates) => new(s.Id, s.Day, s.Revealed, s.Revealed ? s.StartDate : null, s.Revealed ? s.Date : null,
-        dates != null && dates.Count > 0 && s.Date == dates[^1], s.Position is { } p ? P(p) : null, s.Closed.Select(P).ToList(), s.Steps,
-        s.Closed.Count == 0 && s.Position == null ? null : Math.Round(s.Closed.Sum(c => c.RealizedPnl ?? 0) + (s.Position?.UnrealizedPnl ?? 0), 2));
+        dates != null && dates.Count > 0 && s.Date == dates[^1], s.Position is { } p ? P(p) with { ExitDays = s.ExitDate is { } e ? DaysBetween(s.Date, e) : null } : null, s.Closed.Select(P).ToList(), s.Steps,
+        s.Closed.Count == 0 && s.Position == null ? null : Math.Round(s.Closed.Sum(c => c.RealizedPnl ?? 0) + (s.Position?.UnrealizedPnl ?? 0), 2),
+        // A cuántos días corridos cae cada rueda que viene: el calendario se conoce de antemano, y no dice qué fecha es.
+        dates?.Where(d => string.CompareOrdinal(d, s.Date) > 0).Take(45).Select(d => DaysBetween(s.Date, d)).ToList());
+
+    private static int DaysBetween(string from, string to) => DateOnly.ParseExact(to, "yyyy-MM-dd", CultureInfo.InvariantCulture).DayNumber - DateOnly.ParseExact(from, "yyyy-MM-dd", CultureInfo.InvariantCulture).DayNumber;
 }

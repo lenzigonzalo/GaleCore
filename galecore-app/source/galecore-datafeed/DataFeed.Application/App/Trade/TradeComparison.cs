@@ -19,16 +19,17 @@ public static class TradeComparison
     private static readonly double[] Widths = { 5, 3, 2 };
 
     /// <summary>De cada estructura, la más ancha que entra en el tope: reparte mejor los costos. Si ninguna entra, se muestra igual y se dice.</summary>
-    public static List<ComparisonRow> Compare(TradeChain chain, double[] spy)
+    /// <remarks><paramref name="practice"/> suma las estructuras que por ahora sólo se practican.</remarks>
+    public static List<ComparisonRow> Compare(TradeChain chain, double[] spy, bool practice = false)
     {
         var moves = Moves(spy, TradeStateBuilder.SessionsIn(chain.Expiry.Dte));
         var rows = new List<ComparisonRow>();
-        foreach (var (structure, delta) in Shapes)
+        foreach (var (structure, delta) in practice ? Shapes.Append((PracticePlan.Inverse, 0.20)) : Shapes)
         {
             ComparisonRow? best = null;
             foreach (var width in Widths)
             {
-                var (legs, _) = TradeStructures.Pick(structure, chain.Rows, delta, width);
+                var (legs, _) = PracticePlan.Pick(structure, chain.Rows, delta, width);
                 if (legs == null) continue;
                 var v = TradeStructures.Evaluate(structure, chain.Expiry.Label, chain.Expiry.Dte, chain.Spot, chain.Rows, legs);
                 // Un precio imposible (cobrar más que el ancho, pagar más que el valor máximo) es una cotización rota, no una oportunidad.

@@ -5,6 +5,7 @@ using DataFeed.Application.App.GammaExposure;
 using DataFeed.Application.App.Runtime;
 using DataFeed.Application.App.Shared;
 using DataFeed.Application.Data.Bls.ReleaseDates;
+using DataFeed.Application.Data.Fred.ReleaseDates;
 using DataFeed.Application.Data.Fed.FomcMeetings;
 using DataFeed.Application.Data.Tastytrade.DividendHistory;
 using DataFeed.Application.Data.Tastytrade.MarketMetricsVolatility;
@@ -390,12 +391,22 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
 
     // ── Eventos ──
 
+    /// <summary>Revisiones anuales que FRED lista bajo el mismo informe: no son la publicación del mes.</summary>
+    private static readonly HashSet<string> Revisions = new() { "2023-02-10", "2024-01-10", "2024-02-09", "2024-08-21" };
+
     /// <summary>Eventos con fecha conocida a esa fecha, y qué no se pudo saber. FRED no publica fechas futuras: por eso PIB y PCE faltan.</summary>
     public async Task<(List<TradeEvent> Events, List<string> Missing)> EventsAsync(DateOnly from, DateOnly to, bool live, CancellationToken ct)
     {
         var events = new List<TradeEvent>(); var missing = new List<string>();
         void Add(string name, string kind, DateOnly d, string? time, string source) { if (d >= from && d <= to) events.Add(new(name, kind, d.ToString("yyyy-MM-dd"), time, d.DayNumber - from.DayNumber, source)); }
-        try
+        // El BLS no publica los meses ya pasados: para la práctica, las mismas fechas salen de FRED (10 = CPI, 50 = empleo).
+        if (!live) try
+        {
+            var r = await SendAsync(new FredReleaseDatesRequest { From = from.ToDateTime(TimeOnly.MinValue), To = to.ToDateTime(TimeOnly.MinValue), ReleaseIds = "10,50" }, ct);
+            foreach (var x in (r.Data ?? new()).Where(x => !Revisions.Contains(x.Date))) Add(x.ReleaseId == 10 ? "Inflación (CPI)" : "Empleo", "macro", DateOnly.ParseExact(x.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture), "08:30", "FRED");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning(ex, "GaleCore Trade: sin fechas históricas de FRED"); missing.Add("Fechas de inflación y empleo: FRED no respondió."); }
+        else try
         {
             var r = await SendAsync(new BlsReleaseDatesRequest { From = from.ToDateTime(TimeOnly.MinValue), To = to.ToDateTime(TimeOnly.MinValue) }, ct);
             foreach (var x in r.Data ?? new()) Add(x.Release switch { "cpi" => "Inflación (CPI)", "ppi" => "Precios mayoristas (PPI)", "empsit" => "Empleo", _ => x.Name }, "macro", DateOnly.Parse(x.Date, CultureInfo.InvariantCulture), x.Time, "BLS");
