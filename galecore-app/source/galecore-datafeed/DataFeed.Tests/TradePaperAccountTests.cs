@@ -27,7 +27,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
         public Task<OrderResult> SubmitAsync(string r, StructureView s, bool closing, CancellationToken ct) { Submitted++; Limit = s.Credit; return Crash ? throw new HttpRequestException("corte") : Task.FromResult(Next); }
         public Task<OrderResult> PollAsync(string r, CancellationToken ct) => Task.FromResult(Next);
         public Task<OrderResult> CancelAsync(string r, CancellationToken ct) { Cancels++; return Task.FromResult(Next); }
-        public Task<OrderResult> ResolveAsync(string r, CancellationToken ct) => Task.FromResult(Next);
+        public Task<OrderResult> ResolveAsync(PaperOrder o, CancellationToken ct) => Task.FromResult(Next);
         public Task<BrokerAccount?> AccountAsync(CancellationToken ct) => Task.FromResult<BrokerAccount?>(Account);
     }
 

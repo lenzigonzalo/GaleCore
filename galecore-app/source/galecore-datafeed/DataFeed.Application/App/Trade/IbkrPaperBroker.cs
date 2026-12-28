@@ -15,7 +15,7 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
     private const string Name = "IBKR Paper";
 
     private sealed record StatusDto(bool Ready, string Detail, string? Link, DateTime? LastTryAt);
-    private sealed record OrderDto(string State, double? Credit, string? Message, string? Altered, string? Doubt, bool Estimated = false, bool Received = false, List<PaperFill>? Fills = null);
+    private sealed record OrderDto(string State, double? Credit, string? Message, string? Altered, string? Doubt, bool Estimated = false, bool Received = false, bool Live = false, List<PaperFill>? Fills = null);
 
     private HttpRequestMessage Request(HttpMethod method, string path)
     {
@@ -59,14 +59,21 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
     public async Task<OrderResult> PollAsync(string reference, CancellationToken ct) => Map(reference, await SendAsync<OrderDto>(Request(HttpMethod.Get, $"/orders/{reference}"), 10, ct));
     public async Task<OrderResult> CancelAsync(string reference, CancellationToken ct) => Map(reference, await SendAsync<OrderDto>(Request(HttpMethod.Post, $"/orders/{reference}/cancel"), 15, ct));
 
-    public async Task<OrderResult> ResolveAsync(string reference, CancellationToken ct) => Map(reference, await SendAsync<OrderDto>(Request(HttpMethod.Post, $"/orders/{reference}/resolve"), 24, ct));
+    public async Task<OrderResult> ResolveAsync(PaperOrder order, CancellationToken ct)
+    {
+        string reference = order.Ref; var request = Request(HttpMethod.Post, $"/orders/{reference}/resolve");
+        // Si el puente no la tiene anotada, sin esto no distingue un cierre de hoy que nunca llegó de una apertura vieja que sí se ejecutó.
+        request.Content = JsonContent.Create(new { closing = order.Kind == "close", sentAt = order.SentAt.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'+00:00'", System.Globalization.CultureInfo.InvariantCulture) });
+        await request.Content.LoadIntoBufferAsync();
+        return Map(reference, await SendAsync<OrderDto>(request, 24, ct));
+    }
     public async Task<BrokerAccount?> AccountAsync(CancellationToken ct)
     {
         try { return await SendAsync<BrokerAccount>(Request(HttpMethod.Get, "/account"), 9, ct); }
         catch (Exception ex) when (!ct.IsCancellationRequested) { return new(false, ex is InvalidOperationException ? ex.Message : "el puente no responde", new()); }
     }
 
-    private static OrderResult Map(string reference, OrderDto o) => Read(reference, o) with { Altered = o.Altered, Doubt = o.Doubt, Estimated = o.Estimated, Received = o.Received, Fills = o.Fills };
+    private static OrderResult Map(string reference, OrderDto o) => Read(reference, o) with { Altered = o.Altered, Doubt = o.Doubt, Estimated = o.Estimated, Received = o.Received, Live = o.Live, Fills = o.Fills };
     private static OrderResult Read(string reference, OrderDto o) => o.State switch
     {
         "filled" or "partial" or "working" or "cancelled" or "rejected" => new(o.State, o.Credit, reference, o.Message),

@@ -3,11 +3,12 @@
 El 28/12/2026 una orden no salió porque el pedido viajaba sin tamaño, y ninguna prueba pasaba por la red. Acá se usa el servidor real del puente.
 """
 import asyncio, http.client, json, socket, tempfile, threading, time, unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest import mock
 import bridge as module
 from bridge import Bridge, make_handler
 from test_bridge import CONDOR, FakeIB, REF, execs, holding, order
@@ -146,8 +147,33 @@ class HttpTest(unittest.TestCase):
     def test_un_cierre_que_nunca_llego_al_puente_se_destraba_con_la_posicion_en_la_cuenta(self):
         """La API anotó el cierre y el pedido se perdió antes del puente: la posición sigue ahí y hay que poder cerrarla."""
         ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); ib._positions, ib.price = holding(), Decimal("1.70")
-        self.start(ib); r = self.ask("POST", f"/orders/{REF2}/resolve")[1]; self.assertEqual(r["state"], "rejected"); self.assertIsNone(r["doubt"])
+        self.start(ib); r = self.ask("POST", f"/orders/{REF2}/resolve", self.told(True))[1]; self.assertEqual(r["state"], "rejected"); self.assertIsNone(r["doubt"])
         r = self.ask("POST", "/orders", order(ref="GCT-cccccccccccc", legs=CLOSE, credit=-1.70, closing=True))[1]; self.assertEqual((r["state"], len(ib.sent)), ("filled", 2))
+
+    @staticmethod
+    def told(closing, days=0): return {"closing": closing, "sentAt": (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}
+
+    def test_una_orden_que_el_puente_no_registra_solo_se_niega_si_consta(self):
+        """Apertura o cierre, de hoy o de otra rueda, con o sin opciones en la cuenta. `duda`: termina, pero la API frena hasta que el trader lo revise."""
+        ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order())   # el registro existe y no tiene la otra
+        for closing, days, held, want in ((False, 0, False, "nunca"), (False, 0, True, "espera"), (False, 1, False, "duda"), (False, 1, True, "espera"),
+                                          (True, 0, False, "nunca"), (True, 0, True, "nunca"), (True, 1, False, "duda"), (True, 1, True, "duda")):
+            with self.subTest(cierre=closing, dias=days, opciones=held):
+                ib._positions = holding() if held else []; r = self.ask("POST", f"/orders/{REF2}/resolve", self.told(closing, days))[1]
+                self.assertEqual("espera" if r["state"] == "unknown" else "duda" if r["doubt"] else "nunca", want)
+        # Una API anterior no dice qué orden era: no se afirma nada.
+        ib._positions = holding(); self.assertEqual(self.ask("POST", f"/orders/{REF2}/resolve")[1]["state"], "unknown")
+        ib._positions = []; self.assertTrue(self.ask("POST", f"/orders/{REF2}/resolve")[1]["doubt"])
+
+    def test_dice_si_leyo_conectado_a_ibkr_y_relee_despues_de_un_corte(self):
+        ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); live = lambda: self.ask("GET", f"/orders/{REF}")[1]["live"]; self.assertTrue(live())
+        with mock.patch.object(ib, "isConnected", return_value=False): self.assertFalse(live())
+        self.b.on_error(-1, 1100, ""); self.assertFalse(live())   # TWS abierto, sin IBKR
+        self.b.on_error(-1, 1102, ""); asked = []; real = ib.reqExecutionsAsync
+        async def again(): asked.append(1); return await real()
+        with mock.patch.object(ib, "reqExecutionsAsync", again): self.assertTrue(live()); self.assertTrue(live())
+        self.assertEqual(len(asked), 1)
+        with mock.patch.object(self.b, "write_json", side_effect=OSError), mock.patch.object(ib, "fills", lambda: done(ref=REF, fee=9.0), create=True): self.assertFalse(live())
 
     def test_no_se_da_por_no_enviada_si_ibkr_la_conoce(self):
         ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); ib._positions = holding()

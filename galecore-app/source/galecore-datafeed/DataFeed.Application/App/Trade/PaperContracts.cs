@@ -149,6 +149,8 @@ public record OrderResult(string State, double? Credit, string? Ref, string? Mes
     public bool Estimated { get; init; }
     /// <summary>El destino la tiene anotada, aunque todavía no se sepa qué pasó. false con «unknown»: ni siquiera se sabe si llegó.</summary>
     public bool Received { get; init; }
+    /// <summary>El destino la leyó conectado al bróker. false: dice lo último que supo, o es un puente anterior que no lo informa.</summary>
+    public bool Live { get; init; }
     public List<PaperFill>? Fills { get; init; }
     /// <summary>Terminó, pero IBKR ya no puede probar cómo: lo tiene que comprobar el trader.</summary>
     public string? Doubt { get; init; }
@@ -175,7 +177,7 @@ public interface IPaperBroker
     Task<OrderResult> PollAsync(string reference, CancellationToken ct);
     Task<OrderResult> CancelAsync(string reference, CancellationToken ct);
     /// <summary>Destraba una orden «unknown» con lo que muestra la cuenta. Si no alcanza para saber, sigue «unknown».</summary>
-    Task<OrderResult> ResolveAsync(string reference, CancellationToken ct) => PollAsync(reference, ct);
+    Task<OrderResult> ResolveAsync(PaperOrder order, CancellationToken ct) => PollAsync(order.Ref, ct);
     /// <summary>Qué hay en la cuenta; null si el destino no tiene cuenta.</summary>
     Task<BrokerAccount?> AccountAsync(CancellationToken ct) => Task.FromResult<BrokerAccount?>(null);
 }

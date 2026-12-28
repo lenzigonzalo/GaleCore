@@ -60,6 +60,7 @@ public record PaperEvidence(DateTime At, string Moment, string? PositionId, stri
     public PaperQuality? Quality { get; init; }
     public List<PaperQuote> Pairs { get; init; } = new();
     public PaperExecuted? Execution { get; init; }
+    public PaperOutcome? Outcome { get; init; }
     public PaperDates? Dates { get; init; }
     public PaperSignals? Signals { get; init; }
     public PaperLinks? Links { get; init; }
@@ -191,6 +192,12 @@ public static class PaperExecutions
 
     public static List<PaperQuote> Quotes(StructureView v) => v.Legs.Select(l => new PaperQuote(l.Side, l.Type, l.Strike, l.Bid, l.Ask, null, l.Delta, null, null, null, null, null, null) { Occ = l.OccSymbol }).ToList();
 }
+
+/// <summary>
+/// Cómo terminó una operación sin una orden de GaleCore: vencida, cerrada desde TWS o con el resultado cargado a mano. <c>Origin</c>: cierre_spy,
+/// precio_trader, usd_trader o sin_resultado. <c>ExitDebit</c> es lo pagado por cerrar, por acción.
+/// </summary>
+public record PaperOutcome(string Origin, double? ExitDebit, double? RealizedUsd);
 
 /// <summary>
 /// Las fechas de salida, por separado: la que eligió el trader, el límite de la metodología (con la regla y la versión que lo fijó), la que manda y por

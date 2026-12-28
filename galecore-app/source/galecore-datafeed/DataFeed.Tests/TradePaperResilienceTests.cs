@@ -233,12 +233,15 @@ public sealed partial class TradePaperAccountTests
 
     private static readonly DateTime AfterExpiry = new(2027, 2, 1, 15, 30, 0, DateTimeKind.Utc);
 
+    private List<PaperEvidence> Results() => File.ReadAllLines(Path.Combine(_dir, "paper", "evidence.jsonl")).Select(l => System.Text.Json.JsonSerializer.Deserialize<PaperEvidence>(l, TradeFiles.Json)!).Where(r => r.Moment == "resultado").ToList();
+
     [Fact]
     public async Task Vencida_en_ibkr_nunca_recibe_un_resultado_deducido()
     {
         var (c, broker, market, clock) = Live(OpenBook, new DateTime(2027, 1, 29, 20, 55, 0, DateTimeKind.Utc)); market.Closes["2027-01-29"] = 710; broker.Account = new(true, null, Held);
         await c.RunAsync(false, null, default);
         clock.At = AfterExpiry; broker.Account = new(true, null, new()); await c.RunAsync(false, null, default); var v = await c.ViewAsync(default); Assert.Null(v.Book.Closed.Single().Position.RealizedPnl); Assert.NotNull(v.EntryBlocked); Assert.Contains(v.Events, e => e.Detail?.Contains("teórico") == true);
+        var r = Results().Single(); Assert.Equal(("EXPIRATION", "sin_resultado", null, null, false), (r.Reason, r.Outcome!.Origin, r.Outcome.ExitDebit, r.Pnl, r.Signals!.Executed)); Assert.Null(r.Signals.ConditionMet);
     }
 
     [Fact]
@@ -266,7 +269,7 @@ public sealed partial class TradePaperAccountTests
         var (c, broker, _, _) = Live(Flat with { Pending = Order("open") }); broker.Next = new OrderResult("cancelled", null, null, "sin datos") { Doubt = "es de una rueda anterior" };
         await c.RunAsync(false, null, default); var v = await c.ViewAsync(default); Assert.Null(v.Book.Pending); Assert.Equal("sin_comprobar", v.Book.Blocked!.State); Assert.False(v.Capabilities.Open.Can);
         await Assert.ThrowsAsync<PracticeException>(() => c.SwitchAsync(false, SimulatedBroker.Id, default)); await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default)); await Assert.ThrowsAsync<PracticeException>(() => c.UnblockAsync(default, true, null, "la cerré ayer en TWS"));
-        await c.UnblockAsync(default, true, -120, "la cerré ayer en TWS"); v = await c.ViewAsync(default); Assert.Equal(-120, v.Realized); Assert.Single(v.Book.EntryDates); Assert.False(v.Book.Blocked != null);
+        await c.UnblockAsync(default, true, -120, "la cerré ayer en TWS"); v = await c.ViewAsync(default); Assert.Equal(-120, v.Realized); Assert.Single(v.Book.EntryDates); var row = Results().Single(); Assert.Equal(("usd_trader", -120d), (row.Outcome!.Origin, row.Pnl!.Value)); Assert.False(v.Book.Blocked != null);
     }
 
     [Theory]
