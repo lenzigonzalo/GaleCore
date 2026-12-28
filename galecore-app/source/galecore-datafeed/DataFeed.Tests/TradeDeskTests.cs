@@ -41,6 +41,23 @@ public sealed class TradeCapitalTests
     }
 
     [Fact]
+    public void Comprar_acciones_no_figura_con_perdida_cero()
+    {
+        var i = TradeCapital.Impact(Ten, new(), PutSpread(), 1, 750); Assert.Equal(0, i.Keep.RiskUsd); Assert.Equal(400, i.Structure.RiskUsd); Assert.Null(i.Control.RiskUsd);
+    }
+
+    [Fact]
+    public void Los_topes_del_mandato_son_controles_de_la_orden()
+    {
+        var v = PutSpread(4); var capital = new CapitalView(new(), "x", default, Ten, 10_000, 0, 0, 0, 0, 10_000, new(), null, new());
+        Assert.Empty(TradeCapital.Checks(v, new(), capital));   // el ejemplo no es un mandato
+        var tight = TradeCapital.Checks(v, new() { Version = 1, RiskPerTradeUsd = 300 }, capital); Assert.Contains(tight, c => !c.Ok && c.Name == "Mandato: por operación");
+        Assert.All(TradeCapital.Checks(v, new() { Version = 1, RiskPerTradeUsd = 450, OpenRiskUsd = 500 }, capital), c => Assert.True(c.Ok, c.Name));
+        Assert.Contains(TradeCapital.Checks(v, new() { Version = 1, ReserveUsd = 9_700 }, capital), c => !c.Ok);
+        Assert.Contains(TradeCapital.Checks(v, new() { Version = 1 }, capital with { EquityUsd = null }), c => !c.Ok && c.Detail == "sin confirmar");
+    }
+
+    [Fact]
     public void A_dos_contratos_duplican_y_los_costos_bajan_el_patrimonio()
     {
         var two = TradeCapital.Impact(Ten, new(), PutSpread(), 2, 750);
@@ -77,18 +94,18 @@ public sealed class TradeCapitalTests
     {
         var i = TradeCapital.Impact(Ten, new(), PutSpread(), 1, 750, broker: new(1_000_000, 1_000_000, 1_000_000, 0, 0, 1_000_000));
         Assert.Equal(4, i.AddedRiskPct); Assert.Equal((1, "Por operación"), (i.Size.ByRisk, i.Size.Binding));
-        Assert.Equal(0, TradeCapital.Size(400, new(), 0, 10_000, false, new(1_000_000, 0, 300, null, null, null)).ByRisk);
+        Assert.Equal(0, TradeCapital.Size(400, new(), 0, 10_000, null, new(1_000_000, 0, 300, null, null, null)).ByRisk);
     }
 
     [Fact]
     public void Tamano_por_el_tope_mas_chico_y_cero_si_ya_hay_posicion()
     {
         var m = new TradeMandate { RiskPerTradeUsd = 450, OpenRiskUsd = 1_000, ReserveUsd = 2_000 };
-        var s = TradeCapital.Size(200, m, 700, 10_000, false, null);
+        var s = TradeCapital.Size(200, m, 700, 10_000, null, null);
         Assert.Equal((1, "Riesgo abierto", 1), (s.ByRisk, s.Binding, s.Operable));
-        Assert.Equal((1, 0), (TradeCapital.Size(200, m, 700, 10_000, true, null).ByRisk, TradeCapital.Size(200, m, 700, 10_000, true, null).Operable));
-        Assert.Equal(0, TradeCapital.Size(500.01, new(), 0, 10_000, false, null).ByRisk); Assert.Equal(1, TradeCapital.Size(500, new(), 0, 10_000, false, null).ByRisk);
-        Assert.Equal(0, TradeCapital.Size(double.NaN, new(), 0, 10_000, false, null).Operable);
+        Assert.Equal((1, 0), (TradeCapital.Size(200, m, 700, 10_000, "Ya hay una posición u orden viva.", null).ByRisk, TradeCapital.Size(200, m, 700, 10_000, "Ya hay una posición u orden viva.", null).Operable));
+        Assert.Equal(0, TradeCapital.Size(500.01, new(), 0, 10_000, null, null).ByRisk); Assert.Equal(1, TradeCapital.Size(500, new(), 0, 10_000, null, null).ByRisk);
+        Assert.Equal(0, TradeCapital.Size(double.NaN, new(), 0, 10_000, null, null).Operable);
     }
 
     [Fact]

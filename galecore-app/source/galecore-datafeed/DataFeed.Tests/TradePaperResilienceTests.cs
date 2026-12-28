@@ -23,6 +23,14 @@ public sealed partial class TradePaperAccountTests
     }
 
     [Fact]
+    public async Task El_mandato_de_quien_confirma_frena_el_envio()
+    {
+        var (c, broker, market, _) = Live(Flat); market.Short = 1.50; await Prepare(c); var t = (await BookOf(c)).Ticket!; Assert.True(t.Allowed, string.Join("; ", t.Checks.Where(x => !x.Ok).Select(x => x.Name + " " + x.Detail)));
+        var ex = await Assert.ThrowsAsync<PracticeException>(() => c.ConfirmAsync(t.Id, default, (_, _) => new() { new("Mandato: por operación", false, "quedan 0") })); Assert.Contains("Mandato", ex.Message);
+        Assert.Equal(0, broker.Submitted); Assert.Null((await BookOf(c)).Ticket);
+    }
+
+    [Fact]
     public async Task Sin_cotizacion_de_SPY_se_avisa_no_abre_y_no_se_anota_un_precio_viejo()
     {
         var (c, _, market, _) = Live(Flat); market.Short = 1.50; market.SpotIsClose = true; await Prepare(c); var t = (await BookOf(c)).Ticket!;

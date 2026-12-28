@@ -186,6 +186,14 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         return (b, PaperAccount.Compare(b, account, Now), account);
     }
 
+    /// <summary>Por qué hoy no se podría abrir esta estructura, con los mismos controles que una orden; null si pasan. El precio se vuelve a leer al prepararla.</summary>
+    public async Task<string?> EntryProblemAsync(StructureView v, TradeChain chain, CancellationToken ct)
+    {
+        if (files.Root != null && !Owns()) return NotOwner;
+        var b = Book(); var bad = Risk(v, chain, b, await Broker(b).StatusAsync(ct), Now).FirstOrDefault(c => !c.Ok && c.Name != PaperAccount.PriceCheck);
+        return bad == null ? null : $"{bad.Name}: {bad.Detail}.";
+    }
+
     public async Task<PaperView> ViewAsync(CancellationToken ct)
     {
         var b = Book(); var status = new List<BrokerStatus>();
@@ -378,7 +386,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     }
 
     /// <summary>El trader arma su orden: queda preparada con sus controles y no sale hasta que la confirme, sea cual sea el destino.</summary>
-    public Task PrepareAsync(string structure, string expiration, List<StructureLeg> legs, PaperThesis thesis, CancellationToken ct) => ActAsync("Preparar orden", async () =>
+    public Task PrepareAsync(string structure, string expiration, List<StructureLeg> legs, PaperThesis thesis, CancellationToken ct, Func<StructureView, PaperBook, List<PaperCheck>>? mandate = null) => ActAsync("Preparar orden", async () =>
     {
         var b = Book();
         if (TradeMarket.Phase(Now) != "abierto") throw new PracticeException("El mercado está cerrado: no hay precio vigente para una orden.");
@@ -388,11 +396,12 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         if (view.Problem != null) throw new PracticeException("No se pudo armar: " + view.Problem + ".");
         string run = NewRun();
         var checks = await ChecksAsync(run, view, chain, ct);
+        if (mandate != null) checks.AddRange(mandate(view, Book()));
         Offer(run, "open", view, thesis, checks, null, states.Last?.Situations.Select(x => x.Id).ToList() ?? new(), trader: true);
     }, ct);
 
     /// <summary>Confirma la orden preparada: precios nuevos, controles de nuevo, y nunca a un precio peor que el que el trader vio.</summary>
-    public Task ConfirmAsync(string ticketId, CancellationToken ct) => ActAsync("Confirmar orden", async () =>
+    public Task ConfirmAsync(string ticketId, CancellationToken ct, Func<StructureView, PaperBook, List<PaperCheck>>? mandate = null) => ActAsync("Confirmar orden", async () =>
     {
         string run = NewRun();
         var b = Book(); var now = Now;
@@ -428,6 +437,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         // El límite es el que se confirmó. Si el mercado mejoró, el bróker puede ejecutar mejor; la pérdida máxima se controla con el límite.
         var limit = t.Structure with { Dte = fresh.Dte, MidCredit = fresh.MidCredit };
         var checks = await ChecksAsync(run, limit, chain, ct);
+        if (mandate != null) checks.AddRange(mandate(limit, Book()));   // el mandato es de quien confirma
         checks.Add(new("Precio confirmado", fresh.Credit >= t.Structure.Credit - 0.02, $"ahora {fresh.Credit:0.00}, confirmado {t.Structure.Credit:0.00}"));
         if (checks.Any(c => !c.Ok))
         {

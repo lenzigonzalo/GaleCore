@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Button } from '../common/Button';
 import { HelpTip } from '../common/HelpTip';
 import { Status, StatusTone } from '../common/Status';
@@ -20,6 +20,7 @@ export function CapitalStrip({ info, error, onOpen, onMethod, onResume, onRetry 
   if (!info) return <div className="dk-capital">{error ? <><Status tone="warning">Capital sin leer</Status><span>{error}</span><Button compact onClick={onRetry}>Reintentar</Button></> : <span role="status">Leyendo el capital.</span>}</div>;
   const { capital: c, continuity: k } = info;
   return <div className="dk-capital">
+    {error && <div className="dk-where"><Status tone="warning">Sin actualizar</Status><span>{error}</span><Button compact onClick={onRetry}>Reintentar</Button></div>}
     {k.title && <div className="dk-where" title={[k.detail, ...k.changes].filter(Boolean).join(' ')}><Status tone={TONE[k.state]}>{k.title}</Status><span>{[...k.changes, k.detail].filter(Boolean).join(' ')}</span>{k.state === 'borrador' && onResume && <Button compact onClick={onResume}>Retomar</Button>}</div>}
     <div className="dk-capital-figs"><Fig label={c.mandate.example ? 'Capital de ejemplo' : 'Capital asignado'} value={usd(c.mandate.capitalUsd + c.contributedUsd)}/><Fig label="Patrimonio" value={usd(c.equityUsd)}/><Fig label="Libre" value={usd(c.freeUsd)}/><Fig label="Riesgo abierto" value={usd(c.base.openRiskUsd)} sub={c.riskPct == null ? undefined : `${num(c.riskPct, 1)} %`}/></div>
     <span className="dk-capital-end"><Button compact onClick={onOpen}>Ver capital</Button><Button compact variant="ghost" onClick={onMethod}>Método e historia</Button></span>
@@ -56,6 +57,12 @@ export function CapitalPage({ info, limits, onChange }: { info: DeskInfo; limits
   </div>;
 }
 
+/** El mismo contenido reintentado lleva el mismo identificador y no se anota dos veces; si se corrige, es otro pedido. */
+export function useRequestId() {
+  const last = useRef({ key: '', id: '' });
+  return { of: (content: unknown) => { const key = JSON.stringify(content); if (last.current.key !== key) last.current = { key, id: requestId() }; return last.current.id; }, done: () => { last.current = { key: '', id: '' }; } };
+}
+
 /** Un formulario que guarda: muestra el motivo si la API lo rechaza y no deja enviar dos veces. */
 export function useSave() {
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [done, setDone] = useState('');
@@ -79,8 +86,8 @@ function MandateForm({ info, max, onChange }: { info: DeskInfo; max: number; onC
 }
 
 function MoveForm({ moves, onChange }: { moves: DeskInfo['capital']['mandate']['moves']; onChange: (i: DeskInfo) => void }) {
-  const empty = { usd: '', from: '', to: '', reason: '', until: '' }, [v, set] = useState(empty), [id, setId] = useState(requestId), save = useSave();
-  const submit = () => { const amount = parseAmount(v.usd); if (!amount) { save.setError('Falta el importe. Un retiro va con signo menos.'); return; } save.run(async () => { onChange(await deskApi.move({ id, usd: amount, from: v.from, to: v.to, reason: v.reason, until: v.until || undefined })); setId(requestId()); set(empty); }, 'Movimiento anotado.'); };
+  const empty = { usd: '', from: '', to: '', reason: '', until: '' }, [v, set] = useState(empty), ids = useRequestId(), save = useSave();
+  const submit = () => { const amount = parseAmount(v.usd); if (!amount) { save.setError('Falta el importe. Un retiro va con signo menos.'); return; } save.run(async () => { onChange(await deskApi.move({ id: ids.of([v, amount]), usd: amount, from: v.from, to: v.to, reason: v.reason, until: v.until || undefined })); ids.done(); set(empty); }, 'Movimiento anotado.'); };
   return <section><h2>Aportes y retiros</h2>{moves.length > 0 && <table className="ui-table compact"><tbody>{moves.map(x => <tr key={x.id}><td>{day(x.at, true)}</td><td className="num">{usd(x.usd, 0, true)}</td><td>{x.from} → {x.to}</td><td>{x.reason}</td><td>{x.until && `hasta el ${day(x.until, true)}`}</td></tr>)}</tbody></table>}
     <form className="dk-form" onSubmit={e => { e.preventDefault(); submit(); }}><label><span>Importe · USD, negativo si retirás</span><input inputMode="decimal" value={v.usd} onChange={e => set({ ...v, usd: e.target.value })}/></label><label><span>Desde</span><input maxLength={200} value={v.from} onChange={e => set({ ...v, from: e.target.value })}/></label><label><span>Hacia</span><input maxLength={200} value={v.to} onChange={e => set({ ...v, to: e.target.value })}/></label><label><span>Vigente hasta</span><input type="date" value={v.until} onChange={e => set({ ...v, until: e.target.value })}/></label><label className="wide"><span>Motivo</span><input maxLength={200} value={v.reason} onChange={e => set({ ...v, reason: e.target.value })}/></label>
       <Button type="submit" pending={save.busy}>Anotar movimiento</Button><Result s={save}/></form></section>;

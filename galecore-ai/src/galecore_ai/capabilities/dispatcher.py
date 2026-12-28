@@ -20,6 +20,7 @@ Endpoint mapping (from GaleCore controllers):
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -229,6 +230,8 @@ def build_json_body(route: dict, parameters: dict) -> dict:
         rows = [r.split(":") for r in str(body.get(key) or "").split(";") if r.strip()]
         if any(len(r) not in (2, 3) for r in rows):
             raise ValueError(f"{key}: use name:amount[:yyyy-MM-dd];...")
+        if bad := [r[1] for r in rows if not re.fullmatch(r"\d+(\.\d{1,2})?", r[1].strip())]:
+            raise ValueError(f"{key}: amount {bad[0]!r} is ambiguous; use digits only, like 700000 or 700000.50")
         body[key] = [{"name": r[0].strip(), "ars": float(r[1]), "date": r[2].strip() if len(r) == 3 else None} for r in rows]
     return {k: float(v) if k.endswith("Ars") else v for k, v in body.items()}
 

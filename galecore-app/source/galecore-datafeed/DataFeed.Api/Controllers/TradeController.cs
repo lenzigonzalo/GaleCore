@@ -31,6 +31,11 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     /// <summary>Lo que es de cada persona (capital, decisiones, ficha): exige su sesión; una clave de API no alcanza.</summary>
     private Task<IActionResult> Mine<T>(Func<Guid, Task<T>> action) => user.UserId is not Guid id ? Task.FromResult<IActionResult>(StatusCode(403, new { code = "trade_person_required", error = "Entrá con tu usuario para ver o guardar esto." })) : Run(() => action(id), true);
 
+    /// <summary>
+    /// Lo que cambia el libro o la cuenta Paper: lo hace una persona con su sesión. Una clave de API (la que usan los agentes) puede leer, proponer y preparar.
+    /// </summary>
+    private Task<IActionResult> Person<T>(Func<Guid, Task<T>> action, bool needsFiles = true) => user.UserId is not Guid id ? Task.FromResult<IActionResult>(StatusCode(403, new { code = "trade_person_required", error = "Esto sólo lo hace una persona con su sesión." })) : Run(() => action(id), needsFiles);
+
     public record MoveBody(string Id, double Usd, string From, string To, string Reason, string? Until = null);
     public record AllocationBody(double TotalUsd, List<AllocationItem> Items);
     public record ImpactBody(string Structure, string Expiration, List<StructureLeg> Legs, int Quantity = 1, int? ExitDays = null);
@@ -178,11 +183,11 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     public Task<IActionResult> Paper(CancellationToken ct) => Run(() => paper.ViewAsync(ct), true);
 
     [HttpPost("Paper/Switch")]
-    public Task<IActionResult> PaperSwitch([FromBody] SwitchBody b, CancellationToken ct) => Run(async () => { await paper.SwitchAsync(b.Enabled, b.Broker, ct); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperSwitch([FromBody] SwitchBody b, CancellationToken ct) => Person(async _ => { await paper.SwitchAsync(b.Enabled, b.Broker, ct); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Evalúa ya, con los mismos controles que en horario. No se corta si se cierra la pestaña: una orden no puede quedar a medias.</summary>
     [HttpPost("Paper/Run")]
-    public Task<IActionResult> PaperRun(CancellationToken ct) => Run(async () => { await paper.RunAsync(true, null, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperRun(CancellationToken ct) => Person(async _ => { await paper.RunAsync(true, null, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Una idea escrita por un agente. Entra al ciclo como cualquier otra: el riesgo lo autoriza el código, no el agente.</summary>
     [HttpPost("Paper/Thesis")]
@@ -196,14 +201,15 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
 
     /// <summary>Pide cerrar esa posición, y sólo ésa.</summary>
     [HttpPost("Paper/Position/{id}/Close")]
-    public Task<IActionResult> PaperClose(string id, CancellationToken ct) => Run(async () => { await paper.CloseNowAsync(id, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperClose(string id, CancellationToken ct) => Person(async _ => { await paper.CloseNowAsync(id, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Prepara una orden armada por el trader, con su plan. No envía nada.</summary>
     [HttpPost("Paper/Ticket")]
     public Task<IActionResult> PaperTicket([FromBody] TicketBody b, CancellationToken ct) => Run(async () =>
     {
         if (string.IsNullOrWhiteSpace(b.Summary) || string.IsNullOrWhiteSpace(b.InvalidIf) || b.Summary.Length > 600 || b.InvalidIf.Length > 300) throw new PracticeException("Falta la idea o qué la da por equivocada.");
-        await paper.PrepareAsync(b.Structure, b.Expiration, b.Legs, new PaperThesis("trader", b.Structure, 0, 0, b.Summary.Trim(), new(), new(), b.InvalidIf.Trim()) { ThesisId = Guid.TryParseExact(b.ThesisId, "N", out _) ? b.ThesisId : null }, ct);
+        await paper.PrepareAsync(b.Structure, b.Expiration, b.Legs, new PaperThesis("trader", b.Structure, 0, 0, b.Summary.Trim(), new(), new(), b.InvalidIf.Trim()) { ThesisId = Guid.TryParseExact(b.ThesisId, "N", out _) ? b.ThesisId : null }, ct,
+            user.UserId is Guid who ? (v, book) => desk.OrderChecks(who, v, book) : null);
         return await paper.ViewAsync(ct);
     }, true);
 
@@ -212,23 +218,22 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     /// (la que usan los agentes) puede leer y preparar, nunca confirmar.
     /// </summary>
     [HttpPost("Paper/Ticket/{id}/Confirm")]
-    public Task<IActionResult> PaperConfirm(string id, CancellationToken ct) => user.UserId == null ? Task.FromResult<IActionResult>(StatusCode(403, new { code = "trade_person_required", error = "Una orden sólo la confirma una persona con su sesión." }))
-        : Run(async () => { await paper.ConfirmAsync(id, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperConfirm(string id, CancellationToken ct) => Person(async who => { await paper.ConfirmAsync(id, CancellationToken.None, (v, b) => desk.OrderChecks(who, v, b)); return await paper.ViewAsync(ct); }, true);
 
     [HttpPost("Paper/Ticket/{id}/Discard")]
-    public Task<IActionResult> PaperDiscard(string id, CancellationToken ct) => Run(async () => { await paper.DiscardAsync(id, ct); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperDiscard(string id, CancellationToken ct) => Person(async _ => { await paper.DiscardAsync(id, ct); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Cancela esa orden, y sólo ésa. No envía ninguna otra.</summary>
     [HttpPost("Paper/Order/{reference}/Cancel")]
-    public Task<IActionResult> PaperOrderCancel(string reference, CancellationToken ct) => Run(async () => { await paper.CancelPendingAsync(CancellationToken.None, reference); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperOrderCancel(string reference, CancellationToken ct) => Person(async _ => { await paper.CancelPendingAsync(CancellationToken.None, reference); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Destraba una orden sin confirmar con lo que muestra la cuenta. Si IBKR no alcanza para saber, no cambia nada.</summary>
     [HttpPost("Paper/Order/{reference}/Resolve")]
-    public Task<IActionResult> PaperOrderResolve(string reference, CancellationToken ct) => Run(async () => { await paper.ResolvePendingAsync(CancellationToken.None, reference); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperOrderResolve(string reference, CancellationToken ct) => Person(async _ => { await paper.ResolvePendingAsync(CancellationToken.None, reference); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>La posición se cerró desde TWS: se da por cerrada sólo si la cuenta lo confirma.</summary>
     [HttpPost("Paper/Position/{id}/ClosedOutside")]
-    public Task<IActionResult> PaperClosedOutside(string id, [FromBody] OutsideBody b, CancellationToken ct) => Run(async () => { await paper.ClosedOutsideAsync(b.Debit, CancellationToken.None, id); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperClosedOutside(string id, [FromBody] OutsideBody b, CancellationToken ct) => Person(async _ => { await paper.ClosedOutsideAsync(b.Debit, CancellationToken.None, id); return await paper.ViewAsync(ct); }, true);
 
     [HttpPost("Paper/Lesson")]
     public Task<IActionResult> PaperLesson([FromBody] LessonBody b, CancellationToken ct) => Run(async () => { await paper.LearnAsync(b.PositionId, b.Text ?? "", ct); return await paper.ViewAsync(ct); }, true);
@@ -236,20 +241,20 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     public record TicketBody(string Structure, string Expiration, List<StructureLeg> Legs, string Summary, string InvalidIf, string? ThesisId = null);
     /// <summary>Precio de un cierre que quedó sin informar. Se carga una sola vez.</summary>
     [HttpPost("Paper/Closed/{positionId}/Price")]
-    public Task<IActionResult> PaperClosedPrice(string positionId, [FromBody] PriceBody b, CancellationToken ct) => Run(async () => { await paper.PriceCloseAsync(positionId, b.Debit, CancellationToken.None, b.PnlUsd, b.Note, b.Confirm); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperClosedPrice(string positionId, [FromBody] PriceBody b, CancellationToken ct) => Person(async _ => { await paper.PriceCloseAsync(positionId, b.Debit, CancellationToken.None, b.PnlUsd, b.Note, b.Confirm); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Carga el cierre de SPY verificado de un vencimiento simulado que quedó pendiente.</summary>
     [HttpPost("Paper/Settlement/Verify")]
-    public Task<IActionResult> PaperVerifySettlement([FromBody] SettlementBody b, CancellationToken ct) => Run(async () => { await paper.VerifySettlementAsync(b.SpyClose, b.Source, CancellationToken.None, b.Confirm); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperVerifySettlement([FromBody] SettlementBody b, CancellationToken ct) => Person(async _ => { await paper.VerifySettlementAsync(b.SpyClose, b.Source, CancellationToken.None, b.Confirm); return await paper.ViewAsync(ct); }, true);
     public record SettlementBody(double SpyClose, string Source, bool Confirm = false);
 
     /// <summary>El trader revisó una inconsistencia con la cuenta. No se levanta si la cuenta no coincide.</summary>
     [HttpPost("Paper/Unblock")]
-    public Task<IActionResult> PaperUnblock([FromBody] UnblockBody b, CancellationToken ct) => Run(async () => { await paper.UnblockAsync(CancellationToken.None, b.ResultMissing, b.PnlUsd, b.Note, b.Confirm, b.SeenAt); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperUnblock([FromBody] UnblockBody b, CancellationToken ct) => Person(async _ => { await paper.UnblockAsync(CancellationToken.None, b.ResultMissing, b.PnlUsd, b.Note, b.Confirm, b.SeenAt); return await paper.ViewAsync(ct); }, true);
 
     /// <summary>Confirma el precio de una entrada que IBKR informó sólo por costo medio.</summary>
     [HttpPost("Paper/EntryPrice")]
-    public Task<IActionResult> PaperEntryPrice([FromBody] EntryBody b, CancellationToken ct) => Run(async () => { await paper.EntryPriceAsync(b.Credit, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
+    public Task<IActionResult> PaperEntryPrice([FromBody] EntryBody b, CancellationToken ct) => Person(async _ => { await paper.EntryPriceAsync(b.Credit, CancellationToken.None); return await paper.ViewAsync(ct); }, true);
     public record EntryBody(double Credit);
 
     public record PriceBody(double? Debit, double? PnlUsd, string? Note, bool Confirm = false);

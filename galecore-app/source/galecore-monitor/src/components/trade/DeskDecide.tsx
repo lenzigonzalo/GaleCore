@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useCurrentUserStore } from '../../store/useCurrentUserStore';
 import { Button } from '../common/Button';
 import type { DecisionKind, DecisionPlan } from '../../api/desk';
 import type { StructureView } from '../../api/trade';
@@ -18,20 +19,21 @@ export function DecideForm({ kind, onSave, back }: { kind: Exclude<DecisionKind,
     <div><Button onClick={back}>Volver</Button><Button type="submit" variant="primary" pending={save.busy} disabled={!reason.trim() || (wait && !when.trim() && !on)}>{wait ? 'Guardar espera' : kind === 'descartar' ? 'Descartar' : 'Guardar revisión'}</Button></div><Result s={save}/></form>;
 }
 
-const WHO = 'galecore:trade:responsable';
-const who = () => { try { return localStorage.getItem(WHO) ?? ''; } catch { return ''; } };
+const whoKey = () => `galecore:trade:responsable:${useCurrentUserStore.getState().user?.userId ?? ''}`;
+const who = () => { try { return localStorage.getItem(whoKey()) ?? ''; } catch { return ''; } };
 /** El plan completo antes de dejar lista una orden. Guardar el borrador no envía nada y se puede hacer con el mercado cerrado. */
-export function DraftForm({ view, exitOn, goal, invalid, initial, blocked, pending, onSave, onPrepare, back }: {
-  view: StructureView; exitOn: string; goal: string; invalid: string; initial?: { reason: string; plan: DecisionPlan | null } | null; blocked: string; pending: boolean; onSave: Save; onPrepare: (summary: string, invalid: string) => void; back: () => void;
+export function DraftForm({ view, exitOn, goal, invalid, events = [], initial, blocked, pending, onSave, onPrepare, back }: {
+  view: StructureView; exitOn: string; goal: string; invalid: string; events?: { name: string; date: string }[]; initial?: { reason: string; plan: DecisionPlan | null } | null; blocked: string; pending: boolean; onSave: Save; onPrepare: (summary: string, invalid: string) => void; back: () => void;
 }) {
   const [v, set] = useState({ reason: initial?.reason ?? '', goal: initial?.plan?.goal ?? goal, invalidation: initial?.plan?.invalidation ?? invalid, responsible: initial?.plan?.responsible ?? who() }), [saved, setSaved] = useState(!!initial), save = useSave();
   const edit = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement>) => { set({ ...v, [k]: e.target.value }); setSaved(false); }, full = Object.values(v).every(x => x.trim());
   // Cambiar la fecha de salida cambia el plan: hay que guardarlo de nuevo.
   const current = saved && (!initial?.plan || initial.plan.exitOn === exitOn || save.done !== '');
-  const submit = async () => { if (current) { onPrepare(v.reason, v.invalidation); return; } if (await save.run(() => onSave('borrador', { reason: v.reason, plan: { goal: v.goal, invalidation: v.invalidation, exitOn, responsible: v.responsible } }), 'Borrador guardado. No se envió nada.')) { try { localStorage.setItem(WHO, v.responsible); } catch { /* sin guardado */ } setSaved(true); } };
+  const submit = async () => { if (current) { onPrepare(v.reason, v.invalidation); return; } if (await save.run(() => onSave('borrador', { reason: v.reason, plan: { goal: v.goal, invalidation: v.invalidation, exitOn, responsible: v.responsible } }), 'Borrador guardado. No se envió nada.')) { try { localStorage.setItem(whoKey(), v.responsible); } catch { /* sin guardado */ } setSaved(true); } };
   return <form className="dk-review" aria-label="Borrador" onSubmit={e => { e.preventDefault(); if (full && !(current && blocked)) submit(); }}>
-    <label>Tesis<input autoFocus maxLength={600} value={v.reason} onChange={edit('reason')}/></label><label>Objetivo<input maxLength={300} value={v.goal} onChange={edit('goal')}/></label><label>Invalidación<input maxLength={300} value={v.invalidation} onChange={edit('invalidation')}/></label>
+    <label>Tesis<input autoFocus maxLength={600} value={v.reason} onChange={edit('reason')}/></label><label>Objetivo<input maxLength={300} value={v.goal} onChange={edit('goal')}/></label><label>Invalidación<input maxLength={300} placeholder="Qué cierre de SPY la da por equivocada" value={v.invalidation} onChange={edit('invalidation')}/></label>
     <label>Salida<output>{day(exitOn, true)} · vence {day(view.expiration)}</output></label><label>Responsable<input maxLength={80} value={v.responsible} onChange={edit('responsible')}/></label>
+    {events.length > 0 && <p>{[['Antes de salir', events.filter(e => e.date <= exitOn)], ['Después', events.filter(e => e.date > exitOn)]].map(([when, list]) => (list as typeof events).length > 0 && <span key={when as string}>{when as string}: {(list as typeof events).map(e => `${e.name} ${day(e.date)}`).join(', ')}. </span>)}</p>}
     {current && blocked && <p className="dk-warn">{blocked}</p>}
     <div><Button onClick={back}>Volver</Button><Button type="submit" variant="primary" pending={save.busy || pending} disabled={!full || (current && !!blocked)}>{current ? 'Preparar orden' : 'Guardar borrador'}</Button></div><Result s={save}/></form>;
 }

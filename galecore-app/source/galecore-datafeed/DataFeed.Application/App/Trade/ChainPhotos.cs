@@ -85,6 +85,7 @@ public class ChainPhotos(IConfiguration config)
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             info = new(f.Name, $"{m.Groups[1].Value}-{m.Groups[2].Value}-{m.Groups[3].Value}", false, null, null, 0, 0, f.Length, null, null, 0, null, "No se puede leer: el archivo está incompleto o dañado.");
+            if (ex.GetType() == typeof(IOException)) return info;   // en uso por otro programa: se vuelve a leer la próxima vez
         }
         _infos[f.Name] = (f.LastWriteTimeUtc, info);
         return info;

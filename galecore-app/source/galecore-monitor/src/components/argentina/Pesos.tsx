@@ -1,19 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../common/Button';
 import { HelpTip } from '../common/HelpTip';
-import { pesosApi, PesosDecision, PesosInput, PesosItem, PesosResult, PesosShare, requestId } from '../../api/desk';
+import { pesosApi, PesosDecision, PesosInput, PesosItem, PesosResult, PesosShare } from '../../api/desk';
 import { tradeError } from '../../api/trade';
 import { useCurrentUserStore } from '../../store/useCurrentUserStore';
-import { parseAmount, useSave } from '../trade/DeskCapital';
+import { parseAmount, useRequestId, useSave } from '../trade/DeskCapital';
 import { day, num } from '../trade/format';
 import './Pesos.css';
 
 const ars = (v: number | null | undefined) => v == null ? '—' : `$ ${num(v, 0)}`;
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
 interface Row { name: string; amount: string; date: string }
-interface Draft { available: string; asOf: string; monthly: string; extra: string; next: string; need: string; reserve: string; why: string; goal: PesosInput['goal']; spend: Row[]; pending: Row[]; key: string }
+interface Draft { available: string; asOf: string; monthly: string; extra: string; next: string; need: string; reserve: string; why: string; goal: PesosInput['goal']; spend: Row[]; pending: Row[] }
 const row = (i?: PesosItem): Row => ({ name: i?.name ?? '', amount: i ? num(i.ars, 0) : '', date: i?.date ?? '' });
-const blank = (): Draft => ({ available: '', asOf: today(), monthly: '', extra: '', next: '', need: '', reserve: '', why: '', goal: 'pesos', spend: [row()], pending: [], key: requestId() });
+const blank = (): Draft => ({ available: '', asOf: today(), monthly: '', extra: '', next: '', need: '', reserve: '', why: '', goal: 'pesos', spend: [row()], pending: [] });
 // Lo escrito sobrevive a cambiar de pantalla, sólo en memoria y sólo para esa persona.
 let kept: { user: string; draft: Draft } | null = null;
 
@@ -36,7 +36,7 @@ export function pesosQuestion(i: PesosInput, r: PesosResult) {
 export function Pesos({ onAsk }: { onAsk?: (text: string) => void }) {
   const user = useCurrentUserStore(s => s.user?.userId) ?? '';
   const [open, setOpen] = useState(() => kept?.user === user), [d, setD] = useState<Draft>(() => kept?.user === user ? kept.draft : blank()), [plans, setPlans] = useState<PesosDecision[] | null>(null), [plansError, setPlansError] = useState('');
-  const [answer, setAnswer] = useState<{ input: PesosInput; result: PesosResult } | null>(null), calc = useSave(), save = useSave(), alive = useRef(true);
+  const [answer, setAnswer] = useState<{ input: PesosInput; result: PesosResult } | null>(null), calc = useSave(), save = useSave(), ids = useRequestId(), alive = useRef(true);
   const [shares, setShares] = useState<{ destination: string; amount: string }[]>([]), [reason, setReason] = useState(''), [review, setReview] = useState('');
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => { if (open) kept = { user, draft: d }; }, [open, user, d]);
@@ -45,7 +45,7 @@ export function Pesos({ onAsk }: { onAsk?: (text: string) => void }) {
   const last = plans?.[0], left = answer ? answer.result.surplusArs - shares.reduce((a, s) => a + (parseAmount(s.amount) ?? 0), 0) : 0;
   const submit = () => { const input = readDraft(d); if (typeof input === 'string') { calc.setError(input); return; } calc.run(async () => { const result = await pesosApi.calculate(input); if (alive.current) { setAnswer({ input, result }); setShares(result.surplusArs > 0 ? [{ destination: '', amount: num(result.surplusArs, 0) }] : []); } }, ''); };
   const keep = () => { const out: PesosShare[] = shares.filter(s => s.destination.trim() || s.amount.trim()).map(s => ({ destination: s.destination.trim(), ars: parseAmount(s.amount) ?? NaN })); if (out.some(s => !s.destination || Number.isNaN(s.ars))) { save.setError('Cada destino necesita nombre e importe.'); return; }
-    save.run(async () => { setPlans(await pesosApi.save({ requestId: d.key, input: answer!.input, shares: out, reason, reviewOn: review || undefined })); setD({ ...d, key: requestId() }); setReason(''); }, 'Decisión guardada. No se movió dinero.'); };
+    save.run(async () => { setPlans(await pesosApi.save({ requestId: ids.of([answer!.input, out, reason, review]), input: answer!.input, shares: out, reason, reviewOn: review || undefined })); ids.done(); setReason(''); }, 'Decisión guardada. No se movió dinero.'); };
   if (!open) return <div className="ps-page"><Button onClick={() => setOpen(true)}>¿Qué hago con mis pesos?</Button></div>;
   const rows = (name: 'spend' | 'pending', title: string, add: string) => <fieldset><legend>{title}</legend>{d[name].map((r, i) => { const edit = (p: Partial<Row>) => set({ [name]: d[name].map((x, j) => j === i ? { ...x, ...p } : x) }); return <div className="ps-row" key={i}><input aria-label={`${title}: nombre ${i + 1}`} placeholder="Nombre" maxLength={80} value={r.name} onChange={e => edit({ name: e.target.value })}/><input aria-label={`${title}: importe ${i + 1}`} placeholder="Importe" inputMode="decimal" value={r.amount} onChange={e => edit({ amount: e.target.value })}/><input aria-label={`${title}: fecha ${i + 1}`} type="date" value={r.date} onChange={e => edit({ date: e.target.value })}/><Button compact variant="ghost" onClick={() => set({ [name]: d[name].filter((_, j) => j !== i) })}>Quitar</Button></div>; })}
     <Button compact variant="ghost" onClick={() => set({ [name]: [...d[name], row()] })}>{add}</Button></fieldset>;
@@ -61,10 +61,10 @@ export function Pesos({ onAsk }: { onAsk?: (text: string) => void }) {
       <Button type="submit" variant="primary" pending={calc.busy}>Calcular</Button>{calc.error && <p className="ps-bad" role="alert">{calc.error}</p>}</form>
     {r && <div className="ps-answer" aria-live="polite">
       <dl><div><dt>Disponible</dt><dd>{ars(r.availableArs)}</dd></div><div><dt>Comprometido</dt><dd>− {ars(r.committedArs)}</dd></div><div><dt>Reserva</dt><dd>− {ars(r.reserveArs)}</dd></div>{r.shortfallArs > 0 ? <div className="total bad"><dt>Te faltan</dt><dd>{ars(r.shortfallArs)}</dd></div> : <div className="total"><dt>Te sobran</dt><dd>{ars(r.surplusArs)}</dd></div>}</dl>
-      {r.reserveTouchedOn && <p className="ps-bad">El {day(r.reserveTouchedOn, true)} empezás a usar la reserva.{r.shortOn ? ` El ${day(r.shortOn, true)} no te alcanza el dinero.` : ' El dinero alcanza si la usás.'}</p>}
+      {r.reserveTouchedOn && <p className="ps-bad">El {day(r.reserveTouchedOn, true)} empezás a usar la reserva.{r.shortOn ? ` El ${day(r.shortOn, true)} no te alcanza: faltan ${ars(-Math.min(...r.days.map(x => x.balanceArs)))} para pagar${r.reserveArs > 0 ? ` y ${ars(r.reserveArs)} para reponer la reserva` : ''}.` : ' El dinero alcanza si la usás.'}{answer!.input.pending.filter(p => p.date).map(p => ` El ${day(p.date!, true)} entrarían ${ars(p.ars)} de ${p.name}.`).join('')}</p>}
       {r.notes.length > 0 && <ul>{r.notes.map(n => <li key={n}>{n}</li>)}</ul>}
       {r.alternatives.length > 0 && <div className="ps-scroll"><table className="ui-table compact"><thead><tr><th>Para lo que sobra</th><th>Disponible</th><th className="num">Tasa o precio</th><th className="num">Suma estimada</th><th>Riesgo</th><th>Dato</th></tr></thead><tbody>{r.alternatives.map(a => <tr key={a.name}><td>{a.name}</td><td>{a.freeOn ? a.days === 0 ? 'Hoy' : `${day(a.freeOn)} · ${a.days} días` : '—'}</td><td className="num">{a.ratePct == null ? '—' : `${num(a.ratePct)}${a.rateKind.startsWith('ARS') ? '' : ' %'} ${a.rateKind}`}</td><td className="num">{a.resultArs == null ? '—' : ars(a.resultArs)}</td><td>{[a.risk, a.limit].filter(Boolean).join('. ')}</td><td>{[a.source, a.asOf ? day(a.asOf, true) : ''].filter(Boolean).join(' · ') || '—'}</td></tr>)}</tbody></table></div>}
-      {r.alternatives.length > 0 && <p>La suma es bruta: no descuenta comisiones ni impuestos.<HelpTip term="Cómo comparar"><p>Cada fila llega a una fecha distinta. Plazo fijo: tasa nominal por 30 días. Letra: tasa efectiva por los días hasta vencer. Los datos son publicados, no una oferta para vos.</p></HelpTip></p>}
+      {r.alternatives.length > 0 && <p>La suma es bruta: no descuenta comisiones ni impuestos.<HelpTip term="Cómo comparar"><p>Cada fila llega a una fecha distinta. Las tasas son efectivas anuales, para poder compararlas; la suma estimada es sólo por los días de cada fila. Los datos son publicados, no una oferta para vos.</p></HelpTip></p>}
       <form onSubmit={e => { e.preventDefault(); keep(); }}><h3>{r.surplusArs > 0 ? 'Qué decidiste' : 'Cómo lo vas a cubrir'}</h3>
         {shares.map((s, i) => { const edit = (p: object) => setShares(shares.map((x, j) => j === i ? { ...x, ...p } : x)); return <div className="ps-row" key={i}><input aria-label={`Destino ${i + 1}`} placeholder="Destino" maxLength={80} value={s.destination} onChange={e => edit({ destination: e.target.value })}/><input aria-label={`Importe del destino ${i + 1}`} inputMode="decimal" value={s.amount} onChange={e => edit({ amount: e.target.value })}/><Button compact variant="ghost" onClick={() => setShares(shares.filter((_, j) => j !== i))}>Quitar</Button></div>; })}
         {r.surplusArs > 0 && <p className={left < -0.5 ? 'ps-bad' : ''}><Button compact variant="ghost" onClick={() => setShares([...shares, { destination: '', amount: '' }])}>Agregar destino</Button> {left < -0.5 ? `Te pasás por ${ars(-left)}.` : `Sin asignar ${ars(left)}.`}</p>}

@@ -49,6 +49,7 @@ public record SizeLimit(string Name, double MaxUsd, double UsedUsd, int Contract
 /// <summary><c>ByRisk</c> es el máximo que permiten los topes en USD; <c>Operable</c>, lo que el piloto deja enviar. Ninguno es una recomendación.</summary>
 public record SizeView(double LossPerContractUsd, int ByRisk, string? Binding, int Operable, string? OperableWhy, List<SizeLimit> Limits, List<string> Unverified);
 
+/// <summary><c>RiskUsd</c> null con acciones: su pérdida no está acotada por la estructura, y no es cero.</summary>
 public record ImpactSide(string Name, int Quantity, double? CashUsd, double? OptionsUsd, double SharesUsd, double BillsUsd, double? EquityUsd, double? Delta, double? RiskUsd, double CostsUsd, string? Problem);
 
 /// <summary>Cambio en USD contra hoy, el día de la salida. Null: no se puede valuar.</summary>
@@ -85,13 +86,13 @@ public static class TradeCapital
         var closed = book.Closed.Where(c => c.Broker == book.Broker && m.StartedAt is DateTime s && c.Position.ExitAt >= s).ToList();
         double? realized = closed.Any(c => c.Position.RealizedPnl == null) ? null : closed.Sum(c => c.Position.RealizedPnl!.Value);
         if (realized == null) problems.Add("Hay un cierre sin resultado: el efectivo queda sin confirmar.");
-        double? cash = m.CapitalUsd + contributed + realized; double? options = 0, delta = 0, risk = 0, pnl = 0; var positions = new List<CapitalPosition>();
+        double? cash = m.CapitalUsd + contributed + realized; double? options = 0, delta = 0, risk = 0, pnl = 0; double owed = 0; var positions = new List<CapitalPosition>();
         if (book.Open is { } open)
         {
             var p = open.Position; var tuple = p.Legs.Select(l => (l.Side, l.Type, l.Strike)).ToList(); double worst = OptionPayoff.DebitRange(tuple).Max;
             double entryCosts = TradeStructures.Terms.PerContractUsd * p.Legs.Count, atOpen = Math.Round((worst - p.EntryCredit) * Multiplier, 2);
             double? debit = p.ValuationProblems is { Count: > 0 } ? null : p.LastSpreadValue;
-            cash += p.EntryCredit * Multiplier - entryCosts; options = -debit * Multiplier; delta = null; risk = atOpen; pnl = (p.EntryCredit - debit) * Multiplier - entryCosts;
+            cash += p.EntryCredit * Multiplier - entryCosts; options = -debit * Multiplier; delta = null; risk = atOpen; owed = Math.Max(0, worst) * Multiplier; pnl = (p.EntryCredit - debit) * Multiplier - entryCosts;
             string? problem = open.EstimatedEntry != null ? "El precio de entrada es estimado." : debit == null ? "Sin precio de cierre." : null;
             if (problem != null) problems.Add(problem);
             if (p.LastValuedAt is DateTime v && now - v > PaperAccount.ValuationLife) problems.Add($"La posición se valuó por última vez el {v:dd/MM HH:mm} UTC.");
@@ -100,14 +101,14 @@ public static class TradeCapital
         }
         if (book.Pending != null) problems.Add("Hay una orden sin resultado: todavía no se cuenta.");
         var b = new CapitalBase(Round(cash), OptionsUsd: Round(options), Delta: delta, OpenRiskUsd: risk);
-        return new(m, book.Broker, now, b, Round(b.EquityUsd), contributed, Round(realized), Round(pnl), Round(risk / b.EquityUsd * 100), Round(cash - m.ReserveUsd), positions, broker, problems);
+        return new(m, book.Broker, now, b, Round(b.EquityUsd), contributed, Round(realized), Round(pnl), Round(risk / b.EquityUsd * 100), Round(cash - m.ReserveUsd - owed), positions, broker, problems);
     }
 
     /// <summary>
     /// Cuántos combos entran: la parte entera del residual más chico dividido por lo que se pierde con uno, costos incluidos. El saldo del
     /// bróker sólo puede achicarlo.
     /// </summary>
-    public static SizeView Size(double lossPerContract, TradeMandate m, double openRisk, double? equity, bool busy, BrokerBalances? broker)
+    public static SizeView Size(double lossPerContract, TradeMandate m, double openRisk, double? equity, string? blocked, BrokerBalances? broker)
     {
         if (!(lossPerContract > 0) || !double.IsFinite(lossPerContract)) return new(lossPerContract, 0, "Sin pérdida máxima", 0, "No se conoce la pérdida máxima.", new(), new());
         var limits = new List<SizeLimit>(); var unverified = new List<string>();
@@ -119,8 +120,18 @@ public static class TradeCapital
         if (broker?.AvailableFunds is double funds) Add("Fondos disponibles en la cuenta", funds, 0, "bróker; no es el margen del combo"); else unverified.Add("Fondos disponibles: el bróker no los informó.");
         unverified.Add("Margen del combo: lo define el bróker al recibir la orden.");
         var tight = limits.MinBy(l => l.Contracts)!; int byRisk = tight.Contracts;
-        string? why = byRisk < 1 ? $"No entra ni uno: {tight.Name.ToLowerInvariant()}." : busy ? "Ya hay una posición u orden viva." : equity == null ? "Falta confirmar el patrimonio." : null;
+        string? why = byRisk < 1 ? $"No entra ni uno: {tight.Name.ToLowerInvariant()}." : blocked ?? (equity == null ? "Falta confirmar el patrimonio." : null);
         return new(Math.Round(lossPerContract, 2), byRisk, tight.Name, why == null ? Math.Min(byRisk, PaperLimits.Contracts) : 0, why, limits, unverified);
+    }
+
+    /// <summary>Los topes del mandato como controles de una orden. Uno sin definir no frena; el patrimonio sin confirmar, sí.</summary>
+    public static List<PaperCheck> Checks(StructureView v, TradeMandate m, CapitalView capital)
+    {
+        if (m.Example) return new();
+        var size = Size(v.MaxLoss + v.Costs, m, capital.Base.OpenRiskUsd ?? 0, capital.EquityUsd, null, null);
+        var checks = size.Limits.Where(l => l.Origin == "mandato").Select(l => new PaperCheck("Mandato: " + l.Name.Replace(" del mandato", "").ToLowerInvariant(), l.Contracts >= 1, $"{size.LossPerContractUsd:0} USD con costos, quedan {l.ResidualUsd:0}")).ToList();
+        if (capital.EquityUsd == null) checks.Add(new("Mandato: patrimonio", false, "sin confirmar"));
+        return checks;
     }
 
     private static readonly (string Label, double Move, double Iv)[] Cases = { ("SPY −5 %", -5, 0), ("SPY igual", 0, 0), ("SPY +5 %", 5, 0), ("SPY −5 % e IV +5", -5, 5) };
@@ -129,7 +140,7 @@ public static class TradeCapital
     /// Mantener, sumar la estructura o comprar la misma delta en acciones. La posición nueva se marca al precio con que entraría, así que el
     /// patrimonio sólo cambia por los costos de entrada. <paramref name="exit"/> y <paramref name="openExit"/> valúan lo nuevo y lo que ya está abierto.
     /// </summary>
-    public static ImpactView Impact(CapitalBase now, TradeMandate mandate, StructureView v, int quantity, double spot, bool busy = false, ExitView? exit = null, ExitView? openExit = null, bool hasOpen = false,
+    public static ImpactView Impact(CapitalBase now, TradeMandate mandate, StructureView v, int quantity, double spot, string? blocked = null, ExitView? exit = null, ExitView? openExit = null, bool hasOpen = false,
         BrokerBalances? broker = null, DateTime? asOf = null)
     {
         double premium = v.Credit * Multiplier * quantity, entryCosts = v.Costs / 2 * quantity, risk = v.MaxLoss * quantity;
@@ -141,7 +152,7 @@ public static class TradeCapital
         int shares = added is double d && d > 0 ? (int)Math.Round(d, MidpointRounding.AwayFromZero) : 0; double cost = shares * spot;
         string? noControl = added == null ? "Falta la delta de una pata." : added <= 0 ? "La estructura no suma exposición alcista." : shares == 0 ? "Equivale a menos de una acción." : now.CashUsd is not double c ? "Sin efectivo confirmado." : cost > c ? $"Faltan USD {cost - c:0} de efectivo; no se financia." : null;
         var control = shares == 0 ? new ImpactSide("SPY", 0, null, null, 0, 0, null, null, null, 0, noControl)
-            : new ImpactSide("SPY", shares, Round(now.CashUsd - cost), now.OptionsUsd, now.SharesUsd + cost, now.BillsUsd, now.EquityUsd, Round(now.Delta + shares), now.OpenRiskUsd, 0, noControl);
+            : new ImpactSide("SPY", shares, Round(now.CashUsd - cost), now.OptionsUsd, now.SharesUsd + cost, now.BillsUsd, now.EquityUsd, Round(now.Delta + shares), null, 0, noControl);
         double? At(ExitView? x, double move, double iv) => x is { Problem: null } && Array.IndexOf(x.Moves, move) is >= 0 and var i && Array.IndexOf(x.VolShifts, iv) is >= 0 and var j ? x.AtExit[j][i] : null;
         var scenarios = Cases.Select(k =>
         {
@@ -150,7 +161,7 @@ public static class TradeCapital
         }).ToList();
         string? unvalued = exit == null ? "Elegí una salida para valuar los escenarios." : exit.Problem ?? (hasOpen && openExit is not { Problem: null } ? "Sin valuación de la posición abierta a esa fecha: " + (openExit?.Problem ?? "falta su cadena") + "." : null);
         return new(keep, with, control, Math.Round(risk, 2), Round(risk / now.EquityUsd * 100), added, shares > 0 ? Round(added - shares) : null, v.Breakevens,
-            Size(v.MaxLoss + v.Costs, mandate, now.OpenRiskUsd ?? 0, now.EquityUsd, busy, broker), scenarios, exit?.ExitDays, unvalued, spot, asOf);
+            Size(v.MaxLoss + v.Costs, mandate, now.OpenRiskUsd ?? 0, now.EquityUsd, blocked, broker), scenarios, exit?.ExitDays, unvalued, spot, asOf);
     }
 
     private static double? Round(double? v) => v is double x ? Math.Round(x, 2) : null;

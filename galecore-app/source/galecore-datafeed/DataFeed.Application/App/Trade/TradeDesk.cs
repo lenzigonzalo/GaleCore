@@ -94,8 +94,11 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
                 if (close is double from && seen.Problem == null) openExit = PracticePlan.Exit(seen with { Costs = seen.Costs / 2 }, rows.Rows, rows.Spot, days, from);
             }
             catch (Exception ex) when (ex is InvalidOperationException or TimeoutException) { logger.LogWarning("GaleCore Trade: sin precios de la posición abierta ({Error})", ex.GetType().Name); }
-        return TradeCapital.Impact(now, mandate, v, quantity, chain.Spot, book.Open != null || book.Pending != null, exit, openExit, book.Open != null, broker?.Balances, chain.AsOf);
+        return TradeCapital.Impact(now, mandate, v, quantity, chain.Spot, await paper.EntryProblemAsync(v, chain, ct), exit, openExit, book.Open != null, broker?.Balances, chain.AsOf);
     }
+
+    /// <summary>Los topes del mandato de esta persona, para quien prepara o confirma una orden.</summary>
+    public List<PaperCheck> OrderChecks(Guid user, StructureView v, PaperBook book) { var m = Mandate(user); return TradeCapital.Checks(v, m, TradeCapital.View(m, book, Now)); }
 
     // ── Decisiones ──
 
@@ -146,7 +149,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
         var (all, _) = store.Lines<TradeDecision>(user, DecisionsFile); var spy = (await market.BarsAsync(ct)).Bars.GetValueOrDefault(TradeUniverse.Spy) ?? new();
         // La vela en curso no es un cierre.
         if (TradeMarket.Phase(Now) is "abierto" or "antes") { var today = TradeMarket.TodayNy(Now).ToString("yyyy-MM-dd"); spy = spy.Where(b => b.Date != today).ToList(); }
-        if (until != null) { spy = spy.Where(b => string.CompareOrdinal(b.Date, until) <= 0).ToList(); all = all.Where(d => string.CompareOrdinal(d.Session, until) <= 0).ToList(); }
+        if (until != null) { spy = spy.Where(b => string.CompareOrdinal(b.Date, until) <= 0).ToList(); all = all.Where(d => d.Session != null && string.CompareOrdinal(d.Session, until) <= 0).ToList(); }
         return TradeDecisions.History(all, spy);
     }
 

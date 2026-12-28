@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCurrentUserStore } from '../../store/useCurrentUserStore';
 import { Button } from '../common/Button';
 import type { ComparisonRow, ExitView, Expiry, Leg, Paper, StructureBody, StructureView, TradeChain, TradeSource, TradeState } from '../../api/trade';
 import { tradeError } from '../../api/trade';
@@ -69,7 +70,8 @@ export interface DeskLive { layers: Layers | null; layersError: string; operatio
 /** Lo que recibe el paso siguiente al armado. */
 export interface ReviewContext { rows: ComparisonRow[]; exitDays: number | null; exits: ReturnType<typeof exitsOf> | null; dataAt: string | null; draft: Decision | null }
 /** La idea en vivo sobrevive a cambiar de pestaña; sólo en memoria. */
-let keptIdea: { picked: string; selected: string; draft: Leg[] | null; exitAt: number | 'venc' | null } | null = null;
+let keptIdea: { picked: string; selected: string; draft: Leg[] | null; exitAt: number | 'venc' | null; who: string | null } | null = null;
+const whoami = () => useCurrentUserStore.getState().user?.userId ?? null;
 const epoch = () => Math.floor(Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })) / 86_400_000);
 
 /**
@@ -81,7 +83,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
   review: (view: StructureView, body: StructureBody, back: () => void, context: ReviewContext) => React.ReactNode;
 }) {
   const live = state.mode === 'live';
-  const [ui, setUi] = useState(saved), [idea] = useState(live ? keptIdea : null);
+  const [ui, setUi] = useState(saved), [idea] = useState(live && keptIdea?.who === whoami() ? keptIdea : null);
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(ui)); } catch { /* sin guardado */ } }, [ui]);
   const choices = useMemo(() => { const ok = state.term.filter(t => t.dte >= 30 && t.dte <= 45); return ok.length ? ok : state.term; }, [state.term]);
   const [picked, setPicked] = useState(idea?.picked ?? '');
@@ -152,7 +154,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
   const raw = draft ? custom : row?.view ?? null, view = useMemo(() => raw && !raw.problem ? netted(raw) : raw, [raw]), legs: DeskLeg[] = focus ? focus.legs : draft ?? row?.view.legs ?? [];
   // La salida se guarda como rueda de la práctica: al avanzar, lo que falta baja solo.
   const [exitAt, setExitAt] = useState<number | 'venc' | null>(idea?.exitAt ?? null), dte = wanted?.dte ?? 0, sessions = practice?.sessions ?? desk?.layers?.sessions ?? [], plans = !!practice || !!desk;
-  useEffect(() => { if (live) keptIdea = { picked, selected, draft, exitAt }; }, [live, picked, selected, draft, exitAt]);
+  useEffect(() => { if (live) keptIdea = { picked, selected, draft, exitAt, who: whoami() }; }, [live, picked, selected, draft, exitAt]);
   const ahead = practice && typeof exitAt === 'number' ? exitAt - practice.day : 0, chosen = exitAt === 'venc' ? dte : ahead > 0 && sessions[ahead - 1] <= dte ? sessions[ahead - 1] : null;
   // En vivo se propone la salida del piloto (21 días antes de vencer) y se guarda como fecha: pasar de día no la corre.
   const rule = dte - limits.exitDte, planned0 = [...sessions].reverse().find(d => d <= rule) ?? (rule > 0 ? rule : null), dated = exitAt === 'venc' ? dte : typeof exitAt === 'number' && exitAt - epoch() > 0 && exitAt - epoch() <= dte ? exitAt - epoch() : planned0;
@@ -216,7 +218,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
             <div className="dk-grid4"><Fig wide label="Break-even" value={view?.breakevens.map(b => num(b, 1)).join(' / ') || '—'}/><Fig label="Take profit" value={exits && !inverse ? num(Math.abs(exits.tp)) : '—'} sub={exits && !inverse && num(exits.tpNet, 0, true)}/><Fig label="Stop loss" value={exits?.sl == null || inverse ? '—' : num(Math.abs(exits.sl))} sub={exits?.slNet == null || inverse ? undefined : num(exits.slNet, 0, true)}/>
               <Fig label="Delta" value={num(view?.greeks?.delta, 1)}/><Fig label="Gamma" value={num(view?.greeks?.gamma)}/><Fig label="Theta/día" value={num(view?.greeks?.thetaPerDay, 2, true)}/><Fig label="Vega" value={num(view?.greeks?.vegaPerVolPoint, 1)}/>
               {draft ? <div className="dk-edited"><button type="button" disabled={reviewing} onClick={clear}>Restablecer strikes</button><span>Sin histórico comparable</span></div>
-                : <><Fig label="Prom. hist." value={num(history?.averageUsd, 0, true)} cls={tone(history?.averageUsd)}/><Fig label="Peor 10 %" value={num(history?.worstTenthUsd, 0)}/><Fig label="Aciertos" value={history ? `${num(history.winShare, 0)} %` : '—'}/><Fig label="Ventanas" value={num(history?.independent, 0)}/></>}</div></div>}
+                : <><Fig label="Prom. a vto." value={num(history?.averageUsd, 0, true)} cls={tone(history?.averageUsd)}/><Fig label="Peor 10 %" value={num(history?.worstTenthUsd, 0)}/><Fig label="Aciertos a vto." value={history ? `${num(history.winShare, 0)} %` : '—'}/><Fig label="Ventanas" value={num(history?.independent, 0)}/></>}</div></div>}
         </>}{bottom}</div>
       {deciding && desk ? <div className="dk-actions"><DecideForm key={deciding} kind={deciding} back={() => setDeciding(null)} onSave={(kind, fields) => desk.decide(kind, fields, context)}/></div>
         : focus ? focus.actions && <div className="dk-actions">{focus.actions}{desk?.canDecide && focus.reviewable && <Button onClick={() => setDeciding('revisar')}>Revisar posición</Button>}</div> : passing ? <form className="dk-actions dk-nogo" onSubmit={e => { e.preventDefault(); if (!practice!.busy) practice!.onPass!(note, dte, exitDays ?? undefined).then(ok => { if (ok) setNote(''); }); }}>
@@ -231,16 +233,17 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
   </div>;
 }
 
-/** La invalidación propuesta: el cierre de SPY que cruza el equilibrio al vencer. */
-export function invalidText(view: StructureView) {
-  const be = [...view.breakevens].sort((a, b) => a - b);
-  return be.length === 2 ? `SPY cierra fuera de ${num(be[0], 1)}–${num(be[1], 1)}` : be.length === 1 ? `SPY cierra ${['put_credit_spread', 'call_debit_spread'].includes(view.structure) ? 'bajo' : 'sobre'} ${num(be[0], 1)}` : '';
+/** La invalidación propuesta: el cierre de SPY que cruza el equilibrio al vencer. Si hoy ya se cumple, como en los débitos, no se propone: la escribe el trader. */
+export function invalidText(view: StructureView, spot: number) {
+  const be = [...view.breakevens].sort((a, b) => a - b), up = ['put_credit_spread', 'call_debit_spread'].includes(view.structure);
+  if (be.length === 2) return view.credit > 0 && spot > be[0] && spot < be[1] ? `SPY cierra fuera de ${num(be[0], 1)}–${num(be[1], 1)}` : '';
+  return be.length === 1 && (up ? spot > be[0] : spot < be[0]) ? `SPY cierra ${up ? 'bajo' : 'sobre'} ${num(be[0], 1)}` : '';
 }
 
 /** Lo que se escribe antes de dejar lista la orden o abrir en la práctica. La invalidación viene propuesta con los break-evens. */
-export function ReviewForm({ view, busy, pending, blocked, action, invalidation, onSubmit, back }: { view: StructureView; busy: boolean; pending: boolean; blocked: string; action: string; invalidation?: boolean; onSubmit: (thesis: string, invalid: string) => void; back: () => void }) {
+export function ReviewForm({ view, spot, busy, pending, blocked, action, invalidation, onSubmit, back }: { view: StructureView; spot: number; busy: boolean; pending: boolean; blocked: string; action: string; invalidation?: boolean; onSubmit: (thesis: string, invalid: string) => void; back: () => void }) {
   const [thesis, setThesis] = useState('');
-  const [invalid, setInvalid] = useState(() => invalidText(view));
+  const [invalid, setInvalid] = useState(() => invalidText(view, spot));
   const ready = !blocked && (!invalidation || (!!thesis.trim() && !!invalid.trim()));
   return <form className="dk-review" onSubmit={e => { e.preventDefault(); if (ready && !busy) onSubmit(thesis, invalid); }}>
     <label>Tesis<input autoFocus maxLength={600} value={thesis} onChange={e => setThesis(e.target.value)}/></label>

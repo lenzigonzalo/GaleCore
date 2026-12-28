@@ -86,8 +86,9 @@ public static class TradeDecisions
             if (on > 0) changes.Add(on == 1 ? "Apareció una situación nueva." : $"Aparecieron {on} situaciones nuevas.");
             if (off > 0) changes.Add(off == 1 ? "Una situación dejó de estar." : $"{off} situaciones dejaron de estar.");
         }
+        string? until = string.IsNullOrWhiteSpace(last.ReviewIf) ? null : " Lo reviso si: " + last.ReviewIf;
         string? moved = spot is double s && last.Spot is double w ? $"SPY {(s / w - 1) * 100:+0.0;−0.0;0.0} % desde entonces. " : null;
-        return changes.Count == 0 ? Of("esperando", "Seguimos esperando", moved + last.Reason) : Of("cambio", "Cambió algo desde que decidiste esperar", moved + last.Reason, changes);
+        return changes.Count == 0 ? Of("esperando", "Seguimos esperando", moved + last.Reason + until) : Of("cambio", "Cambió algo desde que decidiste esperar", moved + last.Reason + until, changes);
     }
 
     /// <summary>Qué hizo SPY 1, 5 y 20 ruedas después de cada decisión. Null: todavía no pasó. No es el resultado de una operación.</summary>

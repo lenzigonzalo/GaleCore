@@ -259,3 +259,6 @@ class TestPesosPlan:
         d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known())
         result = await d.invoke("argentina.pesos_plan", {"availableArs": 1, "asOf": "2026-12-28", "commitments": "Alquiler"})
         assert not result.ok and "commitments" in result.error
+        # 700.000 en Argentina son setecientos mil: no se lee como 700.
+        dotted = await d.invoke("argentina.pesos_plan", {"availableArs": 1, "asOf": "2026-12-28", "commitments": "Alquiler:700.000"})
+        assert not dotted.ok and "ambiguous" in dotted.error

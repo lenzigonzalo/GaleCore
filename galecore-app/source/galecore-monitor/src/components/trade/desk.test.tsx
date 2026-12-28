@@ -36,7 +36,7 @@ const view = { structure: 'put_credit_spread', expiration: '2027-02-05', dte: 39
 test('el resumen no lleva saldos ni cuenta', () => {
   const side = { cashUsd: 98765, equityUsd: 98765, optionsUsd: -100, quantity: 1 };
   const text = impactText(view, { keep: side, structure: side, control: { ...side, quantity: 7 }, addedRiskUsd: 400, addedRiskPct: 4, addedDelta: 7, breakevens: [719], spot: 750, exitDays: 18, scenarioProblem: null, scenarios: [{ label: 'SPY −5 %', structure: -300, control: -262, keep: 0 }], size: { unverified: ['Margen del combo: lo define el bróker al recibir la orden.'] } } as unknown as Impact);
-  expect(text).toContain('4,0 %'); expect(text).toContain('7 acciones'); expect(text).toContain('Margen'); expect(text).not.toMatch(/98\.?765/);
+  expect(text).not.toMatch(/ % del/); expect(text).toContain('7 acciones'); expect(text).toContain('Margen'); expect(text).not.toMatch(/98\.?765/);
 });
 
 test('esperar pide motivo y cuándo volver', async () => {
