@@ -48,6 +48,8 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
         closest = max((len(asked & _words(r)) / len(asked | _words(r)) for r in e.example_requests if asked),
                       default=0.0)
         score = round(sum(2 if w in examples else 1 for w in hits) + 10 * closest, 2)
+        if e.id == "research" and _asks_to_research(_fold(request)):
+            score = round(score + MIN_SCORE, 2)
         if score:
             ranked.append((score, e.id, sorted(hits), e))
     ranked.sort(key=lambda r: (-r[0], r[1]))
@@ -87,6 +89,11 @@ _ASKS_TO_MAKE = re.compile(
     r"\b(skills?|agentes?|capacidad|tableros?|panel|html|feedback|regla|tarea|crea\w*|arma\w*|hace(?:me|lo)|hagamos|mandame|agrega\w*|"
     r"(?<!que )(?:suma|saca|quita|cambia)\w*|reemplaza\w*|retira\w*|reutiliza\w*|automatiza\w*|quiero (?:una?|que)|cada (?:manana|dia|semana|hora)|"
     r"todos los dias|todas las (?:mananas|tardes|noches|semanas)|(?:no )?me sirvio|le falto|ya no vale)\b")
+# Pedir que se investigue ya nombra el método: no es la mesa ni diseño, salvo que hable de una estrategia o un bot.
+_ASKS_TO_RESEARCH = re.compile(r"\binvestig\w*")
+_DESIGN_WORDS = re.compile(r"\b(estrateg\w*|bots?)\b")
+# Analizar un aviso es sólo eso: sin nombrar un aviso o una alerta, «cerca del stop, ¿qué hago?» es una decisión.
+_ALERT_WORDS = re.compile(r"\b(avis\w*|alert\w*)\b")
 _SYMBOL = re.compile(r"\$?\b[A-Z]{2,5}\b")
 # Diseñar, contar una operación hecha o preguntar cómo funciona son de otras skills aunque nombren un cóndor en SPY.
 _NOT_THE_DESK = re.compile(
@@ -98,9 +105,17 @@ def _applies(entry_id: str, request: str) -> bool:
     folded = _fold(request)
     if entry_id in _MAKERS:
         return bool(_ASKS_TO_MAKE.search(folded))
+    if entry_id == "alert_analysis":
+        return bool(_ALERT_WORDS.search(folded))
+    if entry_id in ("mesa_spy", "strategy_design") and _asks_to_research(folded) and not _DESIGN_WORDS.search(folded):
+        return False
     if entry_id == "mesa_spy":
         return not _NOT_THE_DESK.search(folded)
     return True
+
+
+def _asks_to_research(folded: str) -> bool:
+    return bool(_ASKS_TO_RESEARCH.search(folded)) and not _ASKS_TO_MAKE.search(folded)
 
 
 def _method(entry: CatalogEntry) -> str | None:

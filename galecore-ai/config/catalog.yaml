@@ -152,7 +152,8 @@ entries:
     kind: investigation
     serves: >-
       Decidir si hoy hay algo para hacer en SPY con opciones o conviene pasar: posición y decisión vigente, qué cambió, qué
-      va en contra, costo, riesgo y cuándo revisarlo, con las cifras de la mesa de Trade.
+      va en contra, costo, riesgo y cuándo revisarlo, con las cifras de la mesa de Trade. También si la volatilidad o la
+      prima están caras o baratas (implícita contra realizada) y qué hacer con lo abierto: cerrar o seguir, o cerca del stop.
     example_requests:
       - ¿Hago algo en SPY o paso?
       - ¿Conviene vender un iron condor en SPY hoy?
@@ -160,6 +161,8 @@ entries:
       - ¿Este iron condor vale la pena?
       - ¿Entro en SPY o espero?
       - ¿Opero SPY hoy?
+      - ¿Cómo ves la volatilidad implícita de SPY?
+      - ¿Qué hago con mi posición de SPY?
     skill: skills/mesa-spy/SKILL.md
     output_contract: galecore_ai.contracts.research.ResearchContent
     galecore_capabilities: []
