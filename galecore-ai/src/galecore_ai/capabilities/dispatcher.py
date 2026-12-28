@@ -223,6 +223,13 @@ def build_query_params(route: dict, parameters: dict) -> dict:
     return params
 
 
+def _ars(key: str, value: object) -> float:
+    """An amount in pesos. "700.000" means seven hundred thousand in Argentina: rejected, never read as 700."""
+    if isinstance(value, str) and not re.fullmatch(r"\d+(\.\d{1,2})?", value.strip()):
+        raise ValueError(f"{key}: amount {value!r} is ambiguous; use digits only, like 700000 or 700000.50")
+    return float(value)
+
+
 def build_json_body(route: dict, parameters: dict) -> dict:
     """Parameters as the JSON body of a POST capability; ``name:amount[:date];...`` becomes a list of items."""
     body = {"source": "chat", "reserveArs": 0, "goal": "pesos", **{k: v for k, v in parameters.items() if v is not None}}
@@ -230,10 +237,8 @@ def build_json_body(route: dict, parameters: dict) -> dict:
         rows = [r.split(":") for r in str(body.get(key) or "").split(";") if r.strip()]
         if any(len(r) not in (2, 3) for r in rows):
             raise ValueError(f"{key}: use name:amount[:yyyy-MM-dd];...")
-        if bad := [r[1] for r in rows if not re.fullmatch(r"\d+(\.\d{1,2})?", r[1].strip())]:
-            raise ValueError(f"{key}: amount {bad[0]!r} is ambiguous; use digits only, like 700000 or 700000.50")
-        body[key] = [{"name": r[0].strip(), "ars": float(r[1]), "date": r[2].strip() if len(r) == 3 else None} for r in rows]
-    return {k: float(v) if k.endswith("Ars") else v for k, v in body.items()}
+        body[key] = [{"name": r[0].strip(), "ars": _ars(key, r[1]), "date": r[2].strip() if len(r) == 3 else None} for r in rows]
+    return {k: _ars(k, v) if k.endswith("Ars") else v for k, v in body.items()}
 
 
 class CapabilityDispatcher:

@@ -84,5 +84,6 @@ test('ver una rueda pasada no deja nada posterior', () => {
   const p = asOf({ state, series, price: 102, past: [{ date: '2026-12-03' }], marks: [{ date: '2026-12-01' }, { date: '2026-12-03' }], legs: [{}], structure: {}, chain: {}, horizon: {} } as any, 1);
   expect(p.state.prices).toHaveLength(2); expect(p.price).toBe(101); expect(p.state.averages['50']).toEqual([1, 2]);
   expect(p.series).toMatchObject({ last: 10, lastDate: '2026-12-01', percentile: null }); expect(JSON.stringify(p)).not.toContain('2026-12-03'); expect(JSON.stringify(p)).not.toContain('2026-12-10');
+  expect(asOf({ state, series: { ...series, id: 'hy' }, price: 1, past: [], marks: [], legs: [] } as any, 0).series).toBeNull();
   expect([p.chain, p.structure, p.horizon]).toEqual([null, null, null]); expect(p.legs).toEqual([]);
 });

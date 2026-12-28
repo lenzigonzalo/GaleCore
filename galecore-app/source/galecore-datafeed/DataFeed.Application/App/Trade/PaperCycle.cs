@@ -191,6 +191,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     {
         if (files.Root != null && !Owns()) return NotOwner;
         var b = Book(); var bad = Risk(v, chain, b, await Broker(b).StatusAsync(ct), Now).FirstOrDefault(c => !c.Ok && c.Name != PaperAccount.PriceCheck);
+        if (bad == null && PaperAccount.Compare(b, await Broker(b).AccountAsync(ct), Now) is { Ok: false } off) return off.Detail;
         return bad == null ? null : $"{bad.Name}: {bad.Detail}.";
     }
 
@@ -284,9 +285,9 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
 
     /// <summary>
     /// Lo que toca ahora según el reloj: seguir lo abierto y, en los horarios de entrada, evaluar una. <paramref name="manual"/> evalúa ya
-    /// (botón «Evaluar ahora»), con los mismos controles.
+    /// (botón «Evaluar ahora»), con los mismos controles. <paramref name="offerOnly"/>: una entrada queda preparada en cualquier destino y espera a una persona.
     /// </summary>
-    public async Task RunAsync(bool manual, PaperThesis? proposal, CancellationToken ct)
+    public async Task RunAsync(bool manual, PaperThesis? proposal, CancellationToken ct, bool offerOnly = false)
     {
         await _lock.WaitAsync(ct);
         string run = NewRun(); long start = System.Diagnostics.Stopwatch.GetTimestamp(); bool counts = false, ok = false;   // sólo cuenta la corrida de la dueña, y sólo es buena si terminó y tuvo lo que necesitaba
@@ -323,7 +324,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             // Una hora ya pasada hace más de 20 minutos no se recupera: se prendió tarde.
             bool due = Book().Enabled && slotId != null && Book().LastSlot != slotId && TradeMarket.TimeNy(now) - slot < TimeSpan.FromMinutes(20);
             if (due) Save(Book() with { LastSlot = slotId });
-            if ((due || manual) && Book().Enabled && Book().Pending == null && Book().Open == null) await EnterAsync(run, proposal, ct);
+            if ((due || manual) && Book().Enabled && Book().Pending == null && Book().Open == null) await EnterAsync(run, proposal, offerOnly, ct);
             ok = priced;
         }
         catch (Exception ex) when (ex is not OperationCanceledException && Owns())
@@ -334,7 +335,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         finally { if (ok) _lastOkAt = Now; if (counts) _lastMs = (int)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds; _lock.Release(); }
     }
 
-    private async Task EnterAsync(string run, PaperThesis? proposal, CancellationToken ct)
+    private async Task EnterAsync(string run, PaperThesis? proposal, bool offerOnly, CancellationToken ct)
     {
         await Broker(Book()).StatusAsync(ct);   // si el puente dejó de reintentar, esto lo despierta mientras se leen los precios
         var state = await states.LiveAsync(ct, fresh: true);
@@ -358,7 +359,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         Log(run, "Riesgo", "ok", "Controles aprobados", null, checks);
 
         var situations = state.Situations.Select(x => x.Id).ToList();
-        if (broker.NeedsConfirmation) { Offer(run, "open", view, thesis, checks, null, situations); return; }
+        if (broker.NeedsConfirmation || offerOnly) { Offer(run, "open", view, thesis, checks, null, situations); return; }
         await SendAsync(run, "open", view, thesis, null, null, situations, ct);
     }
 

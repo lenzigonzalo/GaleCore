@@ -195,7 +195,7 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     {
         if (string.IsNullOrWhiteSpace(b.Author) || string.IsNullOrWhiteSpace(b.Summary) || string.IsNullOrWhiteSpace(b.InvalidIf) || b.Summary.Length > 600
             || !(b.Delta is >= 0.05 and <= 0.60) || !(b.Width is >= 1 and <= 10)) throw new PracticeException("A la idea le falta autor, resumen, qué la invalida, o tiene delta o ancho fuera de rango.");
-        await paper.RunAsync(true, new PaperThesis(b.Author, b.Structure, b.Delta, b.Width, b.Summary, b.For ?? new(), b.Against ?? new(), b.InvalidIf), CancellationToken.None);
+        await paper.RunAsync(true, new PaperThesis(b.Author, b.Structure, b.Delta, b.Width, b.Summary, b.For ?? new(), b.Against ?? new(), b.InvalidIf), CancellationToken.None, offerOnly: user.UserId == null);
         return await paper.ViewAsync(ct);
     }, true);
 

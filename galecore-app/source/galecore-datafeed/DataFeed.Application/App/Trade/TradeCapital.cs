@@ -99,6 +99,7 @@ public static class TradeCapital
             positions.Add(new(p.PositionId, p.Structure, string.Join(" / ", p.Legs.Select(l => $"{(l.Side == "SELL" ? "−" : "+")}{l.Strike:0.##}{(l.Type == "PUT" ? "P" : "C")}")), p.Legs[0].Expiration ?? "", p.CurrentDte,
                 p.EntryCredit, debit, Round(pnl), atOpen, Round((worst - debit) * Multiplier), p.LastValuedAt, problem));
         }
+        foreach (var x in m.Moves.Where(x => DateOnly.TryParse(x.Until, System.Globalization.CultureInfo.InvariantCulture, out var until) && until < TradeMarket.TodayNy(now))) problems.Add($"Venció la vigencia de un movimiento de USD {x.Usd:0} ({x.Until}): confirmá si sigue.");
         if (book.Pending != null) problems.Add("Hay una orden sin resultado: todavía no se cuenta.");
         var b = new CapitalBase(Round(cash), OptionsUsd: Round(options), Delta: delta, OpenRiskUsd: risk);
         return new(m, book.Broker, now, b, Round(b.EquityUsd), contributed, Round(realized), Round(pnl), Round(risk / b.EquityUsd * 100), Round(cash - m.ReserveUsd - owed), positions, broker, problems);

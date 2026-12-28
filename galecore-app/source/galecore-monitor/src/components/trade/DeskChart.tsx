@@ -42,7 +42,8 @@ type Drawn = Parameters<typeof DeskChart>[0] & { w: number; h: number; onReplay?
 export function asOf(p: Parameters<typeof DeskChart>[0], k: number): Parameters<typeof DeskChart>[0] {
   const t = p.state.prices[k].t, cut = <T extends { date: string | null }>(list: T[]) => list.filter(e => e.date != null && e.date <= t);
   // El valor, el cambio y el percentil de la capa son de hoy: se rehacen con lo que había.
-  const points = p.series?.points.filter(q => q.t <= t) ?? [], end = points[points.length - 1], before = points[points.length - 6];
+  // Tasa y crédito se publican la rueda siguiente: ese día todavía no se conocían.
+  const late = p.series != null && ['us2y', 'hy'].includes(p.series.id), points = p.series?.points.filter(q => late ? q.t < t : q.t <= t) ?? [], end = points[points.length - 1], before = points[points.length - 6];
   const averages = Object.fromEntries(Object.entries(p.state.averages).map(([name, v]) => [name, v.slice(0, k + 1)]));
   return { ...p, state: { ...p.state, prices: p.state.prices.slice(0, k + 1), averages, events: [], move: null, partial: false }, price: p.state.prices[k].c, series: p.series && end ? { ...p.series, points, last: end.v, lastDate: end.t, change5: before ? end.v - before.v : null, percentile: null } : null,
     past: cut(p.past), marks: cut(p.marks), notes: cut(p.notes ?? p.marks), onAsk: undefined, chain: null, structure: null, legs: [], horizon: null, exitDays: null, sessions: [], outcome: null };

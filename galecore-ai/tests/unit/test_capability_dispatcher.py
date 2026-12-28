@@ -262,3 +262,5 @@ class TestPesosPlan:
         # 700.000 en Argentina son setecientos mil: no se lee como 700.
         dotted = await d.invoke("argentina.pesos_plan", {"availableArs": 1, "asOf": "2026-12-28", "commitments": "Alquiler:700.000"})
         assert not dotted.ok and "ambiguous" in dotted.error
+        dotted = await d.invoke("argentina.pesos_plan", {"availableArs": "700.000", "asOf": "2026-12-28"})
+        assert not dotted.ok and "availableArs" in dotted.error

@@ -42,7 +42,7 @@ export function CapitalPage({ info, limits, onChange }: { info: DeskInfo; limits
       <Row name="Efectivo" value={usd(c.base.cashUsd, 2)}/><Row name="Opciones, a precio de cierre" value={usd(c.base.optionsUsd, 2, true)}/><Row name="Patrimonio" value={usd(c.equityUsd, 2)}/>
     </tbody></table></section>
     <section><h2>Qué puedo usar</h2><table className="ui-table compact"><tbody>
-      <Row name="Efectivo menos reserva" value={usd(c.freeUsd, 2)} note={m.reserveUsd > 0 ? `Reserva ${usd(m.reserveUsd)}: ${m.reserveReason}` : 'Sin reserva'}/>
+      <Row name="Libre para usar" value={usd(c.freeUsd, 2)} note={m.reserveUsd > 0 ? `Sin la reserva de ${usd(m.reserveUsd)}: ${m.reserveReason}` : c.positions.some(x => x.entryCredit > 0) ? 'Descuenta lo que puede costar cerrar la posición' : 'Sin reserva'}/>
       <Row name="Por operación" value={usd(m.riskPerTradeUsd ?? limits.maxLossUsd)} note={m.riskPerTradeUsd == null ? 'Límite del piloto' : 'Tu límite'}/>
       <Row name="Riesgo abierto máximo" value={m.openRiskUsd == null ? 'Sin definir' : usd(m.openRiskUsd)}/>
       <Row name="Fondos disponibles en la cuenta" value={usd(c.broker?.availableFunds)} note={c.broker?.availableFunds == null ? missing : 'Cuenta Paper entera; no agranda el mandato'}/>
