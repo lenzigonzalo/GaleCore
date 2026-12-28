@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { TradeState, StructureView } from '../../api/trade';
 import type { Impact, PesosResult } from '../../api/desk';
 import { pesosQuestion, readDraft } from '../argentina/Pesos';
-import { crossing } from './DeskChart';
+import { asOf, crossing } from './DeskChart';
 import { parseAmount } from './DeskCapital';
 import { DecideForm, DraftForm } from './DeskDecide';
 import { impactText } from './DeskImpact';
@@ -76,4 +76,13 @@ test('en vivo se puede cambiar la salida sin que caiga la pantalla y el vencimie
   const exit = screen.getByLabelText('Salida') as HTMLSelectElement; expect(exit.selectedOptions[0].textContent).toContain('18 d');
   fireEvent.change(exit, { target: { value: exit.options[2].value } });
   expect((screen.getByLabelText('Salida') as HTMLSelectElement).selectedOptions[0].textContent).toContain('15 d'); expect((screen.getByLabelText('Vencimiento') as HTMLSelectElement).value).toBe(label);
+});
+
+test('ver una rueda pasada no deja nada posterior', () => {
+  const state = { prices: ['01', '02', '03'].map((d, i) => ({ t: '2026-12-' + d, o: 1, h: 1, l: 1, c: 100 + i, v: 1 })), averages: { 50: [1, 2, 3] }, events: [{ name: 'CPI', date: '2026-12-10', days: 3 }], move: {}, partial: true };
+  const series = { id: 'vix', points: [{ t: '2026-12-01', v: 10 }, { t: '2026-12-03', v: 30 }], last: 30, lastDate: '2026-12-03', percentile: 99 };
+  const p = asOf({ state, series, price: 102, past: [{ date: '2026-12-03' }], marks: [{ date: '2026-12-01' }, { date: '2026-12-03' }], legs: [{}], structure: {}, chain: {}, horizon: {} } as any, 1);
+  expect(p.state.prices).toHaveLength(2); expect(p.price).toBe(101); expect(p.state.averages['50']).toEqual([1, 2]);
+  expect(p.series).toMatchObject({ last: 10, lastDate: '2026-12-01', percentile: null }); expect(JSON.stringify(p)).not.toContain('2026-12-03'); expect(JSON.stringify(p)).not.toContain('2026-12-10');
+  expect([p.chain, p.structure, p.horizon]).toEqual([null, null, null]); expect(p.legs).toEqual([]);
 });

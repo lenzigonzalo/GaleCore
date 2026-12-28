@@ -22,7 +22,7 @@ export const operationMarks = (paper: Paper | null): DayMark[] => !paper ? [] : 
 export const waitMarks = (decisions: Decision[]): DayMark[] => decisions.filter(d => d.kind === 'esperar' && d.session).map(d => ({ date: d.session!, kind: 'wait', text: `Esperaste: ${d.reason}` }));
 
 export const layerLine = (l: TradeLayer) => `${l.name} ${num(l.last, l.unit === 'pb' ? 0 : 2)} ${l.unit}`;
-export const layerSub = (l: TradeLayer) => [l.change5 == null ? '' : `5 datos ${num(l.change5, l.unit === 'pb' ? 0 : 2, true)}`, l.percentile == null ? '' : `p${num(l.percentile, 0)} del año`, `al ${day(l.lastDate)}`].filter(Boolean).join(' · ');
+export const layerSub = (l: TradeLayer) => [l.change5 == null ? '' : `5 ruedas ${num(l.change5, l.unit === 'pb' ? 0 : 2, true)}`, l.percentile == null ? '' : `p${num(l.percentile, 0)} del año`, `al ${day(l.lastDate)}`].filter(Boolean).join(' · ');
 
 /** Lo que se le pregunta al chat por una rueda. Las coincidencias van como coincidencias. */
 export function candleText(b: { t: string; o: number; h: number; l: number; c: number }, change: number | null, events: TradeEvent[]) {
