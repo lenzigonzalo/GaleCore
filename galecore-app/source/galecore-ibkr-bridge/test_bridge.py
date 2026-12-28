@@ -178,7 +178,7 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         """Hallazgos 2 y 3: los topes del puente quedan por debajo de los de IbkrPaperBroker.cs y se cumplen con IBKR lento."""
         import re
         cs = (Path(__file__).parents[1] / "galecore-datafeed/DataFeed.Application/App/Trade/IbkrPaperBroker.cs").read_text("utf-8")
-        for name, pattern in {"account": r'"/account"\), (\d+)', "submit": r"\(request, (\d+)", "refresh": r'/orders/\{reference\}"\), (\d+)', "cancel": r'/cancel"\), (\d+)', "resolve": r'/resolve"\), (\d+)'}.items():
+        for name, pattern in {"account": r'"/account"\), (\d+)', "submit": r"\(request, (\d+)", "refresh": r'/orders/\{reference\}"\), (\d+)', "cancel": r'/cancel"\), (\d+)', "resolve": r'(?s)/resolve"\);.*?\(request, (\d+)'}.items():
             self.assertLess(BUDGET[name] + 1, int(re.search(pattern, cs)[1]), name)
         ib, b = await self.stuck(); ib.wait = 0.15; loop = asyncio.get_running_loop()
         with unittest.mock.patch.dict(BUDGET, {k: 0.4 for k in BUDGET}):

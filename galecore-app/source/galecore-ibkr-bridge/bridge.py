@@ -105,6 +105,7 @@ class Bridge:
         if hasattr(ib, "disconnectedEvent"): ib.disconnectedEvent += self.on_disconnect
         self.fills_file = folder / "ibkr-fills.json"
         self.searched: dict[str, float] = {}
+        self.synced = self.kept = True   # synced: lo que se sabe de ejecuciones es posterior al último corte; kept: se pudo guardar
         for event in ("execDetailsEvent", "commissionReportEvent"):
             if hasattr(ib, event): setattr(ib, event, getattr(ib, event).connect(lambda *_: self.keep_fills()))
 
@@ -116,7 +117,7 @@ class Bridge:
 
     def on_error(self, _req, code, _message, _contract=None):
         """TWS puede seguir abierto sin conexión con IBKR: la sesión local contesta, pero con datos viejos."""
-        if code in LINK_LOST: self.link = False; self.cuts += 1; log.info("TWS perdió la conexión con IBKR")
+        if code in LINK_LOST: self.link = self.synced = False; self.cuts += 1; log.info("TWS perdió la conexión con IBKR")
         elif code in LINK_BACK: self.link = True; log.info("TWS recuperó la conexión con IBKR")
 
     def keep_fills(self):
@@ -141,7 +142,8 @@ class Bridge:
                                  "permId": x.permId, "cumulative": None if x.cumQty is None else float(x.cumQty)}
             for old, new in replaced({i: tuple(x.get(k) for k in ("ref", "occ", "side", "quantity", "permId", "cumulative")) for i, x in now.items()}).items(): now[old]["replacedBy"] = new
             if now != was: self.write_json(self.fills_file, now)
-        except Exception as e: log.warning("ejecuciones sin guardar: %s", type(e).__name__)
+            self.kept = True
+        except Exception as e: self.kept = False; log.warning("ejecuciones sin guardar: %s", type(e).__name__)
 
     # --- cuenta -----------------------------------------------------------------------------------------------------------------------
     def pinned(self) -> str | None:
@@ -168,13 +170,13 @@ class Bridge:
             self.nudge.clear()
             if not self.ib.isConnected():
                 try:
-                    self.link = True
+                    self.link, self.synced = True, False
                     await self.ib.connectAsync("127.0.0.1", self.port, clientId=CLIENT_ID, timeout=10, account=self.pinned() or "")
                     self.problem, self.last_try = "", datetime.now(timezone.utc)
                     bad = self.check_account()
                     log.info("conectado a %s: %s", PAPER_PORTS[self.port], bad or "cuenta paper verificada")
                     if bad and "no es paper" in bad: self.ib.disconnect(); self.problem, refused = bad, True
-                    else: wait = 15; self.keep_fills()   # al conectar IBKR vuelve a informar las del día
+                    else: wait = 15; self.keep_fills(); self.synced = True   # al conectar IBKR vuelve a informar las del día
                 except Exception as e:
                     self.last_try = datetime.now(timezone.utc); self.problem = f"{PAPER_PORTS[self.port]} paper no está abierto o no tiene la API habilitada"
                     log.info("sin conexión: %s", type(e).__name__)
@@ -261,10 +263,10 @@ class Bridge:
         os.replace(tmp, file)
 
     def view(self, ref: str) -> dict:
-        """El estado de la orden y sus ejecuciones. `received`: el puente la tiene anotada, aunque IBKR todavía no haya contestado."""
+        """El estado de la orden y sus ejecuciones. `received`: el puente la tiene anotada, aunque IBKR todavía no haya contestado. `live`: se leyó conectado a IBKR."""
         e = self.ledger[ref]
         return {"state": e["state"], "credit": e.get("credit"), "message": e.get("message"), "altered": e.get("altered"), "doubt": e.get("doubt"), "estimated": bool(e.get("estimated")),
-                "received": True, "fills": self.fills_of(ref)}
+                "received": True, "live": self.synced and self.kept and self.check_account() is None, "fills": self.fills_of(ref)}
 
     def fills_of(self, ref: str) -> list[dict]:
         """Lo que se ejecutó por pata. La comisión llega después: null hasta entonces. Si el archivo no se puede leer, no se inventa nada."""
@@ -277,6 +279,9 @@ class Bridge:
         """La consulta repetida de la API. Lee lo que IBKR ya avisó; volver a buscar en IBKR, no más de una vez cada RECOVER_GAP."""
         e, now = self.ledger.get(ref), asyncio.get_running_loop().time()
         if e and e["state"] in FINAL:
+            if not self.synced and not self.check_account():   # hubo un corte: lo que se tiene puede ser viejo
+                try: seen = self.cuts; await ask(self.ib.reqExecutionsAsync()); self.synced = seen == self.cuts
+                except Exception as x: log.info("ejecuciones sin releer: %s", type(x).__name__)
             self.keep_fills()
             # Una ejecución que llega después de darla por terminada la reabre. Si ya se había revisado a mano (`doubt`), no.
             if e["state"] == "filled" or e.get("doubt") or self.check_account() or not any(not x["replacedBy"] for x in self.fills_of(ref)): return self.view(ref)
@@ -468,15 +473,18 @@ class Bridge:
         except Exception as e: log.info("recuperación: %s", type(e).__name__)
         if self.ledger[ref]["state"] != "partial": self.save(ref, state="unknown", message=self.ledger[ref].get("message") or "IBKR no informa esa orden: revisala en TWS")
 
-    async def resolve(self, ref: str) -> dict:
-        """Destraba una orden sin confirmar, a pedido del trader y sólo con lo que IBKR muestra: órdenes vivas, ejecuciones y posiciones. Si no alcanza, sigue igual."""
+    async def resolve(self, ref: str, told: dict | None = None) -> dict:
+        """
+        Destraba una orden sin confirmar, a pedido del trader y sólo con lo que IBKR muestra: órdenes vivas, ejecuciones y posiciones. Si no alcanza, sigue igual.
+        `told`: qué orden era según la API (`closing`, `sentAt`); sólo se usa si el puente no la tiene anotada.
+        """
         stay = lambda m: {"state": "partial" if self.ledger.get(ref, {}).get("state") == "partial" else "unknown", "credit": None, "message": m}
         try:
-            async with self.turn(): return await self._resolve(ref, stay)
+            async with self.turn(): return await self._resolve(ref, stay, told or {})
         except Rejected as x: return stay(str(x))
         except Exception as x: log.info("destrabar: %s", type(x).__name__); return stay("IBKR no contestó: probá de nuevo")
 
-    async def _resolve(self, ref: str, stay) -> dict:
+    async def _resolve(self, ref: str, stay, told: dict) -> dict:
         if not REFERENCE.match(ref): return stay("referencia inválida")
         e = self.ledger.get(ref)
         if e and e["state"] in FINAL: return self.view(ref)
@@ -488,12 +496,17 @@ class Bridge:
         held, shares = await self.holdings(); self.unbroken(seen)
         if shares: return stay(f"la cuenta tiene {shares:g} acciones de SPY: revisalo en TWS")
         if e is None:
-            # El puente anota cada orden antes de mandarla: si tiene su registro, no está y IBKR no la conoce, nunca salió. Lo que haya en la cuenta no lo
-            # cambia (un cierre perdido deja la posición intacta) y la API lo compara aparte. Sin registro no se afirma si además hay opciones.
+            # El puente anota cada orden antes de mandarla: si no está y IBKR no la conoce, nunca salió. Pero el registro puede estar incompleto y IBKR sólo
+            # informa las del día: una apertura con opciones en la cuenta pudo ser ésa, y de una de otra rueda ya no se sabe. Un cierre de hoy perdido
+            # deja la posición intacta y sí se afirma.
             done = await self.completed(ref); self.unbroken(seen)
             if fills or done is not None: return stay("el puente no registra esa orden e IBKR sí: revisala en TWS")
             if held and not self.ledger_file.exists(): return stay("el puente no tiene su registro de órdenes y la cuenta tiene opciones de SPY: revisalo en TWS")
-            return {"state": "rejected", "credit": None, "message": "nunca salió: ni el puente ni IBKR la registran", "doubt": None if self.ledger_file.exists() else "el puente no tiene su registro de órdenes: comprobá en TWS que no se haya ejecutado"}
+            if held and told.get("closing") is not True: return stay("el puente no registra esa apertura y la cuenta tiene opciones de SPY: pudo ejecutarse. Revisala en TWS; si la cerrás ahí, volvé a destrabar")
+            if not self.ledger_file.exists(): doubt = "el puente no tiene su registro de órdenes: comprobá en TWS que no se haya ejecutado"
+            elif self.day_of(told.get("sentAt")) != self.today(): doubt = "el puente no registra esa orden, es de una rueda anterior y IBKR ya no informa si se ejecutó: comprobalo en TWS"
+            else: return {"state": "rejected", "credit": None, "message": "nunca salió: ni el puente ni IBKR la registran", "doubt": None}
+            return {"state": "rejected", "credit": None, "message": "ni el puente ni IBKR la registran", "doubt": doubt}
         o = e["order"]; partial = bool(fills) or e["state"] == "partial"
         if fills and self.from_fills(ref, fills): return self.view(ref)   # el precio exacto, antes que el costo medio
         has_all, has_none = not shares and {k: v[0] for k, v in held.items()} == self.whole(o), not held
@@ -510,6 +523,12 @@ class Bridge:
         else: self.save(ref, state="cancelled", message="IBKR no tiene la orden ni cambió la posición: no se ejecutó")
         log.info("resuelta por posiciones: %s %s", ref, self.ledger[ref]["state"])
         return self.view(ref)
+
+    @staticmethod
+    def day_of(at) -> str | None:
+        """El día en que se envió, en UTC como `today`. None si no se sabe."""
+        try: return datetime.fromisoformat(at).astimezone(timezone.utc).date().isoformat()
+        except (TypeError, ValueError): return None
 
     async def cancel(self, ref: str) -> dict:
         try:
@@ -547,7 +566,8 @@ def make_handler(bridge: Bridge, loop: asyncio.AbstractEventLoop, token: str):
                     return await within("submit", bridge.submit(json.loads(body)))
                 if self.command == "GET" and len(parts) == 2 and parts[0] == "orders": return await within("refresh", bridge.poll(parts[1]))
                 if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "cancel": return await within("cancel", bridge.cancel(parts[1]))
-                if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "resolve": return await within("resolve", bridge.resolve(parts[1]))
+                if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "resolve": 
+                    told = json.loads(body); return await within("resolve", bridge.resolve(parts[1], told if isinstance(told, dict) else None))
                 return None
             size = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(size) if 0 < size <= 8192 else b"{}"

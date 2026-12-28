@@ -33,7 +33,7 @@ def libre() -> int:
 
 class Cuenta:
     """Lo que vive en IBKR: sobrevive a los reinicios del puente."""
-    def __init__(self): self.pos, self.fills, self.live, self.done, self.sent, self.shares, self.wait, self.fees = {}, [], [], [], [], 0, 0.0, True
+    def __init__(self): self.pos, self.fills, self.live, self.done, self.sent, self.shares, self.wait, self.fees, self.online = {}, [], [], [], [], 0, 0.0, True, True
 
     def ejecutar(self, t, legs=None):
         """Ejecuta la orden, entera o sólo algunas patas."""
@@ -64,8 +64,8 @@ class Cuenta:
 
 class Sesion:
     """La conexión de un puente con esa cuenta: al reiniciar, ib_async sólo conoce lo que IBKR le vuelve a contar."""
-    def __init__(self, c: Cuenta): self.c, self.mine, self.options = c, [], {}
-    def isConnected(self): return True
+    def __init__(self, c: Cuenta): self.c, self.mine, self.options, self.known = c, [], {}, []
+    def isConnected(self): return self.c.online
     def managedAccounts(self): return ["DU1234567"]
     async def reqPositionsAsync(self):
         rows = [NS(account="DU1234567", position=Decimal(n), avgCost=100.0, contract=NS(symbol="SPY", secType="OPT", right=r, strike=k, lastTradeDateOrContractMonth="20270205")) for (r, k), n in self.c.pos.items()]
@@ -74,7 +74,9 @@ class Sesion:
     async def reqExecutionsAsync(self): return list(self.c.fills)
     async def reqCompletedOrdersAsync(self, _): return list(self.c.done)
     def trades(self): return list(self.mine)
-    def fills(self): return list(self.c.fills)
+    def fills(self):
+        if self.c.online: self.known = list(self.c.fills)
+        return self.known   # sin conexión, lo último que se supo
     async def qualifyContractsAsync(self, *cs):
         for c in cs: c.conId = int(c.strike * 10) + (c.right == "C"); self.options[c.conId] = c
         return list(cs)
@@ -109,7 +111,7 @@ class Integral(unittest.TestCase):
 
     def puente(self):
         self.apagar_puente()
-        async def make(): return Bridge(Sesion(self.cuenta), self.paper, 7497)
+        async def make(): return Bridge(Sesion(self.cuenta), self.paper, 7497, today=lambda: self.now.date().isoformat())
         self.b = asyncio.run_coroutine_threadsafe(make(), self.loop).result(5); base, test = make_handler(self.b, self.loop, "prueba"), self
         class Corta(base):
             """`antes`: el pedido se pierde sin llegar al puente. `despues`: el puente lo procesa y se pierde la respuesta."""
@@ -224,6 +226,21 @@ class Integral(unittest.TestCase):
     def test_09_ibkr_corrige_despues_del_resultado_definitivo(self):
         self.abierta(); self.perilla(180, closing=True); self.confirmar(self.cerrar()); self.assertEqual(self.hasta(lambda b: b["closed"] and b["closed"][0]["costs"]["final"], what="cerrar")["closed"][0]["position"]["realizedPnl"], -27.21)
         self.cuenta.corregir("P", 705.0, 4.58); self.perilla(6 * 3600); x = self.hasta(lambda b: b["closed"][0]["entry"]["reviewedAt"], what="el repaso")["closed"][0]; self.assertEqual((x["position"]["entryCredit"], x["position"]["realizedPnl"]), (1.5, -26.21))
+
+    def test_12_el_repaso_con_tws_cerrado_no_se_da_por_hecho(self):
+        self.abierta(); self.perilla(180, closing=True); self.confirmar(self.cerrar()); self.hasta(lambda b: b["closed"] and b["closed"][0]["costs"]["final"], what="cerrar")
+        self.cuenta.online = False; self.cuenta.corregir("P", 705.0, 4.58); self.perilla(6 * 3600); x = self.correr()["book"]["closed"][0]; self.assertEqual((x["position"]["realizedPnl"], x["entry"]["reviewedAt"]), (-27.21, None))
+        self.cuenta.online = True; x = self.hasta(lambda b: b["closed"][0]["entry"]["reviewedAt"], what="el repaso")["closed"][0]; self.assertEqual(x["position"]["realizedPnl"], -26.21)
+
+    def test_13_apertura_de_ayer_que_el_puente_no_registra(self):
+        """Se ejecutó y se perdieron la respuesta y el renglón del puente. IBKR ya no la informa: sigue en duda hasta cargar el resultado."""
+        self.corte = "despues"; ticket = self.preparar(); self.confirmar(ticket); self.corte = None; time.sleep(1); self.assertTrue(self.cuenta.pos); ref = self.libro()["pending"]["ref"]
+        self.matar(); f = self.paper / "ibkr-orders.json"; rows = json.loads(f.read_text("utf-8")); del rows[ref]; f.write_text(json.dumps(rows), "utf-8"); (self.paper / "ibkr-fills.json").unlink(missing_ok=True)
+        self.cuenta.fills, self.cuenta.done = [], []; self.now += timedelta(days=1); self.puente(); self.arrancar()
+        self.put(f"/App/Trade/Paper/Order/{ref}/Resolve", code=409); v = self.ver(); self.assertEqual((v["book"]["pending"]["ref"], v["possibleRiskUsd"]), (ref, 357.2))
+        self.cuenta.pos.clear(); b = self.put(f"/App/Trade/Paper/Order/{ref}/Resolve")["book"]; self.assertEqual((b["pending"], b["blocked"]["state"]), (None, "sin_comprobar"))   # la cerró en TWS
+        self.put("/App/Trade/Paper/Unblock", {"seenAt": b["blocked"]["at"]}, code=409); v = self.put("/App/Trade/Paper/Unblock", {"seenAt": b["blocked"]["at"], "resultMissing": True, "pnlUsd": -40, "note": "Cerrada en TWS a mano"})
+        self.assertEqual((v["results"]["realizedUsd"], self.renglones()[-1]["moment"], self.renglones()[-1]["pnl"], len(self.cuenta.sent)), (-40, "resultado", -40, 1))
 
     def test_10_puente_apagado_y_sin_precios(self):
         self.abierta(); self.perilla(400, down=True); v = self.correr(); self.assertIn("precios", v["book"]["open"]["position"]["valuationProblems"][0]); self.assertEqual(self.renglones()[-1]["quality"]["state"], "sin_lectura")

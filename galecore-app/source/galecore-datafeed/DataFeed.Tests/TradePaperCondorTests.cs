@@ -14,7 +14,7 @@ namespace DataFeed.Tests;
 /// Sintético: referencias, execId y la punta de cada cotización que no quedó guardada (3 centavos de ancho).
 /// Usa el adaptador IBKR real de la API contra un puente de mentira que contesta como bridge.py.
 /// </summary>
-public sealed class TradePaperCondorTests : IDisposable
+public sealed class TradePaperCondorTests(Xunit.Abstractions.ITestOutputHelper output) : IDisposable
 {
     private const string Exp = "2027-02-05";
     private static DateTime Utc(int h, int m, int s) => new(2026, 12, 28, h, m, s, DateTimeKind.Utc);
@@ -56,7 +56,7 @@ public sealed class TradePaperCondorTests : IDisposable
     private sealed class Bridge : HttpMessageHandler, IHttpClientFactory
     {
         /// <summary>Late: ejecuta sin comisiones. Silent: la recibe y no contesta qué pasó. Lost: la ejecuta y se corta la respuesta.</summary>
-        public bool NoNet, Estimated, Late, Silent, Cancelled, Lost, Down; public int Sent; private string? Last; public object[] Held = Array.Empty<object>(); public string? FilledLate, Refused; public double Corrected;
+        public bool Offline, Old, NoNet, Estimated, Late, Silent, Cancelled, Lost, Down; public int Sent; private string? Last; public object[] Held = Array.Empty<object>(); public string? FilledLate, Refused; public double Corrected;
         public HttpClient CreateClient(string name) => new(this, false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage q, CancellationToken ct)
         {
@@ -78,7 +78,8 @@ public sealed class TradePaperCondorTests : IDisposable
             else if (Silent) body = new { state = "unknown", message = "enviada, sin confirmar", received = true };
             else if (path.EndsWith(Last ?? "-")) body = Done(true);
             else { if (Sent == 1) Held = new object[] { new { expiration = Exp, right = "P", strike = 705, quantity = -1 }, new { expiration = Exp, right = "P", strike = 700, quantity = 1 }, new { expiration = Exp, right = "C", strike = 763, quantity = -1 }, new { expiration = Exp, right = "C", strike = 768, quantity = 1 } }; body = Done(false); }
-            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(body, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Encoding.UTF8, "application/json") };
+            var node = JsonSerializer.SerializeToNode(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!; if (!Old && path.StartsWith("/orders")) node["live"] = !Offline;
+            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(node, new JsonSerializerOptions(JsonSerializerDefaults.Web)), Encoding.UTF8, "application/json") };
         }
     }
 
@@ -329,6 +330,49 @@ public sealed class TradePaperCondorTests : IDisposable
         bridge.Down = true; clock.At = Utc(21, 15, 0); await c.RunAsync(false, null, default); Assert.Equal(clock.At.AddMinutes(5), c.NextWake(clock.At));   // sin puente no vale como repaso
         bridge.Down = false; clock.At = Utc(21, 20, 0); await c.RunAsync(false, null, default); var p = (await Book(c)).Closed.Single();
         Assert.Equal((1.50, -26.21), (p.Position.EntryCredit, p.Position.RealizedPnl!.Value)); Assert.Null(c.NextWake(clock.At)); Assert.Contains(c.Events(), e => e.Title.Contains("IBKR corrigió"));
+    }
+
+    [Theory, InlineData(false), InlineData(true)]
+    public async Task El_repaso_no_vale_si_el_puente_no_estaba_conectado_a_IBKR_o_no_lo_dice(bool old)
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock); var bridge = new Bridge(); var c = Cycle(bridge, market, clock); await Full(c, clock, market);
+        bridge.Offline = !old; bridge.Old = old; clock.At = Utc(21, 15, 0); await c.RunAsync(false, null, default); var p = (await Book(c)).Closed.Single();
+        Assert.Equal((-27.21, null, null), (p.Position.RealizedPnl!.Value, p.Entry!.ReviewedAt, p.Exit!.ReviewedAt)); Assert.Equal(Utc(21, 20, 0), c.NextWake(clock.At));
+        bridge.Offline = bridge.Old = false; bridge.Corrected = 0.01; clock.At = Utc(21, 20, 0); await c.RunAsync(false, null, default); p = (await Book(c)).Closed.Single();
+        Assert.Equal(-26.21, p.Position.RealizedPnl!.Value); Assert.NotNull(p.Entry!.ReviewedAt); Assert.Null(c.NextWake(clock.At));
+    }
+
+    [Fact]
+    public async Task Con_el_puente_apagado_una_semana_el_repaso_se_reintenta_pocas_veces()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock); var c = Cycle(new Bridge(), market, clock); var b = await Full(c, clock, market); int wakes = 0; var last = clock.At;
+        for (var now = clock.At; PaperCycle.NextWake(b, now, last) is { } next && next < Utc(21, 15, 0).AddDays(7); wakes++) { Assert.True(next > last || wakes == 0); now = last = next; }
+        output.WriteLine($"despertares en una semana: {wakes}"); Assert.InRange(wakes, 5, 30);
+    }
+
+    [Fact]
+    public async Task Una_entrada_corregida_a_peor_que_el_limite_se_avisa_y_no_frena()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock); var bridge = new Bridge(); var c = Cycle(bridge, market, clock); await Full(c, clock, market);
+        bridge.Corrected = -0.05; clock.At = Utc(21, 15, 0); await c.RunAsync(false, null, default); var b = await Book(c);
+        Assert.Equal(1.44, b.Closed.Single().Position.EntryCredit); Assert.Null(b.Blocked); Assert.Single(c.Events(), e => e.Title.Contains("peor que el límite"));
+    }
+
+    [Fact]
+    public async Task Un_cierre_por_regla_reemplaza_a_un_borrador_de_entrada()
+    {
+        var (c, clock, market, _) = await Held(); await Prepare(c); Assert.Equal("open", (await Book(c)).Ticket!.Kind);
+        market.Shock = -0.9; clock.At = clock.At.AddMinutes(1); await c.RunAsync(true, null, default); var t = (await Book(c)).Ticket!; Assert.Equal(("close", "TAKE_PROFIT"), (t.Kind, t.Reason));
+    }
+
+    [Fact]
+    public async Task Cerrada_desde_TWS_y_su_resultado_quedan_en_el_registro_sin_inventar_precios()
+    {
+        var (c, clock, _, bridge) = await Held(); bridge.Held = Array.Empty<object>(); clock.At = clock.At.AddMinutes(3); await c.ClosedOutsideAsync(null, default); var id = (await Book(c)).Closed.Single().Position.PositionId;
+        await c.PriceCloseAsync(id, null, default, -27.21, "Resultado que figura en TWS"); var x = Rows().Where(r => r.Moment == "resultado").ToList(); Assert.Equal(2, x.Count);
+        Assert.All(x, r => { Assert.Equal((id, "EXTERNAL", null, null, null), (r.PositionId, r.Reason, r.NetAtMarket, r.Spot, r.Execution)); Assert.Empty(r.Legs); Assert.Null(r.Signals!.ConditionMet); });
+        Assert.Equal(("sin_resultado", null, null), (x[0].Outcome!.Origin, x[0].Outcome!.RealizedUsd, x[0].Pnl)); Assert.Contains(x[0].Quality!.Missing, m => m.StartsWith("resultado")); Assert.Null(x[0].Links!.ResultId);
+        Assert.Equal(("usd_trader", null, -27.21), (x[1].Outcome!.Origin, x[1].Outcome!.ExitDebit, x[1].Outcome!.RealizedUsd!.Value)); Assert.Equal(id, x[1].Links!.ResultId);
     }
 
     [Fact]
