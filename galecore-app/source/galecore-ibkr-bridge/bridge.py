@@ -78,6 +78,19 @@ def validate(o: dict) -> dict:
     return out
 
 
+def replaced(rows: dict[str, tuple]) -> dict[str, str]:
+    """
+    {ejecución vieja: la que la reemplaza}. IBKR corrige con otro execId, que sólo cambia el final: la anterior no se suma. Las patas de una combinada
+    pueden compartir la raíz: sólo es corrección si coincide todo lo demás (`rows`: execId → lo que tiene que coincidir).
+    """
+    out = {}
+    for i, same in rows.items():
+        root, _, n = i.rpartition(".")
+        newer = [j for j, other in rows.items() if root and j.rpartition(".")[0] == root and j.rpartition(".")[2] > n and other == same]
+        if newer: out[i] = max(newer)
+    return out
+
+
 class Bridge:
     def __init__(self, ib, folder: Path, tws_port: int, today=lambda: datetime.now(timezone.utc).date().isoformat()):
         if tws_port not in PAPER_PORTS: raise SystemExit("Sólo se aceptan los puertos paper: 7497 (TWS) o 4002 (Gateway).")
@@ -126,13 +139,7 @@ class Bridge:
                                  "side": "SELL" if x.side == "SLD" else "BUY", "price": float(x.price), "quantity": float(x.shares), "executedAt": x.time.astimezone(timezone.utc).isoformat(),
                                  "commission": fee, "currency": paid.currency or None,
                                  "permId": x.permId, "cumulative": None if x.cumQty is None else float(x.cumQty)}
-            # IBKR corrige con otro execId, que sólo cambia el final: la anterior no se suma. Las patas de una combinada pueden compartir la raíz: sólo es
-            # corrección si coincide todo lo demás.
-            same = ("ref", "occ", "side", "quantity", "permId", "cumulative")
-            for x in now.values():
-                root, _, n = x["execId"].rpartition(".")
-                newer = [i for i, y in now.items() if root and i.rpartition(".")[0] == root and i.rpartition(".")[2] > n and all(y.get(k) == x.get(k) for k in same)]
-                if newer: x["replacedBy"] = max(newer)
+            for old, new in replaced({i: tuple(x.get(k) for k in ("ref", "occ", "side", "quantity", "permId", "cumulative")) for i, x in now.items()}).items(): now[old]["replacedBy"] = new
             if now != was: self.write_json(self.fills_file, now)
         except Exception as e: log.warning("ejecuciones sin guardar: %s", type(e).__name__)
 
@@ -348,7 +355,9 @@ class Bridge:
     def from_fills(self, ref: str, fills: list) -> bool:
         """Completa si se ejecutaron todas las patas. El precio sale de cada ejecución."""
         legs = self.ledger[ref]["order"]["legs"]; done: dict[tuple, float] = {}
-        fills = list({f.execution.execId: f for f in fills if f.contract.secType == "OPT"}.values())
+        rows = {f.execution.execId: f for f in fills if f.contract.secType == "OPT"}
+        old = replaced({i: (f.contract.right[:1], float(f.contract.strike), f.execution.side, float(f.execution.shares), getattr(f.execution, "permId", None), getattr(f.execution, "cumQty", None)) for i, f in rows.items()})
+        fills = [f for i, f in rows.items() if i not in old]
         for f in fills: k = (f.contract.right[:1], float(f.contract.strike)); done[k] = done.get(k, 0) + float(f.execution.shares)
         if done != {(l["right"], l["strike"]): 1.0 for l in legs}: return False
         self.finish(ref, round(sum(float(f.execution.price) * float(f.execution.shares) * (1 if f.execution.side == "SLD" else -1) for f in fills), 4))
@@ -477,8 +486,11 @@ class Bridge:
         held, shares = await self.holdings(); self.unbroken(seen)
         if shares: return stay(f"la cuenta tiene {shares:g} acciones de SPY: revisalo en TWS")
         if e is None:
-            # El puente anota cada orden antes de mandarla: si tiene su registro, no está y IBKR no la conoce, nunca salió.
-            if fills or held: return stay("el puente no registra esa orden y la cuenta tiene movimientos u opciones de SPY: revisalo en TWS")
+            # El puente anota cada orden antes de mandarla: si tiene su registro, no está y IBKR no la conoce, nunca salió. Lo que haya en la cuenta no lo
+            # cambia (un cierre perdido deja la posición intacta) y la API lo compara aparte. Sin registro no se afirma si además hay opciones.
+            done = await self.completed(ref); self.unbroken(seen)
+            if fills or done is not None: return stay("el puente no registra esa orden e IBKR sí: revisala en TWS")
+            if held and not self.ledger_file.exists(): return stay("el puente no tiene su registro de órdenes y la cuenta tiene opciones de SPY: revisalo en TWS")
             return {"state": "rejected", "credit": None, "message": "nunca salió: ni el puente ni IBKR la registran", "doubt": None if self.ledger_file.exists() else "el puente no tiene su registro de órdenes: comprobá en TWS que no se haya ejecutado"}
         o = e["order"]; partial = bool(fills) or e["state"] == "partial"
         if fills and self.from_fills(ref, fills): return self.view(ref)   # el precio exacto, antes que el costo medio

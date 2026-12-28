@@ -143,6 +143,25 @@ class HttpTest(unittest.TestCase):
         self.assertEqual([(x["commission"], x["currency"]) for x in r["fills"]], [(0.7723, "USD")] * 4)
         self.start(FakeIB()); self.assertEqual(len(self.ask("GET", f"/orders/{REF}")[1]["fills"]), 4)   # tras reiniciar siguen
 
+    def test_un_cierre_que_nunca_llego_al_puente_se_destraba_con_la_posicion_en_la_cuenta(self):
+        """La API anotó el cierre y el pedido se perdió antes del puente: la posición sigue ahí y hay que poder cerrarla."""
+        ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); ib._positions, ib.price = holding(), Decimal("1.70")
+        self.start(ib); r = self.ask("POST", f"/orders/{REF2}/resolve")[1]; self.assertEqual(r["state"], "rejected"); self.assertIsNone(r["doubt"])
+        r = self.ask("POST", "/orders", order(ref="GCT-cccccccccccc", legs=CLOSE, credit=-1.70, closing=True))[1]; self.assertEqual((r["state"], len(ib.sent)), ("filled", 2))
+
+    def test_no_se_da_por_no_enviada_si_ibkr_la_conoce(self):
+        ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); ib._positions = holding()
+        ib.completed = [NS(contract=NS(symbol="SPY"), order=NS(orderRef=REF2, lmtPrice=1.7), orderStatus=NS(status="Filled", filled=1))]
+        self.assertEqual(self.ask("POST", f"/orders/{REF2}/resolve")[1]["state"], "unknown")
+        ib.completed, ib.executions = [], done(CLOSE, REF2); self.assertEqual(self.ask("POST", f"/orders/{REF2}/resolve")[1]["state"], "unknown")
+
+    def test_una_pata_corregida_por_ibkr_no_deja_la_orden_parcial(self):
+        """IBKR reemplaza una ejecución por otra: son cuatro patas, no cinco, y vale el precio nuevo."""
+        b = self.start(FakeIB()); b.save(REF, order=module.validate(order()), state="unknown", day=b.today(), sentAt=datetime.now(timezone.utc).isoformat())
+        rows = done(); fixed = done()[0]; fixed.execution.execId, fixed.execution.price = rows[0].execution.execId[:-1] + "2", 4.13; rows.append(fixed)
+        self.ib.executions = rows; self.ib.fills = lambda: rows
+        r = self.ask("GET", f"/orders/{REF}")[1]; self.assertEqual((r["state"], r["credit"]), ("filled", 1.24)); self.assertEqual(sum(not x["replacedBy"] for x in r["fills"]), 4)
+
 
 async def _none(): return []
 
