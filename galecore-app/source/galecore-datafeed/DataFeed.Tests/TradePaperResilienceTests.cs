@@ -323,11 +323,20 @@ public sealed partial class TradePaperAccountTests
     }
 
     [Fact]
-    public async Task Si_no_se_puede_anotar_el_envio_no_queda_una_orden_en_curso()
+    public void Medir_la_carpeta_no_cuenta_los_de_paso_ni_falla_si_uno_desaparece()
+    {
+        Directory.CreateDirectory(_dir); FileInfo F(string name, string? text) { var f = Path.Combine(_dir, name); if (text != null) File.WriteAllText(f, text); return new(f); }
+        Assert.Equal(3, PaperCycle.Size(new[] { F("medido.json", "abc"), F("medido.json.tmp", "abcdef"), F("ya-no-esta.json", null) }));
+    }
+
+    /// <summary>Una carpeta en el lugar del archivo impide escribirlo en Windows y en Linux; un archivo abierto, sólo en Windows.</summary>
+    [Theory, InlineData("journal.jsonl"), InlineData("transitions.jsonl"), InlineData("book.json.tmp")]
+    public async Task Si_no_se_puede_anotar_el_envio_no_queda_una_orden_en_curso(string blocked)
     {
         var (c, broker, _, _) = Live(OpenBook); broker.Account = new(true, null, Held); await CloseNow(c); var id = (await BookOf(c)).Ticket!.Id;
-        using (new FileStream(Path.Combine(_dir, "paper", "journal.jsonl"), FileMode.Open, FileAccess.Read, FileShare.Read)) await Assert.ThrowsAnyAsync<IOException>(() => c.ConfirmAsync(id, default));
-        Assert.Equal(0, broker.Submitted); Assert.False(c.HasPending);
+        var file = Path.Combine(_dir, "paper", blocked); if (File.Exists(file)) File.Move(file, file + ".aparte"); Directory.CreateDirectory(file);
+        var ex = await Record.ExceptionAsync(() => c.ConfirmAsync(id, default)); Assert.True(ex is IOException or UnauthorizedAccessException, ex?.ToString() ?? "no falló");
+        Assert.Equal(0, broker.Submitted); Assert.False(c.HasPending); Assert.Null(System.Text.Json.JsonSerializer.Deserialize<PaperBook>(File.ReadAllText(Path.Combine(_dir, "paper", "book.json")), TradeFiles.Json)!.Pending);
     }
 
     [Fact]

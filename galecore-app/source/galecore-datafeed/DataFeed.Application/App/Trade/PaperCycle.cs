@@ -247,8 +247,16 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
 
     private PaperProcess Process(PaperBook b, List<PaperEvent> events)
     {
-        long bytes = files.Folder("paper") is { } d ? new DirectoryInfo(d).EnumerateFiles().Sum(x => x.Length) : 0;
+        long bytes = files.Folder("paper") is { } d ? Size(new DirectoryInfo(d).EnumerateFiles()) : 0;
         return new(b.Enabled, b.LastRunAt, events.FirstOrDefault() is { Outcome: "error" } e ? e.Detail : null, files.Root == null ? null : NextWake(b.LastRunAt ?? DateTime.MinValue), bytes) { Runs = _runs, Failures = _failures, LastOkAt = _lastOkAt, LastDurationMs = _lastMs };
+    }
+
+    /// <summary>Cuánto ocupan. Es informativo: un archivo de paso no cuenta y uno que desaparece entre listarlo y medirlo no puede tirar abajo la vista.</summary>
+    public static long Size(IEnumerable<FileInfo> rows)
+    {
+        long bytes = 0;
+        foreach (var f in rows.Where(f => f.Extension != ".tmp")) try { bytes += f.Length; } catch (IOException) { }
+        return bytes;
     }
     private int _runs, _failures; private int? _lastMs; private DateTime? _lastOkAt;
 
