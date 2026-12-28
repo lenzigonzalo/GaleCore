@@ -65,6 +65,10 @@ MONITOR_PORT = 3039 + 10 * SLOT
 LAB = ROOT.parent / "galecore-lab"
 LAB_URL = f"http://127.0.0.1:{8781 + 10 * SLOT}"
 LAB_DATA = Path.home() / "GaleCore-datos" / "dev"
+# El libro Paper y la cuenta de IBKR son de un solo programa: la ventana de GaleCore Trade (slot 9). Las otras API usan su propia
+# carpeta y no hablan con el puente. GALECORE_TRADE_DIR elige otra carpeta, siempre sin puente.
+TRADE_LIVE = SLOT == 9
+TRADE_DATA = LAB_DATA / "trade" if TRADE_LIVE else Path(os.environ.get("GALECORE_TRADE_DIR") or LAB_DATA / f"trade-{SLOT}")
 TEST_USERNAME = "demo"
 TEST_EMAIL = "demo@galecore-dev.test"
 TEST_DATABASE = "galecore_test"
@@ -216,8 +220,10 @@ def api_env(env: dict) -> dict:
         # Carpeta de las fotos de Macro (WS-0030); sin ella /App/Macro/Snapshot responde 503 «no configurado».
         "Macro__SnapshotDirectory": str(ROOT / "dev" / ".local" / "macro-snapshots"),
         # GaleCore Trade (WS-0157): historia, práctica y ciclo en paper; sin esta carpeta (producción) no existen.
-        "Trade__DataDirectory": str(LAB_DATA / "trade"),
-        "Trade__IbkrBridgeUrl": "http://127.0.0.1:8795",
+        "Trade__DataDirectory": str(TRADE_DATA),
+        "Trade__IbkrBridgeUrl": "http://127.0.0.1:8795" if TRADE_LIVE else "",
+        # Las fotos de la cadena de SPY que guarda el capturador (WS-0155); acá sólo se leen.
+        "Trade__PhotosDirectory": str(LAB_DATA / "chain-snapshots"),
         # La clave de FRED del entorno del usuario (calendario macro, GC-0006); nunca se escribe en un archivo.
         **({"FredApi__Key": os.environ["FRED_API_KEY"]} if os.environ.get("FRED_API_KEY") else {}),
     }

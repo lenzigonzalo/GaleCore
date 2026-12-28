@@ -222,7 +222,16 @@ class Bridge:
         except Rejected as e: return {"known": False, "problem": str(e), "legs": [], "shares": 0, "orders": []}
         self.keep_fills()   # una comisión que llegó tarde o tras reconectar
         return {"known": True, "problem": None, "shares": shares, "orders": [t.order.orderRef or "sin referencia" for t in orders],
-                "legs": [{"expiration": e, "right": r, "strike": k, "quantity": q} for (e, r, k), (q, _) in sorted(held.items())]}
+                "legs": [{"expiration": e, "right": r, "strike": k, "quantity": q} for (e, r, k), (q, _) in sorted(held.items())], "balances": self.balances()}
+
+    def balances(self) -> dict | None:
+        """Lo último que IBKR informó de la cuenta en USD. Es informativo: si falta o falla, None, y no frena nada."""
+        try:
+            tags = {"NetLiquidation": "netLiquidation", "TotalCashValue": "cash", "AvailableFunds": "availableFunds", "InitMarginReq": "initialMargin",
+                    "MaintMarginReq": "maintenanceMargin", "ExcessLiquidity": "excessLiquidity"}
+            out = {tags[v.tag]: float(v.value) for v in self.ib.accountValues(self.pinned()) if v.tag in tags and v.currency == "USD"} if hasattr(self.ib, "accountValues") else {}
+            return {name: out.get(name) for name in tags.values()} if out else None
+        except Exception as e: log.warning("saldos sin leer: %s", type(e).__name__); return None
 
     # --- registro ---------------------------------------------------------------------------------------------------------------------
     def save(self, ref: str, **change):

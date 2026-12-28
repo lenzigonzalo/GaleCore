@@ -179,6 +179,13 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         return Process(b, Events()) with { Bridge = bridge };
     }
 
+    /// <summary>El libro y cómo está contra la cuenta, sólo para leer. No concilia ni cambia nada.</summary>
+    public async Task<(PaperBook Book, AccountCheck Account, BrokerAccount? Broker)> LedgerAsync(CancellationToken ct)
+    {
+        var b = Book(); var account = await Broker(b).AccountAsync(ct);
+        return (b, PaperAccount.Compare(b, account, Now), account);
+    }
+
     public async Task<PaperView> ViewAsync(CancellationToken ct)
     {
         var b = Book(); var status = new List<BrokerStatus>();
@@ -722,9 +729,10 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     /// El trader revisó la inconsistencia. Sólo se levanta si en este momento la cuenta coincide. Si quedó en duda una orden, tiene que decir si falta
     /// anotar su resultado (<paramref name="resultMissing"/>) y, si falta, cargarlo: una pérdida no puede quedar fuera del libro.
     /// </summary>
-    public Task UnblockAsync(CancellationToken ct, bool? resultMissing = null, double? pnlUsd = null, string? note = null, bool confirm = false) => ActAsync("Revisar inconsistencia", async () =>
+    public Task UnblockAsync(CancellationToken ct, bool? resultMissing = null, double? pnlUsd = null, string? note = null, bool confirm = false, DateTime? seenAt = null) => ActAsync("Revisar inconsistencia", async () =>
     {
         string run = NewRun(); var blocked = Book().Blocked ?? throw new PracticeException("No hay nada frenado.");
+        if (seenAt is DateTime seen && Math.Abs((seen.ToUniversalTime() - blocked.At).TotalMilliseconds) > 1) throw new PracticeException("La inconsistencia cambió: revisá la actual antes de levantarla.");
         if (Book().Pending != null) throw new PracticeException("Hay una orden en curso: primero hay que resolverla.");
         if (await ReconcileAsync(run, ct) is { Ok: false } off) throw new PracticeException("Sigue frenado. " + off.Detail);
         if (blocked.Order != null && resultMissing == null) throw new PracticeException("Mirá en TWS si esa orden se ejecutó y si falta anotar su resultado.");
@@ -742,17 +750,18 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         Log(run, "Control", "ok", "Inconsistencia revisada por el trader", $"Era: {blocked.Detail}");
     }, ct);
 
-    /// <summary>El trader cancela la orden viva. Si justo se ejecutó, vale la ejecución.</summary>
-    public Task CancelPendingAsync(CancellationToken ct) => PendingAsync("Cancelar orden", (broker, o) => broker.CancelAsync(o.Ref, ct), ct);
+    /// <summary>El trader cancela la orden que tenía a la vista; si es otra, no la toca. Si justo se ejecutó, vale la ejecución.</summary>
+    public Task CancelPendingAsync(CancellationToken ct, string? reference = null) => PendingAsync("Cancelar orden", reference, (broker, o) => broker.CancelAsync(o.Ref, ct), ct);
 
     /// <summary>El trader pide destrabar una orden sin confirmar: decide lo que muestra la cuenta, no él ni GaleCore.</summary>
-    public Task ResolvePendingAsync(CancellationToken ct) => PendingAsync("Destrabar orden", (broker, o) =>
+    public Task ResolvePendingAsync(CancellationToken ct, string? reference = null) => PendingAsync("Destrabar orden", reference, (broker, o) =>
         Now - o.SentAt < PaperAccount.Settling ? throw new PracticeException("Se envió hace menos de dos minutos: esperá.") : broker.ResolveAsync(o.Ref, ct), ct);
 
-    private Task PendingAsync(string name, Func<IPaperBroker, PaperOrder, Task<OrderResult>> ask, CancellationToken ct) => ActAsync(name, async () =>
+    private Task PendingAsync(string name, string? reference, Func<IPaperBroker, PaperOrder, Task<OrderResult>> ask, CancellationToken ct) => ActAsync(name, async () =>
     {
         if (!Owns()) throw new PracticeException(NotOwner);
         var o = Book().Pending ?? throw new PracticeException("No hay ninguna orden en curso.");
+        if (reference != null && o.Ref != reference) throw new PracticeException("La orden en curso cambió: revisá la actual.");
         string run = NewRun(); Log(run, "Orden", "ok", $"Pedido del trader: {name.ToLowerInvariant()}", $"Referencia {o.Ref}.");
         var r = await SafeAsync(() => ask(Broker(Book()), o), o.Ref);
         await ApplyAsync(run, o, r);
@@ -763,10 +772,11 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     /// La posición se cerró desde TWS. Sólo se acepta si IBKR confirma que ya no tiene ninguna pata. <paramref name="debit"/> es el precio de cierre que
     /// el trader vio, por acción; sin él queda cerrada y sin resultado, nunca en cero.
     /// </summary>
-    public Task ClosedOutsideAsync(double? debit, CancellationToken ct) => ActAsync("Cerrada desde TWS", async () =>
+    public Task ClosedOutsideAsync(double? debit, CancellationToken ct, string? positionId = null) => ActAsync("Cerrada desde TWS", async () =>
     {
         if (!Owns()) throw new PracticeException(NotOwner);
         string run = NewRun(); var open = Book().Open ?? throw new PracticeException("No hay una posición abierta.");
+        if (positionId != null && open.Position.PositionId != positionId) throw new PracticeException("La posición abierta cambió: revisá la actual.");
         var account = await ReconcileAsync(run, ct);
         if (account.State != "cerrada_afuera") throw new PracticeException("IBKR no confirma que esté cerrada. " + account.Detail);
         if (debit is double d && !PaperAccount.PossibleClose(open.Position, d)) throw new PracticeException("El precio de cierre no es posible para esta estructura.");

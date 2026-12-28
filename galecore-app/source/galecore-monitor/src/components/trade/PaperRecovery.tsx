@@ -12,8 +12,9 @@ const labels = {
   verify: 'Verificar liquidación', outside: 'Cerrada desde TWS', entry: 'Confirmar precio de entrada', price: 'Cargar resultado',
 };
 
-function Review({ kind, question, position, explanation, disabled, busy, error, repair }: RepairProps & {
-  kind: PaperRepair['kind']; question?: boolean; position?: PaperPosition; explanation: string;
+function Review({ kind, target = '', question, position, explanation, disabled, busy, error, repair }: RepairProps & {
+  /** La orden o el bloqueo que está a la vista: si cambió, la API lo rechaza. */
+  kind: PaperRepair['kind']; target?: string; question?: boolean; position?: PaperPosition; explanation: string;
 }) {
   const [editing, edit] = useState(false);
   const [mode, setMode] = useState(position?.estimatedEntry ? 'net' : 'debit');
@@ -42,9 +43,9 @@ function Review({ kind, question, position, explanation, disabled, busy, error, 
       case 'price': action = { kind, positionId: position!.position.positionId, ...(net ? result : { debit: n }) }; break;
       case 'verify': action = { kind, spyClose: n, source: note.trim(), confirm: override }; break;
       case 'entry': action = { kind, credit: n }; break;
-      case 'outside': action = { kind, debit: numeric && amount.trim() ? n : undefined }; break;
-      case 'unblock': action = { kind, resultMissing: question ? answer === 'yes' : undefined, ...result }; break;
-      default: action = { kind };
+      case 'outside': action = { kind, positionId: position!.position.positionId, debit: numeric && amount.trim() ? n : undefined }; break;
+      case 'unblock': action = { kind, seenAt: target, resultMissing: question ? answer === 'yes' : undefined, ...result }; break;
+      default: action = { kind, ref: target };
     }
     setAttempt(signature);
     if (await repair(action)) edit(false);
@@ -95,9 +96,9 @@ export function Recovery({ paper, ...props }: RepairProps & { paper: Paper }) {
       {pending.state === 'unknown' && <p>Sin reenvío. La cuenta decide si se ejecutó. Destrabe disponible después de dos minutos.</p>}
       {pending.state === 'partial' ? <p>Revisá las patas ejecutadas en TWS. Resolvé la diferencia allí antes de desbloquear.</p> :
         <div className="pp-actions">
-          {pending.state === 'unknown' && <Review {...props} kind="resolve" disabled={props.disabled || capabilities?.monitor.can === false}
+          {pending.state === 'unknown' && <Review {...props} kind="resolve" target={pending.ref} disabled={props.disabled || capabilities?.monitor.can === false}
             explanation={'Comprobar ' + pending.ref + ' con el destino. Si no se puede verificar, seguirá pendiente. No se reenvía.'}/>}
-          {!pending.cancelAskedAt && <Review {...props} kind="cancel" disabled={props.disabled || !cancel?.can}
+          {!pending.cancelAskedAt && <Review {...props} kind="cancel" target={pending.ref} disabled={props.disabled || !cancel?.can}
             explanation={'Pedir la cancelación de ' + pending.ref + '. Si ya se ejecutó, prevalece la ejecución.'}/>}
         </div>}
       {!cancel?.can && pending.state !== 'partial' && <p>{cancel?.why || 'Cancelación sin autorización informada.'}</p>}
@@ -105,7 +106,7 @@ export function Recovery({ paper, ...props }: RepairProps & { paper: Paper }) {
     {blocked && <section className="pp-attention" key={blocked.at + blocked.order?.ref}>
       <h2>Entradas bloqueadas · {day(blocked.at)} {clock(blocked.at)} ARG</h2>
       <p>{blocked.detail} {blocked.order?.ref}</p>
-      <Review {...props} kind="unblock" disabled={props.disabled || !!pending} question={!!blocked.order} explanation="Confirmá que revisaste la cuenta. GaleCore volverá a comprobarla antes de desbloquear."/>
+      <Review {...props} kind="unblock" target={blocked.at} disabled={props.disabled || !!pending} question={!!blocked.order} explanation="Confirmá que revisaste la cuenta. GaleCore volverá a comprobarla antes de desbloquear."/>
     </section>}
     {open && <React.Fragment key={open.position.positionId}>
       {hold?.state === 'pendiente_de_verificacion' && <section className="pp-attention">

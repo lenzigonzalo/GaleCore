@@ -239,6 +239,10 @@ namespace DataFeed
             if (!string.IsNullOrWhiteSpace(builder.Configuration["Trade:IbkrBridgeUrl"]))
                 builder.Services.AddSingleton<DataFeed.Application.App.Trade.IPaperBroker, DataFeed.Application.App.Trade.IbkrPaperBroker>();
             builder.Services.AddSingleton<DataFeed.Application.App.Trade.PaperCycle>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.UserFiles>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeDesk>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeLayers>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.ChainPhotos>();
             if (!string.IsNullOrWhiteSpace(builder.Configuration["Trade:DataDirectory"]))
                 builder.Services.AddHostedService<PaperCycleService>();
 

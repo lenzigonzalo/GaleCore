@@ -36,7 +36,7 @@ test('cancelar requiere revisión y confirmación, sin reenvío', () => {
   click(/Revisar/);
   expect(repair).not.toHaveBeenCalled();
   click(/Confirmar/);
-  expect(repair).toHaveBeenCalledWith({ kind: 'cancel' });
+  expect(repair).toHaveBeenCalledWith({ kind: 'cancel', ref: 'test-order' });
 });
 
 test('una ejecución parcial queda para TWS', () => {

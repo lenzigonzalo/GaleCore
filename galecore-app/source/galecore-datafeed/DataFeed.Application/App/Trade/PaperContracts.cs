@@ -3,7 +3,11 @@ using DataFeed.Application.App.Runtime.Contracts;
 namespace DataFeed.Application.App.Trade;
 
 /// <summary>Una idea antes de ser orden: qué se cree, por qué, qué la contradice y qué la da por terminada.</summary>
-public record PaperThesis(string Author, string Structure, double Delta, double Width, string Summary, List<string> For, List<string> Against, string InvalidIf);
+public record PaperThesis(string Author, string Structure, double Delta, double Width, string Summary, List<string> For, List<string> Against, string InvalidIf)
+{
+    /// <summary>La tesis del registro de decisiones de la que salió; null si se armó sin pasar por ahí.</summary>
+    public string? ThesisId { get; init; }
+}
 
 public record PaperCheck(string Name, bool Ok, string Detail);
 

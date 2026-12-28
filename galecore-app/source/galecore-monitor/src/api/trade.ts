@@ -53,11 +53,11 @@ export interface Settlement {
 }
 export type Capability = { can: boolean; why: string | null };
 export type PaperRepair =
-  | { kind: 'cancel' | 'resolve' }
-  | { kind: 'outside'; debit?: number }
+  | { kind: 'cancel' | 'resolve'; ref: string }
+  | { kind: 'outside'; positionId: string; debit?: number }
   | { kind: 'entry'; credit: number }
   | { kind: 'verify'; spyClose: number; source: string; confirm?: boolean }
-  | { kind: 'unblock'; resultMissing?: boolean; pnlUsd?: number; note?: string; confirm?: boolean }
+  | { kind: 'unblock'; seenAt: string; resultMissing?: boolean; pnlUsd?: number; note?: string; confirm?: boolean }
   | { kind: 'price'; positionId: string; debit?: number; pnlUsd?: number; note?: string; confirm?: boolean };
 export interface PaperPosition {
   alerts?: { id: string; severity: string; text: string }[]; estimatedEntry?: PaperOrder | null;
@@ -120,8 +120,11 @@ export const paperApi = {
       const { positionId, kind, ...fields } = action;
       return post<Paper>('Paper/Closed/' + encodeURIComponent(positionId) + '/Price', fields);
     }
-    const paths = { cancel: 'Order/Cancel', resolve: 'Order/Resolve', outside: 'ClosedOutside',
-      verify: 'Settlement/Verify', entry: 'EntryPrice', unblock: 'Unblock' };
+    if (action.kind === 'cancel' || action.kind === 'resolve')
+      return post<Paper>(`Paper/Order/${encodeURIComponent(action.ref)}/${action.kind === 'cancel' ? 'Cancel' : 'Resolve'}`);
+    if (action.kind === 'outside')
+      return post<Paper>(`Paper/Position/${encodeURIComponent(action.positionId)}/ClosedOutside`, { debit: action.debit });
+    const paths = { verify: 'Settlement/Verify', entry: 'EntryPrice', unblock: 'Unblock' };
     const { kind, ...fields } = action;
     return post<Paper>('Paper/' + paths[kind], fields);
   },

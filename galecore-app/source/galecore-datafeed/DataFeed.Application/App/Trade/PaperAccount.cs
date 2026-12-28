@@ -10,7 +10,11 @@ public record BrokerLeg(string Expiration, string Right, double Strike, double Q
 /// Lo que informa el bróker sobre SPY: opciones, acciones (llegan por asignación o ejercicio) y referencias de las órdenes vivas. Known=false: no
 /// contestó o no está conectado, y no se supone nada.
 /// </summary>
-public record BrokerAccount(bool Known, string? Problem, List<BrokerLeg> Legs, double Shares = 0, List<string>? Orders = null);
+public record BrokerAccount(bool Known, string? Problem, List<BrokerLeg> Legs, double Shares = 0, List<string>? Orders = null)
+{
+    /// <summary>Saldos de la cuenta entera; null si el bróker no los dio en USD.</summary>
+    public BrokerBalances? Balances { get; init; }
+}
 
 /// <summary>Una inconsistencia con la cuenta. Frena las entradas hasta que el trader la revise, aunque la cuenta vuelva a coincidir sola.</summary>
 public record EntryBlock(string State, string Detail, DateTime At)
