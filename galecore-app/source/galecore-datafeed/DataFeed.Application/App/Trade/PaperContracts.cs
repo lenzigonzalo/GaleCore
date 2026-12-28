@@ -113,7 +113,16 @@ public record PaperReserve(string PositionId, DateTime? ClosedAt, double Reserve
 /// resultado. El freno mensual usa <c>MonthCountedUsd</c>: lo realizado menos lo reservado en 30 días.
 /// </summary>
 public record PaperResults(double RealizedUsd, int RealizedCloses, bool Complete, double ReservedUsd, List<PaperReserve> Reserves,
-    double MonthRealizedUsd, double MonthReservedUsd, double MonthCountedUsd, double MonthLimitUsd);
+    double MonthRealizedUsd, double MonthReservedUsd, double MonthCountedUsd, double MonthLimitUsd)
+{
+    /// <summary>
+    /// Lo realizado en cada destino. <c>RealizedUsd</c> y <c>RealizedCloses</c> son sólo los del destino elegido: simulado e IBKR no se suman. El freno de 30
+    /// días sí los junta, como hasta ahora.
+    /// </summary>
+    public List<PaperBrokerResult> ByBroker { get; init; } = new();
+}
+
+public record PaperBrokerResult(string Broker, double RealizedUsd, int Closes, int Unpriced, double MonthRealizedUsd);
 
 /// <summary>Límites del ciclo, aprobados por el owner el 24/12/2026 (USD 500 por operación, una posición) o más estrictos.</summary>
 public static class PaperLimits
@@ -126,6 +135,8 @@ public static class PaperLimits
     /// <summary>Lo que se cede entre el precio medio y el ejecutable, como parte de la pérdida máxima.</summary>
     public const double MaxSlippageShare = 0.10;
     public const int MinDte = 30, MaxDte = 45, ExitDte = 21;
+    /// <summary>Con qué nombre y versión queda en el registro la regla de <see cref="ExitDte"/>. Si cambia el plazo, cambia la versión.</summary>
+    public const string ExitRule = "paper.salida_21_dte", ExitRuleVersion = "2026-12-28";
     public const double TakeProfitPct = 50, StopLossPct = 100, DebitStopPct = 50;
 }
 

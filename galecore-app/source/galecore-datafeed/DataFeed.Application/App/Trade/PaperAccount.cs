@@ -45,6 +45,8 @@ public record PaperTicketState(bool CanConfirm, string? Blocked, bool Expired)
     public double? CloseResultUsd { get; init; }
     /// <summary>En una apertura: la fecha elegida, la de los 21 días y cuál manda.</summary>
     public PaperExitPlan? ExitPlan { get; init; }
+    /// <summary>Algo que hay que ver antes de confirmar y que no lo impide: un cierre que paga más de lo que la estructura puede valer.</summary>
+    public string? Warning { get; init; }
 }
 
 /// <summary>
@@ -175,6 +177,13 @@ public static class PaperAccount
         return debit >= min - 0.05 && debit <= max + 0.05;
     }
 
+    /// <summary>Cerrar por más de lo que la estructura puede valer es una horquilla muy abierta, no una pérdida contractual. Null: no pasa.</summary>
+    public static string? OverWidth(ShadowPosition p, double debit)
+    {
+        double max = OptionPayoff.DebitRange(p.Legs.Select(l => (l.Side, l.Type, l.Strike)).ToList()).Max;
+        return debit > max + 0.005 ? $"Cerrar a {debit:0.00} paga más de lo que esta estructura puede valer ({max:0.00}): la diferencia es horquilla." : null;
+    }
+
     /// <summary>
     /// Los controles de una orden preparada son una foto de cuando se armó. Vencida, el precio ya no es vigente y no puede verse aprobado;
     /// sin vencer, se aclara de cuándo es.
@@ -194,6 +203,7 @@ public static class PaperAccount
         return new(blocked == null, blocked, expired)
         {
             CloseResultUsd = t.Kind == "close" && b.Open is { EstimatedEntry: null } o ? PaperExecutions.Net(o, -t.Structure.Credit) : null,
+            Warning = t.Kind == "close" && b.Open is { } held ? OverWidth(held.Position, -t.Structure.Credit) : null,
             ExitPlan = t.Kind == "open" ? PaperExitPlan.For(t.Structure.Expiration, t.Thesis.ExitOn) : null,
         };
     }
@@ -216,10 +226,15 @@ public static class PaperAccount
         var known = b.Closed.Where(c => c.Position.RealizedPnl != null).ToList(); var open = b.Closed.Where(c => c.Position.RealizedPnl == null).ToList();
         bool Month(PaperPosition c) => c.Position.ExitAt >= now.AddDays(-30);
         double realized = known.Where(Month).Sum(c => c.Position.RealizedPnl!.Value), reserved = open.Where(Month).Sum(c => c.Position.MaxRisk);
-        return new(Math.Round(known.Sum(c => c.Position.RealizedPnl!.Value), 2), known.Count, open.Count == 0, Math.Round(open.Sum(c => c.Position.MaxRisk), 2),
+        var mine = known.Where(c => c.Broker == b.Broker).ToList();
+        return new(Math.Round(mine.Sum(c => c.Position.RealizedPnl!.Value), 2), mine.Count, open.Count == 0, Math.Round(open.Sum(c => c.Position.MaxRisk), 2),
             open.Select(c => new PaperReserve(c.Position.PositionId, c.Position.ExitAt, Math.Round(c.Position.MaxRisk, 2),
                 c.Settlement?.Detail ?? "El cierre no tiene precio cargado.", c.EstimatedEntry != null)).ToList(),
-            Math.Round(realized, 2), Math.Round(reserved, 2), Math.Round(realized - reserved, 2), PaperLimits.MonthlyLossUsd);
+            Math.Round(realized, 2), Math.Round(reserved, 2), Math.Round(realized - reserved, 2), PaperLimits.MonthlyLossUsd)
+        {
+            ByBroker = b.Closed.GroupBy(c => c.Broker).Select(g => new PaperBrokerResult(g.Key, Math.Round(g.Sum(c => c.Position.RealizedPnl ?? 0), 2), g.Count(c => c.Position.RealizedPnl != null),
+                g.Count(c => c.Position.RealizedPnl == null), Math.Round(g.Where(Month).Sum(c => c.Position.RealizedPnl ?? 0), 2))).ToList(),
+        };
     }
 
     public static PaperOpenState OpenState(PaperPosition o, PaperBook b, BrokerStatus broker, AccountCheck account, string phase, DateTime now, string? noPrices = null)

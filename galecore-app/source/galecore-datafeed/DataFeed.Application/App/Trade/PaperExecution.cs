@@ -7,13 +7,22 @@ namespace DataFeed.Application.App.Trade;
 public record PaperFill(string ExecId, string Occ, string Side, double Price, double Quantity, DateTime? ExecutedAt = null, double? Commission = null, string? Currency = null, string? ReplacedBy = null);
 
 /// <summary>Lo que cotizaba una pata. <c>QuotedAt</c> es la hora de la cotización según el proveedor; null: no la informó. No es una ejecución.</summary>
-public record PaperQuote(string Side, string Type, double Strike, double? Bid, double? Ask, double? Iv, double? Delta, double? Gamma, double? Theta, double? Vega, double? BidSize, double? AskSize, DateTime? QuotedAt);
+/// <summary>Una pata y lo que cotizaba. El vencimiento, la cantidad y el multiplicador son de cada pata. Acciones: <c>Type</c> STOCK, sin strike ni vencimiento.</summary>
+public record PaperQuote(string Side, string Type, double? Strike, double? Bid, double? Ask, double? Iv, double? Delta, double? Gamma, double? Theta, double? Vega, double? BidSize, double? AskSize, DateTime? QuotedAt)
+{
+    public string? Occ { get; init; }
+    public string? Expiration { get; init; }
+    public double Quantity { get; init; } = 1;
+    public double Multiplier { get; init; } = 100;
+}
 
 /// <summary>Una orden ejecutada: lo cotizado al enviarla, el límite pedido y lo que ejecutó el bróker por pata. Son cosas distintas y se guardan aparte.</summary>
 public record PaperExecution(string Ref, DateTime SentAt, double LimitCredit)
 {
     public List<PaperQuote> Quoted { get; init; } = new();
     public List<PaperFill> Fills { get; init; } = new();
+    /// <summary>El repaso final, después del cierre de la rueda: IBKR ya no la va a corregir. Null: todavía no se hizo.</summary>
+    public DateTime? ReviewedAt { get; init; }
 }
 
 /// <summary>Los costos de una operación. <c>Final</c>: los dos los informó el bróker; si no, lo que falta es el supuesto declarado.</summary>
@@ -25,8 +34,36 @@ public record PaperCostView(double EntryUsd, bool EntryReal, double ExitUsd, boo
     public bool Awaiting { get; init; }
 }
 
-/// <summary>Una foto de las patas en un momento de la operación. Sólo datos observados: lo que el proveedor no informó queda en null.</summary>
-public record PaperEvidence(DateTime At, string Moment, string? PositionId, string? OrderRef, string Structure, string Expiration, double? Spot, DateTime? ReadAt, double? NetAtMarket, double? Mid, string? Reason, List<PaperQuote> Legs);
+/// <summary>Cómo quedó una foto. State: completa, parcial, sin_lectura. <c>Missing</c>: qué falta y por qué. <c>OldestQuoteSeconds</c>: antigüedad de la punta más vieja al leer.</summary>
+public record PaperQuality(string State, List<string> Missing, double? OldestQuoteSeconds);
+
+/// <summary>Lo que ejecutó el bróker, para el registro. <c>Net</c> y <c>Limit</c> en signo de crédito. <c>SeenAt</c>: cuándo lo supo GaleCore.</summary>
+public record PaperExecuted(double? Net, double Limit, DateTime SentAt, DateTime? ExecutedAt, DateTime SeenAt, double? FeeUsd, bool Final, List<PaperFill> Fills);
+
+/// <summary>
+/// Un renglón de <c>evidence.jsonl</c>: una foto de las patas en un momento de la operación, o su ejecución. Sólo datos observados: lo que falta queda en
+/// null y con motivo. <c>NetAtMarket</c>, <c>Mid</c> y <c>Limit</c> van en signo de crédito: + cobra, − paga, al abrir y al cerrar. <c>Pairs</c>: el otro
+/// tipo (call o put) del mismo strike. Las patas llevan el lado de la posición abierta.
+/// </summary>
+public record PaperEvidence(DateTime At, string Moment, string? PositionId, string? OrderRef, string Structure, string Expiration, double? Spot, DateTime? ReadAt, double? NetAtMarket, double? Mid, string? Reason, List<PaperQuote> Legs)
+{
+    public int V { get; init; }
+    public string? TicketId { get; init; }
+    public string? Kind { get; init; }
+    public string? Broker { get; init; }
+    public string? Actor { get; init; }
+    public int? Dte { get; init; }
+    public double? Limit { get; init; }
+    public double? Pnl { get; init; }
+    public SpotQuote? Spy { get; init; }
+    public string? Source { get; init; }
+    public PaperQuality? Quality { get; init; }
+    public List<PaperQuote> Pairs { get; init; } = new();
+    public PaperExecuted? Execution { get; init; }
+    public PaperDates? Dates { get; init; }
+    public PaperSignals? Signals { get; init; }
+    public PaperLinks? Links { get; init; }
+}
 
 /// <summary>
 /// El resultado se vuelve a calcular siempre desde las ejecuciones: nunca se resta sobre un neto anterior. Así una comisión que llega tarde, repetida o
@@ -91,8 +128,13 @@ public static class PaperExecutions
     public static PaperPosition Apply(PaperPosition p)
     {
         var x = p.Position with { Legs = p.Position.Legs.Select(l => l with { EntryPrice = Price(p.Entry, l) ?? l.EntryPrice, ExitPrice = Price(p.Exit, l) ?? l.ExitPrice }).ToList() };
-        // Con todas las patas informadas, el precio del combo es su suma: si IBKR corrige una ejecución, el resultado la sigue.
-        x = x with { EntryCredit = Combo(p.Entry, x.Legs) ?? x.EntryCredit, ExitDebit = x.ExitDebit is null ? null : Combo(p.Exit, x.Legs) ?? x.ExitDebit };
+        // Con todas las patas informadas, el precio del combo es su suma: si IBKR corrige una ejecución, el resultado y el riesgo la siguen. Y una entrada
+        // que se había estimado deja de serlo.
+        double? paid = Combo(p.Entry, x.Legs), left = Combo(p.Exit, x.Legs); double credit = paid ?? x.EntryCredit;
+        x = x with { EntryCredit = credit, MaxRisk = Math.Round(x.MaxRisk + (x.EntryCredit - credit) * 100, 2), ExitDebit = x.ExitDebit is null ? null : left ?? x.ExitDebit };
+        if (paid != null && p.EstimatedEntry != null) p = p with { EstimatedEntry = null };
+        // Se cerró sin precio informado y después llegaron las cuatro patas: ya se sabe a cuánto.
+        if (x.Status == "CLOSED" && x.RealizedPnl == null && x.ExitDebit == null && left is double known && p.EstimatedEntry == null && p.ResultNote == null && p.Broker != SimulatedBroker.Id) x = x with { ExitDebit = known, RealizedPnl = 0 };
         if (x.Status == "CLOSED" && x.RealizedPnl != null && x.ExitDebit is double debit && p.ResultNote == null && p.Broker != SimulatedBroker.Id) x = x with { RealizedPnl = Net(p with { Position = x }, debit) };
         return p with { Position = x };
     }
@@ -104,21 +146,87 @@ public static class PaperExecutions
         return new[] { p.Exit, p.Entry }.FirstOrDefault(e => e != null && now - e.SentAt < TimeSpan.FromHours(20) && Fee(e, p.Position.Legs) == null);
     }
 
+    /// <summary>
+    /// Las órdenes de IBKR que faltan repasar: una vez, un cuarto de hora después de que cierre la rueda en que se enviaron. Ahí se ve una corrección que
+    /// llegó cuando ya no se preguntaba, o una comisión que quedó en el puente con la API apagada. A los cinco días se deja de intentar.
+    /// </summary>
+    public static IEnumerable<(PaperExecution Order, DateTime Due)> ToReview(PaperPosition p, DateTime now)
+    {
+        if (p.Broker == SimulatedBroker.Id || p.ResultNote != null) yield break;
+        foreach (var e in new[] { p.Entry, p.Exit }) if (e is { ReviewedAt: null } && now - e.SentAt < TimeSpan.FromDays(5)) { var day = TradeMarket.TodayNy(e.SentAt); yield return (e, TradeMarket.Utc(day, TradeMarket.CloseNy(day)).AddMinutes(15)); }
+    }
+
+    /// <summary>La ejecución para el registro.</summary>
+    public static PaperExecuted Executed(PaperExecution e, IReadOnlyList<ShadowLeg> legs, bool closing, double? net, DateTime seen)
+    {
+        double? fee = Fee(e, legs), combo = Combo(e, legs);
+        return new(combo is double c ? closing ? -c : c : net, e.LimitCredit, e.SentAt, Valid(e).Select(f => f.ExecutedAt).Max(), seen, fee is double x ? Math.Round(x, 6) : null, fee != null, e.Fills);
+    }
+
     /// <summary>Hora real de la ejecución: la última pata. Sin ese dato, cuándo lo supo GaleCore.</summary>
     public static DateTime At(PaperExecution e, DateTime seen) => Valid(e).Select(f => f.ExecutedAt).Max() is DateTime t && t <= seen ? DateTime.SpecifyKind(t.ToUniversalTime(), DateTimeKind.Utc) : seen;
 
     public static List<PaperQuote> Quotes(IEnumerable<(string Side, string Type, double Strike)> legs, IReadOnlyList<OptionRow> rows) => legs.Select(l =>
     {
         string type = l.Type.StartsWith('P') ? "P" : "C"; var r = rows.FirstOrDefault(r => r.Type == type && r.Strike == l.Strike);
-        return new PaperQuote(l.Side, type == "P" ? "PUT" : "CALL", l.Strike, r?.Bid, r?.Ask, r?.Iv, r?.Delta, r?.Gamma, r?.Theta, r?.Vega, r?.BidSize, r?.AskSize, r?.QuotedAt);
+        return new PaperQuote(l.Side, type == "P" ? "PUT" : "CALL", l.Strike, r?.Bid, r?.Ask, r?.Iv, r?.Delta, r?.Gamma, r?.Theta, r?.Vega, r?.BidSize, r?.AskSize, r?.QuotedAt) { Occ = r?.Occ };
     }).ToList();
 
-    public static List<PaperQuote> Quotes(StructureView v) => v.Legs.Select(l => new PaperQuote(l.Side, l.Type, l.Strike, l.Bid, l.Ask, null, l.Delta, null, null, null, null, null, null)).ToList();
+    /// <summary>Qué falta en una lectura, con su motivo, y qué tan vieja es su punta más vieja.</summary>
+    public static PaperQuality Quality(IReadOnlyList<PaperQuote> legs, TradeChain chain)
+    {
+        var missing = new List<string>(); double? oldest = null;
+        if (chain.SpotQuote == null) missing.Add(chain.SpotIsClose ? "spy: no cotizó en esta lectura" : "spy: esta lectura no trae sus puntas");
+        foreach (var q in legs)
+        {
+            string leg = $"{q.Strike:0.##}{q.Type[0]}";
+            if (q.Bid == null || q.Ask == null) missing.Add($"{leg}: sin cotización");
+            else if (q.BidSize == null || q.AskSize == null) missing.Add($"{leg} tamaño: no informado");
+            if (q.QuotedAt is not DateTime at) missing.Add($"{leg} hora: no informada");
+            else if (chain.AsOf is DateTime read) oldest = Math.Max(oldest ?? 0, Math.Round((read - at).TotalSeconds, 1));
+            if (q.Iv == null || q.Delta == null || q.Gamma == null || q.Theta == null || q.Vega == null) missing.Add($"{leg} IV o griegas: no llegaron a tiempo");
+        }
+        return new(missing.Count == 0 ? "completa" : "parcial", missing, oldest);
+    }
+
+    public static List<PaperQuote> Quotes(StructureView v) => v.Legs.Select(l => new PaperQuote(l.Side, l.Type, l.Strike, l.Bid, l.Ask, null, l.Delta, null, null, null, null, null, null) { Occ = l.OccSymbol }).ToList();
+}
+
+/// <summary>
+/// Las fechas de salida, por separado: la que eligió el trader, el límite de la metodología (con la regla y la versión que lo fijó), la que manda y por
+/// qué, y cuándo se ejecutó. Un evento no la adelanta: sólo una regla explícita o el trader.
+/// </summary>
+public record PaperDates(string? Chosen, string? MethodLimit, string? Rule, string? RuleVersion, string? Planned, string? PlannedReason, DateTime? ExecutedAt);
+
+/// <summary>
+/// Tres cosas distintas: el subyacente tocó un precio, la estructura cumplió la condición de salida y se consiguió ejecutar. Null: no se midió o no
+/// hay una regla que lo mida. Hoy ninguna regla mira un precio del subyacente.
+/// </summary>
+public record PaperSignals(bool? UnderlyingTouched, double? UnderlyingLevel, bool? ConditionMet, string? Condition, bool? Executed);
+
+/// <summary>De dónde sale y a qué lleva. Lo que no existe queda en null.</summary>
+public record PaperLinks
+{
+    public string? ResearchId { get; init; }
+    public string? HypothesisId { get; init; }
+    public string? ThesisId { get; init; }
+    public string? DecisionId { get; init; }
+    public string? OrderRef { get; init; }
+    public string? PositionId { get; init; }
+    public string? ResultId { get; init; }
+    public string? Owner { get; init; }
+    public string? MandateId { get; init; }
+    public string? Methodology { get; init; }
+    public string? MethodologyVersion { get; init; }
 }
 
 /// <summary>Cuándo toca salir por tiempo. Manda la primera fecha entre la que eligió el trader y los 21 días al vencimiento.</summary>
 public record PaperExitPlan(string? Chosen, string RuleDate, string Effective)
 {
+    /// <summary>Qué regla fijó <c>RuleDate</c>. Los 21 días son de la política vigente de Paper, no una regla universal.</summary>
+    public string Rule => PaperLimits.ExitRule;
+    public string RuleVersion => PaperLimits.ExitRuleVersion;
+
     /// <summary>La fecha que manda la eligió el trader; false: son los 21 días.</summary>
     public bool ByTrader => Chosen != null && string.CompareOrdinal(Chosen, RuleDate) <= 0;
 

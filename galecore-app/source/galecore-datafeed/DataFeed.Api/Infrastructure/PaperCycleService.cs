@@ -7,8 +7,10 @@ namespace DataFeed.Api.Infrastructure
     /// reloj: duerme hasta la hora que calcula <see cref="PaperCycle.NextWake(DateTime)"/> o hasta que cambie el libro. Sin posición, orden ni comisión pendiente
     /// no despierta nunca; si otra API maneja el libro, Windows avisa cuando cambia. No usa ningún modelo de lenguaje.
     /// </summary>
-    public class PaperCycleService(PaperCycle cycle, ILogger<PaperCycleService> logger) : BackgroundService
+    public class PaperCycleService(PaperCycle cycle, ILogger<PaperCycleService> logger, TimeProvider? clock = null) : BackgroundService
     {
+        private DateTime Now => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
+
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             var lastRun = DateTime.MinValue; int failures = 0;
@@ -20,9 +22,9 @@ namespace DataFeed.Api.Infrastructure
                     try
                     {
                         var due = cycle.NextWake(lastRun);
-                        var wait = due is DateTime at ? at - DateTime.UtcNow : Timeout.InfiniteTimeSpan;
+                        var wait = due is DateTime at ? at - Now : Timeout.InfiniteTimeSpan;
                         if (due == null || wait > TimeSpan.Zero) { if (await cycle.Changed.WaitAsync(wait, stoppingToken) || due == null) continue; }
-                        lastRun = DateTime.UtcNow;
+                        lastRun = Now;
                         await cycle.RunAsync(false, null, stoppingToken);
                         failures = 0;
                     }

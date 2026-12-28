@@ -159,7 +159,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
     public void Reserva_y_realizado_no_se_mezclan_y_la_reserva_se_libera_al_cargar_el_resultado()
     {
         PaperPosition Closed(string id, double? pnl, int daysAgo) { var o = Position(Now.AddDays(-30)); return o with { Position = o.Position with { PositionId = id, Status = "CLOSED", ExitAt = Now.AddDays(-daysAgo), RealizedPnl = pnl } }; }
-        var book = new PaperBook { Closed = new() { Closed("gana", 80, 5), Closed("vieja", -200, 45), Closed("sin", null, 2), Closed("sin-vieja", null, 40) } };
+        var book = new PaperBook { Broker = "ibkr-paper", Closed = new() { Closed("gana", 80, 5), Closed("vieja", -200, 45), Closed("sin", null, 2), Closed("sin-vieja", null, 40) } };
         var r = PaperAccount.Results(book, Now);
         Assert.Equal((-120, 2, false), (r.RealizedUsd, r.RealizedCloses, r.Complete)); Assert.Equal(726.4, r.ReservedUsd); Assert.Equal(new[] { "sin", "sin-vieja" }, r.Reserves.Select(x => x.PositionId));
         Assert.Equal((80, 363.2, -283.2), (r.MonthRealizedUsd, r.MonthReservedUsd, r.MonthCountedUsd));

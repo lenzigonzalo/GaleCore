@@ -26,7 +26,7 @@ public sealed class TradePaperCondorTests : IDisposable
 
     private sealed class Market(Clock clock) : TradeMarket(null!, null!, null!, null!)
     {
-        public bool Closing, Missing; public double Shock;
+        public bool Closing, Missing, Broken, Quoted; public double Shock;
         public override Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
         {
             // Vende al bid y compra al ask: al abrir da 1,48; al cerrar, 1,70.
@@ -34,8 +34,10 @@ public sealed class TradePaperCondorTests : IDisposable
             var rows = Closing ? new List<OptionRow> { R(705, "P", 4.79, 4.82), R(700, "P", 4.18, 4.21), R(763, "C", 3.16, 3.19), R(768, "C", 2.13, 2.16) }
                 : new List<OptionRow> { R(705, "P", 4.57, 4.60), R(700, "P", 4.04, 4.07), R(763, "C", 3.20, 3.23), R(768, "C", 2.19, 2.22) };
             if (Shock != 0) rows = rows.Select(r => r.Strike == 705 ? r with { Bid = r.Bid + Shock, Ask = r.Ask + Shock } : r).ToList();   // el put vendido se encarece
+            if (Broken) rows = rows.Select(r => r with { Vega = double.NaN }).ToList();
+            if (Quoted) rows = rows.Concat(rows.Select(r => r with { Type = r.Type == "P" ? "C" : "P" })).Select(r => r with { Theta = -0.1, Vega = 0.5, Occ = $"{r.Strike}{r.Type}", BidSize = 10, AskSize = 12, QuotedAt = clock.At.AddSeconds(-3) }).ToList();
             if (Missing) rows.RemoveAll(r => r.Strike == 768);
-            return Task.FromResult(new TradeChain(new ExpirySummary(expiration, 39, 737, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), 736.72, clock.At, rows, null, null, null, new()));
+            return Task.FromResult(new TradeChain(new ExpirySummary(expiration, 39, 737, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), 736.72, clock.At, rows, null, null, null, new()) { SpotQuote = Quoted ? new(736.71, 736.73, 300, 400, clock.At.AddSeconds(-1)) : null });
         }
     }
 
@@ -54,13 +56,13 @@ public sealed class TradePaperCondorTests : IDisposable
     private sealed class Bridge : HttpMessageHandler, IHttpClientFactory
     {
         /// <summary>Late: ejecuta sin comisiones. Silent: la recibe y no contesta qué pasó. Lost: la ejecuta y se corta la respuesta.</summary>
-        public bool Late, Silent, Cancelled, Lost, Down; public int Sent; private string? Last; public object[] Held = Array.Empty<object>(); public string? FilledLate, Refused; public double Corrected;
+        public bool NoNet, Estimated, Late, Silent, Cancelled, Lost, Down; public int Sent; private string? Last; public object[] Held = Array.Empty<object>(); public string? FilledLate, Refused; public double Corrected;
         public HttpClient CreateClient(string name) => new(this, false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage q, CancellationToken ct)
         {
             string path = q.RequestUri!.AbsolutePath; object body;
             if (Down && path.StartsWith("/orders")) throw new HttpRequestException("sin puente");
-            object Done(bool closing) => new { state = "filled", credit = closing ? -1.70 : 1.49, estimated = false, received = true, fills = (closing ? CloseFills : OpenFills).Select(f => (Late ? f with { Commission = null } : f) is var x && Corrected != 0 && f.ExecId == "0003.01" ? x with { Price = x.Price + Corrected } : x) };
+            object Done(bool closing) => new { state = "filled", credit = NoNet && closing ? (double?)null : Estimated && !closing ? 1.45 : closing ? -1.70 : 1.49, estimated = Estimated && !closing, received = true, fills = (closing ? CloseFills : OpenFills).Select(f => (Late ? f with { Commission = null } : f) is var x && Corrected != 0 && f.ExecId == "0003.01" ? x with { Price = x.Price + Corrected } : x) };
             if (path == "/status") body = new { ready = true, detail = "Conectado", link = "conectado" };
             else if (path == "/account") body = new { known = true, legs = Held, shares = 0, orders = Array.Empty<string>() };
             else if (q.Method == HttpMethod.Post && path == "/orders")
@@ -184,7 +186,7 @@ public sealed class TradePaperCondorTests : IDisposable
         Assert.Equal(clock.At.AddSeconds(10), c.NextWake(clock.At));   // sin posición ni ciclo, igual vuelve a pedirla
         bridge.Late = false; clock.At = clock.At.AddSeconds(10); await c.RunAsync(false, null, default); await c.RunAsync(false, null, default); await c.RunAsync(false, null, default); b = await Book(c);
         Assert.Equal((-27.21, true), (b.Closed.Single().Position.RealizedPnl!.Value, b.Closed.Single().Costs.Final));
-        Assert.Equal(-27.21, (await c.ViewAsync(default)).Realized); Assert.Null(c.NextWake(clock.At));
+        Assert.Equal(-27.21, (await c.ViewAsync(default)).Realized); Assert.Equal(Utc(21, 15, 0), c.NextWake(clock.At));   // sólo queda el repaso del día
     }
 
     [Fact]
@@ -297,6 +299,102 @@ public sealed class TradePaperCondorTests : IDisposable
         Assert.Null(PaperCycle.PossibleRisk(b with { Blocked = new("parcial", "x", b.Open.Position.EntryAt) { Order = o } })); Assert.Equal(357.2, PaperCycle.PossibleRisk(new PaperBook { Pending = o }));
     }
 
+    // ── Lo que podía quedar en un estado falso ──
+    [Fact]
+    public async Task Un_borrador_de_entrada_no_reemplaza_al_cierre_preparado()
+    {
+        var (c, clock, _, _) = await Held(); await c.CloseNowAsync((await Book(c)).Open!.Position.PositionId, default); var exit = (await Book(c)).Ticket!;
+        Assert.Contains("cierre preparado", (await Assert.ThrowsAsync<PracticeException>(() => Prepare(c))).Message); Assert.Equal(exit.Id, (await Book(c)).Ticket!.Id);
+    }
+
+    [Fact]
+    public async Task Un_cierre_sin_precio_del_combo_toma_el_de_sus_cuatro_patas()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock); var c = Cycle(new Bridge { NoNet = true }, market, clock); var p = (await Full(c, clock, market)).Closed.Single();
+        Assert.Equal((1.70, -27.21, true), (p.Position.ExitDebit!.Value, p.Position.RealizedPnl!.Value, p.Costs.Final));
+    }
+
+    [Fact]
+    public async Task Una_entrada_estimada_deja_de_serlo_si_llegaron_las_cuatro_patas()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock); var c = Cycle(new Bridge { Estimated = true }, market, clock); PaperPosition? open = null; var b = await Full(c, clock, market, x => open = x.Open);
+        Assert.Null(open!.EstimatedEntry); Assert.Equal((1.49, 356.20), (open.Position.EntryCredit, open.Position.MaxRisk)); Assert.Equal(-27.21, b.Closed.Single().Position.RealizedPnl);
+    }
+
+    [Fact]
+    public async Task Una_correccion_despues_del_resultado_definitivo_se_ve_en_el_repaso_del_dia_y_se_hace_una_vez()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock); var bridge = new Bridge(); var c = Cycle(bridge, market, clock); var b = await Full(c, clock, market); Assert.True(b.Closed.Single().Costs.Final);
+        Assert.Equal(Utc(21, 15, 0), c.NextWake(clock.At)); bridge.Corrected = 0.01;
+        bridge.Down = true; clock.At = Utc(21, 15, 0); await c.RunAsync(false, null, default); Assert.Equal(clock.At.AddMinutes(5), c.NextWake(clock.At));   // sin puente no vale como repaso
+        bridge.Down = false; clock.At = Utc(21, 20, 0); await c.RunAsync(false, null, default); var p = (await Book(c)).Closed.Single();
+        Assert.Equal((1.50, -26.21), (p.Position.EntryCredit, p.Position.RealizedPnl!.Value)); Assert.Null(c.NextWake(clock.At)); Assert.Contains(c.Events(), e => e.Title.Contains("IBKR corrigió"));
+    }
+
+    [Fact]
+    public async Task Una_comision_que_quedo_en_el_puente_con_la_API_apagada_se_recupera_al_dia_siguiente()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock); var bridge = new Bridge { Late = true }; var c = Cycle(bridge, market, clock); await Full(c, clock, market); c.Dispose(); _cycles.Remove(c);
+        bridge.Late = false; clock.At = Utc(21, 0, 0).AddDays(1); c = Cycle(bridge, market, clock); Assert.NotNull(c.NextWake(clock.At)); await c.RunAsync(false, null, default);
+        Assert.Equal((-27.21, true), ((await Book(c)).Closed.Single().Position.RealizedPnl!.Value, (await Book(c)).Closed.Single().Costs.Final)); Assert.Null(c.NextWake(clock.At));
+    }
+
+    [Fact]
+    public async Task Simulado_e_IBKR_no_se_suman_en_lo_realizado_y_el_freno_no_cambia()
+    {
+        var b = (await Replay()).Reloaded; var sim = b.Closed.Single() with { Broker = SimulatedBroker.Id }; sim = sim with { Position = sim.Position with { PositionId = "sim", RealizedPnl = 80 } };
+        var r = PaperAccount.Results(b with { Closed = b.Closed.Append(sim).ToList() }, Utc(16, 0, 0));
+        Assert.Equal((-27.21, 1, 52.79), (r.RealizedUsd, r.RealizedCloses, r.MonthCountedUsd)); Assert.Equal(new[] { ("ibkr-paper", -27.21), ("simulado", 80d) }, r.ByBroker.Select(x => (x.Broker, x.RealizedUsd)));
+        // Cambiar de destino no deja sin pedir una comisión de IBKR.
+        var owed = b.Closed.Single(); owed = owed with { Exit = owed.Exit! with { Fills = new() } }; Assert.Equal(Utc(15, 54, 10), PaperCycle.NextWake(new PaperBook { Broker = SimulatedBroker.Id, Closed = new() { owed } }, Utc(15, 54, 0), Utc(15, 54, 0)));
+    }
+
+    [Fact]
+    public async Task Un_registro_que_falla_no_impide_abrir_ni_cerrar()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock) { Broken = true }; Assert.Equal(-27.21, (await Full(Cycle(new Bridge(), market, clock), clock, market)).Closed.Single().Position.RealizedPnl);
+    }
+
+    [Fact]
+    public async Task Un_cierre_mas_caro_que_el_ancho_se_avisa_y_no_se_esconde()
+    {
+        var (c, clock, market, _) = await Held(); market.Shock = 6; clock.At = clock.At.AddMinutes(1); await c.CloseNowAsync((await Book(c)).Open!.Position.PositionId, default); var v = await c.ViewAsync(default);
+        Assert.Contains("(5.00)", v.TicketState!.Warning!.Replace(',', '.')); Assert.True(v.TicketState.CanConfirm); Assert.Contains(v.Events, e => e.Title.Contains("paga de más"));
+    }
+
+    [Fact]
+    public async Task El_registro_une_preparacion_orden_ejecucion_y_costos_con_lo_que_falta_y_su_motivo()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock) { Quoted = true }; var bridge = new Bridge { Late = true }; var c = Cycle(bridge, market, clock); var b = await Full(c, clock, market);
+        bridge.Late = false; for (int i = 0; i < 2; i++) { clock.At = clock.At.AddSeconds(10); await c.RunAsync(false, null, default); } var x = Rows(); var p = b.Closed.Single();
+        Assert.Equal(new[] { "decidir", "enviar", "ejecutar", "abrir", "preparar cierre", "cerrar", "ejecutar", "costos", "costos" }, x.Select(r => r.Moment)); Assert.All(x, r => Assert.Equal(2, r.V));
+        Assert.Equal(x[0].TicketId, x[1].TicketId); Assert.Equal(x[4].TicketId, x[5].TicketId); Assert.Equal((p.Entry!.Ref, p.Exit!.Ref), (x[1].OrderRef, x[5].OrderRef)); Assert.Equal(p.Position.PositionId, x[5].PositionId);
+        Assert.Equal((1.48, 1.48, "completa", 736.71), (x[1].Limit!.Value, x[1].NetAtMarket!.Value, x[1].Quality!.State, x[1].Spy!.Bid)); Assert.Equal((-1.70, -1.70), (x[5].Limit!.Value, x[5].NetAtMarket!.Value)); Assert.True(x[5].Mid > x[5].NetAtMarket);
+        Assert.Equal(new[] { "SELL", "BUY", "SELL", "BUY" }, x[5].Legs.Select(l => l.Side)); Assert.All(x[5].Legs, l => Assert.True(l is { Bid: not null, Iv: not null, Vega: not null, AskSize: 12, Occ: not null, QuotedAt: not null })); Assert.Equal(4, x[5].Pairs.Count); Assert.Equal(3, x[5].Quality!.OldestQuoteSeconds);
+        Assert.Equal((-1.70, false, 4), (x[6].Execution!.Net!.Value, x[6].Execution!.Final, x[6].Execution!.Fills.Count)); Assert.Empty(x[6].Legs); Assert.Equal("sin_lectura", x[6].Quality!.State); Assert.All(x.Skip(7), r => Assert.True(r.Execution!.Final));
+    }
+
+    [Fact]
+    public async Task El_registro_separa_fechas_condicion_y_ejecucion_y_no_inventa_vinculos()
+    {
+        var clock = new Clock(Utc(15, 39, 33)); var market = new Market(clock) { Quoted = true }; await Full(Cycle(new Bridge(), market, clock), clock, market); var x = Rows(); var d = x[0].Dates!;
+        Assert.Equal((null, "2027-01-15", "paper.salida_21_dte", "2027-01-15", "metodologia", null), (d.Chosen, d.MethodLimit, d.Rule, d.Planned, d.PlannedReason, d.ExecutedAt)); Assert.NotNull(d.RuleVersion);
+        Assert.All(x.SelectMany(r => r.Legs), l => Assert.Equal(("2027-02-05", 1d, 100d), (l.Expiration, l.Quantity, l.Multiplier)));
+        var watch = x.Single(r => r.Moment == "abrir").Signals!; Assert.Equal((null, false, false), (watch.UnderlyingTouched, watch.ConditionMet, watch.Executed));
+        var sent = x.Single(r => r.Moment == "cerrar"); Assert.Equal((null, "MANUAL", false), (sent.Signals!.ConditionMet, sent.Signals.Condition, sent.Signals.Executed)); Assert.Null(sent.Links!.ResultId);
+        var done = x.Last(r => r.Moment == "ejecutar"); Assert.True(done.Signals!.Executed); Assert.Equal(done.Execution!.ExecutedAt, done.Dates!.ExecutedAt); Assert.Equal(done.PositionId, done.Links!.ResultId);
+        Assert.All(x, r => Assert.Equal((null, null, null, null, null), (r.Links!.ResearchId, r.Links.HypothesisId, r.Links.DecisionId, r.Links.Owner, r.Links.MandateId)));
+    }
+
+    [Fact]
+    public async Task Con_una_pata_sin_precio_el_seguimiento_queda_con_null_y_motivo()
+    {
+        var (c, clock, market, _) = await Held(); market.Missing = true; clock.At = clock.At.AddMinutes(5); await c.RunAsync(false, null, default); var r = Rows()[^1];
+        Assert.Equal("seguimiento", r.Moment); Assert.Null(r.NetAtMarket); Assert.Null(r.Pnl); Assert.Null(r.Spy); Assert.Null(r.Legs.Single(l => l.Strike == 768).Bid); Assert.Contains("768C: sin cotización", r.Quality!.Missing); Assert.Contains(r.Quality.Missing, m => m.StartsWith("spy"));
+    }
+
+    private List<PaperEvidence> Rows() => File.ReadAllLines(Path.Combine(_dir, "paper", "evidence.jsonl")).Select(l => JsonSerializer.Deserialize<PaperEvidence>(l, TradeFiles.Json)!).ToList();
+
     // ── La API y el puente verdaderos, por red, con un IBKR de mentira ──
     private sealed class Net : IHttpClientFactory { public HttpClient CreateClient(string name) => new(); }
     private sealed class BridgeFactAttribute : FactAttribute
@@ -325,7 +423,7 @@ public sealed class TradePaperCondorTests : IDisposable
             market.Closing = true; clock.At = Utc(15, 53, 2); await c.CloseNowAsync(open.Position.PositionId, default); clock.At = Utc(15, 53, 46); await c.ConfirmAsync((await Book(c)).Ticket!.Id, default);
             var shut = (await Until(b => b.Closed.Count == 1)).Book.Closed.Single(); Assert.Equal(1.70, shut.Position.ExitDebit);
             var end = (await Until(b => b.Closed.Single().Costs.Final)).Book.Closed.Single(); Assert.Equal((-27.21, 6.21), (end.Position.RealizedPnl!.Value, end.Costs.TotalUsd));
-            Assert.Null(c.NextWake(clock.At)); Assert.Equal("igual", (await c.ViewAsync(default)).Account?.State ?? "igual");
+            Assert.Equal(Utc(21, 15, 0), c.NextWake(clock.At)); Assert.Equal("igual", (await c.ViewAsync(default)).Account?.State ?? "igual");
         }
         finally { process.StandardInput.Close(); if (!process.WaitForExit(5000)) process.Kill(); }
     }
@@ -348,6 +446,6 @@ public sealed class TradePaperCondorTests : IDisposable
     public async Task Queda_lo_que_cotizaba_cada_pata_al_decidir_abrir_y_cerrar()
     {
         await Replay(); var rows = File.ReadAllLines(Path.Combine(_dir, "paper", "evidence.jsonl")).Select(l => JsonSerializer.Deserialize<PaperEvidence>(l, TradeFiles.Json)!).ToList();
-        Assert.Equal(new[] { "decidir", "enviar", "abrir", "cerrar" }, rows.Select(r => r.Moment)); Assert.All(rows, r => { Assert.Equal(4, r.Legs.Count); Assert.All(r.Legs, l => { Assert.NotNull(l.Bid); Assert.NotNull(l.Ask); Assert.NotNull(l.Iv); }); });
+        Assert.Equal(new[] { "decidir", "enviar", "ejecutar", "abrir", "preparar cierre", "cerrar", "ejecutar" }, rows.Select(r => r.Moment)); Assert.All(rows.Where(r => r.Moment != "ejecutar"), r => { Assert.Equal(4, r.Legs.Count); Assert.All(r.Legs, l => { Assert.NotNull(l.Bid); Assert.NotNull(l.Ask); Assert.NotNull(l.Iv); }); });
     }
 }
