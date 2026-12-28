@@ -21,7 +21,8 @@ Contestá en este orden, corto, y empezá por el veredicto en una línea:
 3. **Qué cambió** desde su última decisión, o en las últimas ruedas si no hay ninguna.
 4. **Lo que va en contra,** aunque no lo pida: la evidencia que contradice, los pocos casos, el evento que cae adentro.
 5. **Costo y riesgo,** sólo si hay algo para mirar: pérdida máxima en USD con costos, si entra en el tope del piloto y en
-   su mandato (si está `sin definir`, decilo), qué se cobra o paga y dónde empieza a perder.
+   su mandato (si está `sin definir`, decilo), qué se cobra o paga y dónde empieza a perder. El precio
+   va ejecutable junto al medio, la horquilla y la hora de `cotizacion`; sin dato, decilo (null no es cero).
 6. **Cuándo revisarlo:** un hecho o una fecha que se pueda comprobar.
 
 Lo que no se puede decir:
