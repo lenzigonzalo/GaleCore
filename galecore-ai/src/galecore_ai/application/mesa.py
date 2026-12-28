@@ -7,6 +7,7 @@ respondió sale en `falta` con su motivo: nunca como cero ni como «no hay». Re
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -184,10 +185,9 @@ async def _chains(invoke: Callable[[str, dict], Awaitable[Any]], rows: list | No
     memoria de la comparación. Si no responde, las estructuras quedan sin hora y lo dicen."""
     out: dict[str, dict] = {}
     for expiration in {e for r in rows or [] if (e := (r.get("view") or {}).get("expiration"))}:
-        try:
+        result = None
+        with contextlib.suppress(Exception):  # la hora es un agregado: nunca voltea la mesa
             result = await invoke("trade.chain", {"expiration": expiration})
-        except Exception:  # noqa: BLE001 - la hora es un agregado: nunca voltea la mesa
-            continue
-        if result.ok and result.data:
+        if result and result.ok and result.data:
             out[expiration] = result.data
     return out

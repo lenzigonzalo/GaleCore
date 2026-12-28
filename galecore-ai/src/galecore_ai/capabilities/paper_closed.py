@@ -45,5 +45,5 @@ def project(data: Any) -> dict:
     """Sin el libro en la respuesta es un error, nunca «no hay operaciones»."""
     book = data.get("book") if isinstance(data, dict) else None
     if not isinstance(book, dict) or not isinstance(book.get("closed"), list):
-        raise ValueError("la respuesta de GaleCore no trae el libro Paper")
+        raise TypeError("la respuesta de GaleCore no trae el libro Paper")
     return {"que_es": _WHAT_IT_IS, "cerradas": [_closed(c) for c in book["closed"]]}
