@@ -65,7 +65,7 @@ planteos:
   - id: pesos
     para: plan
     activos: [pesos]
-    usa: [argentina.pesos_plan, argentina.series, argentina.a3_indices]
+    usa: [argentina.pesos_plan, account.pesos_plans, argentina.series, argentina.a3_indices]
     vigila: date
     cuando_sirve: cobré el sueldo o el aguinaldo y no sé qué hacer con los pesos; es Argentina, no SPY ni Paper
   - id: argentina

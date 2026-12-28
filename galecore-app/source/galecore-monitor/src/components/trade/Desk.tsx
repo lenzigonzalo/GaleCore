@@ -6,7 +6,9 @@ import { tradeError } from '../../api/trade';
 import type { Decision, DecisionKind, Layers } from '../../api/desk';
 import { HelpTip } from '../common/HelpTip';
 import { crossing, DeskChart, DeskLeg, DeskView, Horizon } from './DeskChart';
-import { DecideForm, Save } from './DeskDecide';
+import { DecideForm, DIRECTION, Save } from './DeskDecide';
+import type { ChatRef } from '../lab/chatRefs';
+import type { ChatOrigin } from '../../api/hilo';
 import { DeskImpact } from './DeskImpact';
 import { DayMark, layerOptions } from './layers';
 import { clock, compact, day, num, tone, usd } from './format';
@@ -66,7 +68,8 @@ export interface DeskPlan { day: number; sessions: number[]; heldDays: number | 
 
 /** Sólo en vivo: las capas, el registro de decisiones y el borrador que se retoma. */
 export interface DeskLive { layers: Layers | null; layersError: string; operations: DayMark[]; waits: DayMark[] | null; decisions?: Decision[]; resume: { sequence: number; decision: Decision } | null; canDecide: boolean;
-  decide: (kind: DecisionKind, fields: Parameters<Save>[1], context: { structure: string; view: StructureView | null; rows: ComparisonRow[]; expiration: string; dataAt: string | null }) => Promise<unknown>; ask?: (text: string) => void }
+  decide: (kind: DecisionKind, fields: Parameters<Save>[1], context: { structure: string; view: StructureView | null; rows: ComparisonRow[]; expiration: string; dataAt: string | null }) => Promise<unknown>; ask?: (text: string, refs?: ChatRef[]) => void;
+  /** Las ideas en curso. */ theses?: Decision[]; /** Abrir el chat del que salió una decisión. */ onOrigin?: (o: ChatOrigin) => void; /** Una rueda pedida desde otra sección. */ goTo?: { date: string; sequence: number; /** Último pedido atendido: volver de Práctica no lo repite. */ seen: React.MutableRefObject<number> } }
 /** Lo que recibe el paso siguiente al armado. */
 export interface ReviewContext { rows: ComparisonRow[]; exitDays: number | null; exits: ReturnType<typeof exitsOf> | null; dataAt: string | null; draft: Decision | null }
 /** La idea en vivo sobrevive a cambiar de pestaña; sólo en memoria. */
@@ -94,6 +97,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
   const [chain, setChain] = useState<TradeChain | null>(null), [rows, setRows] = useState<ComparisonRow[] | null>(null), [error, setError] = useState('');
   const [selected, setSelected] = useState(practice ? '' : idea?.selected ?? 'iron_condor');
   const [draft, setDraft] = useState<Leg[] | null>(idea?.draft ?? null), [custom, setCustom] = useState<StructureView | null>(null), [building, setBuilding] = useState(false), [buildError, setBuildError] = useState('');
+  const [pin, setPin] = useState<string | null>(null), [missingDay, setMissingDay] = useState('');
   const [reviewing, setReviewing] = useState(false), [deciding, setDeciding] = useState<Exclude<DecisionKind, 'borrador'> | null>(null), [resumed, setResumed] = useState<Decision | null>(null), wants0 = useRef<Decision | null>(null);
   const asked = useRef(0), built = useRef(0), timer = useRef(0), held = useRef(false); held.current = reviewing;
   const clear = useCallback(() => { built.current++; window.clearTimeout(timer.current); setDraft(null); setCustom(null); setBuilding(false); setBuildError(''); setReviewing(false); setDeciding(null); setResumed(null); }, []);
@@ -137,6 +141,15 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
     clear(); wants0.current = resume.decision; if (resume.decision.plan) setExitAt(Math.floor(Date.parse(resume.decision.plan.exitOn) / 86_400_000)); setPicked(e.label);
     if (e.label === label && chain && rows) restore(chain, rows);
   }, [resume?.sequence]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Abrir una rueda desde el chat o el calendario: el período se agranda lo necesario; si no está en la historia, se dice.
+  const goTo = desk?.goTo;
+  useEffect(() => {
+    if (!goTo || goTo.seen.current === goTo.sequence) return; goTo.seen.current = goTo.sequence; const i = state.prices.findIndex(b => b.t === goTo.date);
+    if (i < 0) { setMissingDay(`El ${day(goTo.date, true)} no está en las ruedas del gráfico.`); return; }
+    const back = state.prices.length - i, range = [21, 63, 126, 252].find(r => r >= back);
+    if (!range) { setMissingDay(`El ${day(goTo.date, true)} es anterior al último año.`); return; }
+    setMissingDay(''); setUi(u => ({ ...u, view: 'precio', range: Math.max(u.range, range) })); setPin(goTo.date);
+  }, [goTo?.sequence]); // eslint-disable-line react-hooks/exhaustive-deps
   const first = useRef(state.generatedAt);
   useEffect(() => { if (first.current === state.generatedAt) return; first.current = state.generatedAt; if (live && state.marketPhase === 'abierto') load(wanted, false); }, [state.generatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -194,6 +207,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
 
   return <div className="dk">
     <section className="dk-left" aria-label="Gráfico">
+      {missingDay && <p className="dk-warn" role="status">{missingDay} <Button compact onClick={() => setMissingDay('')}>Cerrar</Button></p>}
       <div className="dk-bar"><div role="group" aria-label="Vista">{([['precio', 'Precio'], ['volatilidad', 'Volatilidad'], ['payoff', 'Payoff'], ['escenarios', 'Escenarios'], ...(desk ? [['impacto', 'Antes y después']] as const : [])] as const).map(([v, t]) => <button key={v} type="button" aria-pressed={shownView === v} onClick={() => setUi({ ...ui, view: v })}>{t}</button>)}</div>
         {shownView === 'precio' && <><div role="group" aria-label="Período">{([[21, '1M'], [63, '3M'], [126, '6M'], [252, '1A']] as const).map(([v, t]) => <button key={v} type="button" aria-pressed={ui.range === v} onClick={() => setUi({ ...ui, range: v })}>{t}</button>)}</div>
           <select aria-label="Capa" value={layer} onChange={e => setUi({ ...ui, layer: e.target.value })}><option value="">Sin capa</option>{options.map(o => <option key={o.id} value={o.id} disabled={!!o.missing}>{o.name}{o.missing ? ` · ${o.missing}` : ''}</option>)}</select>
@@ -203,7 +217,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
           {live && implied != null && <span className="dk-tip">±{num(implied, 1)} %<HelpTip term="Rango implícito"><p>Hasta el {day(horizon!.label)}, {dte} días. Es el precio medio del straddle{e0?.atmStrike ? ` de ${strike(e0.atmStrike)}` : ' ATM'} dividido por SPY{e0?.atmIv ? `, con volatilidad ${num(e0.atmIv, 1)} %` : ''}. Cadena de las {read} ARG.</p><p>En el medio del plazo se reparte con la raíz del tiempo. Es lo que se paga hoy, no un pronóstico.</p></HelpTip></span>}</>}
         {plans && wanted && shownView !== 'volatilidad' && <span className="dk-exit">{shownView !== 'precio' && crossed.map(e => <i key={e.text} className={e.inside ? 'in' : ''} title={e.inside ? 'Antes de salir' : 'Después de salir'}>{e.text}</i>)}
           <label>Salida<select value={exitDays == null ? '' : String(exitDays)} disabled={!!focus || reviewing} onChange={e => pickExit(Number(e.target.value))}>{exitDays == null && <option value="">Elegir</option>}{(focus || !practice) && exitDays != null && !sessions.includes(exitDays) && exitDays !== dte && <option value={exitDays}>{exitDays <= 0 ? 'Cumplida' : `${exitDays} d`}</option>}{sessions.map((d, i) => d < dte && <option key={d} value={d}>{i + 1} {i ? 'ruedas' : 'rueda'} · {d} d</option>)}<option value={dte}>Al vencer · {dte} d</option></select></label></span>}</div>
-      {shownView === 'impacto' && desk ? <div className="dk-chart">{focus ? <p className="dk-empty">Hay una operación en marcha: no se suma otra. Su efecto está en Ver capital.</p> : <DeskImpact view={building ? null : view} legs={legs.map(plan)} exitDays={exitDays} expiration={label} onAsk={desk.ask}/>}</div> : <DeskChart view={shownView} layer={layer} series={series} past={desk?.layers?.pastEvents ?? []} marks={layer === 'operaciones' ? desk?.operations ?? [] : layer === 'esperas' ? desk?.waits ?? [] : []} notes={[...(desk?.operations ?? []), ...(desk?.waits ?? [])]} decisions={desk?.decisions} onAsk={desk?.ask} exitDays={exitDays} sessions={sessions} outcome={outcome} outcomeError={outcomeError} onExit={plans && !focus && !reviewing ? pickExit : undefined} state={state} price={price} range={ui.range} chain={chain} structure={focus ? running : building ? null : view} legs={legs} horizon={horizon} onMove={focus || reviewing || !chain ? undefined : move}/>}
+      {shownView === 'impacto' && desk ? <div className="dk-chart">{focus ? <p className="dk-empty">Hay una operación en marcha: no se suma otra. Su efecto está en Ver capital.</p> : <DeskImpact view={building ? null : view} legs={legs.map(plan)} exitDays={exitDays} expiration={label} onAsk={desk.ask}/>}</div> : <DeskChart view={shownView} layer={layer} series={series} past={desk?.layers?.pastEvents ?? []} marks={layer === 'operaciones' ? desk?.operations ?? [] : layer === 'esperas' ? desk?.waits ?? [] : []} notes={[...(desk?.operations ?? []), ...(desk?.waits ?? [])]} decisions={desk?.decisions} onAsk={desk?.ask} onOrigin={desk?.onOrigin} news={!!desk} pin={pin} onPin={setPin} exitDays={exitDays} sessions={sessions} outcome={outcome} outcomeError={outcomeError} onExit={plans && !focus && !reviewing ? pickExit : undefined} state={state} price={price} range={ui.range} chain={chain} structure={focus ? running : building ? null : view} legs={legs} horizon={horizon} onMove={focus || reviewing || !chain ? undefined : move}/>}
     </section>
     <aside className="dk-panel" aria-label={focus ? 'Operación en marcha' : 'Armado'}>
       <div className="dk-scroll">{top}
@@ -211,7 +225,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
           <table className={'dk-table dk-pick' + (reviewing ? ' held' : '')}><thead><tr><th><select aria-label="Vencimiento" value={label} disabled={reviewing} onChange={e => setPicked(e.target.value)}>{choices.map(c => <option key={c.label} value={c.label}>{live ? `${day(c.label)} · ` : ''}{c.dte}d</option>)}</select></th><th>Strikes</th><th>Prima</th><th>Riesgo</th><th>Δ</th><th>Θ</th></tr></thead>
             <tbody>{rows?.map(r => { const on = r === row, v = on && draft ? custom : r.view, pick = () => { if (reviewing || (on && !free)) return; clear(); setSelected(on ? '' : r.view.structure); }, loss = v ? v.maxLoss + v.costs : null; return <tr key={r.view.structure} tabIndex={0} aria-selected={on} onClick={pick} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }}>
               <td>{deskName(r.view.structure)}</td><td>{strikesOf(on ? legs : r.view.legs)}</td><td>{num(v?.credit, 2, true)}</td><td className={loss != null && loss > limits.maxLossUsd ? 'neg' : ''}>{num(loss, 0)}</td><td>{num(v?.greeks?.delta, 1)}</td><td>{num(v?.greeks?.thetaPerDay, 1)}</td></tr>; })}</tbody></table>
-          {error ? <p className="dk-warn" role="alert">{error} <Button compact onClick={() => load(wanted, true)}>Reintentar</Button></p> : !rows ? <div className="skeleton dk-wait" role="status" aria-label="Leyendo la cadena"/> : rows.length === 0 && <p className="dk-warn">Ninguna estructura tiene todas sus patas cotizadas.</p>}
+          {error ? <p className="dk-warn" role="alert">{error} <Button compact onClick={() => load(wanted, true)}>Reintentar</Button></p> : !wanted ? <p className="dk-warn" role="status">Sin vencimientos de opciones: no llegó la cadena.</p> : !rows ? <div className="skeleton dk-wait" role="status" aria-label="Leyendo la cadena"/> : rows.length === 0 && <p className="dk-warn">Ninguna estructura tiene todas sus patas cotizadas.</p>}
           {row && <div className={building ? 'dk-busy' : ''} aria-busy={building}>
             <div className="dk-big"><Fig label={(view?.credit ?? 0) >= 0 ? 'Cobrás' : 'Pagás'} value={view ? usd(Math.abs(view.credit) * 100) : '—'}/><Fig label="Máx. pérdida" value={risk == null ? '—' : num(-risk, 0)} cls="neg"/><Fig label="Máx. ganancia" value={num(gain, 0)} cls="pos"/></div>
             <LegsTable legs={legs} chain={chain} quoted={view?.legs} onStep={reviewing ? undefined : step}/>
@@ -220,7 +234,7 @@ export function Desk({ state, source, price, limits, focus, top, bottom, blocked
               {draft ? <div className="dk-edited"><button type="button" disabled={reviewing} onClick={clear}>Restablecer strikes</button><span>Sin histórico comparable</span></div>
                 : <><Fig label="Prom. a vto." value={num(history?.averageUsd, 0, true)} cls={tone(history?.averageUsd)}/><Fig label="Peor 10 %" value={num(history?.worstTenthUsd, 0)}/><Fig label="Aciertos a vto." value={history ? `${num(history.winShare, 0)} %` : '—'}/><Fig label="Ventanas" value={num(history?.independent, 0)}/></>}</div></div>}
         </>}{bottom}</div>
-      {deciding && desk ? <div className="dk-actions"><DecideForm key={deciding} kind={deciding} back={() => setDeciding(null)} onSave={(kind, fields) => desk.decide(kind, fields, context)}/></div>
+      {deciding && desk ? <div className="dk-actions"><DecideForm key={deciding} kind={deciding} alive={desk.theses?.find(t => t.direction === (DIRECTION[context.structure] ?? ''))} back={() => setDeciding(null)} onSave={(kind, fields) => desk.decide(kind, fields, context)}/></div>
         : focus ? focus.actions && <div className="dk-actions">{focus.actions}{desk?.canDecide && focus.reviewable && <Button onClick={() => setDeciding('revisar')}>Revisar posición</Button>}</div> : passing ? <form className="dk-actions dk-nogo" onSubmit={e => { e.preventDefault(); if (!practice!.busy) practice!.onPass!(note, dte, exitDays ?? undefined).then(ok => { if (ok) setNote(''); }); }}>
         <input aria-label="Motivo del pase" placeholder="Motivo del pase" maxLength={600} value={note} onChange={e => setNote(e.target.value)}/><Button type="submit" pending={practice!.busy === 'pass'} disabled={!!practice!.busy || !note.trim()}>No operar</Button>
         {practice!.passed && <p role="status" className="dk-foot">Pase registrado.</p>}</form> : row && <div className="dk-actions">{reviewing && view ? <>

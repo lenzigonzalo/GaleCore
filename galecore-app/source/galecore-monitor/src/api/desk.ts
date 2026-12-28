@@ -1,4 +1,5 @@
 import apiClient from './client';
+import type { ChatOrigin } from './hilo';
 import type { Leg, StructureView, TradeEvent } from './trade';
 
 /** Contratos de `App/Trade/Desk`, `Layers`, `Photos` y `App/Ars`. Todo llega calculado; un null es «no se sabe». */
@@ -13,12 +14,12 @@ export interface Capital {
 export type DecisionKind = 'esperar' | 'descartar' | 'borrador' | 'revisar';
 export interface DecisionPlan { goal: string; invalidation: string; exitOn: string; responsible: string }
 export interface Alternative { structure: string; expiration: string; quantity: number; legs: { side: string; type: string; strike: number; bid: number | null; ask: number | null; delta: number | null }[]; credit: number | null; maxLossUsd: number | null; costsUsd: number | null; chosen: boolean }
-export interface Decision { id: string; thesisId: string; version: number; at: string; dataAt: string | null; session: string | null; account: string; kind: DecisionKind; direction: string; reason: string; reviewIf: string | null; reviewOn: string | null; plan: DecisionPlan | null; alternatives: Alternative[]; spot: number | null }
+export interface Decision { id: string; thesisId: string; version: number; at: string; dataAt: string | null; session: string | null; account: string; kind: DecisionKind; direction: string; reason: string; reviewIf: string | null; reviewOn: string | null; plan: DecisionPlan | null; alternatives: Alternative[]; spot: number | null; /** De qué chat del Lab salió. */ origin?: ChatOrigin | null }
 export interface Continuity { state: 'conciliar' | 'expuesto' | 'borrador' | 'esperando' | 'cambio' | 'cerrada' | 'libre'; title: string | null; detail: string | null; changes: string[]; last: Decision | null; thesisId: string | null }
 export interface AllocationItem { name: string; usd: number; invested: boolean }
 export interface Allocation { totalUsd: number; items: AllocationItem[]; assignedUsd: number; investedUsd: number; unassignedUsd: number; excessUsd: number; problem: string | null }
-export interface DeskInfo { capital: Capital; continuity: Continuity; allocation: Allocation | null; brokenRecords: number }
-export interface DecisionBody { requestId: string; kind: DecisionKind; direction: string; reason: string; reviewIf?: string; reviewOn?: string; plan?: DecisionPlan; alternatives?: Alternative[]; dataAt?: string | null; newThesis?: boolean }
+export interface DeskInfo { capital: Capital; continuity: Continuity; allocation: Allocation | null; brokenRecords: number; /** Las ideas en curso, una por dirección. */ theses?: Decision[] }
+export interface DecisionBody { requestId: string; kind: DecisionKind; direction: string; reason: string; reviewIf?: string; reviewOn?: string; plan?: DecisionPlan; alternatives?: Alternative[]; dataAt?: string | null; newThesis?: boolean; origin?: ChatOrigin | null }
 
 export interface ImpactSide { name: string; quantity: number; cashUsd: number | null; optionsUsd: number | null; sharesUsd: number; billsUsd: number; equityUsd: number | null; delta: number | null; riskUsd: number | null; costsUsd: number; problem: string | null }
 export interface Impact {

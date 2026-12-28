@@ -3,6 +3,7 @@ import { Button } from '../common/Button';
 import { HelpTip } from '../common/HelpTip';
 import { Status, StatusTone } from '../common/Status';
 import { Allocation, AllocationItem, Continuity, deskApi, DeskInfo, requestId } from '../../api/desk';
+import { instrumentKind, InstrumentExposure } from '../../api/instrumentLinks';
 import { tradeError } from '../../api/trade';
 import { deskName, Fig } from './Desk';
 import { clock, day, num, usd } from './format';
@@ -16,20 +17,20 @@ export function parseAmount(text: string): number | null {
 const TONE: Record<Continuity['state'], StatusTone> = { conciliar: 'error', expuesto: 'warning', borrador: 'info', cambio: 'warning', esperando: 'info', cerrada: 'ok', libre: 'off' };
 
 /** Bajo la cabecera: en qué quedaste y cuánto capital del mandato hay. */
-export function CapitalStrip({ info, error, onOpen, onMethod, onResume, onRetry }: { info: DeskInfo | null; error: string; onOpen: () => void; onMethod: () => void; onResume?: () => void; onRetry: () => void }) {
+export function CapitalStrip({ info, error, onOpen, onMethod, onResume, onRetry, real }: { /** Lo que tenés de SPY en la cartera real, todos los brokers. */ real?: InstrumentExposure | null; info: DeskInfo | null; error: string; onOpen: () => void; onMethod: () => void; onResume?: () => void; onRetry: () => void }) {
   if (!info) return <div className="dk-capital">{error ? <><Status tone="warning">Capital sin leer</Status><span>{error}</span><Button compact onClick={onRetry}>Reintentar</Button></> : <span role="status">Leyendo el capital.</span>}</div>;
   const { capital: c, continuity: k } = info;
   return <div className="dk-capital">
     {error && <div className="dk-where"><Status tone="warning">Sin actualizar</Status><span>{error}</span><Button compact onClick={onRetry}>Reintentar</Button></div>}
     {k.title && <div className="dk-where" title={[k.detail, ...k.changes].filter(Boolean).join(' ')}><Status tone={TONE[k.state]}>{k.title}</Status><span>{[...k.changes, k.detail].filter(Boolean).join(' ')}</span>{k.state === 'borrador' && onResume && <Button compact onClick={onResume}>Retomar</Button>}</div>}
-    <div className="dk-capital-figs"><Fig label={c.mandate.example ? 'Capital de ejemplo' : 'Capital asignado'} value={usd(c.mandate.capitalUsd + c.contributedUsd)}/><Fig label="Patrimonio" value={usd(c.equityUsd)}/><Fig label="Libre" value={usd(c.freeUsd)}/><Fig label="Riesgo abierto" value={usd(c.base.openRiskUsd)} sub={c.riskPct == null ? undefined : `${num(c.riskPct, 1)} %`}/></div>
+    <div className="dk-capital-figs"><Fig label={c.mandate.example ? 'Capital de ejemplo' : 'Capital asignado'} value={usd(c.mandate.capitalUsd + c.contributedUsd)}/><Fig label="Valor del mandato" value={usd(c.equityUsd)}/><Fig label="Libre" value={usd(c.freeUsd)}/><Fig label="Riesgo abierto" value={usd(c.base.openRiskUsd)} sub={c.riskPct == null ? undefined : `${num(c.riskPct, 1)} %`}/>{real && <span className="dk-real"><Fig label="SPY en tu cartera real" value={real.rows.length === 0 && real.unavailable?.length ? '—' : usd(real.totalUsd)} sub={real.unavailable?.length ? `sin ${real.unavailable.join(', ')}` : undefined}/></span>}</div>
     <span className="dk-capital-end"><Button compact onClick={onOpen}>Ver capital</Button><Button compact variant="ghost" onClick={onMethod}>Método e historia</Button></span>
   </div>;
 }
 
 function Row({ name, value, note }: { name: string; value: string; note?: string }) { return <tr><td>{name}</td><td className="num">{value}</td><td>{note}</td></tr>; }
 
-export function CapitalPage({ info, limits, onChange }: { info: DeskInfo; limits: { maxLossUsd: number; monthlyLossUsd: number }; onChange: (i: DeskInfo) => void }) {
+export function CapitalPage({ info, limits, onChange, real }: { real?: InstrumentExposure | null; info: DeskInfo; limits: { maxLossUsd: number; monthlyLossUsd: number }; onChange: (i: DeskInfo) => void }) {
   const c = info.capital, m = c.mandate, missing = 'El bróker no lo informó';
   return <div className="dk-page">
     {c.problems.length > 0 && <p className="dk-warn" role="alert">{c.problems.join(' ')}</p>}
@@ -39,7 +40,7 @@ export function CapitalPage({ info, limits, onChange }: { info: DeskInfo; limits
       {c.contributedUsd !== 0 && <Row name="Aportes y retiros" value={usd(c.contributedUsd, 0, true)}/>}
       <Row name="Resultado realizado" value={usd(c.realizedUsd, 2, true)} note={c.realizedUsd == null ? 'Falta el resultado de un cierre' : m.startedAt ? `Desde el ${day(m.startedAt)}` : 'Empieza a contar cuando guardes el mandato'}/>
       <Row name="Resultado abierto" value={usd(c.openPnlUsd, 2, true)} note={c.positions[0]?.problem ?? undefined}/>
-      <Row name="Efectivo" value={usd(c.base.cashUsd, 2)}/><Row name="Opciones, a precio de cierre" value={usd(c.base.optionsUsd, 2, true)}/><Row name="Patrimonio" value={usd(c.equityUsd, 2)}/>
+      <Row name="Efectivo" value={usd(c.base.cashUsd, 2)}/><Row name="Opciones, a precio de cierre" value={usd(c.base.optionsUsd, 2, true)}/><Row name="Valor del mandato" value={usd(c.equityUsd, 2)}/>
     </tbody></table></section>
     <section><h2>Qué puedo usar</h2><table className="ui-table compact"><tbody>
       <Row name="Libre para usar" value={usd(c.freeUsd, 2)} note={m.reserveUsd > 0 ? `Sin la reserva de ${usd(m.reserveUsd)}: ${m.reserveReason}` : c.positions.some(x => x.entryCredit > 0) ? 'Descuenta lo que puede costar cerrar la posición' : 'Sin reserva'}/>
@@ -51,6 +52,9 @@ export function CapitalPage({ info, limits, onChange }: { info: DeskInfo; limits
     </tbody></table></section>
     <section><h2>Qué riesgo tengo</h2>{c.positions.length === 0 ? <p>Sin posiciones abiertas. Tope de pérdida en 30 días: {usd(limits.monthlyLossUsd)}.</p> : <table className="ui-table compact"><thead><tr><th>Posición</th><th className="num">P&L</th><th className="num">Riesgo al abrir</th><th className="num">Todavía podés perder</th><th>Valuada</th></tr></thead>
       <tbody>{c.positions.map(p => <tr key={p.positionId}><td>{deskName(p.structure)} {p.strikes} · {day(p.expiration)}</td><td className="num">{usd(p.pnlUsd, 0, true)}</td><td className="num">{usd(p.riskAtOpenUsd)}</td><td className="num">{usd(p.remainingLossUsd)}</td><td>{p.valuedAt ? `${day(p.valuedAt)} ${clock(p.valuedAt)}` : '—'}</td></tr>)}</tbody></table>}</section>
+    <section><h2>SPY en tu cartera real</h2>{real === undefined ? <p>Leyendo la cartera.</p> : real === null ? <p>No se pudo leer la cartera.</p> : <>{!!real.unavailable?.length && <p role="status"><Status tone="warning">Sin respuesta de {real.unavailable.join(', ')}: falta su parte</Status></p>}{real.rows.length === 0 && real.missing.length === 0 ? <p>{real.unavailable?.length ? 'Sin SPY en las cuentas que respondieron.' : 'Sin SPY en tus cuentas.'}</p> : <table className="ui-table compact"><tbody>
+      {real.rows.map((r, i) => <Row key={i} name={`${r.symbol} · ${instrumentKind(r.broker, r.type).venue}`} value={usd(r.exposureUsd, 0, true)} note={r.method === 'delta' ? 'Por delta' : undefined}/>)}{real.missing.map((r, i) => <Row key={'m' + i} name={r.symbol} value="—" note={r.reason}/>)}
+      <Row name={real.unavailable?.length ? 'Total de lo que respondió' : 'Total'} value={usd(real.totalUsd, 0, true)} note="Aparte del mandato: no se suma a Paper"/></tbody></table>}</>}</section>
     <MandateForm key={m.version} info={info} max={limits.maxLossUsd} onChange={onChange}/>
     {!m.example && <MoveForm onChange={onChange} moves={m.moves}/>}
     <AllocationForm saved={info.allocation} onSaved={a => onChange({ ...info, allocation: a })}/>

@@ -5,6 +5,8 @@ import { Segmented } from '../common/Segmented';
 import { FigureStrip } from '../common/FigureStrip';
 import { DataTable, Column } from '../common/DataTable';
 import { Status } from '../common/Status';
+import { Button } from '../common/Button';
+import { TRADE_SYMBOL } from '../../api/hilo';
 import { HelpTip } from '../common/HelpTip';
 import { OpcionesTastytrade } from '../../pages/Resumen';
 import { Evolucion } from './Evolucion';
@@ -23,7 +25,7 @@ const SCOPES: { value: CarteraScope; label: string }[] = [
 const usd = (n: number | null | undefined) => fmtAmount(n, 'USD');
 const fecha = (iso?: string | null) => iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '';
 
-export function CarteraDetalle(_: { onNavigate: (tab: Tab) => void }) {
+export function CarteraDetalle({ onSymbol }: { onNavigate: (tab: Tab) => void; onSymbol?: (symbol: string) => Promise<void> }) {
   const [scope, setScope] = useState<CarteraScope>('all');
   const [data, setData] = useState<Partial<Record<CarteraScope, Detalle>>>({});
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +69,11 @@ export function CarteraDetalle(_: { onNavigate: (tab: Tab) => void }) {
     {error && !d ? <p className="cd-msg" role="alert">{error}</p>
       : !d ? <p className="cd-msg">Leyendo la cartera…</p>
       : vinculadas.length === 0 ? <p className="cd-msg">Todavía no vinculaste ninguna cuenta. Se conectan en Configuración → Cuentas.</p>
-      : <Contenido d={d} exposicion={exposicion[scope]} actividad={actividad[scope]} opciones={opciones}/>}
+      : <Contenido d={d} exposicion={exposicion[scope]} actividad={actividad[scope]} opciones={opciones} onSymbol={onSymbol}/>}
   </div>;
 }
 
-function Contenido({ d, exposicion, actividad, opciones }: { d: Detalle; exposicion?: Exposicion | null; actividad?: Actividad | null; opciones: boolean }) {
+function Contenido({ d, exposicion, actividad, opciones, onSymbol }: { onSymbol?: (symbol: string) => Promise<void>; d: Detalle; exposicion?: Exposicion | null; actividad?: Actividad | null; opciones: boolean }) {
   const cuentas = d.brokers.filter(b => vinculada(b) && (d.scope === 'all' || b.id === d.scope));
   // Con un solo ámbito y una sola moneda, el corte repetiría el valor de la cartera.
   const unaCelda = d.markets.length === 1 && (d.markets[0].pesosUsd === 0 || d.markets[0].pesosUsd === d.markets[0].valueUsd);
@@ -90,7 +92,7 @@ function Contenido({ d, exposicion, actividad, opciones }: { d: Detalle; exposic
       <section className="cd-card" aria-label="Exposición">
         <h2>Exposición <HelpTip term="Exposición">Acciones, ETF y CEDEAR por su valor de mercado; opciones por delta × cantidad × multiplicador × precio del subyacente. Bonos, letras y fondos no se miden en delta y van aparte.</HelpTip></h2>
         {exposicion === undefined ? <p className="cd-msg">Calculando…</p>
-          : exposicion === null ? <p className="cd-msg" role="alert">No se pudo calcular la exposición.</p> : <ExposicionLista e={exposicion}/>}
+          : exposicion === null ? <p className="cd-msg" role="alert">No se pudo calcular la exposición.</p> : <ExposicionLista e={exposicion} onSymbol={onSymbol}/>}
       </section>
       <div className="cd-col">
         <section className="cd-card" aria-label="Cuentas">
@@ -131,7 +133,8 @@ function Cuenta({ b }: { b: CuentaCartera }) {
   </li>;
 }
 
-function ExposicionLista({ e }: { e: Exposicion }) {
+function ExposicionLista({ e, onSymbol }: { e: Exposicion; onSymbol?: (symbol: string) => Promise<void> }) {
+  const [failed, setFailed] = useState<{ symbol: string; text: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const max = Math.max(1, ...e.underlyings.map(u => Math.abs(u.pctOfPortfolio ?? 0)), ...e.outsideDelta.map(o => o.pctOfPortfolio ?? 0), e.cashPct ?? 0);
   const bar = (pct?: number | null, tone = '') => <span className="cd-bar" aria-hidden="true">
@@ -145,7 +148,8 @@ function ExposicionLista({ e }: { e: Exposicion }) {
       </button>
       {open === u.underlying && <ul className="cd-exp-rows">{u.rows.map(r => <li key={r.broker + r.symbol}>
         <span>{r.symbol} · {r.broker === 'iol' ? 'IOL' : r.broker === 'ibkr' ? 'IBKR' : 'Tastytrade'}{r.method === 'delta' && r.delta != null ? ` · delta ${r.delta.toLocaleString('es-AR', { maximumFractionDigits: 2 })}` : ''}</span>
-        <span className="cd-exp-value">{usd(r.exposureUsd)}</span></li>)}</ul>}
+        <span className="cd-exp-value">{usd(r.exposureUsd)}</span></li>)}
+        {onSymbol && <li><Button compact onClick={() => onSymbol(u.underlying).catch(x => setFailed({ symbol: u.underlying, text: x instanceof Error ? x.message : 'No se pudo abrir.' }))}>{u.underlying === TRADE_SYMBOL ? 'Abrir en Trade' : 'Ver en Mercado'}</Button>{failed?.symbol === u.underlying && <span role="alert">{failed.text}</span>}</li>}</ul>}
     </li>)}</ul>
     {(e.outsideDelta.length > 0 || e.cashUsd !== 0) && <ul className="cd-exp cd-exp-out" aria-label="Fuera del delta">
       {e.outsideDelta.map(o => <li key={o.kind}><div className="cd-exp-row static" title={o.symbols.join(', ')}>

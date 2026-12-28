@@ -374,6 +374,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
             CapabilityParameter(name="tickers", type="string", required=False,
                                 description="comma separated, e.g. AAPL,SPY (up to 30); empty = general market news"),
             CapabilityParameter(name="days", type="integer", required=False, description="window back in days, 1 to 30; default 3"),
+            CapabilityParameter(name="day", type="string", required=False, description="yyyy-MM-dd: only that New York day (last 30 days); replaces days"),
             CapabilityParameter(name="limit", type="integer", required=False,
                                 description="most recent items returned, 1 to 200; default 50 (a big ticker has ~80 a day)"),
         ],
@@ -575,6 +576,38 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "baseMonetaria, tasas, balanza, futurosDolar{referencia, contratos}, agro{referencia, contratos}}: each block "
         "[id, ok, error, source, asOf, notes, data]; series items [id, name, unit, last, date, changeAbs, changePct, "
         "series[fecha, valor]]",
+    ),
+    # WS-0157: el Lab lee lo que se decidió en Trade; la decisión vive una sola vez, allá.
+    CapabilityDefinition(
+        capability_id="account.trade_desk",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Where the user stands in GaleCore Trade (SPY, IBKR Paper; not real money): mandate capital, open risk and "
+        "position, what to do on return (continuity: conciliar, expuesto, borrador, esperando, cambio, cerrada, libre) and the "
+        "ideas still alive (theses). Read-only: decisions and orders are made by the user on the screen",
+        parameters=[],
+        returns="capital[mandate, equityUsd, realizedUsd, openPnlUsd, riskPct, freeUsd, positions, problems], "
+        "continuity[state, title, detail, changes, last, thesisId], theses[id, thesisId, kind, direction, reason, reviewIf, reviewOn]",
+    ),
+    CapabilityDefinition(
+        capability_id="account.trade_decisions",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Every decision the user recorded in GaleCore Trade about SPY (wait, discard, draft, review) with its "
+        "reason, what was seen and the ids; quote id and thesisId, never invent a reason. outcomes is what SPY did 1, 5 and 20 "
+        "sessions later, not the result of a trade. For 'why did I wait?' read this first",
+        parameters=[
+            CapabilityParameter(name="until", type="string", required=False, description="yyyy-MM-dd: only what was known up to that session"),
+        ],
+        returns="decisions[id, thesisId, version, at, session, kind, direction, reason, reviewIf, reviewOn, plan, alternatives, spot, "
+        "origin[project, chat, title]] (newest first), outcomes[decisionId, after1Pct, after5Pct, after20Pct], summary",
+    ),
+    CapabilityDefinition(
+        capability_id="account.pesos_plans",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="The user's saved plans for their pesos (Argentina, ARS): what they had, committed, reserve, surplus or "
+        "shortfall, where they decided to put it, why, when to review and what really happened. Saved from the Argentina project",
+        parameters=[],
+        returns="[id, at, input[availableArs, asOf, commitments, reserveArs, pending, nextIncomeOn, needBy, goal], result[surplusArs, "
+        "shortfallArs, ...], shares[destination, ars], reason, reviewOn, actual, reviewedAt, reviewNote] (newest first)",
     ),
     CapabilityDefinition(
         capability_id="argentina.pesos_plan",

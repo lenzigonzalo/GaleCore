@@ -26,6 +26,7 @@ import { useLabOrganization } from '../../store/useLabOrganization';
 import { cachedOverview, loadOverview } from './labOverview';
 import { StatusBar } from '../layout/StatusBar';
 import { useAccountStore } from '../../store/useAccountStore';
+import type { ChatOrigin, Target } from '../../api/hilo';
 import './LabWork.css';
 
 export interface MarketProps { subscribeSymbol: (symbol: string) => void; unsubscribeSymbol: (symbol: string) => void; socketStatus: ConnectionStatus }
@@ -68,7 +69,8 @@ const baseName = (path: string) => path.split('/').pop() || path;
 const MIN_SIDE = 360;
 
 /** Área central del Lab (WS-0107): barra de pestañas tipo Chrome y la vista (única o dividida) de lo enfocado. */
-export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, agentToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded }: {
+export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, agentToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded, onOpenRef }: {
+  onOpenRef?: (target: Target, origin: ChatOrigin) => void | Promise<void>;
   ws: Workspace; setWs: React.Dispatch<React.SetStateAction<Workspace>>; projectName: (project: string) => string; state: WorkspaceState | null;
   live: boolean; blocked: boolean; error: string; onRetry: () => void; onError: (message: string) => void;
   drafts: Drafts; setDrafts: React.Dispatch<React.SetStateAction<Drafts>>; queues: Queues; setQueues: React.Dispatch<React.SetStateAction<Queues>>; pieces: Mention[]; refresh: () => Promise<void> | void;
@@ -279,6 +281,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     const project = projectOf(t.project);
     switch (t.type) {
       case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={label(t.project)} color={colorOf(t.project)} running={!!state?.chats.some(c => c.project === t.project && c.state === 'running')}
+        onAsk={text => { const tab = makeTab('chat', '', t.project); setDrafts(d => ({ ...d, ['new:' + tab.uid]: text })); setWs(w => openTab(w, tab, { from: t.uid })); }}
         onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => openMenuFor(t.project, 'chart')} onInstrument={symbol => open('chart', symbol, t.project, t.uid)} onOpenMenu={() => openMenuFor(t.project)}
         onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} agent={agentRequest?.project === t.project ? agentRequest : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
@@ -316,7 +319,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         return <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!shown} {...paneProps(p.uid, p.project)}>
           <LabChatPane project={projectOf(p.project)} projectId={p.project} state={state} chatId={isNewChat(p) ? null : p.id} draftId={isNewChat(p) ? 'new:' + p.uid : p.project + '/' + p.id}
             live={live && shown} focused={focused} blocked={blocked || !shown} pieces={pieces} drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues}
-            onChatId={id => setWs(w => id ? retarget(w, p.uid, id) : closeTab(w, p.uid))} onOpenFile={path => open('file', path, p.project, p.uid)} refresh={refresh}/>
+            onChatId={id => setWs(w => id ? retarget(w, p.uid, id) : closeTab(w, p.uid))} onOpenFile={path => open('file', path, p.project, p.uid)} onOpenRef={onOpenRef} refresh={refresh}/>
         </div>;
       })}
       {explorers.map(p => <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!visible.includes(p.uid)} {...paneProps(p.uid, p.project)}>

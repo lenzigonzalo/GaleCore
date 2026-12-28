@@ -1,4 +1,4 @@
-import { regularSessionCountdown, fmtRemaining } from './marketSession';
+import { regularSessionCountdown, fmtRemaining, isSession, lastSessionOpen, nyseHolidays } from './marketSession';
 
 const iso = (d: Date) => d.toISOString();
 
@@ -32,4 +32,14 @@ test('fmtRemaining con días', () => {
   expect(fmtRemaining((4 * 60 + 51) * 60000)).toBe('4h 51m');
   expect(fmtRemaining(((2 * 24 + 3) * 60) * 60000)).toBe('2d 3h');
   expect(fmtRemaining(14 * 3600000 + 3 * 60000)).toBe('14h 03m');
+});
+
+test('feriados de la NYSE: los mismos que usa la API', () => {
+  expect(Array.from(nyseHolidays(2026)).sort()).toEqual(['2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25', '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25']);
+  expect(nyseHolidays(2028).has('2027-12-31')).toBe(false);   // Año Nuevo en sábado no se corre
+  expect(['2026-12-24', '2026-12-25', '2026-12-26', '2026-12-28'].map(isSession)).toEqual([true, false, false, true]);
+});
+test('la última rueda abierta cuenta desde media hora después de la apertura', () => {
+  expect(iso(lastSessionOpen(new Date('2026-12-28T14:45:00Z')))).toBe('2026-12-24T14:30:00.000Z');
+  expect(iso(lastSessionOpen(new Date('2026-12-28T15:05:00Z')))).toBe('2026-12-28T14:30:00.000Z');
 });

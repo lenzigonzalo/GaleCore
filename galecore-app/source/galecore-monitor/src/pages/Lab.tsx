@@ -19,6 +19,8 @@ import { useLabLayout } from '../store/useLabLayout';
 import { useLabOrganization } from '../store/useLabOrganization';
 import { projectColor } from '../components/lab/labColors';
 import { LabRailFavorites } from '../components/lab/LabRailFavorites';
+import { ChatRef, useChatRefs } from '../components/lab/chatRefs';
+import type { ChatOrigin, Target } from '../api/hilo';
 import './Lab.css';
 import { useTextSize } from '../components/settings/TextSizeSettings';
 import { setVisibleInterval } from '../utils/visibleInterval';
@@ -27,9 +29,9 @@ const limitSidebarWidth = (width: number, available: number) => Math.max(200, Ma
 const WEB_COMMIT = process.env.REACT_APP_COMMIT || '';
 let updateAsked = false;
 /** Abrir un proyecto desde otra pantalla (WS-0144): su portada y, si se pide, una estrategia o la ficha de un agente. */
-export interface ProjectRequest { id: string; sequence: number; open?: { type: 'home' | 'strat' | 'agent'; id: string } }
+export interface ProjectRequest { id: string; sequence: number; open?: { type: 'home' | 'strat' | 'agent' | 'chat'; id: string } }
 
-export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chatDraftRequest, chartRequest, market, userId, onFollowStrategy }: { embedded?: boolean; active?: boolean; projectRequest?: ProjectRequest; chatDraftRequest?: { project?: string; text: string; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
+export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, onLogout, embedded = false, active = false, projectRequest, chatDraftRequest, chartRequest, market, userId, onFollowStrategy, onOpenRef }: { /** Abrir en su pantalla lo que nombra una referencia del chat. */ onOpenRef?: (target: Target, origin: ChatOrigin) => void | Promise<void>; embedded?: boolean; active?: boolean; projectRequest?: ProjectRequest; chatDraftRequest?: { project?: string; text: string; refs?: ChatRef[]; sequence: number }; chartRequest?: { symbol: string; sequence: number }; market?: MarketProps; userId?: string; onFollowStrategy?: (spec: string) => void; onMonitor: () => void; onNavigate?: (tab: Tab) => void; sidebarHidden?: boolean; onSidebarToggle?: () => void; onLogout?: () => void }) {
   const storeUser = useCurrentUserStore(s => s.user?.userId);
   const uid = userId || storeUser || 'anon';
   const [projectHost, setProjectHost] = useState<HTMLElement | null>(null);
@@ -157,6 +159,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
     // Desde Vínculos el proyecto abre su portada, no la última pestaña (que puede ser un gráfico de otro símbolo).
     if (open?.type === 'home') setWs(w => openTab(w, makeTab('home', '', target.id)));
     if (open?.type === 'strat') setWs(w => openTab(w, makeTab('strat', open.id, target.id)));
+    if (open?.type === 'chat') setWs(w => openTab(w, makeTab('chat', open.id, target.id)));
     if (open?.type === 'agent') { setWs(w => openTab(w, makeTab('home', '', target.id))); setAgentToOpen({ project: target.id, id: open.id, seq: projectRequest.sequence }); }
   }, [projectRequest, state]); // eslint-disable-line react-hooks/exhaustive-deps
   // Hoy › «Preguntar en el chat»: un chat nuevo del proyecto pedido (o el primero) con el borrador ya escrito.
@@ -166,6 +169,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
     const project = state.projects.find(p => p.id === chatDraftRequest.project)?.id ?? state.projects[0]?.id;
     const tab = makeTab('chat', '', project);
     setDrafts(d => ({ ...d, ['new:' + tab.uid]: chatDraftRequest.text }));
+    chatDraftRequest.refs?.forEach(r => useChatRefs.getState().attach('new:' + tab.uid, r));
     setWs(w => openTab(w, tab));
   }, [chatDraftRequest, state]); // eslint-disable-line react-hooks/exhaustive-deps
   // Un símbolo elegido en la watchlist abre o enfoca su gráfico en el grupo activo.
@@ -239,7 +243,7 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
       {project?.syncNotice && <p className="lab-sync-notice" role="status"><span>{noticeText(project.syncNotice)}</span><span className="lab-sync-actions">{noticeAction && <button className="lab-files-button" onClick={noticeAction.run}>{noticeAction.label}</button>}<button className="lab-icon" aria-label="Cerrar aviso" onClick={() => labRequest('/workspaces/' + project.id + '/notice', {}).then(refresh).catch(() => {})}><X size={16}/></button></span></p>}
       <LabWork ws={ws} setWs={setWs} projectName={projectName} state={state} onError={setError} live={active || embedded} blocked={blocked}
         error={error} onRetry={refresh} drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues} pieces={pieces} refresh={refresh} market={market}
-        fileToOpen={fileToOpen} setFileToOpen={setFileToOpen} agentToOpen={agentToOpen} onFollowStrategy={onFollowStrategy} onMonitor={onMonitor}
+        fileToOpen={fileToOpen} setFileToOpen={setFileToOpen} agentToOpen={agentToOpen} onFollowStrategy={onFollowStrategy} onMonitor={onMonitor} onOpenRef={onOpenRef}
         onOpenProject={id => { const p = state?.projects.find(x => x.id === id); if (p) selectProject(p); }} onCreateProject={() => setSharedOpen(true)} expanded={maximized} setExpanded={setMaximized}/>
     </section>
     {sharingOpen && <LabShare project={sharingOpen} onClose={() => setSharingOpen(null)} onChanged={refresh}/>}

@@ -20,6 +20,7 @@ import { useOperations } from '../api/operations';
 import { useSymbolShadow } from '../api/chartShadow';
 import { upcomingEvents, useChartEvents } from '../api/chartEvents';
 import { ChartPanel } from '../components/chart/ChartPanel';
+import { TRADE_SYMBOL } from '../api/hilo';
 import { InstrumentLinksPanel } from '../components/chart/InstrumentLinksPanel';
 import { eventMarks, operationMarks, shadowMarks, watchMarks } from '../components/chart/chartMarks';
 import { Attachment, matchAttachments } from '../components/chart/panelMatch';
@@ -148,6 +149,7 @@ export interface InstrumentLinksNav {
   onProject: (project: string) => void;
   onStrategy: (project: string, strategy: string) => void;
   onAgent: (project: string, agent: string) => void;
+  /** Abrir Trade: sólo para el símbolo que se opera ahí. */ onTrade?: () => void;
 }
 /** El panel «Vínculos» queda abierto al ir a un proyecto y volver (sesión de esta pestaña del navegador). */
 const LINKS_KEY = 'galecore:market:links';
@@ -553,7 +555,7 @@ export function Gex({ subscribeSymbol, unsubscribeSymbol, socketStatus, external
                 upcoming={upcomingEvents(chartEvents, todayIso())}
                 attachments={matchAttachments(active, lab.chats, lab.files)}
                 onOpenAttachment={(a: Attachment) => (a.kind === 'chat' ? lab.onOpenChat(a.id) : lab.onOpenFile(a.id))} />}
-              {links && linksOpen && <InstrumentLinksPanel symbol={active} onProject={links.onProject} onStrategy={links.onStrategy} onAgent={links.onAgent} />}
+              {links && linksOpen && <InstrumentLinksPanel symbol={active} onProject={links.onProject} onStrategy={links.onStrategy} onAgent={links.onAgent} onTrade={active === TRADE_SYMBOL ? links.onTrade : undefined} />}
             </div>
           </section>}
 

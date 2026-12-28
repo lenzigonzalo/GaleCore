@@ -18,7 +18,7 @@ export interface ExposureRow {
 }
 export interface InstrumentExposure {
   asOf: string; underlying: string; totalUsd: number; portfolioUsd?: number | null; pctOfPortfolio?: number | null;
-  rows: ExposureRow[]; missing: { broker: string; symbol: string; reason: string }[]; notes: string[];
+  rows: ExposureRow[]; missing: { broker: string; symbol: string; reason: string }[]; /** Brokers que no respondieron: el total es parcial. */ unavailable?: string[]; notes: string[];
 }
 
 export interface LinkedStrategy { id: string; name: string; stage: string | null; mode: string | null }
@@ -45,7 +45,7 @@ export function instrumentKind(broker: string, type?: string | null): { kind: st
 
 export async function fetchInstrumentExposure(symbol: string): Promise<InstrumentExposure> {
   const { data } = await apiClient.get<InstrumentExposure>('/Data/Portfolio/Exposure', { params: { underlying: symbol }, timeout: 45_000 });
-  return { ...data, rows: data?.rows ?? [], missing: data?.missing ?? [], notes: data?.notes ?? [] };
+  return { ...data, rows: data?.rows ?? [], missing: data?.missing ?? [], unavailable: data?.unavailable ?? [], notes: data?.notes ?? [] };
 }
 
 /**

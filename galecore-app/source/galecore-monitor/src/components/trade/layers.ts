@@ -1,5 +1,7 @@
 import type { Decision, Layers, TradeLayer } from '../../api/desk';
 import type { Paper, TradeChain, TradeEvent, TradeState } from '../../api/trade';
+import type { ChatRef } from '../lab/chatRefs';
+import { candleRef, decisionRef } from '../../api/hilo';
 import { day, num } from './format';
 
 /** Una marca sobre una rueda: entrada, salida o una espera. */
@@ -23,6 +25,12 @@ export const waitMarks = (decisions: Decision[]): DayMark[] => decisions.filter(
 
 export const layerLine = (l: TradeLayer) => `${l.name} ${num(l.last, l.unit === 'pb' ? 0 : 2)} ${l.unit}`;
 export const layerSub = (l: TradeLayer) => [l.change5 == null ? '' : `5 ruedas ${num(l.change5, l.unit === 'pb' ? 0 : 2, true)}`, l.percentile == null ? '' : `p${num(l.percentile, 0)} del año`, `al ${day(l.lastDate)}`].filter(Boolean).join(' · ');
+
+/** La rueda y la decisión como referencias del chat: viajan con la pregunta y desde ahí se vuelve a la misma vela. */
+export const candleRefOf = (b: { t: string; c: number }, change: number | null): ChatRef => ({ id: candleRef(b.t), kind: 'gráfico', label: `SPY · ${day(b.t, true)}`, summary: `Rueda del ${b.t}: cerró ${num(b.c)}${change == null ? '' : ` (${num(change, 2, true)} %)`}`,
+  tools: ['galecore get trade.spy_state', 'galecore get trade.layers', `galecore get news.by_ticker --param tickers=SPY --param day=${b.t}`] });
+export const decisionRefOf = (d: Decision): ChatRef => ({ id: decisionRef(d.id, d.session), kind: 'decisión', label: `Decisión del ${day(d.session ?? d.at, true)}`,
+  summary: `${d.kind}${d.direction ? ` (${d.direction})` : ''}: ${d.reason}${d.reviewIf ? ` · revisar si ${d.reviewIf}` : ''}${d.reviewOn ? ` · revisar el ${d.reviewOn}` : ''} · id ${d.id} · tesis ${d.thesisId}`, tools: ['galecore get account.trade_decisions'] });
 
 /** Lo que se le pregunta al chat por una rueda. Las coincidencias van como coincidencias. */
 export function candleText(b: { t: string; o: number; h: number; l: number; c: number }, change: number | null, events: TradeEvent[]) {

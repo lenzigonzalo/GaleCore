@@ -44,6 +44,13 @@ public static class PaperPolicy
             return (new PaperThesis(Author, trend > 0 ? "call_debit_spread" : "put_debit_spread", DebitDelta, Width, "Comprar movimiento barato en la dirección de la tendencia.", why, against,
                 "SPY cruza su media de 50 en contra."), "");
         }
-        return (null, $"Ni caro ni barato: la implícita está en el percentil {premium:0} contra la realizada y el straddle cubrió {inside:0} % de los plazos iguales.");
+        // Qué le faltó a cada regla, con su número: «ni caro ni barato» se leía igual con la prima en el percentil 5 o en el 49.
+        var sell = new List<string>(); var buy = new List<string>();
+        if (premium < 50) sell.Add($"la prima está en el percentil {premium:0} y pide 50 o más");
+        if (inside < 55) sell.Add($"el straddle cubrió {inside:0} % de los plazos iguales y pide 55 % o más");
+        if (inside > 45) buy.Add($"el straddle cubrió {inside:0} % de los plazos iguales y pide 45 % o menos");
+        if (vix > 40) buy.Add($"el VIX está en el percentil {vix:0} y pide 40 o menos");
+        if (Math.Abs(trend.Value) <= 1) buy.Add($"SPY está a {trend:+0.0;−0.0;0.0} % de su media de 50 y pide más de 1 %");
+        return (null, $"Para vender volatilidad: {string.Join("; ", sell)}. Para comprarla: {string.Join("; ", buy)}.");
     }
 }

@@ -179,6 +179,10 @@ _ROUTE_TABLE: dict[str, dict[str, Any]] = {
     "account.exposure": {"method": "GET", "path": "/Data/Portfolio/Exposure", "param_key": "", "source_param": ""},
     # WS-0130 tramo B: operaciones reales y rendimiento por período (period y broker pasan tal cual).
     "account.activity": {"method": "GET", "path": "/Data/Portfolio/Activity", "param_key": "", "source_param": ""},
+    # WS-0157: lo que la persona decidió en Trade y sus planes de pesos. Se leen con su sesión; escribirlos es de la pantalla.
+    "account.trade_desk": {"method": "GET", "path": "/App/Trade/Desk", "param_key": "", "source_param": "", "timeout": 60},
+    "account.trade_decisions": {"method": "GET", "path": "/App/Trade/Desk/History", "param_key": "", "source_param": "", "timeout": 120},
+    "account.pesos_plans": {"method": "GET", "path": "/App/Ars/Plans", "param_key": "", "source_param": ""},
     "macro.board": {"method": "GET", "path": "/App/Macro/Board", "param_key": "", "source_param": ""},
     "macro.catalog": {"method": "GET", "path": "/App/Macro/Catalog", "param_key": "", "source_param": ""},
     "argentina.board": {"method": "GET", "path": "/App/Macro/Argentina", "param_key": "", "source_param": ""},

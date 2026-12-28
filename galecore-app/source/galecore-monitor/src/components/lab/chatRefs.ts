@@ -70,7 +70,7 @@ export const useChatRefs = create<State>((set, get) => ({
 }));
 
 /** El tipo legible de la referencia, al ícono del chip (guía §6.1). */
-const KIND: Record<string, RefKind> = { 'posición': 'posicion', 'gráfico': 'grafico', documento: 'archivo' };
+const KIND: Record<string, RefKind> = { 'posición': 'posicion', 'gráfico': 'grafico', documento: 'archivo', 'decisión': 'estrategia' };
 export const refKind = (kind: string): RefKind => KIND[kind] ?? (kind as RefKind);
 
 const NONE: ChatRef[] = [];

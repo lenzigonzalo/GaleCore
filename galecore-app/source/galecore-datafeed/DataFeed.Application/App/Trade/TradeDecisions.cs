@@ -37,7 +37,11 @@ public record TradeDecision
     public string? PositionId { get; init; }
     public string? OrderRef { get; init; }
     public List<string> Situations { get; init; } = new();
+    /// <summary>De dónde salió: el proyecto y el chat del Lab desde donde se volvió a la mesa. Null: se decidió directo acá.</summary>
+    public DecisionOrigin? Origin { get; init; }
 }
+
+public record DecisionOrigin(string Project, string? Chat, string? Title);
 
 /// <summary>State: conciliar, expuesto, borrador, esperando, cambio, cerrada, libre. <c>Changes</c>: qué es distinto desde la última decisión.</summary>
 public record ContinuityView(string State, string? Title, string? Detail, List<string> Changes, TradeDecision? Last, string? ThesisId);
@@ -58,23 +62,36 @@ public static class TradeDecisions
         "put_credit_spread" or "call_debit_spread" => "alcista", "call_credit_spread" or "put_debit_spread" => "bajista", "iron_condor" => "neutral", PracticePlan.Inverse => "movimiento", _ => "",
     };
 
-    /// <summary>La tesis en curso de esa cuenta con esa dirección. Otro strike u otro vencimiento son la misma idea; descartarla la termina.</summary>
-    public static TradeDecision? Active(IEnumerable<TradeDecision> all, string account, string direction) =>
-        all.Where(d => d.Account == account && d.Direction == direction).GroupBy(d => d.ThesisId).Select(g => g.Last()).LastOrDefault(d => d.Kind != "descartar");
+    /// <summary>
+    /// La tesis en curso de esa cuenta con esa dirección. Otro strike u otro vencimiento son la misma idea; la terminan descartarla o cerrar la
+    /// operación que salió de ella: volver a entrar después es otra idea, con su propio resultado.
+    /// </summary>
+    public static TradeDecision? Active(IEnumerable<TradeDecision> all, string account, string direction, IEnumerable<PaperPosition>? closed = null)
+    {
+        var done = (closed ?? Array.Empty<PaperPosition>()).Where(c => c.Broker == account).ToList();
+        bool Ended(TradeDecision d) => d.Kind == "descartar" || done.Any(c => c.Thesis.ThesisId is { } id ? id == d.ThesisId : c.Position.ExitAt >= d.At && DirectionOf(c.Position.Structure) == d.Direction);
+        return all.Where(d => d.Account == account && d.Direction == direction).GroupBy(d => d.ThesisId).Select(g => g.Last()).LastOrDefault(d => !Ended(d));
+    }
+
+    /// <summary>Las ideas en curso, una por dirección: lo que la pantalla ofrece continuar.</summary>
+    public static List<TradeDecision> Alive(IReadOnlyList<TradeDecision> all, PaperBook book) =>
+        new[] { "alcista", "bajista", "neutral", "movimiento", "" }.Select(x => Active(all, book.Broker, x, book.Closed)).Where(d => d != null).Select(d => d!).ToList();
 
     /// <summary>
     /// Qué corresponde al volver. Manda lo que está en la cuenta; después la última decisión. Que la señal siga no habilita otra entrada.
     /// </summary>
-    public static ContinuityView Continue(PaperBook b, AccountCheck account, IReadOnlyList<TradeDecision> decisions, IReadOnlyList<string>? situations, double? spot, DateOnly today)
+    public static ContinuityView Continue(PaperBook b, AccountCheck account, IReadOnlyList<TradeDecision> decisions, IReadOnlyList<string>? situations, double? spot, DateOnly today, IReadOnlyDictionary<string, string>? titles = null)
     {
         var last = decisions.LastOrDefault(d => d.Account == b.Broker);   // el registro está en orden de llegada
-        ContinuityView Of(string state, string? title, string? detail, List<string>? changes = null, TradeDecision? about = null) => new(state, title, detail, changes ?? new(), about ?? last, (about ?? last)?.ThesisId);
+        ContinuityView Of(string state, string? title, string? detail, List<string>? changes = null, TradeDecision? about = null) => new(state, title, detail, changes ?? new(), about ?? last, state is "libre" or "cerrada" ? null : (about ?? last)?.ThesisId);
         const string reconcile = "Conciliar antes de continuar";
         if (b.Pending is { } o) return Of("conciliar", reconcile, $"Orden {o.Ref} sin resultado definitivo.");
         if (b.Blocked is { } x) return Of("conciliar", reconcile, x.Detail);
         if (!account.Ok && (b.Open != null || account.State != "sin_confirmar")) return Of("conciliar", reconcile, account.Detail);
         if (b.Closed.Any(c => c.Broker == b.Broker && c.Position.RealizedPnl == null)) return Of("conciliar", reconcile, "Hay un cierre sin resultado.");
         if (b.Open is { } open) return Of("expuesto", "Ya estás expuesto", open.Thesis.InvalidIf.Length > 0 ? "Se invalida si: " + open.Thesis.InvalidIf : null, about: decisions.LastOrDefault(d => d.ThesisId == open.Thesis.ThesisId));
+        // Descartar una idea no borra las otras: si queda alguna viva, se sigue mostrando esa.
+        if (last?.Kind == "descartar" && Alive(decisions, b).OrderBy(d => d.At).LastOrDefault() is { } alive) last = alive;
         if (last == null || last.Kind == "descartar") return Of("libre", null, null);
         if (b.Closed.LastOrDefault(c => c.Broker == b.Broker && c.Position.ExitAt >= last.At) is { } done) return Of("cerrada", "Operación cerrada", $"Resultado {done.Position.RealizedPnl:+0.00;−0.00} USD. Volver a entrar es una decisión nueva.");
         if (last.Kind == "borrador") return Of("borrador", "Tenés un borrador sin enviar", last.Reason);
@@ -82,9 +99,11 @@ public static class TradeDecisions
         if (DateOnly.TryParse(last.ReviewOn, System.Globalization.CultureInfo.InvariantCulture, out var due) && due <= today) changes.Add($"Llegó la fecha de revisión ({due:dd/MM}).");
         if (situations != null)
         {
-            int on = situations.Except(last.Situations).Count(), off = last.Situations.Except(situations).Count();
-            if (on > 0) changes.Add(on == 1 ? "Apareció una situación nueva." : $"Aparecieron {on} situaciones nuevas.");
-            if (off > 0) changes.Add(off == 1 ? "Una situación dejó de estar." : $"{off} situaciones dejaron de estar.");
+            List<string> on = situations.Except(last.Situations).ToList(), off = last.Situations.Except(situations).ToList();
+            // Se nombra lo que cambió: «una situación nueva» no dice qué mirar. Lo que ya no está puede no tener título.
+            string Named(List<string> ids) => string.Join(", ", ids.Select(i => titles?.GetValueOrDefault(i)).Where(t => !string.IsNullOrWhiteSpace(t)).Take(3));
+            if (on.Count > 0) changes.Add(Named(on) is { Length: > 0 } names ? $"Nuevo: {names}{(on.Count > 3 ? $" y {on.Count - 3} más" : "")}." : on.Count == 1 ? "Apareció una situación nueva." : $"Aparecieron {on.Count} situaciones nuevas.");
+            if (off.Count > 0) changes.Add(off.Count == 1 ? "Una situación dejó de estar." : $"{off.Count} situaciones dejaron de estar.");
         }
         string? until = string.IsNullOrWhiteSpace(last.ReviewIf) ? null : " Lo reviso si: " + last.ReviewIf;
         string? moved = spot is double s && last.Spot is double w ? $"SPY {(s / w - 1) * 100:+0.0;−0.0;0.0} % desde entonces. " : null;

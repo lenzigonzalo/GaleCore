@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bot, FolderOpen, LineChart } from 'lucide-react';
 import { fetchInstrumentExposure, fetchInstrumentLinks, Gap, instrumentKind, InstrumentExposure, InstrumentLinks } from '../../api/instrumentLinks';
+import { Button } from '../common/Button';
 import { HEALTH } from '../lab/LabProyecto';
 import { fmtAmount, fmtChangePct } from '../../utils/formatters';
 
@@ -15,7 +16,8 @@ interface Read<T> { symbol: string; data?: T; failed?: boolean }
  * publican el símbolo, los agentes con vínculo explícito a ellos y su actividad. Se lee al abrirlo; al cambiar de
  * símbolo se descarta lo anterior y no se muestra hasta que llega lo nuevo. Una fuente caída es «cobertura parcial».
  */
-export function InstrumentLinksPanel({ symbol, onProject, onStrategy, onAgent }: {
+export function InstrumentLinksPanel({ symbol, onProject, onStrategy, onAgent, onTrade }: {
+  onTrade?: () => void;
   symbol: string;
   onProject: (project: string) => void;
   onStrategy: (project: string, strategy: string) => void;
@@ -48,6 +50,7 @@ export function InstrumentLinksPanel({ symbol, onProject, onStrategy, onAgent }:
     {gaps.length > 0 && <p className="instrument-links-partial" role="status">Cobertura parcial: falta {gaps.map(g => g.label).join(', ')}.</p>}
 
     <section aria-label="Exposición">
+      {onTrade && <Button compact onClick={onTrade}>Abrir en Trade</Button>}
       <h3>Tu exposición a {symbol}</h3>
       {!x.data && !x.failed && <p className="instrument-links-note" role="status">Consultando…</p>}
       {x.failed && <p className="instrument-links-note">Sin datos: la API no respondió.</p>}

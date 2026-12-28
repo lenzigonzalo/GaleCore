@@ -24,7 +24,9 @@ import { Rpf } from './pages/Rpf';
 import { Gex, MarketIndicator } from './pages/Gex';
 import { Shadow } from './pages/Shadow';
 import { Agentes } from './pages/Agentes';
-import { Trade } from './pages/Trade';
+import { Trade, TradeRequest } from './pages/Trade';
+import { AskChat, ChatOrigin, Target, TRADE_SYMBOL } from './api/hilo';
+import type { ChatRef } from './components/lab/chatRefs';
 import { useMarketSocket, ConnectionStatus } from './socket/useMarketSocket';
 import { useAppConfigStore } from './store/useAppConfigStore';
 import { useAccountStore } from './store/useAccountStore';
@@ -54,7 +56,9 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
   const [labVisited, setLabVisited] = useState(tab === 'lab');
   const [selectedSpec, setSelectedSpec] = useState<string | null>(null);
   const [projectRequest, setProjectRequest] = useState<ProjectRequest>();
-  const [chatDraftRequest, setChatDraftRequest] = useState<{ project?: string; text: string; sequence: number }>();
+  const [chatDraftRequest, setChatDraftRequest] = useState<{ project?: string; text: string; refs?: ChatRef[]; sequence: number }>();
+  // Una rueda de Trade pedida desde el chat, el calendario o la cartera. Entrar por el menú la olvida.
+  const [tradeRequest, setTradeRequest] = useState<TradeRequest>(), tradeSequence = useRef(0);
   const [chartRequest, setChartRequest] = useState<{ symbol: string; sequence: number }>();
   const [marketIndicator, setMarketIndicator] = useState<MarketIndicator>('price');
   const setTab = (next: Tab) => {
@@ -66,15 +70,36 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
     if (next === 'estrategias') setStrategiesVisited(true);
     if (next === 'lab') setLabVisited(true);
     if (next !== 'gex') setMarketIndicator('price');
+    setTradeRequest(undefined);
     marketReturnOn(next);
     setCurrentTab(next);
   };
   /** «Preguntar en el chat» de una ficha de Hoy: abre el Lab en un chat nuevo con el borrador escrito. */
-  const askInChat = (project: string | null, text: string) => { setChatDraftRequest(previous => ({ project: project ?? undefined, text, sequence: (previous?.sequence || 0) + 1 })); setTab('lab'); };
+  const askInChat: AskChat = (project, text, refs) => { setChatDraftRequest(previous => ({ project: project ?? undefined, text, refs, sequence: (previous?.sequence || 0) + 1 })); setTab('lab'); };
   const openProject = (id: string, open?: ProjectRequest['open']) => { setProjectRequest(previous => ({ id, open, sequence: (previous?.sequence || 0) + 1 })); setTab('lab'); };
   // Vínculos de Mercado (WS-0144): el proyecto en su portada, la estrategia y el agente en su ficha dentro del proyecto.
   const fromMarket = (id: string, open: NonNullable<ProjectRequest['open']>) => { rememberMarketSymbol(); openProject(id, open); };
-  const marketLinks = { onProject: (id: string) => fromMarket(id, { type: 'home', id: '' }), onStrategy: (id: string, strategy: string) => fromMarket(id, { type: 'strat', id: strategy }), onAgent: (id: string, agent: string) => fromMarket(id, { type: 'agent', id: agent }) } as const;
+  const marketLinks = { onProject: (id: string) => fromMarket(id, { type: 'home', id: '' }), onStrategy: (id: string, strategy: string) => fromMarket(id, { type: 'strat', id: strategy }), onAgent: (id: string, agent: string) => fromMarket(id, { type: 'agent', id: agent }), onTrade: () => openTrade() } as const;
+  const openTrade = (date?: string, origin?: ChatOrigin) => { setTab('trade'); setTradeRequest({ sequence: ++tradeSequence.current, date, origin }); };
+  /** Muestra un símbolo en Mercado; falla con un mensaje si no se puede. */
+  const showInMarket = async (symbol: string) => {
+    let store = useGexStore.getState();
+    if (!store.rules) { await store.loadRules(); store = useGexStore.getState(); }
+    if (store.rulesError) throw new Error('No se pudo cargar Mercado.');
+    if (!store.tickers.includes(symbol) && !store.adHocSearch?.enabled) throw new Error('La búsqueda de nuevos símbolos no está habilitada.');
+    const selected = store.pinAdHoc(symbol);
+    if (!selected) throw new Error('No se pudo abrir el símbolo.');
+    store.setSelectedSymbol(selected);
+    forgetMarketSymbol();
+    if (tab !== 'gex') setMarketIndicator('price');
+    setTab('gex');
+  };
+  /** De la cartera al lugar donde se trabaja ese símbolo: el que se opera, a Trade; los demás, a Mercado. */
+  const openSymbol = (symbol: string): Promise<void> => symbol === TRADE_SYMBOL ? (openTrade(), Promise.resolve()) : showInMarket(symbol);
+  /** Del chat a la pantalla de la referencia, recordando la conversación. */
+  const openFromChat = (target: Target, origin: ChatOrigin): void | Promise<void> => { if (target.to === 'trade') openTrade(target.date, origin); else if (target.to === 'cartera') setTab('inicio'); else return showInMarket(target.symbol); };
+  /** Un chat sin primer mensaje todavía no tiene id: sigue abierto en el Lab tal como quedó. */
+  const openChat = (o: ChatOrigin) => { if (o.chat) openProject(o.project, { type: 'chat', id: o.chat }); else setTab('lab'); };
   const followStrategy = (spec: string) => { setSelectedSpec(spec); setTab('estrategias'); };
   const isLabWorkspace = tab === 'lab';
   const [watchlistOpen,setWatchlistOpen] = useState(false);
@@ -143,18 +168,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
   return (
     <div className={'workspace-shell flex flex-col has-watchlist-dock' + (watchlistOpen ? ' watchlist-expanded' : '')} style={{ height: '100vh', backgroundColor: 'var(--bg-primary)', '--watchlist-width': `${watchlistWidth}px` } as React.CSSProperties}>
         <WorkspaceHeader status={<StatusBar connectionStatus={socketStatus} lastUpdate={lastUpdate}/>} active={tab} onChange={setTab} onLogout={onLogout}
-          onSymbol={async symbol => {
-            let store = useGexStore.getState();
-            if (!store.rules) { await store.loadRules(); store = useGexStore.getState(); }
-            if (store.rulesError) throw new Error('No se pudo cargar Mercado.');
-            if (!store.tickers.includes(symbol) && !store.adHocSearch?.enabled) throw new Error('La búsqueda de nuevos símbolos no está habilitada.');
-            const selected = store.pinAdHoc(symbol);
-            if (!selected) throw new Error('No se pudo abrir el símbolo.');
-            store.setSelectedSymbol(selected);
-            forgetMarketSymbol();
-            if (tab !== 'gex') setMarketIndicator('price');
-            setTab('gex');
-          }} navHidden={navHidden} onNavToggle={isLabWorkspace ? undefined : () => setNavHidden(v => !v)} />
+          onSymbol={showInMarket} navHidden={navHidden} onNavToggle={isLabWorkspace ? undefined : () => setNavHidden(v => !v)} />
       <div className="workspace-body flex flex-1">
       {(!navHidden || isLabWorkspace) && <WorkspaceNav active={tab} onChange={setTab} onLogout={onLogout} width={navWidth} onResize={setNavWidth} />}
       <div className="flex flex-col flex-1 min-w-0" style={{ position: 'relative' }}>
@@ -164,7 +178,7 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
 
         <main className={"dashboard-main flex-1 " + (isLabWorkspace ? "lab-dashboard-main" : tab === 'trade' ? "trade-dashboard-main" : "overflow-auto")} style={{ position: 'relative' }}>
           <>
-          {tab === 'inicio' && <Hoy onNavigate={setTab} onAskChat={askInChat} />}
+          {tab === 'inicio' && <Hoy onNavigate={setTab} onAskChat={askInChat} onSymbol={openSymbol} onTrade={() => openTrade()} />}
 
           {/* Se montan recién al entrar: leen la cuenta de bróker y la lista de usuarios — nada de
               eso tiene sentido traerlo en cada arranque del tablero. */}
@@ -173,19 +187,20 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
               sentido dispararlo si el operador nunca abre la pestaña. */}
           {tab === 'gex' && <Gex externalWatchlist links={marketLinks} indicator={marketIndicator} onIndicatorChange={setMarketIndicator} subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} socketStatus={socketStatus} />}
           {/* SHADOW (GC-0004) se monta al entrar y se refresca solo mientras está abierta. */}
-          {tab === 'trade' && <Trade subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} onAskChat={askInChat} />}
+          {tab === 'trade' && <Trade subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} onAskChat={askInChat} request={tradeRequest} onOpenChat={openChat} />}
           {tab === 'macro' && <Macro />}
-          {tab === 'macro-ar' && <Argentina onAskChat={askInChat} />}
+          {tab === 'macro-ar' && <Argentina />}
           {strategiesVisited && <div hidden={tab !== 'estrategias'}><Shadow selectedSpec={selectedSpec} onSelectSpec={setSelectedSpec} onOpenChat={openProject} rpf={<Rpf acceptSuggestion={acceptSuggestion} dismissSuggestion={dismissSuggestion} subscribeLeg={subscribeLeg} unsubscribeLeg={unsubscribeLeg} socketStatus={socketStatus}/>} /></div>}
           {tab === 'agentes' && <Agentes onOpenProject={openProject} />}
           </>
-          {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} userId={userId} projectRequest={projectRequest} chatDraftRequest={chatDraftRequest} chartRequest={chartRequest} market={{ subscribeSymbol, unsubscribeSymbol, socketStatus }} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab}/></div>}
+          {labVisited && <div className="lab-page-host" hidden={!isLabWorkspace}><Lab active={isLabWorkspace} userId={userId} projectRequest={projectRequest} chatDraftRequest={chatDraftRequest} chartRequest={chartRequest} market={{ subscribeSymbol, unsubscribeSymbol, socketStatus }} onFollowStrategy={followStrategy} onMonitor={() => setTab('estrategias')} onNavigate={setTab} onOpenRef={openFromChat}/></div>}
         </main>
       </div>
-      <LiveWatchlist open={watchlistOpen} enabled compact={isLabWorkspace} width={watchlistWidth} onWidthChange={setWatchlistWidth} onClose={() => setWatchlistOpen(false)} onToggle={() => setWatchlistOpen(v => !v)} onSelect={() => {
+      <LiveWatchlist open={watchlistOpen} enabled compact={isLabWorkspace} width={watchlistWidth} onWidthChange={setWatchlistWidth} onClose={() => setWatchlistOpen(false)} onToggle={() => setWatchlistOpen(v => !v)} onDay={date => openTrade(date)} onSelect={() => {
         // Con el Lab a la vista, el símbolo abre (o enfoca) su gráfico en el grupo activo del Lab en vez de saltar a Mercado.
         const symbol = useGexStore.getState().selectedSymbol;
         if (isLabWorkspace && symbol) { setChartRequest(previous => ({ symbol, sequence: (previous?.sequence || 0) + 1 })); return; }
+        if (tab === 'trade' && symbol === TRADE_SYMBOL) { openTrade(); return; }
         forgetMarketSymbol(); if (tab !== 'gex') setMarketIndicator('price'); setTab('gex');
       }} socketStatus={socketStatus} subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol}/>
       </div>

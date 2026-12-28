@@ -10,18 +10,22 @@ import { CapitalPage, CapitalStrip, useRequestId } from '../components/trade/Des
 import { DIRECTION, DraftForm, goalText } from '../components/trade/DeskDecide';
 import { MethodPage } from '../components/trade/DeskMethod';
 import { DayMark, operationMarks, waitMarks } from '../components/trade/layers';
-import { useOfferRefs, visto } from '../components/lab/chatRefs';
+import { ChatRef, useOfferRefs, visto } from '../components/lab/chatRefs';
 import { Decision, deskApi, DeskInfo, Layers } from '../api/desk';
 import { TradeBoard } from '../components/trade/TradeBoard';
 import { originConflict, PaperPanel } from '../components/trade/PaperPanel';
 import { Recovery } from '../components/trade/PaperRecovery';
 import { PracticeBar, practiceFocus, PracticeLog } from '../components/trade/PracticePanel';
 import { clock, day, num, pct, tone, usd } from '../components/trade/format';
+import { fetchInstrumentExposure, InstrumentExposure } from '../api/instrumentLinks';
+import { AskChat, ChatOrigin, PROJECT, TRADE_SYMBOL } from '../api/hilo';
 import { fetchTradeState, liveSource, Paper, paperApi, Practice, practiceApi, practiceSource, PracticeSummary, StructureBody, StructureView, tradeError, TradeState } from '../api/trade';
 import { useMarketStore } from '../store/useMarketStore';
 import { setVisibleInterval } from '../utils/visibleInterval';
 import './Trade.css';
 
+/** Una rueda pedida desde otra sección y, si vino del chat, a cuál volver. */
+export interface TradeRequest { sequence: number; date?: string; origin?: ChatOrigin }
 type Mode = 'practica' | 'paper';
 /** Los límites de PaperLimits, sólo para dibujar la mesa si el libro no responde; sin libro no se prepara nada. */
 const PILOT: Paper['limits'] = { maxLossUsd: 500, maxOpen: 1, entriesPerDay: 1, monthlyLossUsd: 1000, exitDte: 21, takeProfitPct: 50, stopLossPct: 100, debitStopPct: 50 };
@@ -40,11 +44,16 @@ function Vols({ state }: { state: TradeState }) {
 }
 
 /** GaleCore Trade (WS-0157): una mesa para armar, practicar y operar en paper. Los datos completos y el libro se abren aparte. */
-export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAskChat?: (project: string | null, text: string) => void; subscribeSymbol: (s: string) => void; unsubscribeSymbol: (s: string) => void }) {
+export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat, request, onOpenChat }: { onAskChat?: AskChat; request?: TradeRequest; /** Volver a un chat del Lab. */ onOpenChat?: (o: ChatOrigin) => void; subscribeSymbol: (s: string) => void; unsubscribeSymbol: (s: string) => void }) {
   const [mode, setMode] = useState<Mode>(() => read(MODE_KEY) === 'practica' ? 'practica' : 'paper');
   const [place, setPlace] = useState<Place>('mesa');
   const [full, setFull] = useState(false);
   const [state, setState] = useState<TradeState | null>(null), [error, setError] = useState('');
+  // Lo que se abre desde el chat o el calendario es la mesa en vivo, en esa rueda.
+  const attended = useRef(0);
+  useEffect(() => { if (request) { setMode('paper'); setPlace('mesa'); } }, [request?.sequence]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [real, setReal] = useState<InstrumentExposure | null | undefined>(undefined);
+  useEffect(() => { let current = true; fetchInstrumentExposure(TRADE_SYMBOL).then(r => { if (current) setReal(r); }, () => { if (current) setReal(null); }); return () => { current = false; }; }, []);
   const [paper, setPaper] = useState<Paper | null>(null), [paperError, setPaperError] = useState('');
   const [practice, setPractice] = useState<Practice | null>(null), [past, setPast] = useState<TradeState | null>(null), [summary, setSummary] = useState<PracticeSummary | null>(null), [practiceError, setPracticeError] = useState('');
   const [busy, setBusy] = useState('');
@@ -148,15 +157,15 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAsk
   };
   const ids = useRequestId();
   const decide: DeskLive['decide'] = async (kind, fields, c) => {
-    const next = await deskApi.decide({ requestId: ids.of([kind, fields, c.structure, c.expiration, c.view?.legs.map(l => l.strike)]), kind, direction: DIRECTION[c.structure] ?? '', ...fields, alternatives: alternatives(c.rows, c.view, c.expiration), dataAt: c.dataAt });
+    const next = await deskApi.decide({ requestId: ids.of([kind, fields, c.structure, c.expiration, c.view?.legs.map(l => l.strike)]), kind, direction: DIRECTION[c.structure] ?? '', ...fields, origin: request?.origin ?? null, alternatives: alternatives(c.rows, c.view, c.expiration), dataAt: c.dataAt });
     ids.done(); if (alive.current) { setInfo(next); loadWaits(); } return next;
   };
   const operations = useMemo(() => operationMarks(paper), [ledger]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ask = onAskChat && ((text: string) => onAskChat(null, text));
+  const ask = onAskChat && ((text: string, refs?: ChatRef[]) => onAskChat(PROJECT.spy, text, refs));
   useOfferRefs('trade', state && price && !training ? [{ id: 'grafico:SPY', kind: 'gráfico', label: 'SPY en Trade', summary: `SPY ${num(state.spot)}, sesión ${state.session ?? 'sin fecha'}, mercado ${state.marketPhase}. ${state.situations.slice(0, 3).map(s => s.title).join('; ')}`, tools: ['galecore get trade.spy_state', 'galecore get trade.layers'], at: visto(new Date(state.generatedAt)) }] : [], mode === 'paper');
   const review: React.ComponentProps<typeof Desk>['review'] = (view, body, back, x) => training
     ? <ReviewForm view={view} spot={past?.spot ?? 0} busy={!!busy} pending={busy === 'open'} blocked={practice?.revealed ? 'Esta práctica ya terminó.' : ''} action="Abrir en práctica" back={back} onSubmit={note => act('open', () => practiceApi.open(practice!.id, { ...body, note }))}/>
-    : <DraftForm key={x.draft?.id ?? 'nuevo'} view={view} blocked={blocked} pending={busy === 'prepare'} back={back} initial={x.draft} exitOn={exitDate(x.exitDays ?? view.dte)} goal={x.exits ? goalText(view.credit, x.exits.tp, x.exits.tpNet) : ''} invalid={invalidText(view, state?.spot ?? 0)} events={(state?.events ?? []).filter(e => e.date && e.days >= 0 && e.days <= view.dte && e.kind !== 'vencimiento' && e.kind !== 'feriado').map(e => ({ name: e.name, date: e.date! }))}
+    : <DraftForm alive={x.draft ? null : info?.theses?.find(t => t.direction === (DIRECTION[view.structure] ?? ''))} key={x.draft?.id ?? 'nuevo'} view={view} blocked={blocked} pending={busy === 'prepare'} back={back} initial={x.draft} exitOn={exitDate(x.exitDays ?? view.dte)} goal={x.exits ? goalText(view.credit, x.exits.tp, x.exits.tpNet) : ''} invalid={invalidText(view, state?.spot ?? 0)} events={(state?.events ?? []).filter(e => e.date && e.days >= 0 && e.days <= view.dte && e.kind !== 'vencimiento' && e.kind !== 'feriado').map(e => ({ name: e.name, date: e.date! }))}
       onSave={(kind, fields) => decide(kind, fields, { structure: view.structure, view, rows: x.rows, expiration: view.expiration, dataAt: x.dataAt })}
       onPrepare={(s, i) => trade('prepare', () => paperApi.prepare({ structure: view.structure, expiration: view.expiration, legs: legs(body), summary: s.trim(), invalidIf: i.trim(), thesisId: info?.continuity.thesisId ?? undefined }))}/>;
 
@@ -168,26 +177,27 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAsk
       {shown && <Vols state={shown}/>}
       <span className="dk-head-end">{!training && lost && <button type="button" className="ui-btn ghost compact" onClick={() => setPlace('datos')}><Status tone={lost.state === 'missing' ? 'error' : 'warning'}>{lost.name}</Status></button>}
         {training && ticket && <Button compact variant="primary" onClick={() => go('paper')}>Orden por confirmar</Button>}{training && open && !ticket && <Button compact onClick={() => go('paper')}>Posición {usd(open.position.unrealizedPnl, 0, true)}</Button>}
-        <Segmented label="Modo" value={mode} options={[{ value: 'practica', label: 'Práctica' }, { value: 'paper', label: 'Paper' }]} onChange={go}/>
         {!training && <Status tone={!paper || syncError ? 'warning' : broker?.ready ? 'ok' : 'error'}>{!paper ? syncError ? 'Sin conexión' : 'Conectando' : syncError ? 'Sin actualizar' : paper.book.broker === 'simulado' ? name : `${name} ${broker?.ready ? 'conectado' : 'sin conexión'}`}</Status>}
         <Button compact variant="ghost" aria-pressed={place === 'datos'} disabled={!shown} onClick={() => setPlace(place === 'datos' ? 'mesa' : 'datos')}>Más datos</Button>
         {!training && <Button compact variant="ghost" aria-pressed={place === 'libro'} disabled={!paper} onClick={() => setPlace(place === 'libro' ? 'mesa' : 'libro')}>Libro</Button>}
+        <Segmented label="Modo" value={mode} options={[{ value: 'practica', label: 'Práctica' }, { value: 'paper', label: 'Paper' }]} onChange={go}/>
         <Button compact variant="ghost" aria-label={full ? 'Salir de pantalla completa' : 'Pantalla completa'} title={full ? 'Salir de pantalla completa (Escape)' : 'Pantalla completa'} icon={full ? <Minimize2 size={16}/> : <Maximize2 size={16}/>} onClick={() => setFull(!full)}/></span></header>
     {blind && <p className="tr-blind" role="alert"><b>{name} no está conectado y {paper!.book.open ? 'hay una posición abierta' : 'hay una orden enviada'}.</b> Sin conciliación ni cierre desde GaleCore. {broker?.detail}</p>}
     {!training && paper && !syncError && (paper.readOnly || originConflict(paper)) && <p className="tr-blind" role="alert">Sólo lectura. {paper.readOnly || originConflict(paper)}</p>}
     {problem && <div className="dk-problem" role="alert"><span>{problem}</span><Button compact variant="ghost" onClick={() => training ? setPracticeError('') : setPaperError('')}>Cerrar</Button></div>}
-    {!training && <CapitalStrip info={info} error={infoError || (paper ? '' : syncError)} onRetry={paper ? loadInfo : loadPaper} onOpen={() => setPlace(place === 'capital' ? 'mesa' : 'capital')} onMethod={() => setPlace(place === 'metodo' ? 'mesa' : 'metodo')} onResume={info?.continuity.last ? () => { setPlace('mesa'); setResume({ sequence: (resume?.sequence ?? 0) + 1, decision: info.continuity.last! }); } : undefined}/>}
+    {request?.origin && onOpenChat && <div className="dk-back"><Button compact icon={<ArrowLeft size={16}/>} onClick={() => onOpenChat(request.origin!)}>Volver al chat{request.origin.title ? ` «${request.origin.title}»` : ''}</Button></div>}
+    {!training && <CapitalStrip real={real} info={info} error={infoError || (paper ? '' : syncError)} onRetry={paper ? loadInfo : loadPaper} onOpen={() => setPlace(place === 'capital' ? 'mesa' : 'capital')} onMethod={() => setPlace(place === 'metodo' ? 'mesa' : 'metodo')} onResume={info?.continuity.last ? () => { setPlace('mesa'); setResume({ sequence: (resume?.sequence ?? 0) + 1, decision: info.continuity.last! }); } : undefined}/>}
     {place !== 'mesa' && <div className="dk-back"><Button compact icon={<ArrowLeft size={16}/>} onClick={() => setPlace('mesa')}>Volver a la mesa</Button></div>}
     <div className="tr-body">
       {place === 'libro' && !training && paper ? <PaperPanel paper={paper} synced={synced} syncError={syncError} refresh={loadPaper} repair={repair} spot={live || state?.spot || null} busy={busy} error={paperError} onSwitch={on => trade('switch', () => paperApi.switch(on))} onBroker={id => trade('switch', () => paperApi.switch(paper.book.enabled, id))} onRun={() => trade('run', paperApi.run)} onConfirm={id => trade('confirm', () => paperApi.confirm(id))} onDiscard={id => trade('discard', () => paperApi.discard(id))} onClose={id => trade('close', () => paperApi.close(id))} onLesson={(id, t) => trade('lesson', () => paperApi.lesson(id, t))}/>
         : place === 'datos' && shown ? <TradeBoard key={mode} state={shown} source={training ? source : liveSource} livePrice={training ? null : live || null} action={() => null}/>
-          : place === 'capital' && info && paper ? <CapitalPage info={info} limits={paper.limits} onChange={setInfo}/> : place === 'metodo' ? <MethodPage/> : null}
+          : place === 'capital' && info && paper ? <CapitalPage real={real} info={info} limits={paper.limits} onChange={setInfo}/> : place === 'metodo' ? <MethodPage/> : null}
       {/* La mesa sigue armada mientras se miran los datos o el libro: volver no borra strikes ni lo escrito. */}
       <div className="dk-place" hidden={place !== 'mesa'}>{training && !practice ? <PracticeStart summary={summary} busy={busy} onNew={() => act('new', practiceApi.start)} onOpen={id => act('open-saved', () => practiceApi.get(id))}/>
             : training && practice && !past && !busy ? <p className="dk-warn" role="alert">No se pudo leer esta rueda. <Button compact onClick={() => act('open-saved', () => practiceApi.get(practice.id))}>Reintentar</Button></p>
             : !shown || !price || (!paper && (training || !syncError)) ? error || (!paper && syncError) ? <p className="dk-warn" role="alert">{error || syncError} <Button compact onClick={() => { loadState(); loadPaper(); }}>Reintentar</Button></p> : <Loading/>
               : <Desk key={training ? practice!.id : 'paper'} state={shown} source={training ? source : liveSource} price={price} limits={training ? paper!.limits : limits} focus={focus} blocked={training ? '' : blocked} review={review}
-                desk={training ? undefined : { layers, layersError, operations, waits, decisions: history, resume, canDecide: !!info, decide, ask }}
+                desk={training ? undefined : { layers, layersError, operations, waits, decisions: history, resume, canDecide: !!info, decide, ask, theses: info?.theses, onOrigin: onOpenChat, goTo: request?.date ? { seen: attended, date: request.date, sequence: request.sequence } : undefined }}
                 plan={training ? { day: practice!.day, sessions: practice!.sessions ?? [], heldDays: practice!.position?.exitDays ?? null, busy, passed: steps.length > 0 && steps[steps.length - 1].action === 'no opera', onPass: practice!.revealed ? undefined : (n, dte, exitDays) => act('pass', () => practiceApi.pass(practice!.id, n, dte, exitDays)) } : undefined}
                 top={training ? <PracticeBar practice={practice!} busy={busy} onAdvance={d => act('advance' + d, () => practiceApi.advance(practice!.id, d))} onReveal={() => act('reveal', () => practiceApi.reveal(practice!.id))} onNew={() => act('new', practiceApi.start)}/>
                   : <>{error && <p className="dk-warn" role="alert">{error} <Button compact onClick={loadState}>Reintentar</Button></p>}{paper ? <div className="dk-attention"><Recovery paper={paper} repair={repair} error={paperError} disabled={!!frozen} busy={busy}/></div> : <p className="dk-warn" role="alert">Sin el libro de Paper: se puede estudiar, no preparar órdenes. {syncError} <Button compact onClick={loadPaper}>Reintentar</Button></p>}</>}

@@ -184,6 +184,9 @@ class TestPortfolioSnapshotRoutes:
             ("account.exposure", "/Data/Portfolio/Exposure", {}),
             ("account.activity", "/Data/Portfolio/Activity", {"period": "month", "broker": "ibkr"}),
             ("account.activity", "/Data/Portfolio/Activity", {}),
+            ("account.trade_desk", "/App/Trade/Desk", {}),
+            ("account.trade_decisions", "/App/Trade/Desk/History", {"until": "2026-12-24"}),
+            ("account.pesos_plans", "/App/Ars/Plans", {}),
         ],
     )
     async def test_route_with_user_session_and_params(self, monkeypatch, capability, path, params):
@@ -203,7 +206,8 @@ class TestPortfolioSnapshotRoutes:
         assert seen["params"] == params
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("capability", ["account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure", "account.activity"])
+    @pytest.mark.parametrize("capability", ["account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure", "account.activity",
+                                            "account.trade_desk", "account.trade_decisions", "account.pesos_plans"])
     async def test_without_session_is_not_answered(self, capability):
         d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known())
         result = await d.invoke(capability, {})

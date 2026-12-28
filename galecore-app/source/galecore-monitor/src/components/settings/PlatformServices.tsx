@@ -4,6 +4,7 @@ import { useCanManagePlatform } from '../../store/useCurrentUserStore';
 import { useAppConfigStore } from '../../store/useAppConfigStore';
 import { fetchSpace } from '../../api/space';
 import { CLOCK_TZ } from '../../utils/chartTime';
+import { missedLastSession, uncheckedSince } from '../../utils/marketSession';
 
 /**
  * Configuración → Plataforma (owner 17/10; WS-0057 A, 21/10): lo que GaleCore corre solo, para todos. Se muestra el
@@ -69,6 +70,7 @@ function SupervisorState() {
   if (piece === undefined) return <State tone="unknown" text="…" />;
   const last = piece?.last_run ?? piece?.history?.[0];
   if (!last?.at) return <State tone="unknown" text="Sin vueltas publicadas" />;
+  if (missedLastSession(last.at)) return <State tone="warn" text={uncheckedSince(last.at)} />;
   const ok = last.failed !== true;
   return <State tone={ok ? 'good' : 'warn'} text={ok ? 'Al día' : 'Última vuelta incompleta'} detail={fmt(last.at)} />;
 }

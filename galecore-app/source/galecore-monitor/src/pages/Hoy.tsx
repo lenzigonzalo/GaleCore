@@ -7,8 +7,10 @@ import { decideFicha } from '../api/lab';
 import { useVigilando, Vigil } from '../api/vigilando';
 import { Button } from '../components/common/Button';
 import { Status } from '../components/common/Status';
+import { uncheckedSince } from '../utils/marketSession';
 import { agoText } from '../components/shadow/ficha';
-import { Cartera, FichaPendiente, PuntoCartera, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
+import { HoyAgenda, HoyNoticias, HoyTrade } from '../components/hoy/HoyBloques';
+import { Cartera, EvolucionCartera, FichaPendiente, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
 import { CarteraDetalle } from '../components/cartera/CarteraDetalle';
 import { ChatRef, useOfferRefs, visto } from '../components/lab/chatRefs';
@@ -18,16 +20,11 @@ import './Hoy.css';
 /** Pantalla «Hoy» (WS-0107): reemplaza al Inicio. Spec: WS-0107-pruebas/spec-hoy.md. */
 
 /** La serie diaria de la cartera unificada con el mismo gráfico que la cartera por dentro (verde si sube, rojo si baja). */
-function Evolucion({ puntos }: { puntos: PuntoCartera[] }) {
-  // Sólo las fotos completas: un día con un broker caído suma menos y dibujaría una caída que no existió.
-  // Un corte de valuación (p. ej. IOL pasó a valuar en USD) no es rendimiento: se dibuja sólo desde el último corte.
-  const corte = puntos.map(p => !p.comparable).lastIndexOf(true);
-  const desde = corte >= 0 ? puntos[corte] : null;
-  const ok = puntos.slice(Math.max(corte, 0)).filter(p => p.complete);
-  const aviso = desde && <p className="hoy-evo-empty">Desde el {desde.date.slice(8, 10)}/{desde.date.slice(5, 7)}: {desde.breakNote ?? 'cambió cómo se valúa un broker.'}</p>;
-  if (ok.length < 2) return <>{aviso}<p className="hoy-evo-empty">El gráfico aparece con dos días de fotos completas de todos los brokers.</p></>;
-  const points = ok.map(p => ({ time: p.date, value: p.totalUsd }));
-  return <>{aviso}<NetLiqChart points={points} up={ok[ok.length - 1].totalUsd >= ok[0].totalUsd} label="Valor de la cartera por día"/></>;
+function Evolucion({ e, dicho }: { e: EvolucionCartera; /** Brokers que la tarjeta ya nombró como caídos. */ dicho: string[] }) {
+  const p = e.puntos;
+  return <>{e.avisos.filter(a => !dicho.some(b => a.startsWith(b))).map(a => <p key={a} className="hoy-missing"><Status tone="warning">{a}</Status></p>)}
+    {p.length < 2 ? <p className="hoy-evo-empty">Todavía no hay dos días para dibujar.</p>
+      : <NetLiqChart points={p.map(x => ({ time: x.date, value: x.totalUsd }))} up={p[p.length - 1].totalUsd >= p[0].totalUsd} label="Valor de la cartera en el mes"/>}</>;
 }
 
 function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title: string) => void; onAskChat: (project: string | null, text: string) => void }) {
@@ -121,7 +118,7 @@ function refCartera(c: Cartera): ChatRef {
     tools: ['galecore get account.portfolio', 'galecore get account.portfolio_history', 'galecore get account.portfolio_changes'] };
 }
 
-export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void }) {
+export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade }: { onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void; onSymbol?: (symbol: string) => Promise<void>; onTrade?: () => void }) {
   const [detail, setDetail] = useState(false);
   const [vigilando, setVigilando] = useState(false);
   const [pieces, setPieces] = useState<SpaceItem[] | null>(null);
@@ -129,7 +126,7 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
   const [cartera, setCartera] = useState<Cartera | null>(null);
   const [carteraError, setCarteraError] = useState(false);
   const vig = useVigilando(null, true);
-  const [evolucion, setEvolucion] = useState<PuntoCartera[] | null>(null);
+  const [evolucion, setEvolucion] = useState<EvolucionCartera | 'error' | null>(null);
 
   const loadFichas = useCallback(() => {
     fetchSpace('agent').then(r => setPieces(r.items)).catch(() => setPieces([]));
@@ -138,7 +135,7 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
   useEffect(() => {
     let active = true;
     fetchCartera().then(c => { if (active) setCartera(c); }).catch(() => { if (active) setCarteraError(true); });
-    fetchEvolucion().then(p => { if (active) setEvolucion(p); }).catch(() => { if (active) setEvolucion([]); });
+    fetchEvolucion().then(p => { if (active) setEvolucion(p); }).catch(() => { if (active) setEvolucion('error'); });
     return () => { active = false; };
   }, []);
 
@@ -147,7 +144,7 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
 
   if (detail) return <div className="rs">
     <button className="btn hoy-back" onClick={() => setDetail(false)}><ChevronLeft size={16}/> Hoy</button>
-    <CarteraDetalle onNavigate={onNavigate}/>
+    <CarteraDetalle onNavigate={onNavigate} onSymbol={onSymbol}/>
   </div>;
 
   if (vigilando) return <VigilandoLista items={vig.items} onBack={() => setVigilando(false)} onAgentes={() => onNavigate('agentes')}/>;
@@ -180,10 +177,12 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
                 {cartera.cashUsd != null && <span>Efectivo {fmtAmount(cartera.cashUsd)}{cartera.cashPct != null ? ` (${Math.round(cartera.cashPct)} %)` : ''}</span>}</div>
             : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
           {cartera?.sinDatos.length ? <p className="hoy-missing"><Status tone="warning">Sin datos de {cartera.sinDatos.join(', ')}</Status></p> : null}
-          {evolucion && <Evolucion puntos={evolucion}/>}
+          {evolucion === 'error' ? <p className="hoy-evo-empty" role="alert">No se pudo leer la evolución.</p> : evolucion && <Evolucion e={evolucion} dicho={cartera?.sinDatos ?? []}/>}
         </section>
+        <HoyNoticias/>
       </div>
       <div className="hoy-side">
+        {onTrade && <HoyTrade onOpen={onTrade}/>}
         {!pending.length && decisiones}
         <section className="rs-card hoy-block" aria-label="Vigilando">
           <button className="hoy-link" onClick={() => setVigilando(true)}>
@@ -192,10 +191,13 @@ export function Hoy({ onNavigate, onAskChat }: { onNavigate: (tab: Tab) => void;
               ? [watching.reglas ? `${watching.reglas} ${watching.reglas === 1 ? 'regla activa' : 'reglas activas'}` : '',
                  watching.agentes ? `${watching.agentes} ${watching.agentes === 1 ? 'agente activo' : 'agentes activos'}` : ''].filter(Boolean).join(' · ')
               : 'Nada activo ahora'}</p>
-            {watching.ultimo && <p className="hoy-sub"><Status tone={watching.ultimo.ok ? 'ok' : 'error'}>Última pasada {agoText(watching.ultimo.at)}{watching.ultimo.ok ? '' : ', falló'}</Status></p>}
+            {watching.sinRevisar && <p className="hoy-sub"><Status tone="warning">{watching.sinRevisar.n === 1 ? '1 regla' : `${watching.sinRevisar.n} reglas`}: {uncheckedSince(watching.sinRevisar.desde).toLowerCase()}</Status></p>}
+            {watching.fallaron > 0 && <p className="hoy-sub"><Status tone="error">{watching.fallaron === 1 ? 'Una falló' : `${watching.fallaron} fallaron`} en la última pasada</Status></p>}
+            {watching.ultimo?.ok && !watching.sinRevisar && <p className="hoy-sub"><Status tone={watching.ultimo.vieja ? 'off' : 'ok'}>Última pasada {agoText(watching.ultimo.at)}</Status></p>}
             {watching.inactivas > 0 && <p className="hoy-sub">{watching.inactivas} en pausa o terminadas</p>}
           </button>
         </section>
+        <HoyAgenda/>
       </div>
     </div>
   </div>;

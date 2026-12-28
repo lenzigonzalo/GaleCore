@@ -283,6 +283,49 @@ public sealed partial class TradePaperAccountTests
     }
 
     [Fact]
+    public async Task Volver_a_entrar_despues_de_cerrar_es_otra_idea()
+    {
+        var clock = new Clock(Now); var (desk, cycle, _, store) = Desk(new PaperBook(), clock);
+        await desk.DecideAsync(Ana, Wait("r1"), default); var one = store.Lines<TradeDecision>(Ana, "decisiones.jsonl").Items.Single();
+        Assert.Equal(one.ThesisId, (await desk.ViewAsync(Ana, default)).Theses.Single().ThesisId);
+        var closed = Position(Now); closed = closed with { Thesis = closed.Thesis with { ThesisId = one.ThesisId }, Position = closed.Position with { Status = "CLOSED", ExitAt = Now.AddHours(2), RealizedPnl = 40 } };
+        cycle.Dispose(); clock.At = Now.AddHours(3); var after = Desk(new PaperBook { Closed = new() { closed } }, clock);
+        var v = await after.Desk.ViewAsync(Ana, default); Assert.Equal("cerrada", v.Continuity.State); Assert.Null(v.Continuity.ThesisId); Assert.Empty(v.Theses);
+        await after.Desk.DecideAsync(Ana, Wait("r2"), default); var two = after.Store.Lines<TradeDecision>(Ana, "decisiones.jsonl").Items[^1];
+        Assert.NotEqual(one.ThesisId, two.ThesisId); Assert.Equal(1, two.Version);
+    }
+
+    [Fact]
+    public async Task Con_una_espera_viva_se_puede_empezar_otra_idea_y_queda_de_donde_salio()
+    {
+        var (desk, _, _, store) = Desk(new PaperBook(), new Clock(Now));
+        await desk.DecideAsync(Ana, Wait("r1"), default);
+        await desk.DecideAsync(Ana, Wait("r2") with { NewThesis = true, Origin = new("volatilidad_spy", "chat1", "Prima de volatilidad") }, default);
+        var all = store.Lines<TradeDecision>(Ana, "decisiones.jsonl").Items; Assert.NotEqual(all[0].ThesisId, all[1].ThesisId); Assert.Equal(1, all[1].Version);
+        Assert.Null(all[0].Origin); Assert.Equal("chat1", all[1].Origin!.Chat);
+        await Assert.ThrowsAsync<PracticeException>(() => desk.DecideAsync(Ana, Wait("r3") with { Origin = new(" ", null, null) }, default));
+    }
+
+    [Fact]
+    public void Descartar_una_idea_no_tapa_la_espera_de_otra()
+    {
+        TradeDecision D(string id, string thesis, string kind, string direction, int day) => new() { Id = id, ThesisId = thesis, Account = "ibkr-paper", Kind = kind, Direction = direction, Reason = id, At = Now.AddDays(day), ReviewOn = kind == "esperar" ? "2027-01-05" : null };
+        ContinuityView Go(DateOnly today, params TradeDecision[] all) => TradeDecisions.Continue(new PaperBook { Broker = "ibkr-paper" }, new AccountCheck("igual", "", Now), all, null, null, today);
+        var wait = D("espera", "t1", "esperar", "alcista", 0); var no = D("no", "t2", "descartar", "bajista", 1);
+        var v = Go(new(2026, 12, 29), wait, no); Assert.Equal("esperando", v.State); Assert.Equal("espera", v.Last!.Id); Assert.Equal("t1", v.ThesisId);
+        Assert.Equal("cambio", Go(new(2027, 1, 5), wait, no).State);
+        Assert.Equal("libre", Go(new(2026, 12, 29), wait, D("fin", "t1", "descartar", "alcista", 1)).State);
+    }
+
+    [Fact]
+    public void Lo_que_cambio_se_nombra()
+    {
+        var wait = new TradeDecision { Id = "a", ThesisId = "t", Account = "ibkr-paper", Kind = "esperar", Direction = "alcista", Reason = "espero", At = Now, Situations = new() { "vieja" } };
+        var v = TradeDecisions.Continue(new PaperBook { Broker = "ibkr-paper" }, new AccountCheck("igual", "", Now), new[] { wait }, new[] { "prima" }, null, new(2026, 12, 28), new Dictionary<string, string> { ["prima"] = "Prima de volatilidad negativa" });
+        Assert.Equal("cambio", v.State); Assert.Contains(v.Changes, c => c == "Nuevo: Prima de volatilidad negativa."); Assert.Contains(v.Changes, c => c == "Una situación dejó de estar.");
+    }
+
+    [Fact]
     public async Task Decisiones_simultaneas_no_se_pierden_y_un_renglon_cortado_no_tapa_a_los_demas()
     {
         var (desk, _, _, store) = Desk(new PaperBook(), new Clock(Now));

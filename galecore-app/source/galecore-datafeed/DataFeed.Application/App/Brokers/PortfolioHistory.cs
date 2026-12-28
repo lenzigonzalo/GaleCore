@@ -147,6 +147,8 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PctOfPortfolio { get; set; }
         public List<ExposureRowView> Rows { get; set; } = new();
         public List<ExposureMissingView> Missing { get; set; } = new();
+        /// <summary>Brokers que no respondieron: con alguno acá, el total es parcial y una lista vacía no significa «no tenés».</summary>
+        public List<string> Unavailable { get; set; } = new();
         public List<string> Notes { get; set; } = new();
     }
 
@@ -534,7 +536,10 @@ namespace DataFeed.Application.App.Brokers
             response.Notes.Add("Acciones, ETF y CEDEAR por valor de mercado en USD; opciones por delta × cantidad × multiplicador × precio del subyacente (delta de GaleCore).");
             if (response.Missing.Count > 0) response.Notes.Add("Lo que está en «missing» no suma: falta algún dato para calcularlo.");
             foreach (var b in consolidated.Brokers.Where(b => b.Status is "error" or "invalid"))
+            {
+                response.Unavailable.Add(b.Name);
                 response.Notes.Add($"{b.Name} no respondió: su parte no está incluida.");
+            }
             return response;
         }
     }

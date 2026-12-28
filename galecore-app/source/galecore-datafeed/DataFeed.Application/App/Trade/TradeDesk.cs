@@ -7,11 +7,11 @@ using Microsoft.Extensions.Logging;
 
 namespace DataFeed.Application.App.Trade;
 
-public record DeskView(CapitalView Capital, ContinuityView Continuity, AllocationView? Allocation, int BrokenRecords);
+public record DeskView(CapitalView Capital, ContinuityView Continuity, AllocationView? Allocation, int BrokenRecords, List<TradeDecision> Theses);
 
 public record MandateEdit(int Version, double CapitalUsd, double? RiskPerTradeUsd, double? OpenRiskUsd, double ReserveUsd, string? ReserveReason);
 
-public record DecisionRequest(string RequestId, string Kind, string Direction, string Reason, string? ReviewIf, string? ReviewOn, DecisionPlan? Plan, List<DecisionAlternative>? Alternatives, DateTime? DataAt, bool NewThesis = false);
+public record DecisionRequest(string RequestId, string Kind, string Direction, string Reason, string? ReviewIf, string? ReviewOn, DecisionPlan? Plan, List<DecisionAlternative>? Alternatives, DateTime? DataAt, bool NewThesis = false, DecisionOrigin? Origin = null);
 
 /// <summary>
 /// Lo que rodea a la mesa: el capital del mandato, el Antes/Después, la ficha del método y el registro de decisiones. Lee el libro de Paper y nunca
@@ -70,8 +70,8 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
     public async Task<DeskView> ViewAsync(Guid user, CancellationToken ct)
     {
         var (book, account, broker) = await paper.LedgerAsync(ct); var (decisions, broken) = store.Lines<TradeDecision>(user, DecisionsFile); var last = states.Last;
-        return new(TradeCapital.View(Mandate(user), book, Now, broker?.Balances), TradeDecisions.Continue(book, account, decisions, last?.Situations.Select(s => s.Id).ToList(), last?.Spot, TradeMarket.TodayNy(Now)),
-            store.Read<AllocationView>(user, AllocationFile), broken);
+        return new(TradeCapital.View(Mandate(user), book, Now, broker?.Balances), TradeDecisions.Continue(book, account, decisions, last?.Situations.Select(s => s.Id).ToList(), last?.Spot, TradeMarket.TodayNy(Now), last?.Situations.GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First().Title)),
+            store.Read<AllocationView>(user, AllocationFile), broken, TradeDecisions.Alive(decisions, book));
     }
 
     /// <summary>Antes/Después de sumar una estructura, sin guardar nada. La cantidad es para estudiar: el piloto sigue enviando un contrato.</summary>
@@ -114,6 +114,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
         var today = TradeMarket.TodayNy(Now);
         if (Bad(q.ReviewIf, 300) || (!string.IsNullOrEmpty(q.ReviewOn) && (!DateOnly.TryParseExact(q.ReviewOn, "yyyy-MM-dd", out var review) || review < today))) throw new PracticeException("La fecha de revisión tiene que ser de hoy en adelante.");
         if (q.Alternatives is { Count: > 8 } || q.Alternatives?.Any(a => a.Legs.Count > 4 || a.Structure.Length > 40) == true) throw new PracticeException("Demasiadas alternativas.");
+        if (q.Origin is { } from && (string.IsNullOrWhiteSpace(from.Project) || Bad(from.Project, 80) || Bad(from.Chat, 80) || Bad(from.Title, 200))) throw new PracticeException("El origen de la decisión no se entiende.");
         if (q.Kind == "borrador")
         {
             if (q.Plan is not { } p || new[] { p.Goal, p.Invalidation, p.Responsible }.Any(t => string.IsNullOrWhiteSpace(t) || t.Length > 300) || !DateOnly.TryParseExact(p.ExitOn, "yyyy-MM-dd", out var exit) || exit < today) throw new PracticeException("El borrador necesita objetivo, invalidación, fecha de salida y responsable.");
@@ -123,14 +124,14 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
             if (book.Open != null) throw new PracticeException("Ya estás expuesto: revisá la posición abierta.");
         }
         if (q.Kind == "revisar" && book.Open == null) throw new PracticeException("No hay una posición abierta.");
-        var active = q.Kind == "revisar" && book.Open!.Thesis.ThesisId is { } held ? all.LastOrDefault(d => d.ThesisId == held) : q.NewThesis ? null : TradeDecisions.Active(all, book.Broker, q.Direction);
+        var active = q.Kind == "revisar" && book.Open!.Thesis.ThesisId is { } held ? all.LastOrDefault(d => d.ThesisId == held) : q.NewThesis ? null : TradeDecisions.Active(all, book.Broker, q.Direction, book.Closed);
         var state = states.Last;
         var d = new TradeDecision
         {
             Id = Guid.NewGuid().ToString("N"), RequestId = q.RequestId, ThesisId = active?.ThesisId ?? (q.Kind == "revisar" ? book.Open!.Thesis.ThesisId : null) ?? Guid.NewGuid().ToString("N"), Version = (active?.Version ?? 0) + 1, At = Now,
             DataAt = q.DataAt ?? state?.GeneratedAt, Session = state?.Session, Account = book.Broker, Kind = q.Kind, Direction = q.Direction, Reason = q.Reason.Trim(), ReviewIf = q.ReviewIf?.Trim(), ReviewOn = string.IsNullOrEmpty(q.ReviewOn) ? null : q.ReviewOn,
             Plan = q.Plan, Alternatives = q.Alternatives ?? new(), Spot = state?.Spot, EquityUsd = capital.EquityUsd, OpenRiskUsd = capital.Base.OpenRiskUsd, PositionId = book.Open?.Position.PositionId, OrderRef = book.Pending?.Ref,
-            Situations = state?.Situations.Select(s => s.Id).ToList() ?? new(),
+            Situations = state?.Situations.Select(s => s.Id).ToList() ?? new(), Origin = q.Origin,
         };
         store.Append(dir, DecisionsFile, d, Now);
         return d;

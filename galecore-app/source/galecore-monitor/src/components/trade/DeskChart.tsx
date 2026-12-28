@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExitView, StructureView, TradeChain, TradeEvent, TradeState } from '../../api/trade';
 import type { Decision, TradeLayer } from '../../api/desk';
 import { Button } from '../common/Button';
-import { candleText, DayMark, layerLine, layerSub } from './layers';
+import { candleRefOf, candleText, DayMark, decisionRefOf, layerLine, layerSub } from './layers';
+import { DayNews } from './DayNews';
+import type { ChatRef } from '../lab/chatRefs';
+import type { ChatOrigin } from '../../api/hilo';
 import { compact, day, num, pct, usd } from './format';
 import { deskName, strikesOf } from './Desk';
 
@@ -29,12 +32,15 @@ function useSize() {
 }
 
 /** El gráfico grande de la mesa: precio con las patas encima, volatilidad o payoff. Dibuja lo que llega de la API; no valúa. */
-export function DeskChart(p: { view: DeskView; state: TradeState; price: number; range: number; layer: string; series: TradeLayer | null; past: TradeEvent[]; marks: DayMark[]; notes?: DayMark[]; decisions?: Decision[]; onAsk?: (text: string) => void; chain: TradeChain | null; structure: StructureView | null;
+export function DeskChart(p: { view: DeskView; state: TradeState; price: number; range: number; layer: string; series: TradeLayer | null; past: TradeEvent[]; marks: DayMark[]; notes?: DayMark[]; decisions?: Decision[]; onAsk?: (text: string, refs?: ChatRef[]) => void; onOrigin?: (o: ChatOrigin) => void;
+  /** La rueda fijada, si la maneja la mesa (así la puede abrir el chat o el calendario). */ pin?: string | null; onPin?: (t: string | null) => void; /** Las noticias del día: sólo en vivo. */ news?: boolean; chain: TradeChain | null; structure: StructureView | null;
   legs: DeskLeg[]; horizon: Horizon | null; onMove?: (leg: number, strike: number) => void;
   exitDays?: number | null; sessions?: number[]; onExit?: (days: number) => void; outcome?: ExitView | null; outcomeError?: string }) {
   const { ref, w, h } = useSize(), [cut, setCut] = useState<string | null>(null);
+  // Una rueda pedida desde afuera se ve con lo de hoy: sale de «como ese día».
+  useEffect(() => { if (p.pin) setCut(null); }, [p.pin]);
   const k = cut == null ? -1 : p.state.prices.findIndex(b => b.t === cut);
-  return <div className="dk-chart" ref={ref}>{w > 200 && h > 120 && (p.view === 'precio' ? k >= 0 ? <><Price key={cut} {...asOf(p, k)} replay w={w} h={h}/><Replay state={p.state} k={k} decisions={p.decisions ?? []} back={() => setCut(null)}/></> : <Price {...p} onReplay={setCut} w={w} h={h}/> : p.view === 'volatilidad' ? <Vol {...p} w={w} h={h}/> : p.view === 'escenarios' ? <Scenarios {...p} w={w} h={h}/> : <Payoff {...p} w={w} h={h}/>)}</div>;
+  return <div className="dk-chart" ref={ref}>{w > 200 && h > 120 && (p.view === 'precio' ? k >= 0 ? <><Price key={cut} {...asOf(p, k)} replay w={w} h={h}/><Replay state={p.state} k={k} decisions={p.decisions ?? []} onAsk={p.onAsk} onOrigin={p.onOrigin} back={() => setCut(null)}/></> : <Price {...p} onReplay={t => { p.onPin?.(null); setCut(t); }} w={w} h={h}/> : p.view === 'volatilidad' ? <Vol {...p} w={w} h={h}/> : p.view === 'escenarios' ? <Scenarios {...p} w={w} h={h}/> : <Payoff {...p} w={w} h={h}/>)}</div>;
 }
 type Drawn = Parameters<typeof DeskChart>[0] & { w: number; h: number; onReplay?: (t: string) => void; replay?: boolean };
 
@@ -46,12 +52,12 @@ export function asOf(p: Parameters<typeof DeskChart>[0], k: number): Parameters<
   const late = p.series != null && ['us2y', 'hy'].includes(p.series.id), points = p.series?.points.filter(q => late ? q.t < t : q.t <= t) ?? [], end = points[points.length - 1], before = points[points.length - 6];
   const averages = Object.fromEntries(Object.entries(p.state.averages).map(([name, v]) => [name, v.slice(0, k + 1)]));
   return { ...p, state: { ...p.state, prices: p.state.prices.slice(0, k + 1), averages, events: [], move: null, partial: false }, price: p.state.prices[k].c, series: p.series && end ? { ...p.series, points, last: end.v, lastDate: end.t, change5: before ? end.v - before.v : null, percentile: null } : null,
-    past: cut(p.past), marks: cut(p.marks), notes: cut(p.notes ?? p.marks), onAsk: undefined, chain: null, structure: null, legs: [], horizon: null, exitDays: null, sessions: [], outcome: null };
+    past: cut(p.past), marks: cut(p.marks), notes: cut(p.notes ?? p.marks), onAsk: undefined, onPin: undefined, pin: undefined, news: false, chain: null, structure: null, legs: [], horizon: null, exitDays: null, sessions: [], outcome: null };
 }
 
 const KIND = { esperar: 'Esperaste', descartar: 'Descartaste', borrador: 'Dejaste un borrador', revisar: 'Revisaste la posición' } as const;
 /** Lo que se decidió ese día y, sólo si se pide, qué hizo SPY después. No es el resultado de una operación. */
-function Replay({ state, k, decisions, back }: { state: TradeState; k: number; decisions: Decision[]; back: () => void }) {
+function Replay({ state, k, decisions, onAsk, onOrigin, back }: { state: TradeState; k: number; decisions: Decision[]; onAsk?: (text: string, refs?: ChatRef[]) => void; onOrigin?: (o: ChatOrigin) => void; back: () => void }) {
   const [shown, setShown] = useState(false), t = state.prices[k].t, own = decisions.filter(d => d.session === t), close = state.prices[k].c;
   const leave = useRef(back); leave.current = back;
   useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); leave.current(); } }; document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key); }, []);
@@ -60,9 +66,17 @@ function Replay({ state, k, decisions, back }: { state: TradeState; k: number; d
   const at = (date: string) => { const i = state.prices.findIndex(b => b.t >= date); return i < 0 ? closed : i; };
   return <section className="dk-pin replay" aria-label={`Como se veía el ${day(t, true)}`}><h3>Al {day(t, true)}<Button compact variant="ghost" autoFocus onClick={back}>Volver a hoy</Button></h3>
     {own.length === 0 ? <p>No guardaste ninguna decisión ese día.</p> : own.map(d => <div key={d.id}><p><b>{KIND[d.kind]}</b>: {d.reason}{d.reviewIf ? ` · Lo revisabas si: ${d.reviewIf}` : ''}</p>
-      {d.alternatives.length > 0 && <ul>{d.alternatives.map((a, i) => <li key={i}>{deskName(a.structure)} {strikesOf(a.legs)} · {num(a.credit, 2, true)}{a.chosen ? ' · elegida' : ''}</li>)}</ul>}</div>)}
+      {d.alternatives.length > 0 && <ul>{d.alternatives.map((a, i) => <li key={i}>{deskName(a.structure)} {strikesOf(a.legs)} · {num(a.credit, 2, true)}{a.chosen ? ' · elegida' : ''}</li>)}</ul>}
+      <DecisionLinks d={d} onAsk={onAsk} onOrigin={onOrigin}/></div>)}
     {!shown ? <Button compact onClick={() => setShown(true)}>Ver qué pasó después</Button> : <><dl>{[1, 5, 20].map(n => <React.Fragment key={n}><dt>{n === 1 ? 'SPY a 1 rueda' : `SPY a ${n} ruedas`}</dt><dd>{move(k + n)}</dd></React.Fragment>)}
       {own.filter(d => d.plan).slice(-1).map(d => <React.Fragment key="exit"><dt>SPY a la salida, {day(d.plan!.exitOn)}</dt><dd>{move(at(d.plan!.exitOn))}</dd></React.Fragment>)}</dl><p>Es el movimiento de SPY, no el resultado de una operación.</p></>}</section>;
+}
+
+/** Preguntar por una decisión guardada, o volver al chat del que salió. */
+function DecisionLinks({ d, onAsk, onOrigin }: { d: Decision; onAsk?: (text: string, refs?: ChatRef[]) => void; onOrigin?: (o: ChatOrigin) => void }) {
+  if (!onAsk && !(d.origin?.chat && onOrigin)) return null;
+  return <div className="dk-links">{onAsk && <Button compact onClick={() => onAsk(`¿Por qué decidí esto el ${day(d.session ?? d.at, true)} y qué cambió desde entonces?`, [decisionRefOf(d)])}>Preguntar en el chat</Button>}
+    {d.origin?.chat && onOrigin && <Button compact variant="ghost" title={d.origin.title ?? undefined} onClick={() => onOrigin(d.origin!)}>Abrir el chat de origen</Button>}</div>;
 }
 
 /** Resultado el día de la salida según SPY y la volatilidad, y al vencimiento. Los números vienen de la API. */
@@ -76,9 +90,9 @@ function Scenarios({ outcome: o, outcomeError, legs, exitDays }: Drawn) {
     <p>{end ? 'USD netos al vencimiento.' : `USD netos saliendo en ${o.exitDays} días. Estimado con la misma variación de IV en todas las patas y ${usd(o.exitSpreadUsd)} de spread al salir.`}</p></div>;
 }
 
-function Price({ state, price, range, layer, series, past, marks: dayMarks, notes = dayMarks, onAsk, onReplay, replay, chain, structure, legs, horizon, onMove, exitDays, sessions = [], onExit, w, h }: Drawn) {
+function Price({ state, price, range, layer, series, past, marks: dayMarks, notes = dayMarks, decisions = [], onAsk, onOrigin, onReplay, pin: held, onPin, news, replay, chain, structure, legs, horizon, onMove, exitDays, sessions = [], onExit, w, h }: Drawn) {
   const svg = useRef<SVGSVGElement>(null);
-  const [drag, setDrag] = useState<{ i: number; strike: number } | null>(null), [at, setAt] = useState<number | null>(null), [pull, setPull] = useState<number | null>(null), [pin, setPin] = useState<string | null>(null), moved = useRef(false);
+  const [drag, setDrag] = useState<{ i: number; strike: number } | null>(null), [at, setAt] = useState<number | null>(null), [pull, setPull] = useState<number | null>(null), [own, setOwn] = useState<string | null>(null), pin = onPin ? held ?? null : own, setPin = onPin ?? setOwn, moved = useRef(false);
   const levels = layer === 'niveles', strip = series && series.points.length > 1 ? 104 : 0;
   const shown = drag ? legs.map((l, i) => i === drag.i ? { ...l, strike: drag.strike } : l) : legs;
   // Con la rueda en curso, la última vela sigue al precio que muestra la cabecera.
@@ -136,7 +150,9 @@ function Price({ state, price, range, layer, series, past, marks: dayMarks, note
   return <>{P ? <section className={'dk-pin' + (x(pinned) < right / 2 ? ' right' : '')} aria-label={`Rueda del ${day(P.t, true)}`} onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); unpin(); } }}><h3>{day(P.t, true)}<Button compact variant="ghost" autoFocus onClick={unpin}>Cerrar</Button></h3>
       <dl><dt>Cierre</dt><dd>{num(P.c)} · {pct(change(pinned))}</dd><dt>Apertura</dt><dd>{num(P.o)}</dd><dt>Rango</dt><dd>{num(P.l)}–{num(P.h)} · {pct((P.h - P.l) / P.l * 100, 1, false)}</dd><dt>Volumen</dt><dd>{P.v ? compact(P.v) : '—'}</dd>{series && <><dt>{series.name}</dt><dd>{byDay.has(P.t) ? `${num(byDay.get(P.t), series.unit === 'pb' ? 0 : 2)} ${series.unit}` : '—'}</dd></>}</dl>
       <ul>{eventsOf(P.t).map(e => <li key={e.name}>{e.name}{e.time ? ` · ${e.time} NY` : ''} · {e.source}</li>)}{notes.filter(m => m.date === P.t).map((m, i) => <li key={'m' + i}>{m.text}</li>)}<li>Velas: DXLink</li></ul>
-      {onAsk && <Button compact onClick={() => onAsk(candleText(P, change(pinned), eventsOf(P.t)))}>Preguntar por esta rueda</Button>}{onReplay && pinned < n - 1 && <Button compact onClick={() => onReplay(P.t)}>Ver como ese día</Button>}</section>
+      {!replay && decisions.filter(d => d.session === P.t).slice(-1).map(d => <DecisionLinks key={d.id} d={d} onAsk={onAsk} onOrigin={onOrigin}/>)}
+      {onAsk && <Button compact onClick={() => onAsk(candleText(P, change(pinned), eventsOf(P.t)), [candleRefOf(P, change(pinned))])}>Preguntar por esta rueda</Button>}{onReplay && pinned < n - 1 && <Button compact onClick={() => onReplay(P.t)}>Ver como ese día</Button>}
+      {news && <DayNews date={P.t}/>}</section>
     : <div className="dk-read">{bar ? `${day(bar.t)}  ${num(bar.c)}  ${pct(change(at!))}  rango ${pct((bar.h - bar.l) / bar.l * 100, 1, false)}${bar.v ? `  vol ${compact(bar.v)}` : ''}${[...eventsOf(bar.t).map(e => e.name), ...marksOf(bar.t).map(m => m.text)].map(t => '\n' + t).join('')}` : ''}</div>}
     <svg ref={svg} width={w} height={h} role="img" tabIndex={0} onKeyDown={key} onClick={e => { if (moved.current) { moved.current = false; return; } const i = dayAt(e.clientX); if (i != null) setPin(bars[i].t); }} aria-label={`SPY y ${shown.length ? 'las patas elegidas' : 'su movimiento implícito'}${horizon ? ` hasta ${day(horizon.label)}` : ''}`}
       onPointerMove={e => { if (pull != null) { setPull(nearest(e.clientX)); return; } if (drag) { const k = allowed(drag.i, e.clientY); if (k != null && k !== drag.strike) setDrag({ ...drag, strike: k }); return; } setAt(dayAt(e.clientX)); }}

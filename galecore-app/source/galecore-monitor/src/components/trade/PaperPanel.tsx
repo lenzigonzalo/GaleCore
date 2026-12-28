@@ -150,7 +150,7 @@ export function PaperPanel({ synced, refresh, syncError, repair, paper, spot, bu
         ]}/>
         <p>{paper.entryBlocked || (local ? 'El ciclo local puede simular entradas automáticas.' : 'Toda orden a IBKR Paper requiere confirmación.')}</p>
       </section>}
-      <section className="pp-evaluation"><h2>Última evaluación</h2>{!verdict ? <p className="tr-muted">Todavía no evaluó ninguna entrada.</p> : <><p className="tr-verdict"><Status tone={OUTCOME[verdict.outcome][0]}>{verdict.title}</Status><span className="tr-muted">{clock(verdict.at)} ARG</span></p>{verdict.detail && <p>{verdict.detail}</p>}
+      <section className="pp-evaluation"><h2>Última evaluación</h2>{!verdict ? <p className="tr-muted">Todavía no evaluó ninguna entrada.</p> : <><p className="tr-verdict"><Status tone={OUTCOME[verdict.outcome][0]}>{verdict.title}</Status><span className="tr-muted">{day(verdict.at)} {clock(verdict.at)} ARG</span></p>{verdict.detail && <p>{verdict.detail}</p>}
         <div className="pp-stepbar">{STEPS.map(step => {
           const result = steps.find(e => e.step === step);
           return <span key={step} title={result?.title} className={result?.outcome}><b>{step}</b>{result ? OUTCOME[result.outcome][1] : '—'}</span>;

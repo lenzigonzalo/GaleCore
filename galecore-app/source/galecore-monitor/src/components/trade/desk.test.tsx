@@ -87,3 +87,16 @@ test('ver una rueda pasada no deja nada posterior', () => {
   expect(asOf({ state, series: { ...series, id: 'hy' }, price: 1, past: [], marks: [], legs: [] } as any, 0).series).toBeNull();
   expect([p.chain, p.structure, p.horizon]).toEqual([null, null, null]); expect(p.legs).toEqual([]);
 });
+
+test('con una idea en curso se elige seguirla o empezar otra; sin ninguna no se pregunta', async () => {
+  const save = jest.fn().mockResolvedValue({}), alive = { id: 'd1', thesisId: 't1', session: '2026-12-24', reason: 'Prima alta' } as never;
+  const { unmount } = render(<DecideForm kind="esperar" alive={alive} onSave={save} back={() => undefined}/>);
+  fireEvent.click(screen.getByRole('radio', { name: 'Es otra idea' })); fireEvent.change(screen.getByLabelText('Motivo'), { target: { value: 'x' } }); fireEvent.change(screen.getByLabelText('Lo reviso si'), { target: { value: 'y' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar espera' })); await waitFor(() => expect(save.mock.calls[0][1].newThesis).toBe(true)); unmount();
+  render(<DecideForm kind="esperar" onSave={save} back={() => undefined}/>); expect(screen.queryByRole('radiogroup', { name: 'Idea' })).toBeNull();
+});
+
+test('la vela viaja al chat con su identificador', () => {
+  const { candleRefOf } = require('./layers') as typeof import('./layers');
+  expect(candleRefOf({ t: '2026-12-22', c: 750 }, 1.2)).toMatchObject({ id: 'rueda:SPY:2026-12-22', label: 'SPY · 22 dic 2026' });
+});
