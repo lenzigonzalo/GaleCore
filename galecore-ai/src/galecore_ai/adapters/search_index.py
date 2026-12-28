@@ -59,7 +59,11 @@ class SearchIndex:
         """`load` valida el archivo (levanta si está roto). `still_holds`: lo que la validez mira fuera de sus bytes."""
         before = _sha(path)
         kept = self._old.get(path.name)
-        if before is not None and kept and kept.get("sha") == before and still_holds(kept["item"]):
+        try:
+            valid = before is not None and kept["sha"] == before and isinstance(kept["item"], dict) and still_holds(kept["item"])
+        except (KeyError, TypeError, AttributeError):  # no estaba, o el índice se rompió: se valida de nuevo
+            valid = False
+        if valid:
             self._seen[path.name] = kept
             return kept["item"]
         item = load()

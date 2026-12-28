@@ -179,4 +179,24 @@ public class MarketImpliedTests
         Assert.NotNull(MarketImplied.AtDate(a, b, "2027-01-25", "2027-02-05", events, near).Missing); Assert.NotNull(MarketImplied.AtDate(a, b, "2027-01-15", "2027-01-12", events, near).Missing);
         Assert.Contains("se contradicen", MarketImplied.AtDate(a, V("2027-01-22", 25, 0.015), "2027-01-15", "2027-02-05", events, near).Missing);
     }
+
+    /// <summary>La fuente no da la hora del balance: si sale después del cierre mueve la rueda siguiente, así que ninguna de las dos queda aislada (auditoría 1).</summary>
+    [Fact]
+    public void Balance_WithoutTime_IsNeverIsolated_AndCountsOnBothSides()
+    {
+        MarketImpliedView V(string label, double days, double total) => MarketImplied.Build(label, days, Spot, At, Chain(new[] { new Lognormal(1, Spot * 1.004, total) }), Cuts, true);
+        var a = V("2027-01-27", 30, 0.034); var b = V("2027-01-28", 31, 0.0347); var c = V("2027-01-29", 32, 0.038);
+        TradeEvent Apple(string? time) => new("Balance de Apple", "balance", "2027-01-28", time, 1, "x");
+        foreach (var p in new[] { MarketImplied.Period(a, b, new[] { Apple(null) }), MarketImplied.Period(b, c, new[] { Apple(null) }) })
+        {
+            Assert.Equal(1, p.Sessions); Assert.NotNull(p.PerSessionPct); Assert.False(p.EventIsolated);
+            Assert.Contains("sin hora", Assert.Single(p.Events)); Assert.Contains("balance sin hora", p.Reads);
+        }
+        Assert.True(MarketImplied.Period(a, b, new[] { Apple("08:00") }).EventIsolated); Assert.Empty(MarketImplied.Period(b, c, new[] { Apple("08:00") }).Events);
+        // El mismo día objetivo: puede quedar antes o después; en un día anterior no hay duda.
+        var same = MarketImplied.AtDate(a, c, "2027-01-28", "2027-02-05", new[] { Apple(null) }, Cuts);
+        Assert.Contains("sin hora", Assert.Single(same.EventsBefore)); Assert.Contains("sin hora", Assert.Single(same.EventsAfter));
+        var later = MarketImplied.AtDate(a, V("2027-02-05", 39, 0.042), "2027-02-01", "2027-02-05", new[] { Apple(null) }, Cuts);
+        Assert.Equal(new[] { "Balance de Apple (2027-01-28)" }, later.EventsBefore); Assert.Empty(later.EventsAfter);
+    }
 }

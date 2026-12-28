@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -111,3 +112,18 @@ def test_a_note_that_links_a_project_is_checked_again_when_its_log_moves(filled,
     log.rename(moved)
     out = search(filled, kind="research")
     assert [f["ref"] for f in out["integrity_failed"]] == ["research:2026-09-23-con-proyecto"]
+
+
+@pytest.mark.parametrize("broken", ["{}", '{"sha": "same"}', '{"sha": "same", "item": []}', '{"sha": "same", "item": {}}', "7"])
+def test_an_entry_with_a_broken_shape_is_validated_again(filled, loads, tmp_path, broken):
+    before = refs(search(filled))
+    for path in (tmp_path / "localappdata").rglob("*.json"):
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        for name, kept in stored["files"].items():
+            entry = json.loads(broken)
+            if isinstance(entry, dict) and "sha" in entry:
+                entry["sha"] = kept["sha"]
+            stored["files"][name] = entry
+        path.write_text(json.dumps(stored), encoding="utf-8")
+    loads.clear()
+    assert refs(search(filled)) == before and loads

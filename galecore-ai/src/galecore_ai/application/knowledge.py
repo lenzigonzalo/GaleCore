@@ -362,6 +362,11 @@ def save_evidence(*, kb: KnowledgeBase, slug: str, prompt: str, host: RecordHost
     return document, path
 
 
+def _indexed(item: dict) -> bool:
+    """Lo guardado tiene la forma que la búsqueda usa; si no, se lee el archivo."""
+    return isinstance(item["summary"], dict) and "ref" in item["summary"] and isinstance(item["text"], str)
+
+
 def _evidence_items(kb: KnowledgeBase, failed: list[dict]) -> list[tuple[dict, str]]:
     items = []
     store = kb.evidence
@@ -383,7 +388,7 @@ def _evidence_items(kb: KnowledgeBase, failed: list[dict]) -> list[tuple[dict, s
             return {"summary": summary, "text": text}
 
         try:
-            item = index.get(store.path_for(eid), read)
+            item = index.get(store.path_for(eid), read, _indexed)
         except (EvidenceIntegrityError, EvidenceStoreError) as exc:
             failed.append({"ref": f"evidence:{eid}", "status": "INTEGRITY_FAILED", "problems": [str(exc)]})
             continue
@@ -776,7 +781,8 @@ def _research_items(kb: KnowledgeBase, failed: list[dict]) -> list[dict]:
 
         try:
             item = index.get(kb.research.path_for(rid), read,
-                             lambda kept: kept["links"] == _project_links(kb, kept["cites"]))
+                             lambda kept: _indexed(kept) and isinstance(kept["feedback"], list)
+                             and kept["links"] == _project_links(kb, kept["cites"]))
         except (ResearchIntegrityError, ResearchStoreError) as exc:
             failed.append({"ref": f"research:{rid}", "status": "INTEGRITY_FAILED", "problems": [str(exc)]})
             continue

@@ -30,7 +30,7 @@ public record ImpliedCurve(Func<double, double> W, Func<double, double> Slope, d
 
 public record DateCumulative(double Price, double? NeutralBelowPct, double? LowPct, double? HighPct, string? Missing);
 
-/// <summary>Lectura interpolada a una fecha objetivo. <c>EventsBefore</c>: hasta ese día inclusive; <c>EventsAfter</c>: desde el siguiente hasta el vencimiento de la posición.</summary>
+/// <summary>Lectura interpolada a una fecha objetivo. <c>EventsBefore</c>: hasta ese día inclusive; <c>EventsAfter</c>: desde el siguiente hasta el vencimiento de la posición. Un balance sin hora de ese día va en las dos.</summary>
 public record ImpliedAtDate(string Target, string Expiration, string From, string To, bool Interpolated, double? Share, double? Forward, double? CentralDeviationUsd, double? DeviationLowUsd,
     double? DeviationHighUsd, List<DateCumulative> Below, List<string> EventsBefore, List<string> EventsAfter, string? Missing);
 
@@ -97,8 +97,14 @@ public static class MarketImplied
     {
         DateOnly? D(string? s) => DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
         DateOnly? a = D(from.Expiration), b = D(to.Expiration);
-        return Period(from, to, TradeIntelligence.Sessions(a, b) ?? 0, events.Where(e => (e.Kind is "macro" or "fed" or "balance") && D(e.Date) is DateOnly d && d > a && d <= b).Select(e => e.Name).Distinct().ToList());
+        // Un balance sin hora del mismo día del primer vencimiento puede salir después del cierre: su efecto cae en este tramo.
+        var inside = events.Where(e => (e.Kind is "macro" or "fed" or "balance") && D(e.Date) is DateOnly d && (d > a || d == a && Untimed(e)) && d <= b).ToList();
+        return Period(from, to, TradeIntelligence.Sessions(a, b) ?? 0, inside.Select(e => Untimed(e) ? $"{e.Name} ({UntimedNote})" : e.Name).Distinct().ToList(), inside.Any(Untimed));
     }
+
+    private const string UntimedNote = "sin hora: si sale después del cierre, mueve la rueda siguiente";
+    /// <summary>La fuente da la fecha del balance y no la hora: no se sabe si mueve esa rueda o la siguiente.</summary>
+    private static bool Untimed(TradeEvent e) => e.Kind == "balance" && string.IsNullOrEmpty(e.Time);
 
     /// <param name="cuts">Precios de corte; vacío: a 5 y 2,5 % del precio.</param>
     public static MarketImpliedView Build(string expiration, double days, double spot, DateTime asOf, IReadOnlyList<OptionRow> rows, IReadOnlyList<double> cuts, bool marketOpen)
@@ -175,8 +181,8 @@ public static class MarketImplied
         };
     }
 
-    /// <summary>La varianza que queda entre dos vencimientos, por rueda. Un evento sólo queda aislado si el tramo tiene una rueda y un evento.</summary>
-    public static ImpliedPeriod Period(MarketImpliedView from, MarketImpliedView to, int sessions, IReadOnlyList<string> events)
+    /// <summary>La varianza que queda entre dos vencimientos, por rueda. Un evento sólo queda aislado si el tramo tiene una rueda y un evento con su momento conocido.</summary>
+    public static ImpliedPeriod Period(MarketImpliedView from, MarketImpliedView to, int sessions, IReadOnlyList<string> events, bool untimed = false)
     {
         ImpliedPeriod P(double? v, double? lo, double? hi, bool alone, string reads) => new(from.Expiration, to.Expiration, sessions, v, lo, hi, events.ToList(), alone, reads);
         if (from.Central is not { } a || to.Central is not { } b) return P(null, null, null, false, "falta la volatilidad central de uno de los dos vencimientos");
@@ -184,9 +190,9 @@ public static class MarketImplied
         double w = b.Variance - a.Variance, e = Math.Sqrt(a.Error * a.Error + b.Error * b.Error);
         if (w <= 0) return P(null, null, null, false, "el vencimiento más largo descuenta menos varianza que el corto: las cotizaciones se contradicen");
         double S(double x) => R(Math.Sqrt(Math.Max(0, x) / sessions) * 100);
-        bool alone = sessions == 1 && events.Count == 1;
+        bool alone = sessions == 1 && events.Count == 1 && !untimed;
         return P(S(w), S(w - e), S(w + e), alone, alone ? $"Un desvío de la rueda que contiene «{events[0]}», con su movimiento común incluido."
-            : events.Count == 0 ? "Un desvío por rueda, repartido parejo en el tramo." : "Un desvío por rueda de todo el tramo. No se puede atribuir a un evento: comparte ruedas o fecha con otros movimientos.");
+            : events.Count == 0 ? "Un desvío por rueda, repartido parejo en el tramo." : untimed ? "Un desvío por rueda de todo el tramo. No se puede atribuir a un evento: hay un balance sin hora, que puede mover esta rueda o la siguiente." : "Un desvío por rueda de todo el tramo. No se puede atribuir a un evento: comparte ruedas o fecha con otros movimientos.");
     }
 
     /// <summary>
@@ -198,7 +204,7 @@ public static class MarketImplied
     {
         DateOnly? D(string? s) => DateOnly.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : null;
         DateOnly? a = D(from.Expiration), b = D(to.Expiration), t = D(target), end = D(expiration);
-        List<string> E(Func<DateOnly, bool> when) => events.Where(e => e.Days >= 0 && (e.Kind is "macro" or "fed" or "balance") && D(e.Date) is DateOnly d && when(d)).Select(e => $"{e.Name} ({e.Date})").Distinct().ToList();
+        List<string> E(Func<DateOnly, bool> when) => events.Where(e => e.Days >= 0 && (e.Kind is "macro" or "fed" or "balance") && D(e.Date) is DateOnly d && (when(d) || d == t && Untimed(e) && d <= end)).Select(e => D(e.Date) is var d && (d == t || d == end) && Untimed(e) ? $"{e.Name} ({e.Date}; {UntimedNote})" : $"{e.Name} ({e.Date})").Distinct().ToList();
         var empty = new ImpliedAtDate(target, expiration, from.Expiration, to.Expiration, true, null, null, null, null, null, new(), E(d => d <= t), E(d => d > t && d <= end), null);
         if (t == null || a == null || b == null || end == null || t > end) return empty with { Missing = "la fecha objetivo tiene que ser válida y no pasar del vencimiento de la posición" };
         if (!(a < t && t < b)) return empty with { Missing = "la fecha objetivo no queda entre los dos vencimientos" };
