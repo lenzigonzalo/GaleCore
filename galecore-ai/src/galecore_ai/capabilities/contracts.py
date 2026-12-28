@@ -601,6 +601,15 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "origin[project, chat, title]] (newest first), outcomes[decisionId, after1Pct, after5Pct, after20Pct], summary",
     ),
     CapabilityDefinition(
+        capability_id="account.paper_closed",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Closed Paper (simulated) operations of GaleCore Trade with the lesson the user wrote on each. Net "
+        "result and commissions apart. No live order, ticket or account; read-only",
+        parameters=[],
+        returns="que_es, cerradas[id, destino, simbolo, estructura, patas, abierta, cerrada, motivo_salida, resultado_usd, "
+        "comisiones, liquidacion, tesis, leccion]",
+    ),
+    CapabilityDefinition(
         capability_id="account.pesos_plans",
         semantic_class=SemanticClass.PURE_QUERY,
         description="The user's saved plans for their pesos (Argentina, ARS): what they had, committed, reserve, surplus or "

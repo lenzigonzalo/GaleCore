@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from galecore_ai.capabilities import paper_closed
 from galecore_ai.capabilities.registry import (
     CapabilityNotAllowedError,
     CapabilityNotFoundError,
@@ -183,6 +184,9 @@ _ROUTE_TABLE: dict[str, dict[str, Any]] = {
     "account.trade_desk": {"method": "GET", "path": "/App/Trade/Desk", "param_key": "", "source_param": "", "timeout": 60},
     "account.trade_decisions": {"method": "GET", "path": "/App/Trade/Desk/History", "param_key": "", "source_param": "", "timeout": 120},
     "account.pesos_plans": {"method": "GET", "path": "/App/Ars/Plans", "param_key": "", "source_param": ""},
+    # WS-0157: cerradas y lección, y nada más de esa respuesta (`project`); sin parámetros. Las rutas de órdenes siguen excluidas.
+    "account.paper_closed": {"method": "GET", "path": "/App/Trade/Paper", "param_key": "", "source_param": "", "timeout": 60,
+                             "no_params": True, "project": paper_closed.project},
     "macro.board": {"method": "GET", "path": "/App/Macro/Board", "param_key": "", "source_param": ""},
     "macro.catalog": {"method": "GET", "path": "/App/Macro/Catalog", "param_key": "", "source_param": ""},
     "argentina.board": {"method": "GET", "path": "/App/Macro/Argentina", "param_key": "", "source_param": ""},
@@ -311,7 +315,7 @@ class CapabilityDispatcher:
 
         # Build request
         url = f"{self._base_url}{route['path']}"
-        query_params = self._build_query_params(route, parameters)
+        query_params = {} if route.get("no_params") else self._build_query_params(route, parameters)
         headers = self._build_headers()
         if capability_id.startswith("account."):
             # BF-0026: without the user GaleCore answers with its system account, which is another trader's.
@@ -344,6 +348,8 @@ class CapabilityDispatcher:
                 )
 
             data = response.json()
+            if "project" in route:
+                data = route["project"](data)
             return CapabilityResult(capability_id, data=data, latency_ms=elapsed)
 
         except httpx.TimeoutException:

@@ -89,7 +89,8 @@ Pedidos de un comando, sin skill:
   `supervise unwatch <id>` · «¿por qué no entró?» de un aviso suelto: `supervise explain <id>`. GEX neto, cruces entre dos
   números o noticias no están soportados: lo más cercano o anotarlo. Ambiguo: una pregunta.
 - **SPY en Trade:** «¿hago algo o paso?» → skill `mesa-spy`, que lee `mesa`; «¿por qué esperé?» o «¿qué decidí?» →
-  `galecore get account.trade_decisions`, con su motivo y su identificador; si no hay ninguna, decilo.
+  `galecore get account.trade_decisions`, con su motivo y su identificador; si no hay ninguna, decilo. «¿Qué aprendí?»
+  o una operación Paper cerrada → `galecore get account.paper_closed`; su resultado es neto, no un costo.
 - **Mis operaciones:** cuando cuenta que compró o vendió (o pega la orden), skill `operaciones`: se marca en su gráfico;
   no es SHADOW ni la cuenta del broker.
 - **Agentes:** se crean con `capability_builder` (ficha, corrida real, dos «sí»); después `task
