@@ -27,7 +27,8 @@ def read_frontmatter(text: str) -> dict:
     if match is None:
         raise FrontmatterError("frontmatter missing or malformed")
     try:
-        data = yaml.safe_load(match.group(1))
+        # libyaml cuando está: mismo lector seguro, varias veces más rápido (una investigación larga tardaba segundos).
+        data = yaml.load(match.group(1), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except yaml.YAMLError as exc:
         raise FrontmatterError(f"frontmatter YAML invalid: {exc}") from exc
     if not isinstance(data, dict):
