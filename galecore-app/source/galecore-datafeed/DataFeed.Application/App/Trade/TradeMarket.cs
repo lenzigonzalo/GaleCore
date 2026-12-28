@@ -279,7 +279,9 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private async Task<List<(Expiration Exp, int Dte)>> ExpirationsAsync(CancellationToken ct)
     {
         var today = TodayNy(DateTime.UtcNow);
-        var chain = await SendAsync(new OptionChainsRequest { Symbol = TradeUniverse.Spy }, ct);
+        OptionChainsResponse chain;
+        try { chain = await SendAsync(new OptionChainsRequest { Symbol = TradeUniverse.Spy }, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { throw new InvalidOperationException("Tastytrade no respondió: no hay cadena de opciones.", ex); }
         return (chain?.expirations ?? new()).Where(e => CreditSpreadCandidateBuilder.ExpirationTypes.Contains(e.ExpirationType)
                 && !string.Equals(e.SettlementType, "AM", StringComparison.OrdinalIgnoreCase) && DateOnly.TryParse(e.ExpirationDate, CultureInfo.InvariantCulture, out _))
             .Select(e => (e, DateOnly.Parse(e.ExpirationDate, CultureInfo.InvariantCulture).DayNumber - today.DayNumber))

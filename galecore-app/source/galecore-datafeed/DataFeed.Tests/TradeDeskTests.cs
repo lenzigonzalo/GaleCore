@@ -21,6 +21,14 @@ public sealed class TradeCapitalTests
     };
 
     [Fact]
+    public void Un_ano_de_eventos_se_pide_por_tramos_sin_huecos()
+    {
+        var from = new DateOnly(2025, 12, 24); var to = new DateOnly(2026, 12, 27); var spans = TradeLayers.Spans(from, to).ToList();
+        Assert.Equal((from, to), (spans[0].From, spans[^1].To)); Assert.All(spans, s => Assert.True(s.To.DayNumber - s.From.DayNumber < 180));
+        for (int i = 1; i < spans.Count; i++) Assert.Equal(spans[i - 1].To.AddDays(1), spans[i].From);
+    }
+
+    [Fact]
     public void A_credito_no_crea_patrimonio_y_el_control_tiene_igual_delta()
     {
         var i = TradeCapital.Impact(Ten, new(), PutSpread(), 1, 750);
@@ -150,6 +158,9 @@ public sealed class TradeCapitalTests
         Assert.NotNull(Of().Problem); Assert.Null(Of().Last); Assert.Contains("20 días", Of(P(20, 1)).Problem);
         var ok = Of(P(6, 270), P(5, 271), P(4, 272), P(3, 273), P(2, 274), P(1, 281)); Assert.Null(ok.Problem); Assert.Equal((281d, 11d), (ok.Last, ok.Change5)); Assert.Null(ok.Percentile);
     }
+
+    [Fact]
+    public void Las_ruedas_que_vienen_saltan_feriados() => Assert.Equal(new[] { 1, 2, 3, 7, 8 }, TradeLayers.Ahead(new(2026, 12, 28), 8));   // 1/1 feriado, 2 y 3 fin de semana
 
     // ── Pesos ──
 
@@ -291,7 +302,8 @@ public sealed partial class TradePaperAccountTests
         foreach (var bad in new MandateEdit[] { new(0, 0, null, null, 0, null), new(0, 10_000, 501, null, 0, null), new(0, 10_000, null, 10_001, 0, null), new(0, 10_000, null, null, 500, " "), new(0, double.NaN, null, null, 0, null), new(3, 10_000, null, null, 0, null) })
             Assert.Throws<PracticeException>(() => desk.SaveMandate(Ana, bad));
         Assert.Throws<PracticeException>(() => desk.Move(Ana, new("a", default, 500, "caja", "SPY", "aporte")));
-        desk.SaveMandate(Ana, new(0, 10_000, 400, 800, 1_000, "margen de error")); var move = new CapitalMove("a", default, 500, "caja", "SPY", "aporte"); desk.Move(Ana, move);
+        desk.SaveMandate(Ana, new(0, 10_000, 400, 800, 1_000, "margen de error")); var move = new CapitalMove("a", default, 500, "caja", "SPY", "aporte", "2099-01-31"); desk.Move(Ana, move); Assert.Equal("2099-01-31", desk.Mandate(Ana).Moves[0].Until);
+        Assert.Throws<PracticeException>(() => desk.Move(Ana, move with { Id = "vieja", Until = "2020-01-01" }));
         Assert.Equal((2, 1), (desk.Move(Ana, move).Version, desk.Mandate(Ana).Moves.Count)); Assert.Throws<PracticeException>(() => desk.Move(Ana, move with { Id = "b", Usd = -20_000 })); Assert.True(desk.Mandate(Beto).Example);
     }
 

@@ -13,7 +13,7 @@ namespace DataFeed.Controllers;
 [Tags("App.Trade")]
 public class TradeController(TradeStateService states, TradeMarket market, TradePractice practice, PaperCycle paper, TradeFiles files, TradeDesk desk, TradeLayers layers, ChainPhotos photos, ICurrentUser user, ILogger<TradeController> logger) : ControllerBase
 {
-    public record LegsBody(string Structure, int Dte, double Delta, double Width, List<StructureLeg>? Legs, string? Expiration, string? Note, int? ExitDays = null);
+    public record LegsBody(string Structure, int Dte, double Delta, double Width, List<StructureLeg>? Legs, string? Expiration, string? Note, int? ExitDays = null, double? EntryCredit = null);
     public record NoteBody(string? Note, int? Dte = null, int? ExitDays = null);
     public record SwitchBody(bool Enabled, string? Broker);
     public record ThesisBody(string Author, string Structure, double Delta, double Width, string Summary, List<string>? For, List<string>? Against, string? InvalidIf);
@@ -31,7 +31,7 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     /// <summary>Lo que es de cada persona (capital, decisiones, ficha): exige su sesión; una clave de API no alcanza.</summary>
     private Task<IActionResult> Mine<T>(Func<Guid, Task<T>> action) => user.UserId is not Guid id ? Task.FromResult<IActionResult>(StatusCode(403, new { code = "trade_person_required", error = "Entrá con tu usuario para ver o guardar esto." })) : Run(() => action(id), true);
 
-    public record MoveBody(string Id, double Usd, string From, string To, string Reason);
+    public record MoveBody(string Id, double Usd, string From, string To, string Reason, string? Until = null);
     public record AllocationBody(double TotalUsd, List<AllocationItem> Items);
     public record ImpactBody(string Structure, string Expiration, List<StructureLeg> Legs, int Quantity = 1, int? ExitDays = null);
     public record MethodBody(int Version, Dictionary<string, double> Values);
@@ -46,7 +46,7 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
 
     /// <summary>Aporte o retiro del mandato. No mueve dinero ni cuenta como resultado.</summary>
     [HttpPost("Desk/Mandate/Move")]
-    public Task<IActionResult> DeskMove([FromBody] MoveBody b, CancellationToken ct) => Mine(id => { desk.Move(id, new CapitalMove(b.Id, default, b.Usd, b.From, b.To, b.Reason)); return desk.ViewAsync(id, ct); });
+    public Task<IActionResult> DeskMove([FromBody] MoveBody b, CancellationToken ct) => Mine(id => { desk.Move(id, new CapitalMove(b.Id, default, b.Usd, b.From, b.To, b.Reason, b.Until)); return desk.ViewAsync(id, ct); });
 
     /// <summary>Reparto del patrimonio entre destinos: rechaza lo que se pasa del total.</summary>
     [HttpPut("Desk/Allocation")]
@@ -112,6 +112,16 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
         var (legs, problem) = b.Legs is { Count: > 0 } ? (b.Legs, null) : TradeStructures.Pick(b.Structure, chain.Rows, b.Delta, b.Width);
         return legs == null ? new StructureView { Structure = b.Structure, Dte = chain.Expiry.Dte, Problem = problem }
             : TradeStructures.Evaluate(b.Structure, chain.Expiry.Label, chain.Expiry.Dte, chain.Spot, chain.Rows, legs);
+    });
+
+    /// <summary>El resultado estimado el día que se planea salir. Con <c>EntryCredit</c>, desde el precio al que ya se entró.</summary>
+    [HttpPost("Exit")]
+    public Task<IActionResult> Exit([FromBody] LegsBody b, CancellationToken ct) => Run(async () =>
+    {
+        if (b.Legs is not { Count: > 0 }) throw new PracticeException("Elegí una estructura.");
+        var chain = await market.ChainAsync((await states.LiveAsync(ct)).Spot, b.Expiration, ct);
+        var v = TradeStructures.Evaluate(b.Structure, chain.Expiry.Label, chain.Expiry.Dte, chain.Spot, chain.Rows, b.Legs);
+        return PracticePlan.Exit(v, chain.Rows, chain.Spot, b.ExitDays ?? chain.Expiry.Dte, b.EntryCredit ?? v.Credit);
     });
 
     /// <summary>La mesa: las estructuras de un vencimiento lado a lado, con costos y con lo que habrían dado los últimos tres años.</summary>

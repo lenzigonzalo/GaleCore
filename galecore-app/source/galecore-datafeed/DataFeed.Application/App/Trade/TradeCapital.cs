@@ -3,7 +3,7 @@ using DataFeed.Application.App.Runtime;
 namespace DataFeed.Application.App.Trade;
 
 /// <summary>Entrada (+) o salida (−) de capital del mandato. No es resultado: se informa aparte.</summary>
-public record CapitalMove(string Id, DateTime At, double Usd, string From, string To, string Reason);
+public record CapitalMove(string Id, DateTime At, double Usd, string From, string To, string Reason, string? Until = null);
 
 /// <summary>
 /// Para qué se separa capital y con qué topes. Es una cuenta interna del ejercicio: no reserva fondos en el bróker ni autoriza capital real.

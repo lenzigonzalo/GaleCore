@@ -51,8 +51,9 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
         if (was.Moves.Any(x => x.Id == m.Id)) return was;
         if (was.Example) throw new PracticeException("Primero guardá tu mandato.");
         if (string.IsNullOrWhiteSpace(m.Id) || m.Id.Length > 64 || m.Usd == 0 || !Money(Math.Abs(m.Usd)) || new[] { m.From, m.To, m.Reason }.Any(t => string.IsNullOrWhiteSpace(t) || t.Length > 200)) throw new PracticeException("Faltan importe, origen, destino o motivo.");
+        if (!string.IsNullOrEmpty(m.Until) && (!DateOnly.TryParseExact(m.Until, "yyyy-MM-dd", out var until) || until < TodayAr(Now))) throw new PracticeException("La vigencia tiene que ser de hoy en adelante.");
         if (was.CapitalUsd + was.Moves.Sum(x => x.Usd) + m.Usd < 0) throw new PracticeException("El retiro supera lo aportado.");
-        var next = was with { Version = was.Version + 1, SavedAt = Now, Moves = was.Moves.Append(m with { At = Now }).ToList() };
+        var next = was with { Version = was.Version + 1, SavedAt = Now, Moves = was.Moves.Append(m with { At = Now, Until = string.IsNullOrEmpty(m.Until) ? null : m.Until }).ToList() };
         store.Append(dir, MandateLog, next, Now); store.Write(dir, MandateFile, next);
         return next;
     });

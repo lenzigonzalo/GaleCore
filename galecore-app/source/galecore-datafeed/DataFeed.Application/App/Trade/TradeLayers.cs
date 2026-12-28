@@ -1,4 +1,5 @@
 using System.Globalization;
+using DataFeed.Application.App.Shared;
 using DataFeed.Application.Data.Fred.Series;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
@@ -14,7 +15,11 @@ public record LayerPoint(string T, double V);
 /// </summary>
 public record TradeLayer(string Id, string Name, string Unit, List<LayerPoint> Points, double? Last, string? LastDate, double? Change5, double? Percentile, string Question, string Source, string Lag, string? Problem);
 
-public record LayersView(DateTime At, List<TradeLayer> Layers, List<TradeEvent> PastEvents, List<string> Missing);
+public record LayersView(DateTime At, List<TradeLayer> Layers, List<TradeEvent> PastEvents, List<string> Missing)
+{
+    /// <summary>A cuántos días corridos cae cada rueda que viene, para elegir la salida.</summary>
+    public List<int> Sessions { get; init; } = new();
+}
 
 /// <summary>Las capas del gráfico. Se piden una vez y prenderlas o apagarlas no vuelve a pedir nada.</summary>
 public class TradeLayers(TradeMarket market, IServiceScopeFactory scopes, ILogger<TradeLayers> logger)
@@ -24,7 +29,12 @@ public class TradeLayers(TradeMarket market, IServiceScopeFactory scopes, ILogge
     private readonly SemaphoreSlim _lock = new(1, 1);
     private LayersView? _view; private DateTime _until;
 
-    public async Task<LayersView> GetAsync(CancellationToken ct)
+    public static List<int> Ahead(DateOnly today, int days = 60) => Enumerable.Range(1, days).Where(d => today.AddDays(d) is var x && x.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && NyseCalendar.Kind(x) != NyseDay.Closed).ToList();
+
+    // Las ruedas que vienen cambian cada día aunque las series sigan guardadas.
+    public async Task<LayersView> GetAsync(CancellationToken ct) => await ReadAsync(ct) with { Sessions = Ahead(TradeMarket.TodayNy(DateTime.UtcNow)) };
+
+    private async Task<LayersView> ReadAsync(CancellationToken ct)
     {
         if (_view is { } v && DateTime.UtcNow < _until) return v;
         await _lock.WaitAsync(ct);
@@ -33,7 +43,7 @@ public class TradeLayers(TradeMarket market, IServiceScopeFactory scopes, ILogge
             if (_view is { } again && DateTime.UtcNow < _until) return again;
             var now = DateTime.UtcNow; var today = TradeMarket.TodayNy(now); var (bars, _, _) = await market.BarsAsync(ct);
             var spy = bars.GetValueOrDefault(TradeUniverse.Spy) ?? new(); var from = spy.Count > Shown ? spy[^Shown].Date : spy.FirstOrDefault()?.Date ?? today.AddYears(-1).ToString("yyyy-MM-dd");
-            var rates = FredAsync("DGS2", 1, today, ct); var credit = FredAsync("BAMLH0A0HYM2", 100, today, ct); var past = market.EventsAsync(Day(from), today.AddDays(-1), false, ct);
+            var rates = FredAsync("DGS2", 1, today, ct); var credit = FredAsync("BAMLH0A0HYM2", 100, today, ct); var past = PastAsync(Day(from), today.AddDays(-1), ct);
             await Task.WhenAll(rates, credit, past);
             var vix = bars.GetValueOrDefault("VIX") ?? new(); var rsp = (bars.GetValueOrDefault("RSP") ?? new()).ToDictionary(b => b.Date, b => b);
             var layers = new List<TradeLayer>
@@ -51,6 +61,19 @@ public class TradeLayers(TradeMarket market, IServiceScopeFactory scopes, ILogge
             return _view;
         }
         finally { _lock.Release(); }
+    }
+
+    /// <summary>FRED contesta hasta 180 días por pedido: el año se pide por tramos.</summary>
+    private async Task<(List<TradeEvent> Events, List<string> Missing)> PastAsync(DateOnly from, DateOnly to, CancellationToken ct)
+    {
+        var events = new List<TradeEvent>(); var missing = new List<string>();
+        foreach (var (a, b) in Spans(from, to)) { var (some, no) = await market.EventsAsync(a, b, false, ct); events.AddRange(some); missing.AddRange(no); }
+        return (events, missing.Distinct().ToList());
+    }
+
+    public static IEnumerable<(DateOnly From, DateOnly To)> Spans(DateOnly from, DateOnly to)
+    {
+        for (var a = from; a <= to; a = a.AddDays(180)) yield return (a, a.AddDays(179) < to ? a.AddDays(179) : to);
     }
 
     private static DateOnly Day(string d) => DateOnly.ParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture);

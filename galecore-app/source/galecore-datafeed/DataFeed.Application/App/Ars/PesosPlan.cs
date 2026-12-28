@@ -10,7 +10,12 @@ public record PesosItem(string Name, double Ars, string? Date);
 /// Lo que se declara para repartir pesos. <c>AvailableArs</c> es el saldo ya acreditado, con todo adentro: un sueldo ya cobrado no se suma de nuevo.
 /// <c>Pending</c> es lo que todavía no entró. <c>NeedBy</c>: cuándo hace falta el excedente.
 /// </summary>
-public record PesosInput(double AvailableArs, string AsOf, string Source, List<PesosItem> Commitments, double ReserveArs, string? ReserveReason, List<PesosItem> Pending, string? NextIncomeOn, string? NeedBy, string Goal = "pesos");
+public record PesosInput(double AvailableArs, string AsOf, string Source, List<PesosItem> Commitments, double ReserveArs, string? ReserveReason, List<PesosItem> Pending, string? NextIncomeOn, string? NeedBy, string Goal = "pesos")
+{
+    /// <summary>De lo cobrado, lo que se repite todos los meses y lo que no. Ya está en el saldo: no se suma.</summary>
+    public double? RecurringArs { get; init; }
+    public double? ExtraordinaryArs { get; init; }
+}
 
 /// <summary>Una opción para el excedente. <c>ResultArs</c> es una estimación bruta hasta <c>FreeOn</c>; null si falta la tasa o no llega a tiempo.</summary>
 public record PesosAlternative(string Name, string? FreeOn, int? Days, double? RatePct, string RateKind, double? ResultArs, string Currency, string Risk, string Source, string? AsOf, string? Limit);
@@ -65,6 +70,8 @@ public static class PesosPlan
         if (later > 0) notes.Add("Hay gastos posteriores al próximo ingreso que no están descontados.");
         if (i.Commitments.GroupBy(c => (c.Name.Trim().ToLowerInvariant(), c.Ars, c.Date)).Any(g => g.Count() > 1)) notes.Add("Hay un gasto repetido con el mismo nombre, importe y fecha.");
         if (i.Commitments.Any(c => c.Name.Contains("reserva", StringComparison.OrdinalIgnoreCase)) && i.ReserveArs > 0) notes.Add("Un gasto se llama reserva: revisá que no esté contado dos veces.");
+        if (i.RecurringArs is double month && committed > month) notes.Add($"Tus gastos hasta el próximo ingreso superan en ARS {committed - month:0} lo que cobrás todos los meses.");
+        if (i.ExtraordinaryArs is > 0) notes.Add("El ingreso extraordinario no se repite el mes que viene.");
         if (next == null) notes.Add("Sin fecha del próximo ingreso se descuentan todos los gastos.");
         double surplus = Math.Max(0, left);
         return new(i.AvailableArs, committed, i.ReserveArs, surplus, Math.Max(0, -left), touched, shortOn, pending, later, days, surplus > 0 ? Alternatives(surplus, i, today, board) : new(), notes);
