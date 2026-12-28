@@ -71,7 +71,7 @@ class CapabilityResult:
 
 # ── Endpoint routing ──────────────────────────────────────────────
 
-_ROUTE_TABLE: dict[str, dict[str, str]] = {
+_ROUTE_TABLE: dict[str, dict[str, Any]] = {
     "market_data.quote": {
         "method": "GET",
         "path": "/Data/Tastytrade/MarketData/Quote",
@@ -181,6 +181,13 @@ _ROUTE_TABLE: dict[str, dict[str, str]] = {
     "macro.board": {"method": "GET", "path": "/App/Macro/Board", "param_key": "", "source_param": ""},
     "macro.catalog": {"method": "GET", "path": "/App/Macro/Catalog", "param_key": "", "source_param": ""},
     "argentina.board": {"method": "GET", "path": "/App/Macro/Argentina", "param_key": "", "source_param": ""},
+    # WS-0157: POST porque lleva una lista; calcula y no guarda. `items`: "nombre:importe[:fecha];..." pasa a lista.
+    "argentina.pesos_plan": {"method": "POST", "path": "/App/Ars/Calculate", "param_key": "", "source_param": "",
+                             "items": ["commitments", "pending"], "timeout": 60},
+    # La primera lectura del día junta un año de velas y puede pasar el minuto si un proveedor no responde.
+    "trade.spy_state": {"method": "GET", "path": "/App/Trade/State", "param_key": "", "source_param": "", "timeout": 120},
+    "trade.layers": {"method": "GET", "path": "/App/Trade/Layers", "param_key": "", "source_param": "", "timeout": 120},
+    "trade.chain_photos": {"method": "GET", "path": "/App/Trade/Photos", "param_key": "", "source_param": ""},
     "market_data.option_greeks": {
         "method": "GET",
         "path": "/Data/Tastytrade/MarketData/Greeks",
@@ -213,6 +220,17 @@ def build_query_params(route: dict, parameters: dict) -> dict:
         params.setdefault("ReleaseIds", "50,10,46,53,54,9")
 
     return params
+
+
+def build_json_body(route: dict, parameters: dict) -> dict:
+    """Parameters as the JSON body of a POST capability; ``name:amount[:date];...`` becomes a list of items."""
+    body = {"source": "chat", "reserveArs": 0, "goal": "pesos", **{k: v for k, v in parameters.items() if v is not None}}
+    for key in route.get("items", []):
+        rows = [r.split(":") for r in str(body.get(key) or "").split(";") if r.strip()]
+        if any(len(r) not in (2, 3) for r in rows):
+            raise ValueError(f"{key}: use name:amount[:yyyy-MM-dd];...")
+        body[key] = [{"name": r[0].strip(), "ars": float(r[1]), "date": r[2].strip() if len(r) == 3 else None} for r in rows]
+    return {k: float(v) if k.endswith("Ars") else v for k, v in body.items()}
 
 
 class CapabilityDispatcher:
@@ -295,8 +313,11 @@ class CapabilityDispatcher:
 
         # Execute
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.get(url, params=query_params, headers=headers)
+            async with httpx.AsyncClient(timeout=max(self._timeout, route.get("timeout", 0))) as client:
+                if route["method"] == "POST":
+                    response = await client.post(url, json=build_json_body(route, parameters), headers=headers)
+                else:
+                    response = await client.get(url, params=query_params, headers=headers)
 
             elapsed = int((time.monotonic() - t0) * 1000)
 
@@ -313,7 +334,7 @@ class CapabilityDispatcher:
         except httpx.TimeoutException:
             return CapabilityResult(
                 capability_id,
-                error=f"Timeout after {self._timeout}s calling {capability_id}",
+                error=f"Timeout after {max(self._timeout, route.get('timeout', 0))}s calling {capability_id}",
                 latency_ms=int((time.monotonic() - t0) * 1000),
             )
         except httpx.HTTPError as exc:

@@ -577,6 +577,58 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "series[fecha, valor]]",
     ),
     CapabilityDefinition(
+        capability_id="argentina.pesos_plan",
+        semantic_class=SemanticClass.COMPUTE,
+        description="'I got paid, what do I do with these pesos?': reconciles in ARS what is available, committed until the "
+        "next income, the extra reserve and the surplus or shortfall (amount and date), and compares local alternatives with "
+        "term, published rate, date and source. Computed by GaleCore; saves nothing and moves no money. Ask the user for "
+        "available, commitments and next income before calling it; never invent an amount. Does not involve SPY or Paper",
+        parameters=[
+            CapabilityParameter(name="availableArs", type="number", required=True, description="Pesos on hand today, already collected"),
+            CapabilityParameter(name="asOf", type="string", required=True, description="yyyy-MM-dd of that balance"),
+            CapabilityParameter(name="reserveArs", type="number", required=False, description="Extra reserve not to touch (0)"),
+            CapabilityParameter(name="commitments", type="string", required=False,
+                                description="name:amount[:yyyy-MM-dd];... e.g. Alquiler:700000:2027-01-05;Tarjeta:250000"),
+            CapabilityParameter(name="pending", type="string", required=False,
+                                description="Income not collected yet, same format; never counted as available"),
+            CapabilityParameter(name="nextIncomeOn", type="string", required=False, description="yyyy-MM-dd of the next income"),
+            CapabilityParameter(name="needBy", type="string", required=False, description="yyyy-MM-dd when the surplus is needed"),
+            CapabilityParameter(name="goal", type="string", required=False, description="pesos (default) | dolares"),
+            CapabilityParameter(name="recurringArs", type="number", required=False, description="Part that is the monthly salary"),
+            CapabilityParameter(name="extraordinaryArs", type="number", required=False, description="Part that is bonus or one-off"),
+        ],
+        returns="availableArs, committedArs, reserveArs, surplusArs, shortfallArs, reserveTouchedOn, shortOn, pendingArs, "
+        "days[date, name, ars, balanceArs], notes, alternatives[name, freeOn, days, ratePct, rateKind, resultArs (gross), "
+        "currency, risk, source, asOf, limit]",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.spy_state",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="SPY as GaleCore Trade shows it: price with its session, volatility, term structure, coming events with "
+        "time and source, what is out of the usual and what is missing (~100 KB: use --out)",
+        parameters=[],
+        returns="mode, session, generatedAt, marketPhase, spot, prices, averages, levels, metrics, term[label, dte, impliedPct], "
+        "volatility, events[name, kind, date, time, days, source], situations, missing",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.layers",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="The layers of the SPY chart, one year of daily data each: VIX, RSP/SPY, US 2-year rate and high yield "
+        "spread (bp), with last value, date, change, percentile, source and lag; past events by date. A layer that coincides "
+        "with a move does not explain it",
+        parameters=[],
+        returns="at, layers[id, name, unit, points[t, v], last, lastDate, change5, percentile, question, source, lag, problem], "
+        "pastEvents[name, kind, date, time, source], missing",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.chain_photos",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Stored photos of the SPY option chain: which sessions exist, whether taken with the market open, quality "
+        "and missing sessions. A photo with the market closed is not a price",
+        parameters=[],
+        returns="photos[id, session, marketOpen, from, to, contracts, expirations, quotedPct, oiDate, problem], gaps",
+    ),
+    CapabilityDefinition(
         capability_id="macro.catalog",
         semantic_class=SemanticClass.PURE_QUERY,
         description="What the Macro board covers: each series' definition, family, region, unit, source and frequency",
