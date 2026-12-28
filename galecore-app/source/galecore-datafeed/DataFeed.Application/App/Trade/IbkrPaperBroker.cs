@@ -51,6 +51,8 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
             reference, closing, quantity = 1, limitCredit = Math.Round(s.Credit, 2), expiration = s.Expiration,
             legs = s.Legs.Select(l => new { side = l.Side, right = l.Type == "PUT" ? "P" : "C", strike = l.Strike }),
         });
+        // El puente lee el tamaño del pedido: sin esto .NET lo manda en partes, sin tamaño, y la orden no sale.
+        await request.Content.LoadIntoBufferAsync();
         return Map(reference, await SendAsync<OrderDto>(request, 20, ct));
     }
 
