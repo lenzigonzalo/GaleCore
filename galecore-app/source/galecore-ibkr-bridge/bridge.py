@@ -285,7 +285,9 @@ class Bridge:
         if e and (trade is None or trade.orderStatus.status in DONE):
             if now - self.searched.get(ref, -RECOVER_GAP) < RECOVER_GAP: return self.view(ref)
             self.searched[ref] = now
-        return await self.refresh(ref)
+        r = await self.refresh(ref)
+        if r["state"] != "filled": return r
+        self.keep_fills(); return {**r, "fills": self.fills_of(ref)}   # la primera respuesta «ejecutada» ya lleva el precio de cada pata
 
     @asynccontextmanager
     async def turn(self):
