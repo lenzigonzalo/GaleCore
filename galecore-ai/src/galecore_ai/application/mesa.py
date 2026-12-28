@@ -7,6 +7,7 @@ respondió sale en `falta` con su motivo: nunca como cero ni como «no hay». Re
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -76,20 +77,57 @@ def _situation(s: dict) -> dict:
     }
 
 
-def _structure(row: dict, own_cap: float | None) -> dict:
+def _quotes(view: dict) -> dict:
+    """Medio y puntas junto al ejecutable. Si falta una punta, el medio y la horquilla de la estructura son null, no cero."""
+    legs = view.get("legs") or []
+    sides = [{"pata": _leg(leg), "bid": leg.get("bid"), "ask": leg.get("ask")} for leg in legs]
+    complete = bool(sides) and all(s["bid"] is not None and s["ask"] is not None for s in sides)
+    return {
+        "medio_usd_por_accion": view.get("midCredit") if complete else None,
+        "horquilla_usd_por_accion": round(sum(s["ask"] - s["bid"] for s in sides), 2) if complete else None,
+        "puntas": sides,
+    }
+
+
+def _leg(leg: dict) -> str:
+    strike = leg.get("strike")
+    return f"{leg.get('side')} {leg.get('type')} {strike:g}" if strike is not None else f"{leg.get('side')} {leg.get('type')}"
+
+
+def _quote_time(view: dict, chain: dict | None) -> dict:
+    """La comparación no trae hora: sale de la cadena del mismo vencimiento, sólo si sus puntas son las mismas."""
+    out = {"hora": None, "calidad": "sin_cadena", "leida": None, "nota": None}
+    if not chain:
+        return out
+    rows = {(r.get("strike"), r.get("type")): r for r in chain.get("rows") or []}
+    used = []
+    for leg in view.get("legs") or []:
+        row = rows.get((leg.get("strike"), str(leg.get("type") or "")[:1].upper()))
+        if row is None or (row.get("bid"), row.get("ask")) != (leg.get("bid"), leg.get("ask")):
+            return {**out, "calidad": "otra_lectura"}
+        used.append(row)
+    times = [r.get("quotedAt") for r in used]
+    known = bool(times) and all(times)
+    return {"hora": min(times) if known else None, "calidad": "con_hora" if known else "sin_hora",
+            "leida": chain.get("asOf"), "nota": " ".join(chain.get("notes") or []) or None}
+
+
+def _structure(row: dict, own_cap: float | None, chain: dict | None) -> dict:
     v = row.get("view") or {}
     return {
         **_pick(v, "structure", "expiration", "dte", "breakevens"),
-        "cobra_usd_por_accion": v.get("credit"),  # negativo: se paga
+        "cobra_usd_por_accion": v.get("credit"),  # al precio ejecutable; negativo: se paga
+        **_quotes(v),
+        "cotizacion": _quote_time(v, chain),
         "costos_usd": v.get("costs"),
-        "patas": [f"{leg.get('side')} {leg.get('type')} {leg.get('strike'):g}" for leg in v.get("legs") or [] if leg.get("strike") is not None],
+        "patas": [_leg(leg) for leg in v.get("legs") or [] if leg.get("strike") is not None],
         **_pick(row, "riskUsd", "rewardUsd"), "entra_en_el_tope_del_piloto": row.get("fits"),
         "entra_en_tu_mandato": NOT_SET if own_cap is None or row.get("riskUsd") is None else row["riskUsd"] <= own_cap,
         "delta": (v.get("greeks") or {}).get("delta"),
     }
 
 
-def condense(read: dict[str, Any], missing: dict[str, str]) -> dict:
+def condense(read: dict[str, Any], missing: dict[str, str], chains: dict[str, dict] | None = None) -> dict:
     """`read` trae la respuesta de cada lectura que anduvo; `missing`, el motivo de las que no."""
     out: dict[str, Any] = {"simbolo": "SPY"}
     missing = {**missing, **{name: "respondió vacío" for name in READS if name not in missing and not read.get(name)}}
@@ -114,7 +152,7 @@ def condense(read: dict[str, Any], missing: dict[str, str]) -> dict:
         }
     if rows is not None:
         own_cap = (((read.get("mesa") or {}).get("capital") or {}).get("mandate") or {}).get("riskPerTradeUsd")
-        out["estructuras"] = [_structure(r, own_cap) for r in rows]
+        out["estructuras"] = [_structure(r, own_cap, (chains or {}).get((r.get("view") or {}).get("expiration"))) for r in rows]
         out["tope_del_piloto_usd"] = PILOT_CAP_USD
         # La historia de 3 años de `trade.compare` no viaja: al 28/12/2026, restar o no la tendencia media le cambia el signo.
         absent = [s for s in STRUCTURES if s not in {(r.get("view") or {}).get("structure") for r in rows}]
@@ -139,4 +177,17 @@ async def read(invoke: Callable[[str, dict], Awaitable[Any]], expiration: str | 
     results = await asyncio.gather(*(one(name) for name in READS))
     ok = {name: r.data for name, r in results if r.ok}
     failed = {name: (str(r.error).strip().splitlines() or ["sin detalle"])[0][:200] for name, r in results if not r.ok}
-    return condense(ok, failed)
+    return condense(ok, failed, await _chains(invoke, ok.get("comparacion")))
+
+
+async def _chains(invoke: Callable[[str, dict], Awaitable[Any]], rows: list | None) -> dict[str, dict]:
+    """Las cadenas de los vencimientos comparados, para la hora de cada precio. Se piden después: GaleCore las tiene en
+    memoria de la comparación. Si no responde, las estructuras quedan sin hora y lo dicen."""
+    out: dict[str, dict] = {}
+    for expiration in {e for r in rows or [] if (e := (r.get("view") or {}).get("expiration"))}:
+        result = None
+        with contextlib.suppress(Exception):  # la hora es un agregado: nunca voltea la mesa
+            result = await invoke("trade.chain", {"expiration": expiration})
+        if result and result.ok and result.data:
+            out[expiration] = result.data
+    return out

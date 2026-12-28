@@ -39,6 +39,15 @@ _CREDENTIAL_IN_TEXT = re.compile(
     r"authorization|cookie|session(?:[_-]?id)?|x-api-key)[\"']?\s*[=:]\s*[\"']?(bearer\s+)?[A-Za-z0-9._~+/-]{8,}",
     re.IGNORECASE)
 
+# La mesa de SPY devuelve la rueda como `"session": "2026-12-28"` (WS-0157): sólo ese par JSON exacto, con la fecha y
+# nada más, se deja pasar. Un token en `session`, `session_id` o una cookie se siguen rechazando.
+_ISO_DATE = r"20\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+_SESSION_DATE = re.compile(rf'"session"\s*:\s*"{_ISO_DATE}"', re.IGNORECASE)
+
+
+def _carries_credential(text: str) -> bool:
+    return bool(_CREDENTIAL_IN_TEXT.search(_SESSION_DATE.sub('""', text)))
+
 
 def _non_blank(value: str) -> str:
     if not value.strip():
@@ -85,8 +94,9 @@ class EvidenceContent(BaseModel):
     @field_validator("params")
     @classmethod
     def _no_credentials(cls, params: dict) -> dict:
-        bad = [k for k in params if any(m in k.lower() for m in SENSITIVE_PARAM_MARKERS)]
-        bad += [k for k, v in params.items() if isinstance(v, str) and _CREDENTIAL_IN_TEXT.search(v)]
+        dated = {k for k, v in params.items() if k.lower() == "session" and re.fullmatch(_ISO_DATE, str(v))}
+        bad = [k for k in params if k not in dated and any(m in k.lower() for m in SENSITIVE_PARAM_MARKERS)]
+        bad += [k for k, v in params.items() if isinstance(v, str) and _carries_credential(v)]
         if bad:
             raise ValueError(f"parameters that may carry credentials are not stored: {bad}")
         return params
@@ -94,7 +104,7 @@ class EvidenceContent(BaseModel):
     @field_validator("payload")
     @classmethod
     def _no_credentials_in_payload(cls, payload: str) -> str:
-        if _CREDENTIAL_IN_TEXT.search(payload):
+        if _carries_credential(payload):
             raise ValueError("the payload seems to contain a credential; remove it before storing")
         return payload
 

@@ -163,8 +163,6 @@
   reason: "PENDIENTE: calendario oficial del BLS (CPI, empleo, PPI con hora); podría alimentar calendar.macro_releases (B-013, galecore-ai congelado)"
 - route: "GET /App/Trade/Desk/Method"
   reason: "capital, decisiones y planes de una persona (con su login): los escribe ella en la pantalla; al chat llega sólo lo que ella le pasa"
-- route: "GET /App/Trade/Paper"
-  reason: "ciclo IBKR Paper: cada orden, cierre o corrección la confirma una persona en la pantalla; el harness no opera ni lee la cuenta"
 - route: "GET /App/Trade/Paper/Process"
   reason: "ciclo IBKR Paper: cada orden, cierre o corrección la confirma una persona en la pantalla; el harness no opera ni lee la cuenta"
 - route: "GET /App/Trade/Practice"
