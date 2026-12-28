@@ -160,7 +160,7 @@ public sealed partial class TradePaperAccountTests
         await As("ana", () => Prepare(c)); var a = (await BookOf(c)).Ticket!.Id; await As("beto", () => Prepare(c)); var b = (await BookOf(c)).Ticket!.Id;
         await Assert.ThrowsAsync<PracticeException>(() => As("ana", () => c.ConfirmAsync(a, default))); Assert.Equal(0, broker.Submitted);
         await As("beto", () => c.ConfirmAsync(b, default)); Assert.Equal(1, broker.Submitted);
-        Assert.Contains(c.Events(), e => e.Actor == "ana" && e.Step == "Intervención"); Assert.Contains(c.Events(), e => e.Actor == "beto" && e.Title == "Orden enviada"); Assert.Contains(c.Events(), e => e.Title.StartsWith("Reemplaza"));
+        Assert.Contains(c.Events(), e => e.Actor == "ana" && e.Step == "Intervención"); Assert.Contains(c.Events(), e => e.Actor == "beto" && e.Title == "Enviando la orden"); Assert.Contains(c.Events(), e => e.Title.StartsWith("Reemplaza"));
         Assert.Contains("\"actor\":\"beto\"", Transitions());
     }
 

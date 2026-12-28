@@ -195,7 +195,7 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     {
         if (string.IsNullOrWhiteSpace(b.Author) || string.IsNullOrWhiteSpace(b.Summary) || string.IsNullOrWhiteSpace(b.InvalidIf) || b.Summary.Length > 600
             || !(b.Delta is >= 0.05 and <= 0.60) || !(b.Width is >= 1 and <= 10)) throw new PracticeException("A la idea le falta autor, resumen, qué la invalida, o tiene delta o ancho fuera de rango.");
-        await paper.RunAsync(true, new PaperThesis(b.Author, b.Structure, b.Delta, b.Width, b.Summary, b.For ?? new(), b.Against ?? new(), b.InvalidIf), CancellationToken.None, offerOnly: user.UserId == null);
+        await paper.RunAsync(true, new PaperThesis(b.Author, b.Structure, b.Delta, b.Width, b.Summary, b.For ?? new(), b.Against ?? new(), b.InvalidIf), CancellationToken.None);
         return await paper.ViewAsync(ct);
     }, true);
 
@@ -208,7 +208,7 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     public Task<IActionResult> PaperTicket([FromBody] TicketBody b, CancellationToken ct) => Run(async () =>
     {
         if (string.IsNullOrWhiteSpace(b.Summary) || string.IsNullOrWhiteSpace(b.InvalidIf) || b.Summary.Length > 600 || b.InvalidIf.Length > 300) throw new PracticeException("Falta la idea o qué la da por equivocada.");
-        await paper.PrepareAsync(b.Structure, b.Expiration, b.Legs, new PaperThesis("trader", b.Structure, 0, 0, b.Summary.Trim(), new(), new(), b.InvalidIf.Trim()) { ThesisId = Guid.TryParseExact(b.ThesisId, "N", out _) ? b.ThesisId : null }, ct,
+        await paper.PrepareAsync(b.Structure, b.Expiration, b.Legs, new PaperThesis("trader", b.Structure, 0, 0, b.Summary.Trim(), new(), new(), b.InvalidIf.Trim()) { ThesisId = Guid.TryParseExact(b.ThesisId, "N", out _) ? b.ThesisId : null, ExitOn = string.IsNullOrWhiteSpace(b.ExitOn) ? null : b.ExitOn }, ct,
             user.UserId is Guid who ? (v, book) => desk.OrderChecks(who, v, book) : null);
         return await paper.ViewAsync(ct);
     }, true);
@@ -238,7 +238,7 @@ public class TradeController(TradeStateService states, TradeMarket market, Trade
     [HttpPost("Paper/Lesson")]
     public Task<IActionResult> PaperLesson([FromBody] LessonBody b, CancellationToken ct) => Run(async () => { await paper.LearnAsync(b.PositionId, b.Text ?? "", ct); return await paper.ViewAsync(ct); }, true);
 
-    public record TicketBody(string Structure, string Expiration, List<StructureLeg> Legs, string Summary, string InvalidIf, string? ThesisId = null);
+    public record TicketBody(string Structure, string Expiration, List<StructureLeg> Legs, string Summary, string InvalidIf, string? ThesisId = null, string? ExitOn = null);
     /// <summary>Precio de un cierre que quedó sin informar. Se carga una sola vez.</summary>
     [HttpPost("Paper/Closed/{positionId}/Price")]
     public Task<IActionResult> PaperClosedPrice(string positionId, [FromBody] PriceBody b, CancellationToken ct) => Person(async _ => { await paper.PriceCloseAsync(positionId, b.Debit, CancellationToken.None, b.PnlUsd, b.Note, b.Confirm); return await paper.ViewAsync(ct); }, true);

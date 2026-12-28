@@ -337,12 +337,11 @@ public sealed partial class TradePaperAccountTests : IDisposable
         DateTime? W(PaperBook b, DateTime now, DateTime? last = null) => PaperCycle.NextWake(b, now, last ?? old);
         Assert.Null(W(new(), Now));
         var on = new PaperBook { Enabled = true };
-        Assert.Equal(U(23, 15, 5), W(on, U(23, 13, 0))); Assert.Equal(U(23, 17, 0), W(on, U(23, 15, 30)));
-        Assert.Equal(U(23, 17, 0), W(on with { LastSlot = "2026-12-23 10:05" }, U(23, 15, 6))); Assert.Equal(U(24, 15, 5), W(on, U(23, 20, 0)));
-        Assert.Equal(U(28, 15, 5), W(on, U(24, 18, 30)));   // feriado y fin de semana
-        Assert.Equal(Now.AddMinutes(4), W(OpenBook, Now, Now.AddMinutes(-1))); Assert.Equal(U(28, 14, 30), W(OpenBook, U(24, 18, 30)));
+        Assert.Null(W(on, U(23, 13, 0))); Assert.Null(W(on, U(23, 15, 5)));   // el ciclo ya no busca entradas por su cuenta (owner, 28/12/2026)
+        Assert.Equal(Now, W(OpenBook, Now, Now.AddMinutes(-1)));   // recién abierta: se valúa enseguida
+        var valued = OpenBook with { Open = OpenBook.Open! with { Position = OpenBook.Open!.Position with { LastValuedAt = Now } } }; Assert.Equal(Now.AddMinutes(4), W(valued, Now, Now.AddMinutes(-1))); Assert.Equal(U(28, 14, 30), W(OpenBook, U(24, 18, 30)));
         var alive = new PaperBook { Pending = Order("open") };
-        Assert.Equal(Now.AddMinutes(1), W(alive, Now, Now)); Assert.Equal(U(23, 21, 10), W(alive, U(23, 21, 6), U(23, 21, 5))); Assert.Equal(U(24, 14, 30), W(alive, U(23, 23, 0)));
+        Assert.Equal(Now.AddSeconds(2), W(alive, Now, Now)); Assert.Equal(Now.AddMinutes(7), W(alive, Now.AddMinutes(6), Now.AddMinutes(6))); Assert.Equal(U(23, 21, 10), W(alive, U(23, 21, 6), U(23, 21, 5))); Assert.Equal(U(24, 14, 30), W(alive, U(23, 23, 0)));
         Assert.Equal(new DateTime(2026, 7, 6, 13, 30, 0, DateTimeKind.Utc), TradeMarket.Utc(new DateOnly(2026, 7, 6), new TimeSpan(9, 30, 0)));   // horario de verano
     }
 }

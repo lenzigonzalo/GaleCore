@@ -39,7 +39,13 @@ public record AccountCheck(string State, string Detail, DateTime At)
 }
 
 /// <summary>Si la orden preparada se puede enviar ahora y, si no, por qué.</summary>
-public record PaperTicketState(bool CanConfirm, string? Blocked, bool Expired);
+public record PaperTicketState(bool CanConfirm, string? Blocked, bool Expired)
+{
+    /// <summary>En un cierre: resultado neto estimado si se ejecuta al límite, con la comisión conocida y el supuesto para lo que falta.</summary>
+    public double? CloseResultUsd { get; init; }
+    /// <summary>En una apertura: la fecha elegida, la de los 21 días y cuál manda.</summary>
+    public PaperExitPlan? ExitPlan { get; init; }
+}
 
 /// <summary>
 /// La posición para mostrar: <see cref="RiskUsd"/> incluye costos, igual que el control de riesgo. El resultado sale de precios de mercado leídos
@@ -185,7 +191,11 @@ public static class PaperAccount
         bool expired = now >= t.ExpiresAt;
         string? blocked = expired ? "Venció: preparala de nuevo con precios actuales." : phase != "abierto" ? "El mercado está cerrado." : b.Pending != null ? "Hay una orden en curso."
             : !broker.Ready ? $"{broker.Name}: {broker.Detail}." : !account.Ok ? account.Detail : !t.Allowed ? "Un control no pasa." : null;
-        return new(blocked == null, blocked, expired);
+        return new(blocked == null, blocked, expired)
+        {
+            CloseResultUsd = t.Kind == "close" && b.Open is { EstimatedEntry: null } o ? PaperExecutions.Net(o, -t.Structure.Credit) : null,
+            ExitPlan = t.Kind == "open" ? PaperExitPlan.For(t.Structure.Expiration, t.Thesis.ExitOn) : null,
+        };
     }
 
     public static PaperCapabilities Capabilities(PaperBook b, BrokerStatus broker, AccountCheck account, PaperOpenState? open, string? entryBlocked, string phase, string? readOnly)

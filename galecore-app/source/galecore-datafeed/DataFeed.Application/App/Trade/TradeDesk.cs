@@ -39,7 +39,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
         if (e.ReserveUsd > 0 && string.IsNullOrWhiteSpace(e.ReserveReason)) throw new PracticeException("Escribí para qué es la reserva.");
         if (e.RiskPerTradeUsd is double r && (!Money(r) || r <= 0 || r > PaperLimits.MaxLossUsd)) throw new PracticeException($"El riesgo por operación sólo puede achicar el límite vigente de USD {PaperLimits.MaxLossUsd:0}.");
         if (e.OpenRiskUsd is double o && (!Money(o) || o <= 0 || o > e.CapitalUsd)) throw new PracticeException("El riesgo abierto no puede superar el capital.");
-        var next = was with { Version = was.Version + 1, SavedAt = Now, StartedAt = was.StartedAt ?? Now, CapitalUsd = e.CapitalUsd, RiskPerTradeUsd = e.RiskPerTradeUsd, OpenRiskUsd = e.OpenRiskUsd, ReserveUsd = e.ReserveUsd, ReserveReason = e.ReserveReason?.Trim() };
+        var next = was with { Version = was.Version + 1, SavedAt = Now, StartedAt = was.StartedAt ?? paper.FirstEntryAt ?? Now, CapitalUsd = e.CapitalUsd, RiskPerTradeUsd = e.RiskPerTradeUsd, OpenRiskUsd = e.OpenRiskUsd, ReserveUsd = e.ReserveUsd, ReserveReason = e.ReserveReason?.Trim() };
         store.Append(dir, MandateLog, next, Now); store.Write(dir, MandateFile, next);
         return next;
     });

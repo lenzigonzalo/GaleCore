@@ -3,8 +3,8 @@ using DataFeed.Application.App.Trade;
 namespace DataFeed.Api.Infrastructure
 {
     /// <summary>
-    /// Reloj del ciclo en paper (WS-0157). Apagado de fábrica: lo prende un owner desde la pantalla y el interruptor queda guardado. No recorre el
-    /// reloj: duerme hasta la hora que calcula <see cref="PaperCycle.NextWake(DateTime)"/> o hasta que cambie el libro. Apagado y sin posición ni orden
+    /// Reloj del ciclo en paper (WS-0157). Sigue órdenes y posiciones; no propone entradas. No recorre el
+    /// reloj: duerme hasta la hora que calcula <see cref="PaperCycle.NextWake(DateTime)"/> o hasta que cambie el libro. Sin posición, orden ni comisión pendiente
     /// no despierta nunca; si otra API maneja el libro, Windows avisa cuando cambia. No usa ningún modelo de lenguaje.
     /// </summary>
     public class PaperCycleService(PaperCycle cycle, ILogger<PaperCycleService> logger) : BackgroundService

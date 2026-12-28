@@ -2,7 +2,8 @@ namespace DataFeed.Application.App.Trade;
 
 /// <summary>
 /// Primera regla del ciclo en paper (WS-0157): convierte el tablero en una idea o en «no operar», siempre con los motivos. Es un punto de
-/// partida para ver funcionar el circuito y juntar casos: NO tiene ventaja demostrada.
+/// partida para ver funcionar el circuito y juntar casos: NO tiene ventaja demostrada. Desde el 28/12/2026 Trade no la usa, por decisión del owner: queda
+/// para investigación.
 /// </summary>
 public static class PaperPolicy
 {

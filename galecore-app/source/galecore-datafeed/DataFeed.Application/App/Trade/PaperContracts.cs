@@ -7,6 +7,8 @@ public record PaperThesis(string Author, string Structure, double Delta, double 
 {
     /// <summary>La tesis del registro de decisiones de la que salió; null si se armó sin pasar por ahí.</summary>
     public string? ThesisId { get; init; }
+    /// <summary>Fecha de salida que eligió el trader (aaaa-mm-dd); null: no eligió y rigen los 21 días.</summary>
+    public string? ExitOn { get; init; }
 }
 
 public record PaperCheck(string Name, bool Ok, string Detail);
@@ -22,6 +24,15 @@ public record PaperMark(DateTime At, double Pnl, double? Spot);
 
 public record PaperPosition(ShadowPosition Position, PaperThesis Thesis, string Broker, string? OrderRef, List<PaperMark> Marks, List<string> Situations)
 {
+    /// <summary>La orden que la abrió y la que la cerró, con lo cotizado y lo ejecutado. Null: libro anterior, simulada o cerrada desde TWS.</summary>
+    public PaperExecution? Entry { get; init; }
+    public PaperExecution? Exit { get; init; }
+    public PaperCostView Costs => PaperExecutions.Costs(this);
+    /// <summary>Llegó la fecha de salir y sigue abierta. No es un cierre.</summary>
+    public string? ExitDueSince { get; init; }
+    public PaperExitPlan? ExitPlan => Position.Legs.FirstOrDefault()?.Expiration is { } e ? PaperExitPlan.For(e, Thesis.ExitOn) : null;
+    /// <summary>La cotización más vieja de sus patas en la última valuación, según el proveedor; null: no informó la hora.</summary>
+    public DateTime? QuotedAt { get; init; }
     /// <summary>Lo que el trader aprendió de esta operación; lo escribe él al revisarla.</summary>
     public string? Lesson { get; init; }
     /// <summary>Riesgos de vencimiento o asignación en el último seguimiento.</summary>
@@ -58,6 +69,7 @@ public record PaperOrder(string Ref, string Kind, DateTime SentAt, StructureView
 {
     public List<string> Situations { get; init; } = new();
     public DateTime? CancelAskedAt { get; init; }
+    public PaperExecution Execution(List<PaperFill>? fills) => new(Ref, SentAt, Structure.Credit) { Quoted = PaperExecutions.Quotes(Structure), Fills = PaperExecutions.Merge(new List<PaperFill>(), fills ?? new()) };
 }
 
 /// <summary>
@@ -69,6 +81,8 @@ public record PaperTicket(string Id, string Kind, DateTime CreatedAt, DateTime E
 {
     public bool Allowed => Checks.All(c => c.Ok);
 }
+/// <summary>Una orden terminada sin ejecutarse que todavía se mira, y hasta cuándo como mínimo.</summary>
+public record PaperWatch(PaperOrder Order, DateTime Until);
 
 public record PaperBook
 {
@@ -85,6 +99,8 @@ public record PaperBook
     /// <summary>Último resultado de comparar con la cuenta, para anotar en la bitácora sólo los cambios.</summary>
     public string? AccountState { get; init; }
     public EntryBlock? Blocked { get; init; }
+    /// <summary>Las órdenes que terminaron sin ejecutarse: cada una se sigue mirando unos minutos por si el bróker informa una ejecución tardía.</summary>
+    public List<PaperWatch> Watched { get; init; } = new();
     public List<PaperPosition> Closed { get; init; } = new();
     public List<string> EntryDates { get; init; } = new();
 }
@@ -120,6 +136,9 @@ public record OrderResult(string State, double? Credit, string? Ref, string? Mes
     public string? Altered { get; init; }
     /// <summary>Credit sale del costo medio, no de las ejecuciones.</summary>
     public bool Estimated { get; init; }
+    /// <summary>El destino la tiene anotada, aunque todavía no se sepa qué pasó. false con «unknown»: ni siquiera se sabe si llegó.</summary>
+    public bool Received { get; init; }
+    public List<PaperFill>? Fills { get; init; }
     /// <summary>Terminó, pero IBKR ya no puede probar cómo: lo tiene que comprobar el trader.</summary>
     public string? Doubt { get; init; }
 }

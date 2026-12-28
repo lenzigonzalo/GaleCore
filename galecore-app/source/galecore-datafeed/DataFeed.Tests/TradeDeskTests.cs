@@ -261,7 +261,7 @@ public sealed partial class TradePaperAccountTests
         var (desk, _, broker, _) = Desk(new PaperBook { Open = p }, new Clock(Now)); broker.Account = new(true, null, Held);
         var v = await desk.ViewAsync(Ana, default); var x = v.Capital.Positions.Single();
         // Con 1,30 de comisión de entrada: caja 10.098,70; valor −160; patrimonio 9.938,70.
-        Assert.Equal((10_098.70, -160d, 9_938.70), (v.Capital.Base.CashUsd, v.Capital.Base.OptionsUsd, v.Capital.EquityUsd)); Assert.Equal((-61.3, 400d, 340d), (x.PnlUsd, x.RiskAtOpenUsd, x.RemainingLossUsd));
+        Assert.Equal((10_098.70, -160d, 9_938.70), (v.Capital.Base.CashUsd, v.Capital.Base.OptionsUsd, v.Capital.EquityUsd)); Assert.Equal((-61.3, 402.6, 340d), (x.PnlUsd, x.RiskAtOpenUsd, x.RemainingLossUsd));
         Assert.Equal(("expuesto", "Ya estás expuesto"), (v.Continuity.State, v.Continuity.Title));
         var draft = new DecisionRequest("r1", "borrador", "alcista", "otra", null, null, new("+50 %", "bajo 700", "2027-01-08", "Ana"), new() { new("put_credit_spread", "2027-01-29", 1, new(), 1, 400, 4, true) }, null);
         await Assert.ThrowsAsync<PracticeException>(() => desk.DecideAsync(Ana, draft, default)); Assert.Equal(0, broker.Submitted);
