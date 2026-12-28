@@ -21,6 +21,17 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
         private bool _handshakeComplete;
         private CancellationTokenSource? _cts;
 
+        // ── Reintentos ─────────────────────────────────────────────────────────────────────────
+        // Uno solo a la vez y cada vez más espaciado. Hasta el 2026-12-27 cada pedido de precios que no
+        // podía conectar dejaba su propia cadena de reintentos cada 5 s y ninguna terminaba: con Tastytrade
+        // caído se sumaron hasta pasar de 4.000 canjes de token por hora (WS-0157).
+        private static readonly int[] RETRY_SECONDS = { 5, 15, 30, 60 };
+        private readonly TimeProvider _clock;
+        private int _retryPending;        // 1 = ya hay un reintento agendado
+        private int _failures;            // intentos fallidos seguidos; sólo cambia con _connectionLock tomado
+        private long _nextAttemptTicks;   // tras una falla, antes de esa hora no conecta nadie
+        private string? _lastFailure;     // la misma falla se anota una vez, no en cada intento
+
         // Suscripciones del socket actual (se disponen antes de tear down para que el disconnect
         // que provocamos nosotros al reconectar no dispare otro ciclo de reconexión).
         private IDisposable? _msgSub;
@@ -90,8 +101,10 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
         public DxLinkStreamingService(
             ITastytradeOAuth auth,
             IMarketDataBroadcaster broadcaster,
-            ILogger<DxLinkStreamingService> logger)
+            ILogger<DxLinkStreamingService> logger,
+            TimeProvider? clock = null)
         {
+            _clock = clock ?? TimeProvider.System;
             _auth = auth;
             _broadcaster = broadcaster;
             _logger = logger;
@@ -127,10 +140,13 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
         private async Task ConnectAsync()
         {
+            if (MustWait()) return;
+
             await _connectionLock.WaitAsync();
             try
             {
                 if (_isConnected && _handshakeComplete) return;
+                if (MustWait()) return;   // falló otro mientras éste hacía cola
 
                 // Tear down limpio del socket anterior ANTES de crear uno nuevo. Esto cierra la sesión
                 // server-side (evita acumular sesiones zombie que saturan el límite) y libera el canal 3,
@@ -168,10 +184,7 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
                     _isConnected = false;
                     _handshakeComplete = false;
 
-                    if (_cts is { IsCancellationRequested: false })
-                    {
-                        _ = ReconnectWithDelayAsync();
-                    }
+                    ScheduleReconnect(RetryDelay(0));
                 });
 
                 _msgSub = socket.MessageReceived.Subscribe(OnMessageReceived);
@@ -187,17 +200,29 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
                 // Recién con el canal abierto: antes del handshake el Send sería un no-op.
                 StartKeepaliveLoop();
+
+                if (_failures > 0) _logger.LogWarning("DxLink conectado de nuevo tras {Count} intentos fallidos.", _failures);
+                _failures = 0;
+                _lastFailure = null;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error conectando a DxLink");
                 _isConnected = false;
                 _handshakeComplete = false;
 
-                if (_cts is { IsCancellationRequested: false })
-                {
-                    _ = ReconnectWithDelayAsync();
-                }
+                var delay = RetryDelay(++_failures);
+                Interlocked.Exchange(ref _nextAttemptTicks, (_clock.GetUtcNow() + delay).UtcTicks);
+
+                var failure = $"{ex.GetType().Name}: {ex.Message}";
+                if (failure != _lastFailure)
+                    _logger.LogError(ex, "Error conectando a DxLink. Se reintenta en {Seconds} s y después cada vez más espaciado, hasta {Max} s; mientras la falla sea la misma no se vuelve a anotar.",
+                        delay.TotalSeconds, RETRY_SECONDS[^1]);
+                _lastFailure = failure;
+
+                ScheduleReconnect(delay);
+                // La espera puede ser de un minuto: un socket a medio abrir no se deja colgado ese tiempo.
+                try { await TearDownSocketAsync(); }
+                catch (Exception closing) { _logger.LogWarning(closing, "DxLink: no se pudo cerrar el socket que falló"); }
             }
             finally
             {
@@ -298,7 +323,6 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
             if (await Task.WhenAny(_authTcs.Task, Task.Delay(10000)) != _authTcs.Task)
             {
-                _logger.LogError("DxLink: timeout esperando AUTH — reintentando conexión");
                 throw new TimeoutException("DxLink AUTH timeout");
             }
             _logger.LogInformation("DxLink: AUTH OK");
@@ -309,7 +333,6 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
             if (await Task.WhenAny(_channelTcs.Task, Task.Delay(10000)) != _channelTcs.Task)
             {
-                _logger.LogError("DxLink: timeout esperando CHANNEL_OPENED — reintentando conexión");
                 throw new TimeoutException("DxLink CHANNEL_OPENED timeout");
             }
             _logger.LogInformation("DxLink: CHANNEL OK");
@@ -324,18 +347,42 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
             await FlushPendingSubscriptionsAsync();
         }
 
-        private async Task ReconnectWithDelayAsync()
+        /// <summary>Hay una falla reciente y todavía no toca volver a probar. Deja asegurado el reintento para esa hora.</summary>
+        private bool MustWait()
         {
-            _logger.LogInformation("Reintentando conexión DxLink en 5 segundos...");
+            long left = Interlocked.Read(ref _nextAttemptTicks) - _clock.GetUtcNow().UtcTicks;
+            if (left <= 0) return false;
+            ScheduleReconnect(TimeSpan.FromMilliseconds(Math.Ceiling(TimeSpan.FromTicks(left).TotalMilliseconds)));
+            return true;
+        }
+
+        internal static TimeSpan RetryDelay(int failures) =>
+            TimeSpan.FromSeconds(RETRY_SECONDS[Math.Clamp(failures - 1, 0, RETRY_SECONDS.Length - 1)]);
+
+        /// <summary>Agenda el próximo intento. Si ya hay uno agendado no suma otro.</summary>
+        private void ScheduleReconnect(TimeSpan delay)
+        {
+            if (_cts is not { IsCancellationRequested: false } cts) return;
+            if (Interlocked.Exchange(ref _retryPending, 1) == 1) return;
+            _ = ReconnectWithDelayAsync(delay, cts.Token);
+        }
+
+        private async Task ReconnectWithDelayAsync(TimeSpan delay, CancellationToken stopping)
+        {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), _cts!.Token);
-                await ConnectAsync();
+                await Task.Delay(delay, _clock, stopping);
             }
             catch (OperationCanceledException)
             {
-                // Servicio detenido, no reintentar
+                return;   // Servicio detenido, no reintentar
             }
+            finally
+            {
+                // Se libera antes de conectar: si este intento falla, agenda el siguiente.
+                Interlocked.Exchange(ref _retryPending, 0);
+            }
+            await ConnectAsync();
         }
 
 
