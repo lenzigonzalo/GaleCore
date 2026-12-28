@@ -1398,6 +1398,15 @@ async def _cmd_state(args: argparse.Namespace) -> None:
     _json_out(state.snapshot(supervisor.api_reader()))
 
 
+async def _cmd_mesa(args: argparse.Namespace) -> None:
+    from galecore_ai.application import mesa
+    out = await mesa.read(_build_dispatcher().invoke, args.expiration)
+    # Sin sangría, porque va entero al turno del chat; ASCII, porque la consola de Windows no acepta el signo «−».
+    print(json.dumps(out, separators=(",", ":")))
+    if set(mesa.READS) <= set(out["falta"]):
+        raise SystemExit(1)
+
+
 async def _cmd_capital(args: argparse.Namespace) -> None:
     from galecore_ai.application import capital, supervisor
     kb = _build_knowledge_base()
@@ -2196,6 +2205,9 @@ def build_parser() -> _JsonArgumentParser:
     p_perf.add_argument("--strategy", action="append", help="Limit to this strategy (repeatable); default: all known")
     p_perf.add_argument("--since", help="Only closes (and their review) from this ISO date on, e.g. the week")
 
+    p_mesa = sub.add_parser("mesa", help="«SPY: ¿hago algo o paso?»: la mesa de GaleCore Trade condensada (posición, "
+                                         "decisiones, qué cambió, estructuras con costo y riesgo). Sólo lectura (WS-0157)")
+    p_mesa.add_argument("--expiration", help="AAAA-MM-DD; sin él, el de la mesa")
     sub.add_parser("state", help="State read now from GaleCore: switch, instances, open positions, supported "
                                  "structures, and data health as connectivity, freshness and coverage (WS-0023)")
     p_cap = sub.add_parser("capital", help="«¿Qué capital tengo disponible? ¿Estoy concentrado? Tengo X USD, ¿qué "
@@ -2674,6 +2686,8 @@ def main() -> None:
             asyncio.run(_cmd_supervise(args))
         elif args.command == "performance":
             asyncio.run(_cmd_performance(args))
+        elif args.command == "mesa":
+            asyncio.run(_cmd_mesa(args))
         elif args.command == "state":
             asyncio.run(_cmd_state(args))
         elif args.command == "capital":

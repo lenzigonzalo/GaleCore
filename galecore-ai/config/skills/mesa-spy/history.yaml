@@ -1,0 +1,12 @@
+# Qué cambió en cada versión de mesa-spy (WS-0157). La más nueva primero.
+skill_id: mesa_spy
+versions:
+  - version: "1.0.0"
+    date: 2026-12-28
+    changes: >
+      Primera versión: el método corto «SPY: ¿hago algo o paso?» sobre la mesa de GaleCore Trade (comando mesa). Sin
+      estudios como base: sólo los datos de la mesa y su calidad.
+    feedback: []
+    owner_decision: >-
+      «ok, segui avanzando» (28/12) a los tres primeros puntos del plan del harness, incluido este método. El mismo
+      día pidió no apoyar las respuestas en estudios cuyos datos no sean robustos ni apliquen a todo.

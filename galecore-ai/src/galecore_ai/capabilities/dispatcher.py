@@ -192,6 +192,9 @@ _ROUTE_TABLE: dict[str, dict[str, Any]] = {
     # La primera lectura del día junta un año de velas y puede pasar el minuto si un proveedor no responde.
     "trade.spy_state": {"method": "GET", "path": "/App/Trade/State", "param_key": "", "source_param": "", "timeout": 120},
     "trade.layers": {"method": "GET", "path": "/App/Trade/Layers", "param_key": "", "source_param": "", "timeout": 120},
+    "trade.intelligence": {"method": "GET", "path": "/App/Trade/Intelligence", "param_key": "", "source_param": "", "timeout": 120},
+    "trade.compare": {"method": "GET", "path": "/App/Trade/Compare", "param_key": "", "source_param": "", "timeout": 120},
+    "trade.chain": {"method": "GET", "path": "/App/Trade/Chain", "param_key": "", "source_param": "", "timeout": 120},
     "trade.chain_photos": {"method": "GET", "path": "/App/Trade/Photos", "param_key": "", "source_param": ""},
     "market_data.option_greeks": {
         "method": "GET",

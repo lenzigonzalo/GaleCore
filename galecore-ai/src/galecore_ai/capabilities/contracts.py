@@ -654,6 +654,33 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "pastEvents[name, kind, date, time, source], missing",
     ),
     CapabilityDefinition(
+        capability_id="trade.intelligence",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="What changed in SPY and what supports or contradicts it, as the GaleCore Trade desk shows it: fixed "
+        "calculations, no model. For 'do I do something or pass?' use the command `mesa`, which already condenses it (large: use --out)",
+        parameters=[],
+        returns="generatedAt, session, marketPhase, partial, quality, volatility[iv30, vix, vixMinusIv30, realized, expectedRealized], "
+        "impliedMove, segments, situations[title, sessionsActive, magnitude, rarity, evidence[text, stance], antecedents, watch], ended, dismissed",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.compare",
+        semantic_class=SemanticClass.COMPUTE,
+        description="The five SPY structures of the GaleCore Trade desk side by side for one expiration, with costs, maximum loss "
+        "and how each would have ended over past windows of the same length. It describes the past: it is not a probability nor a "
+        "proven edge. Saves nothing and sends no order",
+        parameters=[CapabilityParameter(name="expiration", type="string", required=False, description="yyyy-MM-dd; without it, the desk's")],
+        returns="[view[structure, expiration, dte, legs, credit, maxLoss, maxGain, breakevens, costs, delta], width, riskUsd, rewardUsd, "
+        "fits (within the per-trade cap), history[winShare, averageUsd, worstTenthUsd, windows, independent]]",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.chain",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="The SPY option chain of one expiration as the GaleCore Trade desk reads it: quotes, IV, greeks, volume and open "
+        "interest by strike (large: use --out)",
+        parameters=[CapabilityParameter(name="expiration", type="string", required=False, description="yyyy-MM-dd; without it, the desk's")],
+        returns="spot, expiry[label, dte], expiries, rows by strike, with the time of the data",
+    ),
+    CapabilityDefinition(
         capability_id="trade.chain_photos",
         semantic_class=SemanticClass.PURE_QUERY,
         description="Stored photos of the SPY option chain: which sessions exist, whether taken with the market open, quality "

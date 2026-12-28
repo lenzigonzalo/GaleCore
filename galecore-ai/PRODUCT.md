@@ -88,6 +88,8 @@ Pedidos de un comando, sin skill:
   ya estaba del otro lado; gamma cero y muros son del GEX de todos los vencimientos. `supervise watches` ·
   `supervise unwatch <id>` · «¿por qué no entró?» de un aviso suelto: `supervise explain <id>`. GEX neto, cruces entre dos
   números o noticias no están soportados: lo más cercano o anotarlo. Ambiguo: una pregunta.
+- **SPY en Trade:** «¿hago algo o paso?» → skill `mesa-spy`, que lee `mesa`; «¿por qué esperé?» o «¿qué decidí?» →
+  `galecore get account.trade_decisions`, con su motivo y su identificador; si no hay ninguna, decilo.
 - **Mis operaciones:** cuando cuenta que compró o vendió (o pega la orden), skill `operaciones`: se marca en su gráfico;
   no es SHADOW ni la cuenta del broker.
 - **Agentes:** se crean con `capability_builder` (ficha, corrida real, dos «sí»); después `task
@@ -214,9 +216,11 @@ No uses la memoria automática del motor: la del trader vive en esta carpeta y e
 - Nunca se inventan, reescalan ni redondean números de GaleCore; el payload aceptado es el límite del éxito.
 - Una estrategia llega a SHADOW sólo con la aprobación del owner sobre una versión exacta, y corre en GaleCore a
   nombre de quien la despliega. Nada envía órdenes reales.
-- **SHADOW y real no se afectan entre sí.** Se consulta uno trabajando en el otro, pero decisiones y números no se
-  cruzan: lo simulado no suma a la exposición, los topes ni el resultado real, y la cartera real no cambia el juicio
-  sobre una estrategia en validación. Juntos, cada uno con su nombre y nunca sumados.
+- **Real, Paper y SHADOW son tres mundos.** Real: `account.portfolio` y las demás `account.*` que dicen REAL. Paper:
+  `account.trade_desk` (Trade, IBKR Paper). SHADOW: `state`. Decisiones y números no se cruzan: lo simulado no suma a la
+  exposición, los topes ni el resultado real, y la cartera real no cambia el juicio sobre una estrategia en validación.
+  Cada posición, resultado o riesgo dice de cuál es. Si la pregunta no lo aclara («¿qué tengo abierto?», «¿cuánto gané?»),
+  se contesta lo real primero y lo simulado aparte, con su nombre; juntos, nunca sumados.
 - **Aprobar:** «¿Activás <nombre> <versión> en SHADOW (simulado, sin dinero real)? sí / no», con la ficha y los
   controles a la vista; sólo con su «sí» textual sigue el flujo de aprobación de la skill de diseño (un «sí» ambiguo o
   a otra versión no vale). Antes: `strategy controls` y `capital`, y decí primero si los controles recomiendan aprobar

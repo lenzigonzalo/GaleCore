@@ -115,7 +115,15 @@ def test_an_options_question_the_catalog_is_unsure_of(prompt):  # BF-0034
     assert "Respondé la duda concreta" in text
 
 
+def test_a_trade_question_without_a_symbol_offers_the_spy_desk():  # WS-0157: elige el modelo, no la palabra «condor»
+    row = {"capability": "mesa_spy", "serves": "Decidir si hoy hay algo para hacer en SPY", "score": 9}
+    text = run("¿este iron condor vale la pena?", {"confident": False, "ambiguous": True, "matches": [row], "options": [row]})
+    assert "- mesa_spy: Decidir" in text and "[capacidad para este pedido]" not in text
+
+
 @pytest.mark.parametrize("prompt", ["¿qué margen bruto tiene MSFT?", "¿cómo viene el spread de los bonos?"])
-def test_other_topics_the_catalog_is_unsure_of_keep_the_list(prompt):  # BF-0034
+def test_other_topics_the_catalog_is_unsure_of_get_no_method(prompt):  # BF-0034; sin la lista entera desde WS-0157
     unsure = {"confident": False, "options": [{"capability": "research", "serves": "x", "example": "y"}]}
-    assert "[capacidad para este pedido]" not in run(prompt, unsure)
+    text = run(prompt, unsure)
+    assert "[capacidad para este pedido]" not in text and "- research" not in text
+    assert "respondé directo" in text
