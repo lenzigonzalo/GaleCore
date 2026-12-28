@@ -166,9 +166,9 @@ function Dashboard({ onLogout, userId }: DashboardProps) {
               sentido dispararlo si el operador nunca abre la pestaña. */}
           {tab === 'gex' && <Gex externalWatchlist indicator={marketIndicator} onIndicatorChange={setMarketIndicator} subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} socketStatus={socketStatus} />}
           {/* SHADOW (GC-0004) se monta al entrar y se refresca solo mientras está abierta. */}
-          {tab === 'trade' && <Trade subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} />}
+          {tab === 'trade' && <Trade subscribeSymbol={subscribeSymbol} unsubscribeSymbol={unsubscribeSymbol} onAskChat={askInChat} />}
           {tab === 'macro' && <Macro />}
-          {tab === 'macro-ar' && <Argentina />}
+          {tab === 'macro-ar' && <Argentina onAskChat={askInChat} />}
           {strategiesVisited && <div hidden={tab !== 'estrategias'}><Shadow selectedSpec={selectedSpec} onSelectSpec={setSelectedSpec} onOpenChat={openProject} rpf={<Rpf acceptSuggestion={acceptSuggestion} dismissSuggestion={dismissSuggestion} subscribeLeg={subscribeLeg} unsubscribeLeg={unsubscribeLeg} socketStatus={socketStatus}/>} /></div>}
           {tab === 'agentes' && <Agentes onOpenProject={openProject} />}
           </>

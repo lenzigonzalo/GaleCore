@@ -42,7 +42,7 @@ function Exits({ p, paper }: { p: PaperPosition; paper: Paper }) {
 export function positionFocus(p: PaperPosition, paper: Paper, spot: number, frozen: string, busy: string, onClose: () => void): DeskFocus {
   const x = p.position, info = paper.openState, pnl = x.unrealizedPnl, expiration = x.legs[0]?.expiration ?? null;
   const stale = !info || info.valuationStale || pnl == null;
-  return { structure: x.structure, legs: x.legs, expiration, dte: x.currentDte ?? 0, credit: x.entryCredit,
+  return { reviewable: true, structure: x.structure, legs: x.legs, expiration, dte: x.currentDte ?? 0, credit: x.entryCredit,
     body: (chain: TradeChain | null, v: StructureView | null) => <section aria-label="Posición abierta"><h2 className="dk-title">{deskName(x.structure)} {strikesOf(x.legs)}<span>{day(expiration)} · {num(x.currentDte, 0)} DTE</span></h2>
       {p.alerts?.map(a => <p role="alert" key={a.id} className="dk-warn">{a.text}</p>)}
       <div className="dk-big"><Fig label={stale ? 'P&L sin actualizar' : 'P&L neto'} value={pnl == null ? '—' : usd(pnl, 0, true)} cls={tone(pnl)}/><Fig label="Cerrar ahora" value={x.lastSpreadValue == null ? '—' : num(Math.abs(x.lastSpreadValue))}/><Fig label="A strike corto" {...toShort(x.legs, spot)}/></div>

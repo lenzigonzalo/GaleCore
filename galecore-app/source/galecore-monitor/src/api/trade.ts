@@ -27,7 +27,7 @@ export interface StructureView {
   payoff: { price: number; atExpiry: number; today: number | null }[]; problem: string | null;
 }
 export interface ComparisonRow { view: StructureView; width: number; riskUsd: number; rewardUsd: number | null; fits: boolean; history: { winShare: number; averageUsd: number; worstTenthUsd: number; windows: number; independent: number } | null }
-export interface StructureBody { structure: string; dte: number; delta: number; width: number; legs?: Leg[]; expiration?: string; note?: string; exitDays?: number }
+export interface StructureBody { structure: string; dte: number; delta: number; width: number; legs?: Leg[]; expiration?: string; note?: string; exitDays?: number; entryCredit?: number }
 /** El resultado el día que se planea salir: columnas, movimiento de SPY; filas, cambio de volatilidad en puntos. Es un modelo. */
 export interface ExitView { exitDays: number; dte: number; spot: number; moves: number[]; volShifts: number[]; atExit: number[][]; atExpiry: number[]; curve: { price: number; pnl: number }[]; exitSpreadUsd: number; problem: string | null }
 
@@ -93,6 +93,7 @@ export const liveSource: TradeSource = {
   chain: e => get('Chain', { expiration: e?.label }),
   structure: b => post('Structure', b),
   compare: e => get('Compare', { expiration: e.label }),
+  exit: b => post('Exit', b),
 };
 export const practiceSource = (id: string): TradeSource => ({
   chain: e => get(`Practice/${id}/Chain`, { dte: e?.dte }),
@@ -131,7 +132,7 @@ export const paperApi = {
   switch: (enabled: boolean, broker?: string) => post<Paper>('Paper/Switch', { enabled, broker }),
   run: () => post<Paper>('Paper/Run'),
   close: (positionId: string) => post<Paper>(`Paper/Position/${encodeURIComponent(positionId)}/Close`),
-  prepare: (b: { structure: string; expiration: string; legs: Leg[]; summary: string; invalidIf: string }) => post<Paper>('Paper/Ticket', b),
+  prepare: (b: { structure: string; expiration: string; legs: Leg[]; summary: string; invalidIf: string; thesisId?: string }) => post<Paper>('Paper/Ticket', b),
   confirm: (id: string) => post<Paper>(`Paper/Ticket/${id}/Confirm`),
   discard: (id: string) => post<Paper>(`Paper/Ticket/${id}/Discard`),
   lesson: (positionId: string, text: string) => post<Paper>('Paper/Lesson', { positionId, text }),

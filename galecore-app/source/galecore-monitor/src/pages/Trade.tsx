@@ -3,8 +3,15 @@ import { ArrowLeft, Maximize2, Minimize2 } from 'lucide-react';
 import { Button } from '../components/common/Button';
 import { Segmented } from '../components/common/Segmented';
 import { Status } from '../components/common/Status';
-import { Desk, Fig, ReviewForm } from '../components/trade/Desk';
+import { Desk, Fig, invalidText, ReviewForm } from '../components/trade/Desk';
 import { positionFocus, ticketFocus } from '../components/trade/DeskPaper';
+import { DeskLive } from '../components/trade/Desk';
+import { CapitalPage, CapitalStrip } from '../components/trade/DeskCapital';
+import { DIRECTION, DraftForm, goalText } from '../components/trade/DeskDecide';
+import { MethodPage } from '../components/trade/DeskMethod';
+import { DayMark, operationMarks, waitMarks } from '../components/trade/layers';
+import { useOfferRefs, visto } from '../components/lab/chatRefs';
+import { Decision, deskApi, DeskInfo, Layers, requestId } from '../api/desk';
 import { TradeBoard } from '../components/trade/TradeBoard';
 import { originConflict, PaperPanel } from '../components/trade/PaperPanel';
 import { Recovery } from '../components/trade/PaperRecovery';
@@ -16,7 +23,7 @@ import { setVisibleInterval } from '../utils/visibleInterval';
 import './Trade.css';
 
 type Mode = 'practica' | 'paper';
-type Place = 'mesa' | 'datos' | 'libro';
+type Place = 'mesa' | 'datos' | 'libro' | 'capital' | 'metodo';
 const MODE_KEY = 'galecore:trade:mode', PRACTICE_KEY = 'galecore:trade:practice';
 const read = (k: string) => { try { return sessionStorage.getItem(k); } catch { return null; } };
 const keep = (k: string, v: string) => { try { sessionStorage.setItem(k, v); } catch { /* sin guardado */ } };
@@ -29,7 +36,7 @@ function Vols({ state }: { state: TradeState }) {
 }
 
 /** GaleCore Trade (WS-0157): una mesa para armar, practicar y operar en paper. Los datos completos y el libro se abren aparte. */
-export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol: (s: string) => void; unsubscribeSymbol: (s: string) => void }) {
+export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAskChat?: (project: string | null, text: string) => void; subscribeSymbol: (s: string) => void; unsubscribeSymbol: (s: string) => void }) {
   const [mode, setMode] = useState<Mode>(() => read(MODE_KEY) === 'practica' ? 'practica' : 'paper');
   const [place, setPlace] = useState<Place>('mesa');
   const [full, setFull] = useState(false);
@@ -61,6 +68,14 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol:
   useEffect(() => { if (mode !== 'paper') return; loadState(); return setVisibleInterval(loadState, 120_000); }, [mode, loadState]);
   // El aviso de orden preparada tiene que verse también desde la práctica.
   useEffect(() => { loadPaper(); return setVisibleInterval(loadPaper, mode === 'paper' ? 10_000 : 30_000); }, [mode, loadPaper]);
+
+  // Capital, decisiones y capas: se leen al entrar y cuando cambia el libro, no en cada sondeo.
+  const [info, setInfo] = useState<DeskInfo | null>(null), [infoError, setInfoError] = useState(''), [layers, setLayers] = useState<Layers | null>(null), [layersError, setLayersError] = useState(''), [waits, setWaits] = useState<DayMark[] | null>([]), [resume, setResume] = useState<{ sequence: number; decision: Decision } | null>(null);
+  const loadInfo = useCallback(() => { deskApi.get().then(i => { if (alive.current) { setInfo(i); setInfoError(''); } }, e => { if (alive.current) setInfoError(tradeError(e)); }); }, []);
+  const loadWaits = useCallback(() => { deskApi.history().then(h => { if (alive.current) setWaits(waitMarks(h.decisions)); }, () => { if (alive.current) setWaits(null); }); }, []);
+  const ledger = paper ? JSON.stringify([paper.book.broker, paper.book.open?.position.positionId, paper.book.open?.position.lastValuedAt, paper.book.pending?.ref, paper.book.pending?.state, paper.book.blocked?.at, paper.account?.state, paper.book.closed.map(c => c.position.realizedPnl)]) : '', ready = !!state;
+  useEffect(() => { if (mode === 'paper' && ledger && ready) loadInfo(); }, [mode, ledger, ready, loadInfo]);
+  useEffect(() => { if (mode !== 'paper' || !ready || layers) return; deskApi.layers().then(l => { if (alive.current) { setLayers(l); setLayersError(''); } }, e => { if (alive.current) setLayersError(tradeError(e)); }); loadWaits(); }, [mode, ready, layers, loadWaits]);
 
   // La sesión ya cambió en el servidor: si después falla la lectura del mercado no queda a la vista la rueda anterior.
   const entry = useRef(0);
@@ -112,9 +127,26 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol:
     : !paper || !price ? null : ticket ? ticketFocus(ticket, paper, frozen, busy, () => trade('confirm', () => paperApi.confirm(ticket.id)), () => trade('discard', () => paperApi.discard(ticket.id)))
       : open ? positionFocus(open, paper, price, frozen, busy, () => trade('close', () => paperApi.close(open.position.positionId))) : null;
   const legs = (b: StructureBody) => b.legs ?? [];
-  const review = (view: StructureView, body: StructureBody, back: () => void) => training
+  const exitDate = (days: number) => new Date(Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })) + days * 86_400_000).toISOString().slice(0, 10);
+  const alternatives = (rows: Parameters<DeskLive['decide']>[2]['rows'], view: StructureView | null, expiration: string) => {
+    const of = (v: StructureView, chosen: boolean) => ({ structure: v.structure, expiration, quantity: 1, legs: v.legs.map(({ side, type, strike, bid, ask, delta }) => ({ side, type, strike, bid, ask, delta })), credit: v.credit, maxLossUsd: v.maxLoss, costsUsd: v.costs, chosen });
+    return [...(view ? [of(view, true)] : []), ...rows.filter(r => r.view.structure !== view?.structure).map(r => of(r.view, false))].slice(0, 8);
+  };
+  const request = useRef<{ key: string; id: string }>({ key: '', id: '' });
+  const decide: DeskLive['decide'] = async (kind, fields, c) => {
+    // El mismo contenido reintentado lleva el mismo identificador: no se anota dos veces.
+    const key = JSON.stringify([kind, fields, c.structure, c.view?.legs.map(l => l.strike)]); if (request.current.key !== key) request.current = { key, id: requestId() };
+    const next = await deskApi.decide({ requestId: request.current.id, kind, direction: DIRECTION[c.structure] ?? '', ...fields, alternatives: alternatives(c.rows, c.view, c.expiration), dataAt: c.dataAt });
+    request.current = { key: '', id: '' }; if (alive.current) { setInfo(next); loadWaits(); } return next;
+  };
+  const operations = useMemo(() => operationMarks(paper), [ledger]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ask = onAskChat && ((text: string) => onAskChat(null, text));
+  useOfferRefs('trade', state && price && !training ? [{ id: 'grafico:SPY', kind: 'gráfico', label: 'SPY en Trade', summary: `SPY ${num(state.spot)}, sesión ${state.session ?? 'sin fecha'}, mercado ${state.marketPhase}. ${state.situations.slice(0, 3).map(s => s.title).join('; ')}`, tools: ['galecore get trade.spy_state', 'galecore get trade.layers'], at: visto(new Date(state.generatedAt)) }] : [], mode === 'paper');
+  const review: React.ComponentProps<typeof Desk>['review'] = (view, body, back, x) => training
     ? <ReviewForm view={view} busy={!!busy} pending={busy === 'open'} blocked={practice?.revealed ? 'Esta práctica ya terminó.' : ''} action="Abrir en práctica" back={back} onSubmit={note => act('open', () => practiceApi.open(practice!.id, { ...body, note }))}/>
-    : <ReviewForm view={view} busy={!!busy} pending={busy === 'prepare'} blocked={blocked} action="Preparar orden" invalidation back={back} onSubmit={(s, i) => trade('prepare', () => paperApi.prepare({ structure: view.structure, expiration: view.expiration, legs: legs(body), summary: s.trim(), invalidIf: i.trim() }))}/>;
+    : <DraftForm key={x.draft?.id ?? 'nuevo'} view={view} blocked={blocked} pending={busy === 'prepare'} back={back} initial={x.draft} exitOn={exitDate(x.exitDays ?? view.dte)} goal={x.exits ? goalText(view.credit, x.exits.tp, x.exits.tpNet) : ''} invalid={invalidText(view)}
+      onSave={(kind, fields) => decide(kind, fields, { structure: view.structure, view, rows: x.rows, expiration: view.expiration, dataAt: x.dataAt })}
+      onPrepare={(s, i) => trade('prepare', () => paperApi.prepare({ structure: view.structure, expiration: view.expiration, legs: legs(body), summary: s.trim(), invalidIf: i.trim(), thesisId: info?.continuity.thesisId ?? undefined }))}/>;
 
   const steps = practice?.steps ?? [];
   const problem = training ? practiceError : place === 'libro' ? '' : paperError;
@@ -132,16 +164,18 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol }: { subscribeSymbol:
     {blind && <p className="tr-blind" role="alert"><b>{name} no está conectado y {paper!.book.open ? 'hay una posición abierta' : 'hay una orden enviada'}.</b> Sin conciliación ni cierre desde GaleCore. {broker?.detail}</p>}
     {!training && paper && !syncError && (paper.readOnly || originConflict(paper)) && <p className="tr-blind" role="alert">Sólo lectura. {paper.readOnly || originConflict(paper)}</p>}
     {problem && <div className="dk-problem" role="alert"><span>{problem}</span><Button compact variant="ghost" onClick={() => training ? setPracticeError('') : setPaperError('')}>Cerrar</Button></div>}
+    {!training && <CapitalStrip info={info} error={infoError} onRetry={loadInfo} onOpen={() => setPlace('capital')} onMethod={() => setPlace('metodo')} onResume={info?.continuity.last ? () => { setPlace('mesa'); setResume({ sequence: (resume?.sequence ?? 0) + 1, decision: info.continuity.last! }); } : undefined}/>}
     {place !== 'mesa' && <div className="dk-back"><Button compact icon={<ArrowLeft size={16}/>} onClick={() => setPlace('mesa')}>Volver a la mesa</Button></div>}
     <div className="tr-body">
       {place === 'libro' && !training && paper ? <PaperPanel paper={paper} synced={synced} syncError={syncError} refresh={loadPaper} repair={repair} spot={live || state?.spot || null} busy={busy} error={paperError} onSwitch={on => trade('switch', () => paperApi.switch(on))} onBroker={id => trade('switch', () => paperApi.switch(paper.book.enabled, id))} onRun={() => trade('run', paperApi.run)} onConfirm={id => trade('confirm', () => paperApi.confirm(id))} onDiscard={id => trade('discard', () => paperApi.discard(id))} onClose={id => trade('close', () => paperApi.close(id))} onLesson={(id, t) => trade('lesson', () => paperApi.lesson(id, t))}/>
         : place === 'datos' && shown ? <TradeBoard key={mode} state={shown} source={training ? source : liveSource} livePrice={training ? null : live || null} action={() => null}/>
-          : null}
+          : place === 'capital' && info && paper ? <CapitalPage info={info} limits={paper.limits} onChange={setInfo}/> : place === 'metodo' ? <MethodPage/> : null}
       {/* La mesa sigue armada mientras se miran los datos o el libro: volver no borra strikes ni lo escrito. */}
       <div className="dk-place" hidden={place !== 'mesa'}>{training && !practice ? <PracticeStart summary={summary} busy={busy} onNew={() => act('new', practiceApi.start)} onOpen={id => act('open-saved', () => practiceApi.get(id))}/>
             : training && practice && !past && !busy ? <p className="dk-warn" role="alert">No se pudo leer esta rueda. <Button compact onClick={() => act('open-saved', () => practiceApi.get(practice.id))}>Reintentar</Button></p>
             : !shown || !price || !paper ? error || (!paper && syncError) ? <p className="dk-warn" role="alert">{error || syncError} <Button compact onClick={() => { loadState(); loadPaper(); }}>Reintentar</Button></p> : <Loading/>
               : <Desk key={training ? practice!.id : 'paper'} state={shown} source={training ? source : liveSource} price={price} limits={paper.limits} focus={focus} blocked={training ? '' : blocked} review={review}
+                desk={training ? undefined : { layers, layersError, operations, waits, resume, canDecide: !!info, decide, ask }}
                 plan={training ? { day: practice!.day, sessions: practice!.sessions ?? [], heldDays: practice!.position?.exitDays ?? null, busy, passed: steps.length > 0 && steps[steps.length - 1].action === 'no opera', onPass: practice!.revealed ? undefined : (n, dte, exitDays) => act('pass', () => practiceApi.pass(practice!.id, n, dte, exitDays)) } : undefined}
                 top={training ? <PracticeBar practice={practice!} busy={busy} onAdvance={d => act('advance' + d, () => practiceApi.advance(practice!.id, d))} onReveal={() => act('reveal', () => practiceApi.reveal(practice!.id))} onNew={() => act('new', practiceApi.start)}/>
                   : <>{error && <p className="dk-warn" role="alert">{error} <Button compact onClick={loadState}>Reintentar</Button></p>}<div className="dk-attention"><Recovery paper={paper} repair={repair} error={paperError} disabled={!!frozen} busy={busy}/></div></>}

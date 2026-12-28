@@ -5,6 +5,7 @@ import {
 } from '../api/argentina';
 import { MacroChart } from '../components/macro/MacroChart';
 import { ChartPoint, dayMs, SeriesChart } from '../components/macro/SeriesChart';
+import { Pesos } from '../components/argentina/Pesos';
 import './Macro.css';
 import './Argentina.css';
 import { setVisibleInterval } from '../utils/visibleInterval';
@@ -165,7 +166,12 @@ function Skeleton() {
   </div>;
 }
 
-export function Argentina() {
+/** Los pesos de cada uno primero; el tablero del país puede fallar sin taparlos. */
+export function Argentina({ onAskChat }: { onAskChat?: (project: string | null, text: string) => void }) {
+  return <><Pesos onAsk={onAskChat && (text => onAskChat(null, text))}/><Country/></>;
+}
+
+function Country() {
   const [board, setBoard] = useState<ArgentinaBoard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
