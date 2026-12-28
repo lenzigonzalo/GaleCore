@@ -68,6 +68,7 @@ public static class PesosPlan
         if (due.Count == 0 && balance < i.ReserveArs) touched = today.ToString("yyyy-MM-dd");
         int age = today.DayNumber - asOf.DayNumber; double pending = i.Pending.Sum(p => p.Ars);
         if (age > 2) notes.Add($"El saldo tiene {age} días: confirmalo antes de decidir.");
+        if (i.Commitments.Count == 0) notes.Add("No cargaste ningún gasto: lo que sobra puede ser menos.");
         if (pending > 0) notes.Add("Lo que falta cobrar no está sumado.");
         if (later > 0) notes.Add("Hay gastos posteriores al próximo ingreso que no están descontados.");
         if (i.Commitments.GroupBy(c => (c.Name.Trim().ToLowerInvariant(), c.Ars, c.Date)).Any(g => g.Count() > 1)) notes.Add("Hay un gasto repetido con el mismo nombre, importe y fecha.");

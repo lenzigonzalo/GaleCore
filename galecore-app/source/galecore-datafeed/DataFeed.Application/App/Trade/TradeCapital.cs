@@ -115,7 +115,7 @@ public static class TradeCapital
         void Add(string name, double max, double used, string origin) => limits.Add(new(name, max, used, (int)Math.Floor(Math.Max(0, max - used) / lossPerContract + 1e-9), origin));
         Add("Por operación", PaperLimits.MaxLossUsd, 0, "límite vigente del piloto");
         if (m.RiskPerTradeUsd is double each) Add("Por operación del mandato", each, 0, "mandato");
-        if (m.OpenRiskUsd is double all) Add("Riesgo abierto", all, openRisk, "mandato"); else unverified.Add("Riesgo abierto del mandato: sin definir.");
+        if (m.OpenRiskUsd is double all) Add("Riesgo abierto", all, openRisk, "mandato"); else unverified.Add("Tope de riesgo abierto del mandato: sin definir.");
         if (equity is double e) Add("Patrimonio menos reserva", e - m.ReserveUsd, openRisk, "mandato"); else unverified.Add("Patrimonio del mandato: sin confirmar.");
         if (broker?.AvailableFunds is double funds) Add("Fondos disponibles en la cuenta", funds, 0, "bróker; no es el margen del combo"); else unverified.Add("Fondos disponibles: el bróker no los informó.");
         unverified.Add("Margen del combo: lo define el bróker al recibir la orden.");

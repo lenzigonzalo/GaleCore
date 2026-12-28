@@ -98,12 +98,13 @@ function Price({ state, price, range, layer, series, past, marks: dayMarks, note
   const eventsOf = (t: string) => past.filter(e => e.date === t), marksOf = (t: string) => dayMarks.filter(m => m.date === t);
   const pinned = pin == null ? -1 : bars.findIndex(b => b.t === pin), P = pinned < 0 ? null : bars[pinned];
   const dayAt = (clientX: number) => { const i = Math.floor((clientX - svg.current!.getBoundingClientRect().left) / step); return i >= 0 && i < n ? i : null; };
+  const unpin = () => { setPin(null); svg.current?.focus(); };
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape' && pin) { e.preventDefault(); setPin(null); return; }
     if ((e.key === 'Enter' || e.key === ' ') && at != null) { e.preventDefault(); setPin(bars[at].t); return; }
     const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (!d) return; e.preventDefault(); setAt(Math.max(0, Math.min(n - 1, (at ?? n) + d)));
   };
-  return <>{P ? <section className="dk-pin" aria-label={`Rueda del ${day(P.t, true)}`}><h3>{day(P.t, true)}<Button compact variant="ghost" onClick={() => setPin(null)}>Cerrar</Button></h3>
+  return <>{P ? <section className={'dk-pin' + (x(pinned) < right / 2 ? ' right' : '')} aria-label={`Rueda del ${day(P.t, true)}`} onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); unpin(); } }}><h3>{day(P.t, true)}<Button compact variant="ghost" autoFocus onClick={unpin}>Cerrar</Button></h3>
       <dl><dt>Cierre</dt><dd>{num(P.c)} · {pct(change(pinned))}</dd><dt>Apertura</dt><dd>{num(P.o)}</dd><dt>Rango</dt><dd>{num(P.l)}–{num(P.h)} · {pct((P.h - P.l) / P.l * 100, 1, false)}</dd><dt>Volumen</dt><dd>{P.v ? compact(P.v) : '—'}</dd>{series && <><dt>{series.name}</dt><dd>{byDay.has(P.t) ? `${num(byDay.get(P.t), series.unit === 'pb' ? 0 : 2)} ${series.unit}` : '—'}</dd></>}</dl>
       <ul>{eventsOf(P.t).map(e => <li key={e.name}>{e.name}{e.time ? ` · ${e.time} NY` : ''} · {e.source}</li>)}{notes.filter(m => m.date === P.t).map((m, i) => <li key={'m' + i}>{m.text}</li>)}<li>Velas: DXLink</li></ul>
       {onAsk && <Button compact onClick={() => onAsk(candleText(P, change(pinned), eventsOf(P.t)))}>Preguntar por esta rueda</Button>}</section>

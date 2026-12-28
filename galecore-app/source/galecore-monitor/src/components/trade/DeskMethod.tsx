@@ -24,7 +24,7 @@ export function MethodPage() { return <div className="dk-page"><Method/><History
 function Method() {
   const { data, setData, error, load } = useLoad(deskApi.method, 'm'), save = useSave(), [edit, setEdit] = useState<Record<string, string>>({});
   if (error && !data) return <section><h2>Método</h2><Failed error={error} load={load}/></section>;
-  if (!data) return <section><h2>Método</h2><div className="skeleton dk-wait" role="status" aria-label="Leyendo el método"/></section>;
+  if (!data) return <section><h2>Método</h2><p role="status">Leyendo el método y las velas de SPY.</p><div className="skeleton dk-wait"/></section>;
   const { method: m, candidate: c } = data, [title, tone] = VERDICT[data.verdict];
   const submit = () => { const values = Object.fromEntries(Object.entries(edit).map(([k, v]) => [k, parseAmount(v) ?? NaN])); if (Object.values(values).some(Number.isNaN)) { save.setError('Hay un valor que no se entiende.'); return; } save.run(async () => { setData(await deskApi.saveMethod(m.version, values)); setEdit({}); }, 'Ficha guardada. No cambia los controles de Paper.'); };
   return <section><h2>{m.name}<HelpTip term="Hipótesis de aprendizaje"><p>{m.question}</p><p>Control: {m.control}</p>{m.evidence.map(e => <p key={e}>{e}</p>)}</HelpTip></h2>

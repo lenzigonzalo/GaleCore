@@ -23,6 +23,8 @@ import { setVisibleInterval } from '../utils/visibleInterval';
 import './Trade.css';
 
 type Mode = 'practica' | 'paper';
+/** Los límites de PaperLimits, sólo para dibujar la mesa si el libro no responde; sin libro no se prepara nada. */
+const PILOT: Paper['limits'] = { maxLossUsd: 500, maxOpen: 1, entriesPerDay: 1, monthlyLossUsd: 1000, exitDte: 21, takeProfitPct: 50, stopLossPct: 100, debitStopPct: 50 };
 /** El día de Nueva York: los días hasta cada rueda se cuentan desde ahí. */
 const nyDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
 type Place = 'mesa' | 'datos' | 'libro' | 'capital' | 'metodo';
@@ -80,7 +82,7 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAsk
   useEffect(() => { if (mode !== 'paper' || !ready || layersDay.current === nyDay()) return; const today = nyDay(); deskApi.layers().then(l => { if (alive.current) { layersDay.current = today; setLayers(l); setLayersError(''); } }, e => { if (alive.current) setLayersError(tradeError(e)); }); loadWaits(); }, [mode, ready, state?.generatedAt, loadWaits]); // eslint-disable-line react-hooks/exhaustive-deps
   // El borrador se retoma una vez: al volver de otra vista queda lo que el trader dejó.
   useEffect(() => { if (mode !== 'paper' || place !== 'mesa') setResume(null); }, [mode, place]);
-  const own = info && !info.capital.mandate.example ? info.capital.mandate.riskPerTradeUsd : null, limits = paper && { ...paper.limits, maxLossUsd: Math.min(paper.limits.maxLossUsd, own ?? Infinity) };
+  const own = info && !info.capital.mandate.example ? info.capital.mandate.riskPerTradeUsd : null, limits = { ...(paper?.limits ?? PILOT), maxLossUsd: Math.min((paper?.limits ?? PILOT).maxLossUsd, own ?? Infinity) };
 
   // La sesión ya cambió en el servidor: si después falla la lectura del mercado no queda a la vista la rueda anterior.
   const entry = useRef(0);
@@ -113,6 +115,13 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAsk
       return false;
     } finally { writing.current = false; if (alive.current) setBusy(''); }
   };
+
+  // Escape vuelve a la mesa, salvo mientras se escribe.
+  useEffect(() => {
+    if (place === 'mesa') return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !(e.target as HTMLElement).closest?.('input,select,textarea,[role=dialog]')) { e.preventDefault(); setPlace('mesa'); } };
+    document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key);
+  }, [place]);
 
   const source = useMemo(() => practice ? practiceSource(practice.id) : liveSource, [practice?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const training = mode === 'practica', shown = training ? past : state;
@@ -159,15 +168,15 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAsk
       {shown && <Vols state={shown}/>}
       <span className="dk-head-end">{!training && lost && <button type="button" className="ui-btn ghost compact" onClick={() => setPlace('datos')}><Status tone={lost.state === 'missing' ? 'error' : 'warning'}>{lost.name}</Status></button>}
         {training && ticket && <Button compact variant="primary" onClick={() => go('paper')}>Orden por confirmar</Button>}{training && open && !ticket && <Button compact onClick={() => go('paper')}>Posición {usd(open.position.unrealizedPnl, 0, true)}</Button>}
-        <Segmented label="Modo" value={mode} options={[{ value: 'practica', label: 'Práctica' }, { value: 'paper', label: paper?.book.broker === 'simulado' ? 'Paper' : 'IBKR Paper' }]} onChange={go}/>
-        {!training && <Status tone={!paper || syncError ? 'warning' : broker?.ready ? 'ok' : 'error'}>{!paper ? 'Conectando' : syncError ? 'Sin actualizar' : broker?.ready ? 'Conectado' : 'Sin conexión'}</Status>}
+        <Segmented label="Modo" value={mode} options={[{ value: 'practica', label: 'Práctica' }, { value: 'paper', label: 'Paper' }]} onChange={go}/>
+        {!training && <Status tone={!paper || syncError ? 'warning' : broker?.ready ? 'ok' : 'error'}>{!paper ? syncError ? 'Sin conexión' : 'Conectando' : syncError ? 'Sin actualizar' : paper.book.broker === 'simulado' ? name : `${name} ${broker?.ready ? 'conectado' : 'sin conexión'}`}</Status>}
         <Button compact variant="ghost" aria-pressed={place === 'datos'} disabled={!shown} onClick={() => setPlace(place === 'datos' ? 'mesa' : 'datos')}>Más datos</Button>
         {!training && <Button compact variant="ghost" aria-pressed={place === 'libro'} disabled={!paper} onClick={() => setPlace(place === 'libro' ? 'mesa' : 'libro')}>Libro</Button>}
         <Button compact variant="ghost" aria-label={full ? 'Salir de pantalla completa' : 'Pantalla completa'} title={full ? 'Salir de pantalla completa (Escape)' : 'Pantalla completa'} icon={full ? <Minimize2 size={16}/> : <Maximize2 size={16}/>} onClick={() => setFull(!full)}/></span></header>
     {blind && <p className="tr-blind" role="alert"><b>{name} no está conectado y {paper!.book.open ? 'hay una posición abierta' : 'hay una orden enviada'}.</b> Sin conciliación ni cierre desde GaleCore. {broker?.detail}</p>}
     {!training && paper && !syncError && (paper.readOnly || originConflict(paper)) && <p className="tr-blind" role="alert">Sólo lectura. {paper.readOnly || originConflict(paper)}</p>}
     {problem && <div className="dk-problem" role="alert"><span>{problem}</span><Button compact variant="ghost" onClick={() => training ? setPracticeError('') : setPaperError('')}>Cerrar</Button></div>}
-    {!training && <CapitalStrip info={info} error={infoError} onRetry={loadInfo} onOpen={() => setPlace('capital')} onMethod={() => setPlace('metodo')} onResume={info?.continuity.last ? () => { setPlace('mesa'); setResume({ sequence: (resume?.sequence ?? 0) + 1, decision: info.continuity.last! }); } : undefined}/>}
+    {!training && <CapitalStrip info={info} error={infoError || (paper ? '' : syncError)} onRetry={paper ? loadInfo : loadPaper} onOpen={() => setPlace(place === 'capital' ? 'mesa' : 'capital')} onMethod={() => setPlace(place === 'metodo' ? 'mesa' : 'metodo')} onResume={info?.continuity.last ? () => { setPlace('mesa'); setResume({ sequence: (resume?.sequence ?? 0) + 1, decision: info.continuity.last! }); } : undefined}/>}
     {place !== 'mesa' && <div className="dk-back"><Button compact icon={<ArrowLeft size={16}/>} onClick={() => setPlace('mesa')}>Volver a la mesa</Button></div>}
     <div className="tr-body">
       {place === 'libro' && !training && paper ? <PaperPanel paper={paper} synced={synced} syncError={syncError} refresh={loadPaper} repair={repair} spot={live || state?.spot || null} busy={busy} error={paperError} onSwitch={on => trade('switch', () => paperApi.switch(on))} onBroker={id => trade('switch', () => paperApi.switch(paper.book.enabled, id))} onRun={() => trade('run', paperApi.run)} onConfirm={id => trade('confirm', () => paperApi.confirm(id))} onDiscard={id => trade('discard', () => paperApi.discard(id))} onClose={id => trade('close', () => paperApi.close(id))} onLesson={(id, t) => trade('lesson', () => paperApi.lesson(id, t))}/>
@@ -176,12 +185,12 @@ export function Trade({ subscribeSymbol, unsubscribeSymbol, onAskChat }: { onAsk
       {/* La mesa sigue armada mientras se miran los datos o el libro: volver no borra strikes ni lo escrito. */}
       <div className="dk-place" hidden={place !== 'mesa'}>{training && !practice ? <PracticeStart summary={summary} busy={busy} onNew={() => act('new', practiceApi.start)} onOpen={id => act('open-saved', () => practiceApi.get(id))}/>
             : training && practice && !past && !busy ? <p className="dk-warn" role="alert">No se pudo leer esta rueda. <Button compact onClick={() => act('open-saved', () => practiceApi.get(practice.id))}>Reintentar</Button></p>
-            : !shown || !price || !paper ? error || (!paper && syncError) ? <p className="dk-warn" role="alert">{error || syncError} <Button compact onClick={() => { loadState(); loadPaper(); }}>Reintentar</Button></p> : <Loading/>
-              : <Desk key={training ? practice!.id : 'paper'} state={shown} source={training ? source : liveSource} price={price} limits={training ? paper.limits : limits!} focus={focus} blocked={training ? '' : blocked} review={review}
+            : !shown || !price || (!paper && (training || !syncError)) ? error || (!paper && syncError) ? <p className="dk-warn" role="alert">{error || syncError} <Button compact onClick={() => { loadState(); loadPaper(); }}>Reintentar</Button></p> : <Loading/>
+              : <Desk key={training ? practice!.id : 'paper'} state={shown} source={training ? source : liveSource} price={price} limits={training ? paper!.limits : limits} focus={focus} blocked={training ? '' : blocked} review={review}
                 desk={training ? undefined : { layers, layersError, operations, waits, resume, canDecide: !!info, decide, ask }}
                 plan={training ? { day: practice!.day, sessions: practice!.sessions ?? [], heldDays: practice!.position?.exitDays ?? null, busy, passed: steps.length > 0 && steps[steps.length - 1].action === 'no opera', onPass: practice!.revealed ? undefined : (n, dte, exitDays) => act('pass', () => practiceApi.pass(practice!.id, n, dte, exitDays)) } : undefined}
                 top={training ? <PracticeBar practice={practice!} busy={busy} onAdvance={d => act('advance' + d, () => practiceApi.advance(practice!.id, d))} onReveal={() => act('reveal', () => practiceApi.reveal(practice!.id))} onNew={() => act('new', practiceApi.start)}/>
-                  : <>{error && <p className="dk-warn" role="alert">{error} <Button compact onClick={loadState}>Reintentar</Button></p>}<div className="dk-attention"><Recovery paper={paper} repair={repair} error={paperError} disabled={!!frozen} busy={busy}/></div></>}
+                  : <>{error && <p className="dk-warn" role="alert">{error} <Button compact onClick={loadState}>Reintentar</Button></p>}{paper ? <div className="dk-attention"><Recovery paper={paper} repair={repair} error={paperError} disabled={!!frozen} busy={busy}/></div> : <p className="dk-warn" role="alert">Sin el libro de Paper: se puede estudiar, no preparar órdenes. {syncError} <Button compact onClick={loadPaper}>Reintentar</Button></p>}</>}
                 bottom={training ? <PracticeLog practice={practice!} busy={busy} onNew={() => act('new', practiceApi.start)} onList={() => { entry.current++; keep(PRACTICE_KEY, ''); setPractice(null); setPast(null); }}/> : null}/>}</div>
     </div>
   </div>;

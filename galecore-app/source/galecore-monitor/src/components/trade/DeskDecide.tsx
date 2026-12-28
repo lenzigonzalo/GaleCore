@@ -34,6 +34,7 @@ export function DraftForm({ view, exitOn, goal, invalid, events = [], initial, b
     <label>Tesis<input autoFocus maxLength={600} value={v.reason} onChange={edit('reason')}/></label><label>Objetivo<input maxLength={300} value={v.goal} onChange={edit('goal')}/></label><label>Invalidación<input maxLength={300} placeholder="Qué cierre de SPY la da por equivocada" value={v.invalidation} onChange={edit('invalidation')}/></label>
     <label>Salida<output>{day(exitOn, true)} · vence {day(view.expiration)}</output></label><label>Responsable<input maxLength={80} value={v.responsible} onChange={edit('responsible')}/></label>
     {events.length > 0 && <p>{[['Antes de salir', events.filter(e => e.date <= exitOn)], ['Después', events.filter(e => e.date > exitOn)]].map(([when, list]) => (list as typeof events).length > 0 && <span key={when as string}>{when as string}: {(list as typeof events).map(e => `${e.name} ${day(e.date)}`).join(', ')}. </span>)}</p>}
+    {!full && <p>Falta {[['reason', 'la tesis'], ['goal', 'el objetivo'], ['invalidation', 'la invalidación'], ['responsible', 'el responsable']].filter(([k]) => !v[k as keyof typeof v].trim()).map(([, t]) => t).join(', ')}.</p>}
     {current && blocked && <p className="dk-warn">{blocked}</p>}
     <div><Button onClick={back}>Volver</Button><Button type="submit" variant="primary" pending={save.busy || pending} disabled={!full || (current && !!blocked)}>{current ? 'Preparar orden' : 'Guardar borrador'}</Button></div><Result s={save}/></form>;
 }
