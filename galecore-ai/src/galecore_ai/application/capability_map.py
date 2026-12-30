@@ -31,7 +31,8 @@ _BY_ID = {
     "market_data.quote": "precio y velas", "market_data.trade": "precio y velas", "market_data.candles": "precio y velas",
 }
 _BY_PREFIX = {"calendar.": "eventos y calendario", "rates.": "macro EE. UU.", "macro.": "macro EE. UU.",
-              "filings.": "fundamentos SEC", "news.": "noticias", "argentina.": "Argentina", "account.": "cuenta real"}
+              "filings.": "fundamentos SEC", "news.": "noticias", "argentina.": "Argentina", "account.": "cuenta real",
+              "trade.": "opciones y posicionamiento"}
 
 # What each automatic watch reads (code, no model). Reminders read no market data.
 _READS = {WatchMetric.PRICE: "market_data.quote", WatchMetric.GAMMA_ZERO: "compute.gex_analysis",

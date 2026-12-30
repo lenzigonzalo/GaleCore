@@ -222,7 +222,7 @@ def _galecore_get(monkeypatch, tmp_path, capsys, capability, params, symbol=None
 
     monkeypatch.setenv("GALECORE_KNOWLEDGE_DIR", str(tmp_path))
     monkeypatch.setattr(cli, "_build_dispatcher", lambda: Failing())
-    args = argparse.Namespace(galecore_command="get", capability=capability, symbol=symbol, out=None, keep=None,
+    args = argparse.Namespace(galecore_command="get", capability=capability, symbol=symbol, out=None, keep=None, mission=None,
                               param=[f"{k}={v}" for k, v in params.items()])
     try:
         asyncio.run(cli._cmd_galecore(args))

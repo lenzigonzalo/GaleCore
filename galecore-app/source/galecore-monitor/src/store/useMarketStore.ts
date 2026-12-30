@@ -68,6 +68,8 @@ export const useMarketStore = create<MarketStore>((set) => ({
           ...(s.tickers[symbol] ?? emptyTicker(symbol)),
           bid: data.bidPrice,
           ask: data.askPrice,
+          bidTime: data.bidTime,
+          askTime: data.askTime,
           lastQuoteReceivedAt: new Date(),
           ...(data.volume != null && { volume: data.volume }),
           lastUpdate: new Date(),

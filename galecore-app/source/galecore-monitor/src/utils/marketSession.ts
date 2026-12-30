@@ -58,3 +58,39 @@ export function fmtRemaining(ms: number): string {
   if (d > 0) return `${d}d ${h}h`;
   return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
 }
+
+// ── Ruedas de la bolsa de Nueva York ──
+
+const DAY = 86_400_000;
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** El n-ésimo día de la semana de un mes (0 = domingo); n negativo cuenta desde el final. */
+function nthWeekday(y: number, m: number, wd: number, n: number): number {
+  if (n > 0) { const first = Date.UTC(y, m - 1, 1); return first + ((wd - new Date(first).getUTCDay() + 7) % 7 + (n - 1) * 7) * DAY; }
+  const last = Date.UTC(y, m, 0); return last - ((new Date(last).getUTCDay() - wd + 7) % 7) * DAY;
+}
+function easter(y: number): number {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, g = Math.floor((8 * b + 13) / 25), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  return Date.UTC(y, Math.floor(n / 31) - 1, n % 31 + 1);
+}
+/** Feriados regulares de la NYSE (los mismos de `NyseCalendar` en la API); los cierres extraordinarios no se conocen de antemano. */
+export function nyseHolidays(y: number): Set<string> {
+  // Sábado se corre al viernes y domingo al lunes; Año Nuevo en sábado no se corre.
+  const observed = (m: number, d: number) => { const t = Date.UTC(y, m - 1, d), wd = new Date(t).getUTCDay(); return wd === 6 ? (m === 1 ? NaN : t - DAY) : wd === 0 ? t + DAY : t; };
+  return new Set([observed(1, 1), nthWeekday(y, 1, 1, 3), nthWeekday(y, 2, 1, 3), easter(y) - 2 * DAY, nthWeekday(y, 5, 1, -1), observed(6, 19), observed(7, 4), nthWeekday(y, 9, 1, 1), nthWeekday(y, 11, 4, 4), observed(12, 25)]
+    .filter(Number.isFinite).map(isoDay));
+}
+export const isSession = (day: string) => { const wd = new Date(day + 'T00:00:00Z').getUTCDay(); return wd !== 0 && wd !== 6 && !nyseHolidays(Number(day.slice(0, 4))).has(day); };
+
+/** Cuándo abrió la última rueda que ya lleva `grace` minutos: lo que se revisa en rueda y no corrió desde entonces, está atrasado. */
+export function lastSessionOpen(now: Date, grace = 30): Date {
+  const p = etParts(now), started = p.h * 60 + p.mi >= 570 + grace;
+  let t = Date.UTC(p.y, p.m - 1, p.d) - (started ? 0 : DAY);
+  while (!isSession(isoDay(t))) t -= DAY;
+  const d = new Date(t); return etWallToDate(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), 9, 30);
+}
+/** Lo que se revisa con la bolsa abierta no corrió en la última rueda. */
+export const missedLastSession = (at: string | null | undefined, now = new Date()) => !at || !(Date.parse(at) >= lastSessionOpen(now).getTime());
+/** «Sin revisar desde el 14/12»: la fecha argentina de la última pasada. */
+export const uncheckedSince = (at: string | null | undefined) => at && !Number.isNaN(Date.parse(at))
+  ? `Sin revisar desde el ${new Date(at).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', day: '2-digit', month: '2-digit' })}` : 'Todavía no revisó';

@@ -66,6 +66,9 @@ python -B -m galecore_ai.adapters.cli galecore get <capacidad> [--param Nombre=v
   símbolo o Ticker. Lo pesado (una cadena ~1 MB) con `--out <ruta completa a la .scratch/ del proyecto>.json` (en
   `galecore-ai/` no se escribe), que se borra al terminar. Lo que el Lab ya trajo no se vuelve a pedir.
 - Consultas a GaleCore en primer plano y en paralelo, esperando el resultado.
+- **Pedido largo** (varias lecturas, antecedentes y cuentas): `mission start --slug … --question "…" --step "…"`, cada
+  dato con `galecore get … --mission <id>` y cada paso cerrado con `mission note <id> --done N`. «Retomá» o «seguí»:
+  `mission show` (sin id, la lista) y se sigue por `next`, sin volver a pedir lo que ya está. La conclusión, con `mission close`.
 - Cuentas simples sobre cifras de GaleCore, sí (crédito = venta − compra, riesgo = ancho − crédito). Probabilidades,
   griegas y volatilidades, sólo de GaleCore.
 - **Estado** (estrategias, posiciones, salud de los datos): `state`, cuando el pedido dependa de eso, con su hora. Una
@@ -88,6 +91,10 @@ Pedidos de un comando, sin skill:
   ya estaba del otro lado; gamma cero y muros son del GEX de todos los vencimientos. `supervise watches` ·
   `supervise unwatch <id>` · «¿por qué no entró?» de un aviso suelto: `supervise explain <id>`. GEX neto, cruces entre dos
   números o noticias no están soportados: lo más cercano o anotarlo. Ambiguo: una pregunta.
+- **SPY en Trade:** «¿hago algo o paso?», «¿qué estructura sirve para esto?», «¿cierro o sigo?», «¿por qué voy perdiendo?» →
+  skill `mesa-spy`, que lee `mesa` y las cuentas de la pantalla; «¿por qué esperé?» o «¿qué decidí?» →
+  `galecore get account.trade_decisions`, con su motivo y su identificador; si no hay ninguna, decilo. «¿Qué aprendí?»
+  o una operación Paper cerrada → `galecore get account.paper_closed`; su resultado es neto, no un costo.
 - **Mis operaciones:** cuando cuenta que compró o vendió (o pega la orden), skill `operaciones`: se marca en su gráfico;
   no es SHADOW ni la cuenta del broker.
 - **Agentes:** se crean con `capability_builder` (ficha, corrida real, dos «sí»); después `task
@@ -214,9 +221,11 @@ No uses la memoria automática del motor: la del trader vive en esta carpeta y e
 - Nunca se inventan, reescalan ni redondean números de GaleCore; el payload aceptado es el límite del éxito.
 - Una estrategia llega a SHADOW sólo con la aprobación del owner sobre una versión exacta, y corre en GaleCore a
   nombre de quien la despliega. Nada envía órdenes reales.
-- **SHADOW y real no se afectan entre sí.** Se consulta uno trabajando en el otro, pero decisiones y números no se
-  cruzan: lo simulado no suma a la exposición, los topes ni el resultado real, y la cartera real no cambia el juicio
-  sobre una estrategia en validación. Juntos, cada uno con su nombre y nunca sumados.
+- **Real, Paper y SHADOW son tres mundos.** Real: `account.portfolio` y las demás `account.*` que dicen REAL. Paper:
+  `account.trade_desk` (Trade, IBKR Paper). SHADOW: `state`. Decisiones y números no se cruzan: lo simulado no suma a la
+  exposición, los topes ni el resultado real, y la cartera real no cambia el juicio sobre una estrategia en validación.
+  Cada posición, resultado o riesgo dice de cuál es. Si la pregunta no lo aclara («¿qué tengo abierto?», «¿cuánto gané?»),
+  se contesta lo real primero y lo simulado aparte, con su nombre; juntos, nunca sumados.
 - **Aprobar:** «¿Activás <nombre> <versión> en SHADOW (simulado, sin dinero real)? sí / no», con la ficha y los
   controles a la vista; sólo con su «sí» textual sigue el flujo de aprobación de la skill de diseño (un «sí» ambiguo o
   a otra versión no vale). Antes: `strategy controls` y `capital`, y decí primero si los controles recomiendan aprobar

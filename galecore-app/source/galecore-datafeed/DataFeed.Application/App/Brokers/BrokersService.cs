@@ -68,6 +68,9 @@ namespace DataFeed.Application.App.Brokers
         private readonly Func<CancellationToken, Task<(AccountBalancesResponse Balances, AccountPositionsResponse Positions)>>? _tastytradePortfolio;
         private readonly Func<CancellationToken, Task<DolarQuote?>>? _mep;
         private readonly Func<DateOnly, CancellationToken, Task<(List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel> Transactions, List<NetLiqPoint>? History)>>? _tastytradeActivity;
+        private readonly Func<Guid, DateOnly, CancellationToken, Task<IReadOnlyList<SnapshotRecord>>>? _snapshots;
+        private readonly Func<CancellationToken, Task<MepContext>>? _mepContext;
+        private readonly Func<CancellationToken, Task<IReadOnlyList<DataFeed.Application.App.Trade.DailyBar>?>>? _spy;
 
         /// <param name="tastytradeProbe">Lee los balances de Tastytrade del usuario actual (el mismo handler de Data/Tastytrade/Account/Balances).</param>
         /// <param name="tastytradePortfolio">Balances y posiciones de Tastytrade del usuario actual (cartera consolidada).</param>
@@ -77,9 +80,15 @@ namespace DataFeed.Application.App.Brokers
             Func<CancellationToken, Task>? tastytradeProbe, ILogger<BrokersService> logger, Func<DateTime>? now = null,
             Func<CancellationToken, Task<(AccountBalancesResponse Balances, AccountPositionsResponse Positions)>>? tastytradePortfolio = null,
             Func<CancellationToken, Task<DolarQuote?>>? mep = null,
-            Func<DateOnly, CancellationToken, Task<(List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel> Transactions, List<NetLiqPoint>? History)>>? tastytradeActivity = null)
+            Func<DateOnly, CancellationToken, Task<(List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel> Transactions, List<NetLiqPoint>? History)>>? tastytradeActivity = null,
+            Func<Guid, DateOnly, CancellationToken, Task<IReadOnlyList<SnapshotRecord>>>? snapshots = null,
+            Func<CancellationToken, Task<MepContext>>? mepContext = null,
+            Func<CancellationToken, Task<IReadOnlyList<DataFeed.Application.App.Trade.DailyBar>?>>? spy = null)
         {
+            _spy = spy;
             _tastytradeActivity = tastytradeActivity;
+            _snapshots = snapshots;
+            _mepContext = mepContext;
             _tastytradePortfolio = tastytradePortfolio;
             _mep = mep;
             _store = store;
@@ -420,7 +429,23 @@ namespace DataFeed.Application.App.Brokers
             var slices = fetches.Select(f => f.Convert != null
                 ? f.Convert(fx)
                 : PortfolioConsolidator.Empty(f.Broker, f.Status, f.Message));
-            return PortfolioConsolidator.Combine(_now(), fx, slices);
+            var response = PortfolioConsolidator.Combine(_now(), fx, slices);
+            // Sólo lectura de las fotos, y sólo si algo falta o no está conectado.
+            if (response.Gaps.Count > 0 || response.Brokers.Any(b => b.Status == "missing"))
+                PortfolioCompleteness.AddLastGood(response, await RecentSnapshotsAsync(userId, PortfolioCompleteness.LastGoodWindowDays, ct));
+            return response;
+        }
+
+        /// <summary>Fotos guardadas de los últimos días; vacío sin base o si la lectura falla.</summary>
+        private async Task<IReadOnlyList<SnapshotRecord>> RecentSnapshotsAsync(Guid userId, int days, CancellationToken ct)
+        {
+            if (_snapshots == null) return Array.Empty<SnapshotRecord>();
+            try { return await _snapshots(userId, DateOnly.FromDateTime(_now()).AddDays(-days), ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning("Brokers: no se pudieron leer las fotos de la cartera ({Type}).", ex.GetType().Name);
+                return Array.Empty<SnapshotRecord>();
+            }
         }
 
         private async Task<FxView?> FetchMepAsync(CancellationToken ct)
@@ -429,9 +454,23 @@ namespace DataFeed.Application.App.Brokers
             try
             {
                 var quote = await _mep(ct);
-                return quote?.Venta is > 0
-                    ? new FxView { Rate = quote.Venta.Value, AsOf = string.IsNullOrEmpty(quote.FechaActualizacion) ? null : quote.FechaActualizacion }
-                    : null;
+                if (quote?.Venta is not > 0) return null;
+                var fx = new FxView
+                {
+                    Rate = quote.Venta.Value, AsOf = string.IsNullOrEmpty(quote.FechaActualizacion) ? null : quote.FechaActualizacion,
+                    Buy = quote.Compra, ReadAt = _now(),
+                };
+                MepContext? context = null;
+                if (_mepContext != null)
+                {
+                    try { context = await _mepContext(ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _logger.LogWarning("Brokers: no se pudo contrastar el MEP ({Type}).", ex.GetType().Name);
+                    }
+                }
+                MepCheck.Assess(fx, context);
+                return fx;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -502,6 +541,7 @@ namespace DataFeed.Application.App.Brokers
             var from = PortfolioActivity.RangeStart(to);
             var brokers = (await ListAsync(userId, ct)).Where(b => scope == UnifiedOverview.All || b.Id == scope).ToList();
             var mepTask = FetchMepAsync(ct);
+            var spyTask = FetchSpyAsync(ct);
             var fetches = await Task.WhenAll(brokers.Select(b => FetchActivityAsync(userId, b, from, to, mepTask, ct)));
 
             var response = new PortfolioActivityResponse
@@ -511,7 +551,10 @@ namespace DataFeed.Application.App.Brokers
                 From = from.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
                 To = to.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             };
+            var spy = await spyTask;
             var ok = new List<BrokerActivityData>();
+            var measured = new List<(string Name, BrokerActivityData Data, List<ReturnGap> Gaps)>();
+            var outside = new List<string>();
             foreach (var f in fetches)
             {
                 var view = new BrokerActivityView { Id = f.Broker.Id, Name = f.Broker.Name, Status = f.Status, Message = f.Message };
@@ -523,17 +566,56 @@ namespace DataFeed.Application.App.Brokers
                     view.Warnings = d.Warnings;
                     if (d.Series.Count == 0) view.Status = "partial";
                     ok.Add(d);
+                    var gaps = d.Gaps.Concat(PortfolioReturns.Holes(d.Series, f.Broker.Name)).ToList();
+                    // La nota y el número de cada cuenta salen con el mismo criterio que el total.
+                    PortfolioReturns.Build(view.Periods, d.Series, d.Operations, gaps, Array.Empty<string>(), null);
+                    if (d.Series.Count > 0) measured.Add((f.Broker.Name, d, gaps));
+                    else outside.Add($"El rendimiento no incluye a {f.Broker.Name}: sin historia del valor.");
                 }
                 else if (f.Status is "error" or "invalid")
+                {
                     response.Warnings.Add($"{f.Broker.Name} no respondió: el total no lo incluye.");
+                    outside.Add($"El rendimiento no incluye a {f.Broker.Name}: no respondió.");
+                }
                 response.Brokers.Add(view);
             }
             response.Series = PortfolioActivity.Combine(ok.Select(d => (IReadOnlyList<ValuePointView>)d.Series).ToList());
             var allOps = ok.SelectMany(d => d.Operations).ToList();
             response.Periods = PortfolioActivity.Periods(response.Series, allOps, today);
+            var allGaps = measured.SelectMany(m => m.Gaps).ToList();
+            // Lo esperado es el cierre de ayer: se cuentan las ruedas hasta él inclusive.
+            var expected = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var (name, data, _) in measured)
+            {
+                // Un broker con el cierre atrasado queda quieto en la suma: si después movió plata, el total no se puede medir.
+                var until = data.Series[^1].Date;
+                if (PortfolioReturns.SessionsBetween(until, expected) == 0) continue;
+                // Si la suma llega más lejos que su cierre y después movió plata, su valor quieto ya no la refleja.
+                var moved = string.CompareOrdinal(response.Series[^1].Date, until) > 0
+                    && data.Operations.Any(o => OperationKinds.IsFlow(o.Kind) && string.CompareOrdinal(o.Date, until) > 0);
+                var text = $"{name}: su último cierre es del {until}.";
+                if (moved) allGaps.Add(new ReturnGap(null, text + " Después hubo movimientos de plata."));
+                else outside.Add(text);
+            }
+            var counted = measured.SelectMany(m => m.Data.Operations).ToList();
+            outside.AddRange(response.Brokers.Where(b => b.Check is { Ok: false })
+                .Select(b => $"{b.Name}: nuestro rendimiento no coincide con el que informa el broker."));
+            response.Returns = PortfolioReturns.Build(response.Periods, response.Series, counted, allGaps, outside, spy);
             response.Operations = PortfolioActivity.Group(allOps);
             if (period != null) PortfolioActivity.KeepPeriod(response, period);
             return response;
+        }
+
+        /// <summary>Si SPY no llega, la comparación sale con su motivo y el resto igual.</summary>
+        private async Task<IReadOnlyList<DataFeed.Application.App.Trade.DailyBar>?> FetchSpyAsync(CancellationToken ct)
+        {
+            if (_spy == null) return null;
+            try { return await _spy(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Brokers: no se pudo leer SPY ({Type}).", ex.GetType().Name);
+                return null;
+            }
         }
 
         private async Task<ActivityFetch> FetchActivityAsync(Guid userId, BrokerView broker, DateOnly from, DateOnly to,
@@ -562,6 +644,8 @@ namespace DataFeed.Application.App.Brokers
                         if (report.Statements.Count != 1)
                             return new ActivityFetch(broker, "error", report.Statements.Count == 0
                                 ? "El reporte Flex no trae ninguna cuenta." : "El reporte Flex trae más de una cuenta; todavía no se suman.", null);
+                        if (PortfolioCompleteness.IsPaperAccount(report.Statements[0].Account))
+                            return new ActivityFetch(broker, "excluded", "La cuenta del reporte es Paper; no entra en la cartera.", null);
                         return new ActivityFetch(broker, "ok", null, PortfolioActivity.FromIbkr(report.Statements[0], from));
                     case Iol:
                         return new ActivityFetch(broker, "ok", null, await FetchIolActivityAsync(userId, from, to, mepTask, ct));
@@ -605,6 +689,7 @@ namespace DataFeed.Application.App.Brokers
             var mep = (await mepTask)?.Rate;
             var data = PortfolioActivity.FromIol(operations, activities, histories, mep, from);
             data.Warnings.InsertRange(0, warnings);
+            data.Gaps.AddRange(warnings.Select(w => new ReturnGap(null, w)));
             return data;
         }
 

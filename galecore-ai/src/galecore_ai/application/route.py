@@ -22,7 +22,7 @@ MARGIN = 2  # a first that barely beats the second is a guess (batería MVP 17/1
 
 _EXTRA_STOP = {_fold(w) for w in (
     "mi", "mis", "me", "te", "hoy", "ahora", "esta", "este", "semana", "quiero", "podes", "podés", "haceme", "armame",
-    "decime", "fijate", "hay", "algo", "sobre", "con", "sin", "que", "cual", "cuales", "como", "a", "y", "o", "de",
+    "decime", "fijate", "paso", "hay", "algo", "sobre", "con", "sin", "que", "cual", "cuales", "como", "a", "y", "o", "de",
 )}
 
 
@@ -39,6 +39,8 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
     asked = _words(request)
     ranked = []
     for e in catalog.entries:
+        if not _applies(e.id, request):
+            continue
         examples = _words(" ".join(e.example_requests))
         described = _words(f"{e.serves} {e.id.replace('_', ' ')}")
         hits = asked & (examples | described)
@@ -46,6 +48,8 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
         closest = max((len(asked & _words(r)) / len(asked | _words(r)) for r in e.example_requests if asked),
                       default=0.0)
         score = round(sum(2 if w in examples else 1 for w in hits) + 10 * closest, 2)
+        if e.id == "research" and _asks_to_research(_fold(request)):
+            score = round(score + MIN_SCORE, 2)
         if score:
             ranked.append((score, e.id, sorted(hits), e))
     ranked.sort(key=lambda r: (-r[0], r[1]))
@@ -53,7 +57,11 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
              "skill": e.skill, "model": _model(e)} for score, cid, hits, e in ranked[:limit]]
     strong = bool(best) and best[0]["score"] >= MIN_SCORE
     rival = best[1]["score"] if len(best) > 1 and best[1]["score"] >= MIN_SCORE else 0
+    symbols = {_fold(s.lstrip("$"))[:6] for s in _SYMBOL.findall(request)}
+    strong = strong and bool(set(best[0]["matched"]) - symbols)   # un símbolo solo no dice qué se pide («¿qué pasó con SPY?»)
     sure = strong and best[0]["score"] - rival >= MARGIN
+    if sure and best[0]["capability"] == "mesa_spy":   # sin nombrar SPY puede ser otro activo: se ofrece y elige el modelo
+        sure = bool(re.search(r"\bspy\b", _fold(request)))
     if sure:  # the method travels with the match (WS-0054): the host never has to look for skill files
         first = ranked[0][3]
         try:
@@ -72,6 +80,42 @@ def match(request: str, catalog: Catalog, limit: int = 3) -> dict:
                           if strong else options(catalog))
         out["ambiguous"] = strong
     return out
+
+
+# Crear una skill, un agente o un tablero sólo si lo pide (WS-0157): «¿cómo quedó mi mesa?» compartía una palabra con
+# «¿qué feedback quedó pendiente?» y terminaba en el creador de skills. Se mira el pedido sin acentos.
+_MAKERS = {"capability_builder", "tablero", "html_board"}
+_ASKS_TO_MAKE = re.compile(
+    r"\b(skills?|agentes?|capacidad|tableros?|panel|html|feedback|regla|tarea|crea\w*|arma\w*|hace(?:me|lo)|hagamos|mandame|agrega\w*|"
+    r"(?<!que )(?:suma|saca|quita|cambia)\w*|reemplaza\w*|retira\w*|reutiliza\w*|automatiza\w*|quiero (?:una?|que)|cada (?:manana|dia|semana|hora)|"
+    r"todos los dias|todas las (?:mananas|tardes|noches|semanas)|(?:no )?me sirvio|le falto|ya no vale)\b")
+# Pedir que se investigue ya nombra el método: no es la mesa ni diseño, salvo que hable de una estrategia o un bot.
+_ASKS_TO_RESEARCH = re.compile(r"\binvestig\w*")
+_DESIGN_WORDS = re.compile(r"\b(estrateg\w*|bots?)\b")
+# Analizar un aviso es sólo eso: sin nombrar un aviso o una alerta, «cerca del stop, ¿qué hago?» es una decisión.
+_ALERT_WORDS = re.compile(r"\b(avis\w*|alert\w*)\b")
+_SYMBOL = re.compile(r"\$?\b[A-Z]{2,5}\b")
+# Diseñar, contar una operación hecha o preguntar cómo funciona son de otras skills aunque nombren un cóndor en SPY.
+_NOT_THE_DESK = re.compile(
+    r"\b(disen\w*|estrateg\w*|bots?|ideas?|backtest\w*|proba\w*|probemos|vendi|compre|cerre|abri|margen|buying power|poder de compra|"
+    r"role\w*|asign\w*|ejerc\w*|vence[nr]?|vencio|venza)\b")
+
+def _applies(entry_id: str, request: str) -> bool:
+    """Lo que las palabras sueltas no ven: crear algo tiene que estar pedido, y la mesa no diseña ni explica reglas."""
+    folded = _fold(request)
+    if entry_id in _MAKERS:
+        return bool(_ASKS_TO_MAKE.search(folded))
+    if entry_id == "alert_analysis":
+        return bool(_ALERT_WORDS.search(folded))
+    if entry_id in ("mesa_spy", "strategy_design") and _asks_to_research(folded) and not _DESIGN_WORDS.search(folded):
+        return False
+    if entry_id == "mesa_spy":
+        return not _NOT_THE_DESK.search(folded)
+    return True
+
+
+def _asks_to_research(folded: str) -> bool:
+    return bool(_ASKS_TO_RESEARCH.search(folded)) and not _ASKS_TO_MAKE.search(folded)
 
 
 def _method(entry: CatalogEntry) -> str | None:

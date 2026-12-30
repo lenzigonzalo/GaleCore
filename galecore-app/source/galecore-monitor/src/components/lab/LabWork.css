@@ -153,6 +153,8 @@
 .wt-file { flex:1; min-height:0; display:flex; }
 .wt-file .lab-file-panel { flex:1; border-left:0; }
 .wt-chart { flex:1; min-height:0; display:flex; flex-direction:column; }
+.wt-chart-nav { padding:var(--space-2) var(--space-4); border-bottom:1px solid var(--separator); }
+.wt-chart-nav button { white-space:normal; text-align:left; overflow-wrap:anywhere; }
 .wt-chart-body { flex:1; min-height:0; overflow:auto; }
 .wt-chart .lab-chat-error { margin:10px 16px 0; }
 .lab-chat-pane { background:var(--bg-primary); }
@@ -178,6 +180,8 @@
 .wt-home .lab-groups { grid-template-columns:repeat(2, minmax(0,1fr)); }
 .wt-home .lab-group, .wt-home .lab-portada-nums > div { background:var(--wt-p1); border-color:var(--border-dark); }
 .wt-home .lab-row-open:hover { background:var(--wt-p2); }
+.wt-project-instruments .lab-row-name { display:grid; gap:var(--space-1); white-space:normal; overflow-wrap:anywhere; }
+.wt-project-instruments .lab-row-name small { color:var(--text-secondary); font-size:var(--font-label); }
 /* Una columna cuando el panel es angosto (vista dividida, rieles abiertos): manda el ancho del panel, no el de la ventana (guía §10). */
 .wt-home { container-type:inline-size; }
 @container (max-width:620px) { .wt-home .lab-groups { grid-template-columns:minmax(0,1fr); } }

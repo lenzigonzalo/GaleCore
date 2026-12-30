@@ -5,7 +5,7 @@ import { etDateParts } from '../../utils/formatters';
 
 const names: Record<string, string> = { 'Consumer Price Index': 'Inflación · CPI', 'Producer Price Index': 'Precios al productor · PPI', 'Gross Domestic Product': 'Actividad · PIB', 'Employment Situation': 'Empleo', 'Advance Monthly Sales for Retail and Food Services': 'Ventas minoristas', 'Personal Income and Outlays': 'Ingresos y gastos personales' };
 export const eventName = (name: string) => names[name] || name;
-const shortName = (name: string) => name.includes('Consumer') ? 'CPI' : name.includes('Producer') ? 'PPI' : name.includes('Domestic') ? 'PIB' : name.includes('Employment') ? 'Empleo' : name.includes('FOMC') ? 'FOMC' : name.endsWith(' · balance') ? name.split(' ')[0] : name;
+const shortName = (name: string) => /Consumer|CPI/.test(name) ? 'CPI' : /Producer|PPI/.test(name) ? 'PPI' : name.includes('Domestic') ? 'PIB' : name.includes('Employment') ? 'Empleo' : /FOMC|Fed/.test(name) ? 'Fed' : name.endsWith(' · balance') ? name.split(' ')[0] : name;
 export function MacroCalendar({ events, onSelect }: { events: MacroEvent[]; onSelect: (event: MacroEvent, target: HTMLElement) => void }) {
   const [yearET, monthET, dayET] = etDateParts();
   const [month, setMonth] = useState(() => new Date(yearET, monthET - 1, 1));
@@ -30,6 +30,6 @@ export function MacroCalendar({ events, onSelect }: { events: MacroEvent[]; onSe
         {valid && <><span className="mc-date">{day}</span>{matches.map(e => <button key={e.id} aria-label={`${date} · ${eventName(e.name)}`} title={eventName(e.name)} onClick={click => onSelect(e, click.currentTarget)}><span className="mc-event-full">{eventName(e.name)}</span><span className="mc-event-short">{shortName(e.name)}</span></button>)}</>}
       </div>;
     })}</div>
-    <p className="mc-coverage">Cobertura: últimos 30 días y próximos 45. Balances sólo de la watchlist, según disponibilidad del proveedor. Las fechas programadas pueden cambiar.</p>
+    <p className="mc-coverage">Cobertura: últimos 30 días y próximos 45. Balances sólo de la watchlist, según disponibilidad del proveedor. Las fechas programadas pueden cambiar. El PIB aparece recién cuando se publica.</p>
   </section>;
 }

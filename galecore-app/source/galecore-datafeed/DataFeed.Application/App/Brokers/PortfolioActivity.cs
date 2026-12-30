@@ -58,6 +58,10 @@ namespace DataFeed.Application.App.Brokers
         public string Date { get; set; } = "";
         public decimal ValueUsd { get; set; }
         public decimal FlowUsd { get; set; }
+        /// <summary>Parte del valor que está en pesos, en pesos: 0 si no hay pesos, null si no se sabe.</summary>
+        [JsonIgnore] public decimal? ArsValue { get; set; } = 0m;
+        /// <summary>MEP con que se pasó a dólares ese día.</summary>
+        [JsonIgnore] public decimal? MepRate { get; set; }
     }
 
     /// <summary>
@@ -118,6 +122,8 @@ namespace DataFeed.Application.App.Brokers
         /// <summary>Valor de los brokers del filtro sumados por día (cada uno con su último cierre conocido).</summary>
         public List<ValuePointView> Series { get; set; } = new();
         public List<PeriodPerformanceView> Periods { get; set; } = new();
+        /// <summary>Por período: TWR, MWR, apertura de la ganancia y SPY con los mismos flujos, o el motivo si no se puede.</summary>
+        public List<PeriodReturnsView> Returns { get; set; } = new();
         /// <summary>Más nuevas primero.</summary>
         public List<OperationGroupView> Operations { get; set; } = new();
         public List<string> Warnings { get; set; } = new();
@@ -146,7 +152,11 @@ namespace DataFeed.Application.App.Brokers
     }
 
     /// <summary>Lo que se leyó de un broker para la actividad: operaciones y serie diaria de valor con sus flujos.</summary>
-    public sealed record BrokerActivityData(List<OperationView> Operations, List<ValuePointView> Series, List<string> Warnings, ActivityCheckView? Check = null);
+    public sealed record BrokerActivityData(List<OperationView> Operations, List<ValuePointView> Series, List<string> Warnings, ActivityCheckView? Check = null)
+    {
+        /// <summary>Lo que falta para poder medir el rendimiento.</summary>
+        public List<ReturnGap> Gaps { get; init; } = new();
+    }
 
     /// <summary>
     /// Operaciones reales, depósitos/retiros y rendimiento por período (WS-0130 tramo B). Puro: cada broker se traduce desde
@@ -238,20 +248,16 @@ namespace DataFeed.Application.App.Brokers
 
             var start = series[anchor];
             var end = series[^1];
-            decimal growth = 1m, flows = 0m;
-            for (var i = anchor + 1; i < series.Count; i++)
-            {
-                var p = series[i];
-                flows += p.FlowUsd;
-                var basis = series[i - 1].ValueUsd + p.FlowUsd;
-                if (basis > 0) growth *= p.ValueUsd / basis;
-            }
+            var flows = 0m;
+            for (var i = anchor + 1; i < series.Count; i++) flows += series[i].FlowUsd;
+            var (growth, broken) = Growth(series, anchor);
             view.From = start.Date;
             view.To = end.Date;
             view.StartUsd = R(start.ValueUsd);
             view.EndUsd = R(end.ValueUsd);
             view.GainUsd = R(end.ValueUsd - start.ValueUsd - flows);
-            view.TwrPct = Math.Round((growth - 1m) * 100m, 2);
+            view.TwrPct = growth is { } g ? Math.Round((g - 1m) * 100m, 2) : null;
+            if (broken != null) view.Note = $"no se puede medir el %: el {broken} la base del cálculo es cero o negativa";
             AddFlows(view, operations, start.Date, end.Date);
             return view;
         }
@@ -259,8 +265,10 @@ namespace DataFeed.Application.App.Brokers
         /// <summary>Depósitos y retiros del período por separado (de las operaciones; la serie sólo trae el neto).</summary>
         private static void AddFlows(PeriodPerformanceView view, IReadOnlyList<OperationView> operations, string from, string to)
         {
-            foreach (var o in operations.Where(o => OperationKinds.IsFlow(o.Kind) && o.AmountUsd is { } && string.CompareOrdinal(o.Date, from) > 0
-                         && string.CompareOrdinal(o.Date, to) <= 0))
+            var inPeriod = operations.Where(o => OperationKinds.IsFlow(o.Kind) && o.AmountUsd is { } && string.CompareOrdinal(o.Date, from) > 0
+                && string.CompareOrdinal(o.Date, to) <= 0).ToList();
+            var own = InternalTransfers(inPeriod);
+            foreach (var o in inPeriod.Where(o => !own.Contains(o)))
             {
                 if (o.AmountUsd > 0) view.DepositsUsd += o.AmountUsd!.Value; else view.WithdrawalsUsd -= o.AmountUsd!.Value;
             }
@@ -271,15 +279,47 @@ namespace DataFeed.Application.App.Brokers
         private static string Key(DateOnly d) => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         /// <summary>TWR de toda la serie (para el control contra el del broker).</summary>
-        public static decimal Twr(IReadOnlyList<ValuePointView> series)
+        public static decimal? Twr(IReadOnlyList<ValuePointView> series) => (Growth(series, 0).Growth - 1m) * 100m;
+
+        /// <summary>Encadena los días desde <paramref name="anchor"/>; si uno no se puede medir, no hay número y se dice cuál.</summary>
+        private static (decimal? Growth, string? Broken) Growth(IReadOnlyList<ValuePointView> series, int anchor)
         {
-            decimal growth = 1m;
-            for (var i = 1; i < series.Count; i++)
+            var growth = 1m;
+            for (var i = anchor + 1; i < series.Count; i++)
             {
-                var basis = series[i - 1].ValueUsd + series[i].FlowUsd;
-                if (basis > 0) growth *= series[i].ValueUsd / basis;
+                if (PortfolioReturns.DayFactor(series[i - 1].ValueUsd, series[i]) is not { } factor) return (null, series[i].Date);
+                growth *= factor;
             }
-            return (growth - 1m) * 100m;
+            return (growth, null);
+        }
+
+        /// <summary>Diferencia tolerada entre lo que sale de una cuenta propia y lo que entra en otra, y días entre las dos puntas.</summary>
+        public const decimal TransferTolerance = 0.02m;
+        public const int TransferMaxDays = 7;
+
+        /// <summary>
+        /// Las dos puntas de una transferencia entre cuentas propias: distinto broker, signo contrario, importe casi igual, pocos días
+        /// y al menos una informada como transferencia (un retiro y un depósito sueltos no se emparejan).
+        /// </summary>
+        public static HashSet<OperationView> InternalTransfers(IReadOnlyList<OperationView> operations)
+        {
+            var paired = new HashSet<OperationView>();
+            var flows = operations.Where(o => OperationKinds.IsFlow(o.Kind) && o.AmountUsd is { } a && a != 0m)
+                .OrderBy(o => o.Date, StringComparer.Ordinal).ToList();
+            static int Day(string d) => DateOnly.ParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture).DayNumber;
+            foreach (var sent in flows.Where(o => o.AmountUsd < 0))
+            {
+                var amount = -sent.AmountUsd!.Value;
+                var received = flows.Where(o => o.AmountUsd > 0 && !paired.Contains(o) && o.Broker != sent.Broker
+                        && (o.Kind == OperationKinds.Transfer || sent.Kind == OperationKinds.Transfer)
+                        && Math.Abs(o.AmountUsd!.Value - amount) <= amount * TransferTolerance
+                        && Math.Abs(Day(o.Date) - Day(sent.Date)) <= TransferMaxDays)
+                    .OrderBy(o => Math.Abs(Day(o.Date) - Day(sent.Date))).FirstOrDefault();
+                if (received == null) continue;
+                paired.Add(sent);
+                paired.Add(received);
+            }
+            return paired;
         }
 
         /// <summary>
@@ -297,6 +337,8 @@ namespace DataFeed.Application.App.Brokers
             var result = new List<ValuePointView>();
             var idx = new int[withData.Count];
             var last = new decimal[withData.Count];
+            var lastArs = new decimal?[withData.Count];
+            decimal? rate = null;
             foreach (var date in dates)
             {
                 decimal value = 0m, flow = 0m;
@@ -306,13 +348,19 @@ namespace DataFeed.Application.App.Brokers
                     while (idx[b] < s.Count && string.CompareOrdinal(s[idx[b]].Date, date) <= 0)
                     {
                         last[b] = s[idx[b]].ValueUsd;
+                        lastArs[b] = s[idx[b]].ArsValue;
+                        rate = s[idx[b]].MepRate ?? rate;
                         // Los flujos hasta el inicio de la suma ya están dentro del primer valor.
                         if (string.CompareOrdinal(s[idx[b]].Date, start) > 0) flow += s[idx[b]].FlowUsd;
                         idx[b]++;
                     }
                     value += last[b];
                 }
-                result.Add(new ValuePointView { Date = date, ValueUsd = value, FlowUsd = flow });
+                result.Add(new ValuePointView
+                {
+                    Date = date, ValueUsd = value, FlowUsd = flow, MepRate = rate,
+                    ArsValue = lastArs.All(a => a != null) ? lastArs.Sum(a => a!.Value) : null,
+                });
             }
             return result;
         }
@@ -352,6 +400,7 @@ namespace DataFeed.Application.App.Brokers
             var last = to?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var warnings = new List<string>();
             var ops = new List<OperationView>();
+            var gaps = new List<ReturnGap>();
             foreach (var t in transactions)
             {
                 var kind = TastytradeKind(t);
@@ -376,6 +425,8 @@ namespace DataFeed.Application.App.Brokers
                     AmountUsd = string.IsNullOrEmpty(t.Currency) || t.Currency == "USD" ? amount : null,
                     Fees = fees == 0m ? null : fees,
                 });
+                if (kind == OperationKinds.Transfer && amount == 0m && ops[^1].Date != "")
+                    gaps.Add(new ReturnGap(ops[^1].Date, $"Tastytrade: la transferencia del {ops[^1].Date} no informa su valor."));
                 if (kind == OperationKinds.Transfer && amount == 0m)
                     warnings.Add($"Tastytrade: la transferencia {t.Id} ({t.Description}) no informa su valor; el rendimiento puede no descontarla.");
             }
@@ -388,7 +439,7 @@ namespace DataFeed.Application.App.Brokers
                     series.Add(new ValuePointView { Date = g.Key, ValueUsd = g.Last().Close });
             else warnings.Add("Tastytrade: sin historia del valor de la cuenta.");
             AddFlows(series, ops);
-            return new BrokerActivityData(InRange(ops, from).Where(o => last == null || string.CompareOrdinal(o.Date, last) <= 0).ToList(), series, warnings);
+            return new BrokerActivityData(InRange(ops, from).Where(o => last == null || string.CompareOrdinal(o.Date, last) <= 0).ToList(), series, warnings) { Gaps = gaps };
         }
 
         private static string TastytradeKind(AccountTransactionModel t)
@@ -481,6 +532,7 @@ namespace DataFeed.Application.App.Brokers
                     AmountUsd = Usd(amount, c.FxRateToBase, c.Currency),
                 });
             }
+            var gaps = new List<ReturnGap>();
             foreach (var t in s.Transfers)
             {
                 var amount = Math.Abs(t.AmountInBase ?? 0m) * (string.Equals(t.Direction, "OUT", StringComparison.OrdinalIgnoreCase) ? -1m : 1m);
@@ -499,6 +551,9 @@ namespace DataFeed.Application.App.Brokers
                     Currency = s.BaseCurrency ?? "USD",
                     AmountUsd = baseUsd ? amount : null,
                 });
+                if (t.AmountInBase is not null) continue;
+                gaps.Add(new ReturnGap(ops[^1].Date == "" ? null : ops[^1].Date, $"IBKR: la transferencia del {ops[^1].Date} no informa su valor."));
+                warnings.Add($"IBKR: la transferencia del {ops[^1].Date} ({t.Symbol ?? t.Type}) no informa su valor.");
             }
             foreach (var a in s.CorporateActions)
                 ops.Add(new OperationView
@@ -516,6 +571,8 @@ namespace DataFeed.Application.App.Brokers
                     Currency = a.Currency ?? s.BaseCurrency ?? "USD",
                 });
 
+            if (!s.Sections.ContainsKey("CashTransactions"))
+                gaps.Add(new ReturnGap(null, "IBKR: la consulta Flex no trae Cash Transactions; sin depósitos ni retiros no hay rendimiento."));
             var series = baseUsd
                 ? s.NavHistory.Select(p => new ValuePointView { Date = p.Date, ValueUsd = p.Total }).ToList()
                 : new List<ValuePointView>();
@@ -523,9 +580,8 @@ namespace DataFeed.Application.App.Brokers
             AddFlows(series, ops);
 
             ActivityCheckView? check = null;
-            if (s.ChangeInNav?.Twr is { } brokerTwr && series.Count > 1)
+            if (s.ChangeInNav?.Twr is { } brokerTwr && series.Count > 1 && Twr(series) is { } ours)
             {
-                var ours = Twr(series);
                 check = new ActivityCheckView
                 {
                     From = series[0].Date, To = series[^1].Date, BrokerTwrPct = Math.Round(brokerTwr, 2), TwrPct = Math.Round(ours, 2),
@@ -533,7 +589,13 @@ namespace DataFeed.Application.App.Brokers
                 };
                 if (!check.Ok) warnings.Add($"IBKR: nuestro rendimiento del período ({check.TwrPct:0.00} %) no da el de IBKR ({check.BrokerTwrPct:0.00} %); revisar depósitos y transferencias.");
             }
-            return new BrokerActivityData(InRange(ops, from), series, warnings, check);
+            // Sin la sección no se sabe si hubo transferencias. Si nuestro rendimiento da lo mismo que el de IBKR, no falta ninguna.
+            if (!s.Sections.ContainsKey("Transfers"))
+            {
+                warnings.Add("IBKR: la consulta Flex no trae Transfers; una transferencia no se vería.");
+                if (check is not { Ok: true }) gaps.Add(new ReturnGap(null, "IBKR: la consulta Flex no trae Transfers; una transferencia se contaría como ganancia."));
+            }
+            return new BrokerActivityData(InRange(ops, from), series, warnings, check) { Gaps = gaps };
         }
 
         private static string IbkrCashKind(string? type, decimal amount)
@@ -633,13 +695,23 @@ namespace DataFeed.Application.App.Brokers
 
             // Serie: AR + US por día, en dólares MEP como los valúa IOL; flujos del día con el MEP del día.
             var series = new SortedDictionary<string, ValuePointView>(StringComparer.Ordinal);
+            var gaps = new List<ReturnGap>();
+            // Días sin foto de una cuenta con plata: la suma de ese día estaría incompleta (una cuenta en cero no cambia nada).
+            var missing = histories.Where(h => h.History.Any(d => d.Equity?.UsdMep is { } v && v != 0m))
+                .SelectMany(h => h.MissingDates).ToHashSet();
             foreach (var h in histories)
             {
                 if (h.Status == "partial" && h.History.Count > 0)
                     warnings.Add($"IOL: a la historia de la cuenta {h.Account} le faltan {h.MissingDates.Count} días.");
+                if (h.Status == "partial" && h.History.Count == 0)
+                {
+                    warnings.Add($"IOL: la historia de la cuenta {h.Account} llegó vacía.");
+                    gaps.Add(new ReturnGap(null, $"IOL: falta la historia de la cuenta {h.Account}; el rendimiento sería de una parte."));
+                }
                 foreach (var d in h.History.Where(d => d.Date != null && d.Equity?.UsdMep != null))
                 {
-                    if (!series.TryGetValue(d.Date!, out var p)) series[d.Date!] = p = new ValuePointView { Date = d.Date! };
+                    // IOL no dice qué parte de la cuenta está en pesos: el efecto del MEP no se puede separar.
+                    if (!series.TryGetValue(d.Date!, out var p)) series[d.Date!] = p = new ValuePointView { Date = d.Date!, ArsValue = null };
                     p.ValueUsd += d.Equity!.UsdMep!.Value;
                     var rate = d.ExchangeRate?.Mep is > 0 ? d.ExchangeRate.Mep!.Value : (decimal?)null;
                     var dep = d.CashFlow?.Deposits;
@@ -649,15 +721,25 @@ namespace DataFeed.Application.App.Brokers
                     if (ars != 0m)
                     {
                         if (rate is { } r) p.FlowUsd += ars / r;
-                        else warnings.Add($"IOL: el {d.Date} hubo un movimiento en pesos sin MEP del día; no se pudo descontar.");
+                        else
+                        {
+                            warnings.Add($"IOL: el {d.Date} hubo un movimiento en pesos sin MEP del día; no se pudo descontar.");
+                            gaps.Add(new ReturnGap(d.Date, $"IOL: falta el MEP del {d.Date} para un movimiento en pesos."));
+                        }
                     }
                 }
+            }
+            foreach (var date in missing.OrderBy(d => d, StringComparer.Ordinal))
+            {
+                var lost = series.TryGetValue(date, out var p) && p.FlowUsd != 0m || ops.Any(o => o.Date == date && OperationKinds.IsFlow(o.Kind));
+                if (lost) gaps.Add(new ReturnGap(date, $"IOL: falta la foto del {date} y ese día hubo movimientos."));
+                series.Remove(date);
             }
             // Cuentas vacías (US sin fondos): todos los días en 0 no suman nada; si todo es 0, no hay serie.
             var list = series.Values.ToList();
             if (list.All(p => p.ValueUsd == 0m)) list.Clear();
             if (list.Count == 0) warnings.Add("IOL: sin historia del valor de la cuenta.");
-            return new BrokerActivityData(InRange(ops, from), list, warnings);
+            return new BrokerActivityData(InRange(ops, from), list, warnings) { Gaps = gaps };
         }
 
         private static bool IsDone(string? status) =>

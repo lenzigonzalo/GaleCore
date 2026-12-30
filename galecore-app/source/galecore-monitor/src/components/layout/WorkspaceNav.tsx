@@ -5,8 +5,8 @@ import { useCurrentUserStore } from '../../store/useCurrentUserStore';
 import { NAVIGATION, isMacroTab, lastMacroTab, rememberMacroTab } from './navigation';
 import { useLabLayout } from '../../store/useLabLayout';
 export type WorkspaceMode = 'monitor' | 'operativa' | 'lab';
-interface Props { active: Tab; mode?: WorkspaceMode; onChange: (tab: Tab) => void; onLogout?: () => void; width?: number; onResize?: (width: number) => void }
-export function WorkspaceNav({ active, onChange, onLogout, width, onResize }: Props) {
+interface Props { active: Tab; mode?: WorkspaceMode; onChange: (tab: Tab) => void; onLogout?: () => void; width?: number; onResize?: (width: number) => void; /** Celular: la barra es un cajón sobre el contenido. */ drawer?: 'open' | 'closed' }
+export function WorkspaceNav({ active, onChange, onLogout, width, onResize, drawer }: Props) {
   const user = useCurrentUserStore(s => s.user);
   const [menu, setMenu] = useState(false);
   const account = useRef<HTMLDivElement>(null);
@@ -27,14 +27,14 @@ export function WorkspaceNav({ active, onChange, onLogout, width, onResize }: Pr
     document.addEventListener('keydown', key);
     return () => document.removeEventListener('keydown', key);
   }, [compact, toggleList]);
-  const go = (id: Tab) => { if (compact && id === 'lab') toggleList(); else onChange(id); };
+  const go = (id: Tab) => { if (compact && id === 'lab') { toggleList(); if (drawer) onChange(id); } else onChange(id); };
   const drag = (event: React.PointerEvent) => {
     if (!onResize) return; event.preventDefault();
     const move = (e: PointerEvent) => onResize(Math.max(180, Math.min(360, e.clientX)));
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
   };
-  return <aside id="workspace-navigation" className={'workspace-navigation' + (compact ? ' compact' : '')} style={!compact && width ? { width } : undefined}>
+  return <aside id="workspace-navigation" className={'workspace-navigation' + (compact ? ' compact' : '') + (drawer ? ' drawer' + (drawer === 'open' ? ' open' : '') : '')} style={!compact && width ? { width } : undefined}>
     <nav aria-label="Navegación del espacio">{NAVIGATION.map(group => <div className="workspace-nav-group" key={group.group}>
       {!compact && <span className="workspace-group-label">{group.group}</span>}{group.entries.map(({ id, label, Icon, children }) => children
         ? <div className="workspace-nav-parent" key={id}>

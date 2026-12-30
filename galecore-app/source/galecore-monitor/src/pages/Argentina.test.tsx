@@ -96,3 +96,10 @@ test('ya no hay tarjetas de bonos en dólares ni de acciones', async () => {
   expect(screen.queryByRole('region', { name: 'Bonos en dólares' })).not.toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Acciones' })).not.toBeInTheDocument();
 });
+
+test('desde Argentina se llega a «Cobré pesos»', async () => {
+  const pesos = jest.fn();
+  render(<Argentina onPesos={pesos}/>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Cobré pesos' }));
+  expect(pesos).toHaveBeenCalled();
+});

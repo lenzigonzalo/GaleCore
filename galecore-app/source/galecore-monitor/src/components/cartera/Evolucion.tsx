@@ -62,16 +62,28 @@ function Periodo({ a, p }: { a: Actividad; p: Rendimiento }) {
   const desde = p.id === 'day' ? `Del ${fecha(p.from)} al ${fecha(p.to)}` : `Desde el ${fecha(p.from)}`;
   // Sin cierre de partida no hay ganancia ni %; lo demás del período (flujos, operaciones) sí.
   const medido = p.gainUsd != null;
+  const r = a.returns?.find(x => x.id === p.id);
+  const comparacion = r && r.twrPct != null ? [
+    r.benchmark?.twrPct != null ? `SPY en el mismo período ${fmtChangePct(r.benchmark.twrPct)}` : r.benchmark?.reason ? `Sin comparación con SPY: ${r.benchmark.reason}` : '',
+    r.mwrPct != null ? `Ponderado por dinero ${fmtChangePct(r.mwrPct)}` : '',
+  ].filter(Boolean).join(' · ') : '';
+  // El primer motivo de un período sin número ya es la nota; con reservas, van todos.
+  const motivo = p.note ? NOTA[p.note] ?? p.note : null;
+  const reservas = r?.status === 'doubtful' ? r.reasons.filter(x => x !== p.note) : [];
   return <>
     <FigureStrip label={`Resultado ${p.label}`} figures={[
       { label: `Ganancia · ${desde}`, value: medido ? fmtAmount(p.gainUsd, 'USD', { signed: true }) : undefined,
-        delta: medido ? fmtChangePct(p.twrPct) : undefined, main: true, missing: 'Falta el valor de la cartera al inicio del período' },
+        delta: medido && p.twrPct != null ? fmtChangePct(p.twrPct) : undefined, main: true,
+        missing: r?.status === 'unavailable' && r.reasons[0] !== 'sin cierre anterior al período' ? r.reasons[0] : 'Falta el valor de la cartera al inicio del período' },
       { label: 'Depositado', value: fmtAmount(p.depositsUsd, 'USD') },
       { label: 'Retirado', value: fmtAmount(p.withdrawalsUsd, 'USD') },
       { label: `Valor al ${fecha(p.to)}`, value: p.endUsd == null ? undefined : fmtAmount(p.endUsd, 'USD'), missing: 'Sin valor del broker para esa fecha' },
     ]}/>
-    {p.note && <p className="cd-evo-warn"><Status tone="info">{NOTA[p.note] ?? p.note}</Status></p>}
-    {p.id !== 'day' && puntos.length > 2 && <NetLiqChart points={puntos} up={(p.gainUsd ?? 0) >= 0} label={`Valor de la cartera, ${p.label}`}/>}
+    {comparacion && <p className="cd-evo-ret">{comparacion}</p>}
+    {motivo && <p className="cd-evo-warn"><Status tone="info">{motivo}</Status></p>}
+    {r?.status === 'unavailable' && r.validFrom && <p className="cd-evo-warn">Se puede medir del {fecha(r.validFrom)} al {fecha(r.validTo)}.</p>}
+    {reservas.length > 0 && <p className="cd-evo-warn"><Status tone="warning">Con reservas: {reservas.join(' ')}</Status></p>}
+    {p.id !== 'day' && puntos.length > 2 && <NetLiqChart points={puntos} up={p.gainUsd == null ? null : p.gainUsd >= 0} label={`Valor de la cartera, ${p.label}`}/>}
     <h3 className="cd-evo-sub">Operaciones del período</h3>
     {ops.length === 0 ? <p className="cd-msg">Sin operaciones en el período.</p>
       : <DataTable label="Operaciones del período" compact rows={visibles} rowKey={clave} columns={columnas(a.scope === 'all')}

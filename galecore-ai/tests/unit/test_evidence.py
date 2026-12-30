@@ -188,3 +188,30 @@ def test_revision_records_the_method_followed(kb):  # noqa: F811
         with pytest.raises(KnowledgeError, match=match):
             save_research(kb=kb, slug=f"x-{capability[:3]}", prompt="p", host=HOST, content=content(), now=NOW,
                           capability=capability)
+
+
+# WS-0157: la mesa de SPY devuelve la rueda como `session` con su fecha; eso no es una sesión iniciada.
+@pytest.mark.parametrize("payload", [
+    '{"session":"2026-12-28","spot":600.1}', '{"session": "2026-12-28"}', '{"Session": "2026-01-05"}',
+])
+def test_a_trading_session_date_is_not_a_credential(payload):
+    assert evidence(payload=payload, params={"session": "2026-12-28"}).payload == payload
+
+
+@pytest.mark.parametrize("payload", [
+    '{"session":"a8f3k2m9q1z7"}', '{"session":"2026-12-28a8f3k2m9"}', '{"session":"2026-12-28.eyJhbGciOiJIUzI1NiJ9"}',
+    '{"session":"Bearer a8f3k2m9q1z7"}', '{"session_id":"2026-12-28"}', "sessionid=2026-12-28",
+    '{"session":"2026-99-99xx"}', '{"session":"2026-12-28","session_token":"x","token":"a8f3k2m9q1z7"}',
+    "Cookie: session=2026-12-28", "session=2026-12-28",
+])
+def test_a_real_session_credential_is_still_refused(payload):
+    with pytest.raises(ValidationError, match="credential"):
+        evidence(payload=payload)
+
+
+@pytest.mark.parametrize("params", [
+    {"session": "a8f3k2m9q1z7"}, {"session_id": "2026-12-28"}, {"session": "2026-12-28 token=a8f3k2m9q1z7"},
+])
+def test_a_session_parameter_that_is_not_a_date_is_still_refused(params):
+    with pytest.raises(ValidationError, match="credentials"):
+        evidence(params=params)

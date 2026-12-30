@@ -8,6 +8,8 @@ export interface TickerState {
   volume?: number;
   lastUpdate: Date | null;
   lastQuoteReceivedAt?: Date;
+  bidTime?: number;
+  askTime?: number;
   isStreaming: boolean;
   premarketPrice?: number; // último TradeETH recibido por SignalR (BF-0025); la grilla decide si cae en la ventana premarket
   premarketAt?: Date;      // hora de origen de ese trade

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import api from './client';
 import { etDateParts } from '../utils/formatters';
+import { fetchAgenda } from './agenda';
 
 /**
- * Eventos del gráfico de un símbolo (WS-0107): sus resultados (balances) y el macro de alto impacto. Las fuentes son las
- * mismas del calendario del monitor (FRED, Fed, Tastytrade); no hay campo de impacto en esos datos, así que el alto
+ * Eventos del gráfico de un símbolo (WS-0107): sus resultados (balances) y el macro de alto impacto. Lo macro sale
+ * de la agenda común (`api/agenda`) y los balances, de Tastytrade; no hay campo de impacto en esos datos, así que el alto
  * impacto sale de una lista corta de nombres.
  */
 export interface ChartEvent {
@@ -18,7 +19,7 @@ export interface ChartEvent {
   impact?: string;
 }
 
-const HIGH = [/consumer price/i, /\bcpi\b/i, /fomc/i, /federal open market/i, /rate decision|decisi[oó]n de tasa/i,
+const HIGH = [/consumer price/i, /\bcpi\b/i, /fomc/i, /federal open market/i, /rate decision|decisi[oó]n de (tasa|la fed)/i,
   /employment situation/i, /non-?farm|payrolls?/i, /\bempleo\b/i];
 
 /** Alto impacto: el campo de impacto si viene; si no, CPI, FOMC / decisión de tasa y empleo (nonfarm payrolls). */
@@ -26,9 +27,6 @@ export function isHighImpact(name: string, impact?: string | null): boolean {
   if (impact) return /^(high|alto|3)$/i.test(impact.trim());
   return HIGH.some(r => r.test(name));
 }
-
-const NAMES: Record<string, string> = { 'Consumer Price Index': 'Inflación · CPI', 'Employment Situation': 'Empleo · Nonfarm payrolls' };
-export const macroName = (name: string): string => NAMES[name] || name;
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -38,23 +36,15 @@ export async function fetchChartEvents(symbol: string, signal?: AbortSignal, bac
   const [y, m, d] = etDateParts();
   const today = new Date(y, m - 1, d), from = new Date(today), to = new Date(today);
   from.setDate(from.getDate() - back); to.setDate(to.getDate() + ahead);
-  const years = Array.from(new Set([from.getFullYear(), to.getFullYear()])).join(',');
-  // FRED acepta como mucho 180 días por pedido (FredReleaseDatesHandler.MaxDays): se toman los últimos antes de `to`.
-  const fredFrom = new Date(to); fredFrom.setDate(fredFrom.getDate() - 180);
-  const [fred, fed, upcoming, history] = await Promise.allSettled([
-    api.get('/Data/Fred/ReleaseDates', { params: { from: iso(fredFrom > from ? fredFrom : from), to: iso(to), releaseIds: '10,50' }, signal }),
-    api.get('/Data/Fed/FomcMeetings', { params: { years }, signal }),
+  const [agenda, upcoming, history] = await Promise.allSettled([
+    fetchAgenda(iso(from), iso(to), iso(today), signal),
     api.get('/Data/Tastytrade/Market-metrics/VolatilityData', { params: { symbols: sym }, signal }),
     api.get('/Data/Tastytrade/Market-metrics/EarningsHistory', { params: { symbol: sym }, signal }),
   ]);
   const out = new Map<string, ChartEvent>();
   const inRange = (date: string) => date >= iso(from) && date <= iso(to);
-  if (fred.status === 'fulfilled') for (const row of fred.value.data?.data ?? []) {
-    if (row?.date && inRange(row.date) && row.releaseName) out.set(`fred:${row.releaseId}:${row.date}`, { id: `fred:${row.releaseId}:${row.date}`, kind: 'macro', name: macroName(row.releaseName), date: row.date });
-  }
-  if (fed.status === 'fulfilled') for (const row of fed.value.data?.data ?? []) {
-    if (row?.end && inRange(row.end)) out.set(`fomc:${row.end}`, { id: `fomc:${row.end}`, kind: 'macro', name: 'Decisión de tasa · FOMC', date: row.end });
-  }
+  // En el gráfico va sólo lo de alto impacto; el resto está en el calendario.
+  if (agenda.status === 'fulfilled') for (const e of agenda.value.events) if (isHighImpact(e.name)) out.set(e.id, { id: e.id, kind: 'macro', name: e.name, date: e.date });
   if (history.status === 'fulfilled') for (const item of history.value.data?.items ?? []) {
     const date = item?.occurredDate;
     if (date && inRange(date)) out.set(`earn:${sym}:${date}`, { id: `earn:${sym}:${date}`, kind: 'earnings', name: `${sym} · balance`, date });

@@ -1,4 +1,4 @@
-import { borradorDeFicha, carteraDe, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from './hoy';
+import { borradorDeFicha, carteraDe, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion, estadoVigilancia } from './hoy';
 import type { SpaceItem } from './space';
 import type { Vigil } from './vigilando';
 
@@ -43,10 +43,32 @@ test('carteraDe: suma los montos de la API y marca los brokers sin datos', () =>
   expect(carteraDe({})).toEqual({ totalUsd: null, cashUsd: null, cashPct: null, sinDatos: [] });
 });
 
+const enRueda = new Date('2026-12-07T15:10:00Z');
 test('resumenVigilando: cuenta y último pase', () => {
   const v = (o: Partial<Vigil>) => ({ id: 'x', kind: 'rule', lastAt: null, health: 'none', ...o }) as Vigil;
   const r = resumenVigilando([v({ kind: 'rule', status: 'active', lastAt: '2026-12-05T10:00:00Z', health: 'ok' }), v({ kind: 'agent', status: 'active', lastAt: '2026-12-05T12:00:00Z', health: 'failed' }), v({ kind: 'agent', status: 'active' }),
-    v({ kind: 'agent', status: 'paused', lastAt: '2026-12-06T12:00:00Z' }), v({ kind: 'rule', status: 'expired' })]);
-  expect(r).toEqual({ reglas: 1, agentes: 2, inactivas: 2, ultimo: { at: '2026-12-05T12:00:00Z', ok: false } });
+    v({ kind: 'agent', status: 'paused', lastAt: '2026-12-06T12:00:00Z' }), v({ kind: 'rule', status: 'expired' })], enRueda);
+  expect(r).toEqual({ reglas: 1, agentes: 2, inactivas: 2, ultimo: { at: '2026-12-05T12:00:00Z', ok: false, vieja: expect.any(Boolean) }, fallaron: 1, sinRevisar: { n: 1, desde: '2026-12-05T10:00:00Z' } });
   expect(resumenVigilando([]).ultimo).toBeNull();
+});
+
+test('ninguna regla queda en verde con más de una rueda de atraso', () => {
+  const v = (o: Partial<Vigil>) => ({ id: 'x', kind: 'rule', status: 'active', lastAt: null, health: 'ok', ...o }) as Vigil;
+  expect(estadoVigilancia(v({ lastAt: '2026-12-14T19:00:00Z' }), new Date('2026-12-28T18:00:00Z'))).toEqual({ tone: 'warning', text: 'Sin revisar desde el 14/12' });
+  expect(estadoVigilancia(v({}), enRueda)).toEqual({ tone: 'off', text: 'Todavía no revisó' });
+  expect(estadoVigilancia(v({ lastAt: '2026-12-07T15:05:00Z' }), enRueda).tone).toBe('ok');
+  expect(estadoVigilancia(v({ kind: 'agent', lastAt: '2026-12-01T15:05:00Z' }), enRueda)).toEqual({ tone: 'off', text: 'Encendido' });
+  // Un fin de semana largo no es atraso: la última rueda fue la del jueves 24.
+  expect(estadoVigilancia(v({ lastAt: '2026-12-24T17:55:00Z' }), new Date('2026-12-27T18:00:00Z')).tone).toBe('ok');
+});
+
+test('carteraDe: un total con MEP dudoso lo dice con sus motivos y el total al último MEP sano', () => {
+  expect(carteraDe({ totalUsd: 1000, totalIsDoubtful: true, totalAtLastGoodFxUsd: 950, fx: { reasons: ['Saltó 12 %.'] } }).mepDudoso).toEqual({ motivo: 'Saltó 12 %.', totalSano: 950 });
+  expect(carteraDe({ totalUsd: 1000, fx: { reasons: [] } }).mepDudoso).toBeUndefined();
+});
+
+test('carteraDe: un broker que nunca se conectó o se dejó afuera no es un dato que falta; uno que sumaba y se desconectó, sí', () => {
+  const brokers = [{ id: 't', name: 'Tastytrade', status: 'ok' }, { id: 'i', name: 'IBKR', status: 'missing' }, { id: 'o', name: 'IOL', status: 'excluded' }, { id: 's', name: 'Otro', status: 'soon' }];
+  expect(carteraDe({ totalUsd: 10, brokers }).sinDatos).toEqual([]);
+  expect(carteraDe({ totalUsd: 10, brokers, gaps: [{ name: 'IBKR', kind: 'disconnected' }] }).sinDatos).toEqual(['IBKR']);
 });
