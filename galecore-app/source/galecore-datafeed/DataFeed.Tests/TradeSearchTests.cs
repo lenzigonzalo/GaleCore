@@ -37,7 +37,9 @@ public class TradeSearchTests
     public void PopUsesTerminalPayoffAndReturnsNullWithoutAtmIv()
     {
         var leg = new ReviewLeg("BUY", 1, 100, "CALL", 100, "2027-12-28");
-        double? pop = SearchPop.Calculate(new[] { leg }, -500, 0, 100, 20, 365);
+        var bands = new List<ProfitBand>();
+        double? pop = SearchPop.Calculate(new[] { leg }, -500, 0, 100, 20, 365, bands);
+        Assert.Equal(new ProfitBand(105, null), Assert.Single(bands));
         Assert.NotNull(pop);
         Assert.InRange(pop.Value, 36.4, 36.7);
         Assert.Null(SearchPop.Calculate(new[] { leg }, -500, 0, 100, null, 365));
@@ -51,6 +53,18 @@ public class TradeSearchTests
         var view = Run(new() { Intent = "alcista", Gestion = SearchCases.Plan }, SearchCases.Input(chain));
         Assert.NotEmpty(view.Alternatives);
         Assert.All(view.Alternatives, a => Assert.True(a.PopPct is >= 0 and <= 100));
+    }
+
+    [Fact]
+    public void PopMinimumFiltersBeforePicking()
+    {
+        var q = new SearchRequest { Intent = "", Gestion = SearchCases.Plan, MinPopPct = 60, MaxContracts = 1 };
+        var view = Run(q, SearchCases.Input(SearchCases.Feb.Value));
+        Assert.NotEmpty(view.Alternatives);
+        Assert.All(view.Alternatives, a => Assert.True(a.PopPct >= 60));
+        Assert.Contains(view.Discards, d => d.Reason == "pop_baja");
+        Assert.Equal(view.Looked, view.Discards.Sum(d => d.Count) + view.Alternatives.Count);
+        Assert.NotNull(TradeSearch.Problem(q with { MinPopPct = 101 }, new DateOnly(2026, 12, 28)));
     }
 
     private static SearchView Run(SearchRequest q, SearchInput? x = null) => TradeSearch.Build(q, x ?? SearchCases.Input(SearchCases.Feb.Value, SearchCases.Mar.Value));

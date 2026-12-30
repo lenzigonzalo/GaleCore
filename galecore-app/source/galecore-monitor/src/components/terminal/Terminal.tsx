@@ -86,6 +86,9 @@ export function Terminal({ book, feed, request, attended, menu, onPractice, onAs
   }, [order, closing, ticket, pending, open, shownPosition, front, moving, limit, paper?.ticketState?.exitPlan?.effective]);
   const active = useSubject(subject, chains.chains, limits, sessions), idea = subject?.kind === 'idea' ? front : null;
   const locked = !!order;
+  const candidate = idea && idea.trace?.id === explore.view?.trace.id && !moving
+    ? explore.view?.alternatives.find(v => sameLegs(toIdeaLegs(v.legs), idea.legs)) : undefined;
+  const thesis = candidate && explore.brief?.picks.find(p => p.id === candidate.id);
 
   // El vencimiento con que se trabaja: el de lo que está al frente o el elegido en la cadena.
   const [pick, setPick] = useState(''), inRange = useMemo(() => scopeExpiries('setup', term, ui.range), [term, ui.range]);
@@ -100,7 +103,7 @@ export function Terminal({ book, feed, request, attended, menu, onPractice, onAs
   // Ideas: poner, sacar y mover. Cambiar las patas suelta el borrador guardado, que era de otras.
   const setLegs = (legs: IdeaLeg[]) => { if (idea && !locked) ideas.change(idea.id, { legs, draft: null }); };
   const touch = (leg: IdeaLeg, from: string) => { if (idea) setLegs(toggleLeg(idea.legs, leg)); else ideas.add([leg], from); };
-  const pickLegs = (legs: FullLeg[], from: string, trace: SearchTrace) => { const own = toIdeaLegs(legs); if (front && sameLegs(front.legs, own)) ideas.remove(front.id); else ideas.add(own, from, { trace }); };
+  const pickLegs = (legs: FullLeg[], from: string, trace: SearchTrace) => { if (locked) { setNotice('Hay una orden al frente. Revisala antes de cambiar de jugada.'); return; } ideas.add(toIdeaLegs(legs), from, { trace }); win.open('resultado'); };
   const [notice, setNotice] = useState('');
   const resume = (d: Decision) => { const a = d.alternatives.find(x => x.chosen); if (!a || !term.some(t => t.label === a.expiration)) { setNotice('El vencimiento del borrador ya no se ofrece. Armalo de nuevo o descartalo.'); return; } setNotice(''); ideas.add(toIdeaLegs(a.legs, a.expiration), 'tu borrador guardado', { draft: d, exitOn: d.plan?.exitOn ?? null }); };
   const settle = () => { if (idea && moving) ideas.change(idea.id, { legs: moving.legs, exitOn: moving.exitOn, ...(sameLegs(moving.legs, idea.legs) ? {} : { draft: null }) }); setMoving(null); };
@@ -172,10 +175,10 @@ export function Terminal({ book, feed, request, attended, menu, onPractice, onAs
     const wait = <p className="dk-empty" role="status">{book.stateError || 'Leyendo el mercado.'}</p>, name = active.legs.length ? `${structureLabel(active.structure)} ${active.legs.map(l => legLabel(l)).join(' ')} · ${active.expirations.map(e => day(e)).join(' y ')}` : '';
     switch (id) {
       case 'hoy': return { title: 'Hoy', body: !state ? wait : <TodayWindow x={explore} state={state} until={ui.range[1]} layers={ui.layers.filter(l => !ui.hidden.includes(l))} onLayer={l => ui.toggleLayer(l, true)} onSearch={(q, from) => { explore.search({ expirations: inRange.map(t => t.label), ...q, gestion: q.gestion ?? gestion }, from); win.open('jugadas'); }}/> };
-      case 'jugadas': return { title: 'Jugadas', sub: `${ui.range[0]} a ${ui.range[1]} días`, body: !state ? wait : <PlaysWindow x={explore} analysisOnly={book.analysisOnly} gestion={gestion} term={inRange} chains={chains.chains} shown={l => ideas.ideas.some(i => sameLegs(i.legs, toIdeaLegs(l)))} onPick={(a, t, from) => pickLegs(a.legs, from, t)} onDecide={canDecide ? (kind, seed, trace) => startDecide({ kind, seed, trace, subject: false }) : undefined}/> };
+      case 'jugadas': return { title: 'Jugadas', sub: `${ui.range[0]} a ${ui.range[1]} días`, body: !state ? wait : <PlaysWindow x={explore} analysisOnly={book.analysisOnly} gestion={gestion} term={inRange} shown={l => !!idea && sameLegs(idea.legs, toIdeaLegs(l))} onPick={(a, t, from) => pickLegs(a.legs, from, t)} onDecide={canDecide ? (kind, seed, trace) => startDecide({ kind, seed, trace, subject: false }) : undefined}/> };
       case 'plantillas': return { title: 'Plantillas', sub: selected && day(selected.label), body: !selected ? wait : <TemplatesWindow expiry={selected} stamp={book.trading ? state!.generatedAt : ''} limits={limits} onPick={(legs, n) => ideas.add(legs, `plantilla ${n}`)}/> };
       case 'cadena': return { title: 'Cadena', sub: selected && `${day(selected.label)} · ${selected.dte} días`, body: !selected ? wait : <ChainWindow term={term} picked={selected} onPick={setPick} chains={chains} legs={idea?.legs ?? NO_LEGS} locked={locked} spot={price ?? state!.spot} onLeg={l => touch(l, 'la cadena')}/> };
-      case 'resultado': return { title: 'Resultado', sub: name, body: !state ? wait : <ResultWindow active={active} limits={limits} state={state} onLegs={idea && !locked ? setLegs : undefined}/> };
+      case 'resultado': return { title: 'Resultado', sub: name, body: !state ? wait : <ResultWindow candidate={candidate} thesis={thesis} active={active} limits={limits} state={state} onLegs={idea && !locked ? setLegs : undefined}/> };
       case 'escenarios': return { title: 'Escenarios', sub: name, body: <PathsWindow active={active} gestion={gestion} stamp={state?.generatedAt ?? ''}/> };
       case 'volatilidad': return { title: 'Volatilidad', body: !state || !selected ? wait : <VolWindow state={state} chain={chains.chains[selected.label] ?? null} picked={selected}/> };
       case 'libro': return { title: 'Libro', sub: book.name, body: !paper ? <p className="dk-empty">{book.analysisOnly ? 'El Libro no está disponible en modo análisis.' : 'Esperando el libro de Paper.'}</p> : paper.access?.mine === false ? <p className="dk-empty">{paper.access.text}</p> : <PaperPanel bare paper={paper} synced={book.synced} syncError={book.syncError} refresh={book.loadPaper} repair={book.repair} spot={book.live ?? state?.spot ?? null} busy={book.busy} error={book.error} onBroker={b => book.write('switch', () => paperApi.switch(paper.book.enabled, b))} onConfirm={(t, ok) => book.write('confirm', () => paperApi.confirm(t, ok))} onDiscard={t => book.write('discard', () => paperApi.discard(t))} onClose={p => book.write('close', () => paperApi.close(p))} onLesson={(p, t) => book.write('lesson', () => paperApi.lesson(p, t))}><History/></PaperPanel> };

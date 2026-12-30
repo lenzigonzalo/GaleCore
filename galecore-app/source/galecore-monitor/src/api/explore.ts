@@ -8,14 +8,14 @@ export type Intent = 'alcista' | 'bajista' | 'rango' | 'movimiento' | 'volatilid
 export interface FullLeg { side: string; quantity: number; multiplier: number; type: string; strike: number; expiration: string; name?: string }
 /** Cómo se piensa salir, en % de lo cobrado o pagado. */
 export interface Gestion { targetPct?: number; stopPct?: number; exitDte?: number }
-export interface SearchRequest { underlying?: string; intent: Intent; exitOn?: string | null; gestion?: Gestion | null; movePct?: number | null; maxLossUsd?: number | null; maxContracts?: number; expirations?: string[] | null; avoidEvents?: boolean; legs?: FullLeg[] | null }
+export interface SearchRequest { underlying?: string; intent: Intent; exitOn?: string | null; gestion?: Gestion | null; movePct?: number | null; maxLossUsd?: number | null; minPopPct?: number | null; maxContracts?: number; expirations?: string[] | null; avoidEvents?: boolean; legs?: FullLeg[] | null }
 export interface CaseUsd { id: string; netUsd: number }
 export interface Rule { grossUsd: number; netUsd: number; rule: string }
 type DatedEvent = Omit<TradeEvent, 'days'> & { note?: string | null };
 export interface EventSplit { passed: DatedEvent[]; crossed: DatedEvent[]; afterExit: DatedEvent[]; missing: string[] }
 export interface Variant { kind: string; text: string; legs: FullLeg[]; cashChangeUsd: number | null; riskChangeUsd: number | null; costChangeUsd: number | null; fits: boolean | null; limit: string | null; missing: string | null }
 export interface SearchAlternative {
-  netEntryUsd?: number | null; estimatedMarginUsd?: number | null; popPct?: number | null;
+  netEntryUsd?: number | null; estimatedMarginUsd?: number | null; popPct?: number | null; profitBands?: { lower: number | null; upper: number | null }[];
   id: string; structure: string; stands: string[]; best?: string | null; contracts: number; legs: FullLeg[]; cashUsd: number; maxGainUsd: number | null; breakevens: number[]; roundTripUsd: number; roundTripPctOfTarget: number | null; target: Rule | null; stop: Rule | null;
   risk: { maxLossUsd: number | null; maxLossMissing: string | null; buyingPower: { kind: string; usd: number | null; note: string }; notionalUsd: number; stress: { netUsd: number; wideNetUsd: number; movePct: number; volPoints: number } | null };
   size: { lossPerContractUsd: number | null; byRisk: number; binding: string | null; operable: number; operableWhy: string[]; unverified: string[] };

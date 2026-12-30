@@ -13,6 +13,7 @@ public record SearchRequest
     public double? MovePct { get; init; }
     /// <summary>Cuánto se acepta perder. Sólo achica los límites vigentes.</summary>
     public double? MaxLossUsd { get; init; }
+    public double? MinPopPct { get; init; }
     /// <summary>Hasta cuántos contratos se usan para igualar el riesgo: sin tope, una opción de centavos parece comparable con 50.</summary>
     public int MaxContracts { get; init; } = 10;
     public List<string>? Expirations { get; init; }
@@ -44,6 +45,8 @@ public record SearchSize(double? LossPerContractUsd, int ByRisk, string? Binding
 public record SearchVariant(string Kind, string Text, List<ReviewLeg> Legs, double? CashChangeUsd, double? RiskChangeUsd, double? CostChangeUsd, List<SearchCaseResult> CaseChange, bool? Fits, string? Limit, string? Missing);
 
 /// <summary>Una alternativa entera. Los importes son por todos los contratos, salvo donde dice por contrato.</summary>
+public record ProfitBand(double? Lower, double? Upper);
+
 public record SearchAlternative
 {
     public string Id { get; init; } = "";
@@ -61,6 +64,7 @@ public record SearchAlternative
     public double? EstimatedMarginUsd { get; init; }
     /// <summary>Probabilidad de beneficio al vencimiento (0–100). Null si no hay modelo disponible para esta candidata.</summary>
     public double? PopPct { get; init; }
+    public List<ProfitBand> ProfitBands { get; init; } = new();
     public double? MaxGainUsd { get; init; }
     public string? MaxGainNote { get; init; }
     public List<double> Breakevens { get; init; } = new();

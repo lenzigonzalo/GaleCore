@@ -785,6 +785,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
             CapabilityParameter(name="termPct", type="number", required=False, description="Exit when this % of the term has passed"),
             CapabilityParameter(name="movePct", type="number", required=False, description="Move to compare with; without it, the one the chain discounts"),
             CapabilityParameter(name="maxLossUsd", type="number", required=False, description="How much to risk: it only lowers the limits in force"),
+            CapabilityParameter(name="minPopPct", type="number", required=False, description="Minimum estimated probability of profit at expiration, 0–100 percent"),
             CapabilityParameter(name="maxContracts", type="number", required=False, description="1 to 50; default 10"),
             CapabilityParameter(name="expirations", type="string", required=False, description="Up to 4, separated by commas, yyyy-MM-dd"),
             CapabilityParameter(name="avoidEvents", type="boolean", required=False, description="true discards what crosses a dated event"),

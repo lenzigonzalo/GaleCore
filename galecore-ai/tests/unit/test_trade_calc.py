@@ -76,11 +76,11 @@ async def test_what_reads_the_paper_book_needs_the_user_session(galecore):
 async def test_the_search_sends_what_was_asked_and_completes_no_plan(galecore):
     seen, answer = galecore
     answer["json"] = {"alternatives": []}
-    await dispatcher().invoke("trade.search", {"intent": "volatilidad_baja", "maxLossUsd": "300", "exitOn": "2027-01-20", "avoidEvents": "true",
+    await dispatcher().invoke("trade.search", {"intent": "volatilidad_baja", "maxLossUsd": "300", "minPopPct": "70", "exitOn": "2027-01-20", "avoidEvents": "true",
                                                "expirations": "2027-02-05, 2027-02-19", "legs": "SELL PUT 650 2027-02-05; BUY PUT 645.5 2027-02-05"})
     method, url, body, _ = seen[0]
     assert (method, url) == ("POST", "http://localhost:5000/App/Trade/Search")
-    assert body == {"underlying": "SPY", "intent": "volatilidad_baja", "exitOn": "2027-01-20", "maxLossUsd": 300.0, "avoidEvents": True,
+    assert body == {"underlying": "SPY", "intent": "volatilidad_baja", "exitOn": "2027-01-20", "maxLossUsd": 300.0, "minPopPct": 70.0, "avoidEvents": True,
                     "expirations": ["2027-02-05", "2027-02-19"],
                     "legs": [{"side": "SELL", "quantity": 1, "multiplier": 100, "type": "PUT", "strike": 650.0, "expiration": "2027-02-05"},
                              {"side": "BUY", "quantity": 1, "multiplier": 100, "type": "PUT", "strike": 645.5, "expiration": "2027-02-05"}]}
@@ -102,6 +102,7 @@ def test_stories_compare_several_structures_and_an_own_path():
     ("trade.search", {"intent": "condor"}),
     ("trade.search", {"maxLossUsd": "1.250"}),                     # mil doscientos cincuenta, no 1,25
     ("trade.search", {"maxLossUsd": "300,5"}),
+    ("trade.search", {"minPopPct": "101"}),
     ("trade.search", {"exitOn": "20/01/2027"}),
     ("trade.search", {"legs": "SELL 650P 2027-02-05"}),
     ("trade.search", {"legs": "vender PUT 650 2027-02-05"}),
@@ -193,7 +194,7 @@ def test_the_accepted_intentions_and_fields_are_those_of_galecore():
         block = text[text.index(f"record {record}\n") if f"record {record}\n" in text else text.index(f"record {record}\r\n"):]
         return {n[0].lower() + n[1:] for n in re.findall(r"public [\w<>?]+ (\w+) \{ get; init; \}", block[:block.index("\n}")])}
 
-    full = {"intent": "rango", "exitOn": "2027-01-20", "targetPct": "50", "movePct": "2", "maxLossUsd": "300", "maxContracts": "2",
+    full = {"intent": "rango", "exitOn": "2027-01-20", "targetPct": "50", "movePct": "2", "maxLossUsd": "300", "minPopPct": "70", "maxContracts": "2",
             "expirations": "2027-02-05", "avoidEvents": "false", "legs": "SELL PUT 650 2027-02-05"}
     assert set(trade_calc.search_body(full)) == fields("SearchContracts.cs", "SearchRequest")
     body = trade_calc.scenarios_body({"structures": SPREAD, "includeOpen": "false", "own": "x: 2027-01-08 1", "nextDecisionOn": "2027-01-08"})

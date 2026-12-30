@@ -29,6 +29,7 @@ public static class TradeSearch
     private const string Rise = "sube", Fall = "baja", Same = "igual", VolUp = "vol_sube", VolDown = "vol_baja";
     private static readonly Dictionary<string, string> Reasons = new()
     {
+        ["pop_baja"] = "POP inferior al mínimo elegido", ["sin_pop"] = "no se pudo estimar la POP al vencimiento",
         ["sin_precio"] = "a alguna pata le falta compra o venta", ["liquidez"] = "la horquilla se lleva más del 10 % de la pérdida máxima, o no hay compra para lo que se vende", ["excede_riesgo"] = "un contrato pierde más que el límite",
         ["sin_ganancia"] = "aun en su mejor precio no paga las comisiones y la horquilla", ["costo"] = "entrar y salir cuesta igual o más que el objetivo de tu plan", ["stop_al_nacer"] = "la horquilla ya supera el stop de tu plan",
         ["evento"] = "atraviesa un evento con fecha, y pediste evitarlos", ["sin_curva"] = "usa opciones dentro del dinero o fuera de la curva: ahí la diferencia puede ser el ejercicio anticipado, no el precio", ["valor"] = "lo que se aparta de la curva no paga ejecutarla", ["sin_volatilidad"] = "algún precio no corresponde a ninguna volatilidad", ["no_gana_en_su_caso"] = "pierde aun en el caso que buscás",
@@ -43,6 +44,7 @@ public static class TradeSearch
         if (!Up.Contains(q.Intent)) return "Esa intención no existe.";
         if (q.ExitOn != null && (ReviewPricing.Day(q.ExitOn) is not DateOnly d || d <= today)) return "La salida va como AAAA-MM-DD y es posterior a hoy.";
         if (q.MovePct is double m && !(m is > 0 and <= 25)) return "El movimiento va entre 0 y 25 %.";
+        if (q.MinPopPct is double pop && (!double.IsFinite(pop) || pop < 0 || pop > 100)) return "La POP mínima va de 0 a 100 %.";
         if (q.MaxLossUsd is double u && !(u > 0 && double.IsFinite(u))) return "La pérdida máxima tiene que ser mayor que cero.";
         if (q.Expirations is { } e && (e.Count > TradeSearchService.MaxExpirations || e.Any(x => ReviewPricing.Day(x) == null))) return $"Hasta {TradeSearchService.MaxExpirations} vencimientos, como AAAA-MM-DD.";
         if (q.Legs is { } l && (l.Count is < 1 or > 4 || l.Any(x => x == null || x.Side is not ("BUY" or "SELL") || x.Type is not ("PUT" or "CALL") || x.Strike is not > 0 || ReviewPricing.Day(x.Expiration) == null || x.Quantity != 1 || x.Multiplier != 100)
@@ -253,6 +255,15 @@ public static class TradeSearch
             return (_cases.Select(k => m.Gross(_spot * (1 + k.MovePct / 100), _compare, k.VolPoints / 100, PositionOutcomes.Strike)).ToArray(), relative ? Gap(legs, s) : null);
         }
 
+        private double? Pop(SearchCandidate c, List<ProfitBand>? bands = null)
+        {
+            if (!c.OneExpiration) return null;
+            var expiry = _by[c.First].Expiry;
+            var iv = expiry.AtmIv ?? _implied[c.First].Dispersion?.CentralIvPct;
+            return SearchPop.Calculate(c.Legs, Math.Round(c.Natural * 100 * c.Contracts, 2),
+                Math.Round(c.Fees * c.Contracts, 2), _spot, iv, expiry.Dte, bands, c.Contracts);
+        }
+
         private List<SearchCandidate> Value(List<SearchCandidate> pool)
         {
             var kept = new List<SearchCandidate>();
@@ -260,6 +271,12 @@ public static class TradeSearch
             {
                 if (i % 1024 == 0) ct.ThrowIfCancellationRequested();
                 if (!Screen(c)) { Drop("sin_volatilidad", c); continue; }
+                if (q.MinPopPct is > 0)
+                {
+                    var pop = Pop(c);
+                    if (pop == null) { Drop("sin_pop", c); continue; }
+                    if (pop < q.MinPopPct) { Drop("pop_baja", c); continue; }
+                }
                 if (q.Intent == "valor_relativo") { if (c.Gap is not double g) Drop("sin_curva", c); else if (g > c.RoundTrip * c.Contracts) kept.Add(c); else Drop("valor", c, c.RoundTrip * c.Contracts - g); }
                 else if (Favour(c) > 0) kept.Add(c); else Drop("no_gana_en_su_caso", c, -Favour(c));
             }
@@ -332,6 +349,7 @@ public static class TradeSearch
 
         private SearchAlternative Finish(SearchCandidate c, List<string> stands, string key)
         {
+            var bands = new List<ProfitBand>(); var pop = Pop(c, bands);
             var p = Position(c); var photo = Photo(p.Legs); var dates = _plan[c.First].Dates with { LastExpiration = c.Legs.Max(l => l.Expiration) }; var s = ReviewPricing.Read(p.Legs, photo, new()); int n = c.Contracts;
             var o = PositionOutcomes.Build(p, photo, dates, _at, _smiles); var worst = o.Gaps.MinBy(g => g.NetUsd); double trip = Math.Round(c.RoundTrip * n, 2); var view = Structure(c);
             var sold = p.Legs.Where(l => l.Side == "SELL").ToList(); double notional = (sold.Count > 0 ? sold : p.Legs.ToList()).GroupBy(l => l.Type).Max(g => g.Sum(l => l.Quantity * l.Multiplier * l.Strike!.Value));
@@ -342,7 +360,7 @@ public static class TradeSearch
             {
                 Id = key, Structure = c.Structure, Stands = stands, Best = Short(stands.FirstOrDefault() ?? ""), Contracts = n, Legs = p.Legs.ToList(), CashUsd = p.Entry.CashUsd!.Value,
                 NetEntryUsd = p.Entry.CashUsd.Value, EstimatedMarginUsd = Power(c, loss).Usd,
-                PopPct = SearchPop.Calculate(p.Legs, p.Entry.CashUsd.Value, p.Entry.FeeUsd ?? 0, _spot, _by[c.First].Expiry.AtmIv ?? _implied[c.First].Dispersion?.CentralIvPct, _by[c.First].Expiry.Dte),
+                PopPct = pop, ProfitBands = bands,
                 MaxGainUsd = c.Gain is double g && double.IsFinite(g) ? Math.Round(g * n, 2) : null,
                 MaxGainNote = c.Gain == null ? "depende de cuánto valga la pata que sigue viva" : double.IsFinite(c.Gain.Value) ? "si vence en su mejor precio" : "sin tope si SPY sube", Breakevens = view?.Breakevens ?? new(), RoundTripUsd = trip,
                 RoundTripPctOfTarget = o.Target is { GrossUsd: > 0 } t ? Math.Round(trip / t.GrossUsd * 100) : null, Target = o.Target, Stop = o.Stop, Dates = dates, Events = PositionReview.Events(p, dates, x.Events, x.EventsMissing, _at),
@@ -466,7 +484,7 @@ public static class TradeSearch
 /// <summary>POP al vencimiento con lognormal de deriva aritmética cero e IV ATM constante.</summary>
 internal static class SearchPop
 {
-    public static double? Calculate(IReadOnlyList<ReviewLeg> legs, double cashUsd, double entryFeesUsd, double spot, double? atmIv, int dte)
+    public static double? Calculate(IReadOnlyList<ReviewLeg> legs, double cashUsd, double entryFeesUsd, double spot, double? atmIv, int dte, List<ProfitBand>? bands = null, int contracts = 1)
     {
         if (legs.Count == 0 || legs.Any(l => l.IsStock || l.Strike is not > 0 || l.Multiplier <= 0 || l.Quantity <= 0 || l.Expiration != legs[0].Expiration)
             || !double.IsFinite(cashUsd) || !double.IsFinite(entryFeesUsd) || !(spot > 0) || !double.IsFinite(spot)
@@ -481,7 +499,7 @@ internal static class SearchPop
                 double intrinsic = leg.Type == "CALL" ? Math.Max(0, terminalSpot - leg.Strike!.Value) :
                     leg.Type == "PUT" ? Math.Max(0, leg.Strike!.Value - terminalSpot) : double.NaN;
                 if (!double.IsFinite(intrinsic)) return double.NaN;
-                pnl += (leg.Side == "BUY" ? 1 : leg.Side == "SELL" ? -1 : double.NaN) * leg.Quantity * leg.Multiplier * intrinsic;
+                pnl += (leg.Side == "BUY" ? 1 : leg.Side == "SELL" ? -1 : double.NaN) * leg.Quantity * leg.Multiplier * intrinsic * contracts;
             }
             return pnl;
         }
@@ -490,6 +508,17 @@ internal static class SearchPop
         if (!(sd > 0) || !double.IsFinite(sd)) return null;
         var boundaries = new[] { 0.0 }.Concat(legs.Select(l => l.Strike!.Value).Distinct().OrderBy(k => k)).Append(double.PositiveInfinity).ToArray();
         double probability = 0;
+        void Count(double left, double right)
+        {
+            if (right <= left) return;
+            probability += Cdf(right, spot, variance, sd) - Cdf(left, spot, variance, sd);
+            if (bands == null) return;
+            double? lower = left == 0 ? null : Math.Round(left, 2);
+            double? upper = double.IsInfinity(right) ? null : Math.Round(right, 2);
+            if (bands.Count > 0 && bands[^1].Upper == lower && pnlAtExpiry(left) > 0)
+                bands[^1] = bands[^1] with { Upper = upper };
+            else bands.Add(new(lower, upper));
+        }
         for (int i = 0; i < boundaries.Length - 1; i++)
         {
             double lo = boundaries[i], hi = boundaries[i + 1];
@@ -499,12 +528,12 @@ internal static class SearchPop
             double slope = (y2 - y1) / (x2 - x1), intercept = y1 - slope * x1;
             if (Math.Abs(slope) < 1e-12)
             {
-                if (intercept > 0) probability += Cdf(hi, spot, variance, sd) - Cdf(lo, spot, variance, sd);
+                if (intercept > 0) Count(lo, hi);
                 continue;
             }
             double root = -intercept / slope, crossing = Math.Clamp(root, lo, hi);
-            if (slope > 0) probability += Cdf(hi, spot, variance, sd) - Cdf(crossing, spot, variance, sd);
-            else probability += Cdf(crossing, spot, variance, sd) - Cdf(lo, spot, variance, sd);
+            if (slope > 0) Count(crossing, hi);
+            else Count(lo, crossing);
         }
         return double.IsFinite(probability) ? Math.Round(Math.Clamp(probability, 0, 1) * 100, 1) : null;
     }

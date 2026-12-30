@@ -1,4 +1,5 @@
 import React from 'react';
+import type { SearchAlternative } from '../../../api/explore';
 import type { Paper, TradeState } from '../../../api/trade';
 import { Fig, LegsTable } from '../../trade/Desk';
 import { AtExit, DEAD, Measures, RoundTrip, stopRule } from '../../trade/DeskMeasures';
@@ -9,12 +10,16 @@ import type { Active } from '../useSubject';
 import { PayoffChart } from './PayoffChart';
 
 /** El resultado de lo que está al frente: la curva, la salida, las griegas y las puntas de cada pata. */
-export function ResultWindow({ active: a, limits, state, onLegs }: { active: Active; limits: Paper['limits'] | null; state: TradeState; onLegs?: (legs: IdeaLeg[]) => void }) {
+export function ResultWindow({ active: a, limits, state, onLegs, candidate, thesis }: { candidate?: SearchAlternative; thesis?: { why: string; against: string; trigger: string; invalid: string }; active: Active; limits: Paper['limits'] | null; state: TradeState; onLegs?: (legs: IdeaLeg[]) => void }) {
   const v = a.view, idea = a.subject?.kind === 'idea';
   if (a.several) return <><p className="dk-warn">Tiene vencimientos distintos: se analiza, no se envía.</p><Measures s={a.measured}/></>;
   if (!v || !limits) return <p className="dk-empty" role="status">{a.why || (a.building ? 'Calculando.' : 'Poné una idea en el gráfico.')}</p>;
   const near = v.payoff.filter(p => Math.abs(p.price / state.spot - 1) <= .1), points = near.length > 2 ? near : v.payoff;
   return <div className={a.building ? 'dk-busy' : ''} aria-busy={a.building}>
+    {thesis && <section className="tm-brief"><b>GaleCore-AI</b> · {thesis.why}<p>{thesis.against}</p><small>Señal · {thesis.trigger}　 Invalida · {thesis.invalid}</small></section>}
+    {candidate && <div className="dk-line">Ida y vuelta · {num(candidate.roundTripUsd, 2)} USD
+      {candidate.events.crossed.length > 0 && <>　 Próximo evento · {day(candidate.events.crossed[0].date)} · {candidate.events.crossed[0].name}</>}
+    </div>}
     <PayoffChart payoff={points} breakevens={v.breakevens} spot={state.spot} exitCurve={a.outcome?.curve} exitDate={a.exitOn ? day(a.exitOn) : undefined}/>
     <div className="dk-line"><b>Gestión manual</b> · {a.exitOn ? 'Revisar el ' + day(a.exitOn) : 'Sin fecha de salida'}{a.exits && <> · Objetivo neto {num(a.exits.tpNet, 0, true)} USD</>}{a.exits?.slNet != null && <> · Stop neto {num(a.exits.slNet, 0, true)} USD</>}</div>
     <AtExit outcome={a.outcome} error={a.outcomeError} when={a.exitDays! >= a.dte ? 'al vencer' : `si salís el ${day(a.exitOn)}`}/>

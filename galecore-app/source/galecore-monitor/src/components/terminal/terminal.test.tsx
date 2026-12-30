@@ -180,15 +180,11 @@ test('tocar una jugada la pone en el gráfico y no prepara nada', async () => {
   await screen.findByText('738,00');
   fireEvent.keyDown(document, { key: 'j' });
   const w = await win('Jugadas');
-  fireEvent.click(await within(w).findByRole('button', { name: /Detalle de Iron condor/ }));
+  fireEvent.click(await within(w).findByRole('button', { name: /^Iron condor/ }));
+  expect(await win('Resultado')).toBeTruthy();
+  expect((await bar()).textContent).toContain('Iron condor');
   expect(ask).not.toHaveBeenCalled();
-  fireEvent.click(within(w).getByText('Consultar a GaleCore-AI'));
-  expect(ask).toHaveBeenCalledTimes(1);
-  expect(ask.mock.calls[0][1]).toContain('pérdida máxima al vencer 365');
-  expect(ask.mock.calls[0][1]).not.toMatch(/Sale Empleo|Quedarse en efectivo/);
-  expect(within(w).queryByText(/Revisar el 8 ene/)).toBeNull();
-  expect(screen.queryByRole('region', { name: 'Idea al frente' })).toBeNull();
-  fireEvent.click(await within(w).findByRole('button', { name: /^Iron condor/ })); expect((await bar()).textContent).toContain('Iron condor'); expect(prepare).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
 });
 
 test('un set up propio cambia el plazo y vuelve al recargar', async () => {

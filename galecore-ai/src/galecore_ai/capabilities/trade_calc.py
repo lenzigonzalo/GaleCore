@@ -95,7 +95,7 @@ def _structures(given: dict) -> list[dict]:
             for name, legs in _named("structures", given["structures"])]
 
 
-SEARCH_PARAMS = ("intent", "exitOn", *_PLAN, "movePct", "maxLossUsd", "maxContracts", "expirations", "avoidEvents", "legs")
+SEARCH_PARAMS = ("intent", "exitOn", *_PLAN, "movePct", "maxLossUsd", "minPopPct", "maxContracts", "expirations", "avoidEvents", "legs")
 SCENARIOS_PARAMS = ("structures", "includeOpen", "exitOn", *_PLAN, "own", "nextDecisionOn")
 STRESS_PARAMS = ("structures",)
 
@@ -112,6 +112,11 @@ def search_body(parameters: dict) -> dict:
     for key, read in (("exitOn", _day), ("movePct", _number), ("maxLossUsd", _number), ("avoidEvents", _flag)):
         if key in given:
             body[key] = read(key, given[key])
+    if "minPopPct" in given:
+        floor = _number("minPopPct", given["minPopPct"])
+        if not 0 <= floor <= 100:
+            raise _fail("minPopPct debe estar entre 0 y 100")
+        body["minPopPct"] = floor
     if "maxContracts" in given:
         body["maxContracts"] = _number("maxContracts", given["maxContracts"], int)
     if "expirations" in given:
@@ -184,7 +189,7 @@ def _answer(what_it_is: str, needs: str):
 review = _answer("Posición de Paper (simulado, sin dinero real), calculada por GaleCore. No recomienda ni prepara órdenes. null es sin dato, no "
                  "cero; `missing` y `notes` dicen qué falta.", "attribution")
 search = _answer("Alternativas que existen hoy en la cadena de SPY, con esperar y pasar. No es una recomendación ni una orden; los casos comparan, no "
-                 "dicen qué tan probable es cada uno. `discards` dice por qué quedó afuera lo demás.", "alternatives")
+                 "dicen qué tan probable es cada uno. `popPct` estima ganancia al vencimiento con IV central constante y sin gestión anticipada. `discards` dice por qué quedó afuera lo demás.", "alternatives")
 scenarios = _answer("Historias de SPY hasta la salida, las mismas para todas las estructuras: cuentas sobre un recorrido supuesto, no un pronóstico. "
                     "Lo neutral al riesgo sale de precios y no es una probabilidad real.", "scenarios")
 stress = _answer("Golpes inmediatos sobre la posición Paper (simulado) y lo que se quiera sumar. Las cuentas reales no entran.", "stress")
