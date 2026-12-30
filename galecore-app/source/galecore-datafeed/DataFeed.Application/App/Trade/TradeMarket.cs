@@ -47,16 +47,18 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
     private List<string> _barNotes = new(), _discarded = new();
     private DateTime _barsAt = DateTime.MinValue;
     private bool _diskRead;
-    private readonly ConcurrentDictionary<string, (DateTime At, Task<ChainRead> Read)> _chains = new();
+    private readonly ConcurrentDictionary<string, (DateTime At, double Spot, Task<ChainRead> Read)> _chains = new();
     /// <summary>Una lectura de la cadena: primero precios y griegas (<c>Base</c>); volumen, OI y paredes llegan después (<c>Full</c>).</summary>
     private sealed record ChainRead(TradeChain Base, Task<TradeChain> Full);
     private Task<(Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)>? _refreshing;
+    private readonly object _expirationsLock = new();
     private (DateOnly Day, DateTime At, Task<List<(Expiration Exp, int Dte)>>? Read) _expirations;
     /// <summary>Cuánto espera la pantalla a la historia nueva y a lo que completa la cadena antes de mostrar lo que hay.</summary>
     internal TimeSpan QuickWait { get; init; } = TimeSpan.FromMilliseconds(500);
     internal TimeSpan ExtrasWait { get; init; } = TimeSpan.FromMilliseconds(700);
     private readonly ConcurrentDictionary<string, (DateTime At, GammaExposureResponse Gex)> _gex = new();
-    private (DateTime At, List<ExpirySummary> Rows) _term = (DateTime.MinValue, new());
+    private sealed record TermRead(DateTime At, double Spot, List<ExpirySummary> Rows);
+    private TermRead? _term;
 
     public string? DataDirectory => string.IsNullOrWhiteSpace(config["Trade:DataDirectory"]) ? null : config["Trade:DataDirectory"];
 
@@ -365,18 +367,35 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
     /// <summary>La lista de vencimientos y strikes casi no cambia: se guarda cinco minutos.</summary>
     private async Task<List<(Expiration Exp, int Dte)>> CachedExpirationsAsync(CancellationToken ct)
     {
-        var today = TodayNy(DateTime.UtcNow); var (day, at, read) = _expirations;
-        if (read == null || day != today || read.IsFaulted || read.IsCanceled || DateTime.UtcNow - at > GreeksTtl)
-            _expirations = (today, DateTime.UtcNow, read = ExpirationsAsync(CancellationToken.None));
+        Task<List<(Expiration Exp, int Dte)>> read;
+        lock (_expirationsLock)
+        {
+            var now = DateTime.UtcNow;
+            var today = TodayNy(now);
+            var (day, at, cached) = _expirations;
+            if (cached == null || day != today || cached.IsFaulted || cached.IsCanceled || now - at > GreeksTtl
+                || cached.IsCompletedSuccessfully && cached.Result.Count == 0)
+                _expirations = (today, now, cached = FetchExpirationsAsync());
+            read = cached;
+        }
         var list = await read.WaitAsync(ct);
-        if (list.Count == 0) _expirations = default;
+        if (list.Count == 0)
+            lock (_expirationsLock)
+                if (_expirations.Read == read) _expirations = default;
         return list;
+    }
+
+    private async Task<List<(Expiration Exp, int Dte)>> FetchExpirationsAsync()
+    {
+        await Task.Yield();   // la consulta al proveedor queda fuera del candado
+        return await ExpirationsAsync(CancellationToken.None);
     }
 
     /// <summary>Estructura temporal: el strike central de unos doce vencimientos, de una semana a cuatro meses (dos símbolos cada uno).</summary>
     public virtual async Task<List<ExpirySummary>> TermAsync(double spot, CancellationToken ct)
     {
-        if (DateTime.UtcNow - _term.At < GreeksTtl) return _term.Rows;
+        var cached = _term;
+        if (cached != null && cached.Spot == spot && DateTime.UtcNow - cached.At < GreeksTtl) return cached.Rows;
         var all = await CachedExpirationsAsync(ct);
         var wanted = new[] { 2, 7, 14, 21, 28, 60, 90, 120 }.Select(t => all.OrderBy(e => Math.Abs(e.Dte - t)).FirstOrDefault())
             .Concat(all.Where(e => e.Dte is >= 30 and <= 45)).Where(e => e.Exp != null).DistinctBy(e => e.Exp.ExpirationDate).OrderBy(e => e.Dte).ToList();
@@ -389,7 +408,7 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
             double k = double.Parse(p.Strike!.StrikePrice, CultureInfo.InvariantCulture);
             return TradeChainMath.Summarize(p.Exp.ExpirationDate, p.Dte, spot, new[] { Row(k, "C", p.Strike.CallStreamerSymbol, p.Strike.call, live), Row(k, "P", p.Strike.PutStreamerSymbol, p.Strike.put, live) });
         }).Where(r => r.AtmIv != null).ToList();
-        if (rows.Count > 0) _term = (DateTime.UtcNow, rows);
+        if (rows.Count > 0) _term = new(DateTime.UtcNow, spot, rows);
         return rows;
     }
 
@@ -452,11 +471,12 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
         // Un candado corto: sólo para que dos pedidos del mismo vencimiento compartan la lectura.
         lock (_chains)
         {
-            if (!fresh && _chains.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < ChainTtl && !hit.Read.IsFaulted && !hit.Read.IsCanceled) task = hit.Read;
+            if (!fresh && _chains.TryGetValue(key, out var hit) && hit.Spot == spot && DateTime.UtcNow - hit.At < ChainTtl
+                && !hit.Read.IsFaulted && !hit.Read.IsCanceled) task = hit.Read;
             else
             {
                 task = FetchChainAsync(spot, exp, dte);
-                _chains[key] = (DateTime.UtcNow, task);
+                _chains[key] = (DateTime.UtcNow, spot, task);
             }
         }
         var read = await task.WaitAsync(ct);

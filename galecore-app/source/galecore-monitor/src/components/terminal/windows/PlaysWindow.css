@@ -1,0 +1,16 @@
+.tm .tm-plays .tm-play-list {width:100%; table-layout:auto; font-variant-numeric:tabular-nums}
+.tm .tm-plays .tm-play-list thead th {padding:7px 8px; white-space:nowrap; font-size:12px; vertical-align:middle}
+.tm .tm-plays .tm-play-row td {height:54px; padding:4px 8px; font-size:13px; line-height:18px; vertical-align:middle; white-space:nowrap}
+.tm .tm-plays .tm-play-list :is(td,th):first-child {padding-left:12px}
+.tm .tm-plays .tm-play-row {cursor:pointer}
+.tm .tm-plays .tm-play-row:hover td {background:var(--hover)}
+.tm .tm-plays .tm-play-row[data-on] td {background:var(--selection)}
+.tm .tm-plays .tm-play-row td:first-child button {display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:left; padding:0; width:auto; height:auto}
+.tm-play-name {display:inline-flex; align-items:center; gap:8px}
+.tm .tm-plays .tm-play-row td:first-child small {display:block; font-size:12px; line-height:16px; color:var(--text-2)}
+.tm .tm-plays .tm-play-row .tm-play-critical {display:inline; color:var(--warning); font:700 14px var(--font-sans); margin-left:3px}
+.tm-flow {color:var(--text-2); font:400 12px var(--font-sans)}
+.tm .tm-plays .tm-play-row td:last-child {padding-inline:0 6px; width:28px}
+.tm .tm-plays .tm-play-tools {flex-wrap:wrap; gap:6px 12px}
+.tm .tm-plays .tm-play-tools select {font-size:13px}
+.tm .tm-plays .tm-foot.tm-play-warning {color:var(--warning)}

@@ -236,6 +236,11 @@ const server = http.createServer(async (req, res) => {
   const header = req.headers['x-lab-token'] === TOKEN;
   if (!bearer && !header) return json(res, 401, { error: 'Conexión local no autorizada. Reconectá el Lab.' });
   try {
+    if (req.method === 'POST' && url.pathname === '/trade/brief') {
+      const brief = require('./lab-trade');
+      const result = await brief(await readBody(req), ROOT, LOCAL, environment());
+      return json(res, result.error ? 409 : 200, result);
+    }
     if (await workspaces.route(req,res,url,json,readBody)) return;
     // BF-0023: el monitor avisa que pidió algo en la nube; se aplica sin esperar (el loop ya no corre por intervalo).
     if (req.method === 'POST' && url.pathname === '/agents/apply') { agents.applyOnce({ fromMonitor: true }).catch(() => {}); return json(res, 202, { status: 'accepted' }); }

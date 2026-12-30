@@ -340,7 +340,10 @@ public static class TradeSearch
             double? Pct(double? v) => v is double a && equity is > 0 ? Math.Round(Math.Abs(Math.Min(0, a)) / equity.Value * 100, 2) : null;
             return new()
             {
-                Id = key, Structure = c.Structure, Stands = stands, Best = Short(stands.FirstOrDefault() ?? ""), Contracts = n, Legs = p.Legs.ToList(), CashUsd = p.Entry.CashUsd!.Value, MaxGainUsd = c.Gain is double g && double.IsFinite(g) ? Math.Round(g * n, 2) : null,
+                Id = key, Structure = c.Structure, Stands = stands, Best = Short(stands.FirstOrDefault() ?? ""), Contracts = n, Legs = p.Legs.ToList(), CashUsd = p.Entry.CashUsd!.Value,
+                NetEntryUsd = p.Entry.CashUsd.Value, EstimatedMarginUsd = Power(c, loss).Usd,
+                PopPct = SearchPop.Calculate(p.Legs, p.Entry.CashUsd.Value, p.Entry.FeeUsd ?? 0, _spot, _by[c.First].Expiry.AtmIv ?? _implied[c.First].Dispersion?.CentralIvPct, _by[c.First].Expiry.Dte),
+                MaxGainUsd = c.Gain is double g && double.IsFinite(g) ? Math.Round(g * n, 2) : null,
                 MaxGainNote = c.Gain == null ? "depende de cuánto valga la pata que sigue viva" : double.IsFinite(c.Gain.Value) ? "si vence en su mejor precio" : "sin tope si SPY sube", Breakevens = view?.Breakevens ?? new(), RoundTripUsd = trip,
                 RoundTripPctOfTarget = o.Target is { GrossUsd: > 0 } t ? Math.Round(trip / t.GrossUsd * 100) : null, Target = o.Target, Stop = o.Stop, Dates = dates, Events = PositionReview.Events(p, dates, x.Events, x.EventsMissing, _at),
                 Cases = Results(c.Net), TimeExitUnchangedUsd = o.TimeExitUnchangedUsd, CurveGapUsd = c.Gap is double gap ? Math.Round(gap, 2) : null, Greeks = s == null ? null : ReviewPricing.Greeks(p.Legs, s), Quality = o.Quality, Size = Size(c, view, photo), Variants = Variants(c),
@@ -457,5 +460,62 @@ public static class TradeSearch
             if (!open) n.Add("Bolsa cerrada: son las últimas puntas, sirven para estudiar y no para operar.");
             return n;
         }
+    }
+}
+
+/// <summary>POP al vencimiento con lognormal de deriva aritmética cero e IV ATM constante.</summary>
+internal static class SearchPop
+{
+    public static double? Calculate(IReadOnlyList<ReviewLeg> legs, double cashUsd, double entryFeesUsd, double spot, double? atmIv, int dte)
+    {
+        if (legs.Count == 0 || legs.Any(l => l.IsStock || l.Strike is not > 0 || l.Multiplier <= 0 || l.Quantity <= 0 || l.Expiration != legs[0].Expiration)
+            || !double.IsFinite(cashUsd) || !double.IsFinite(entryFeesUsd) || !(spot > 0) || !double.IsFinite(spot)
+            || atmIv is not > 0 || !double.IsFinite(atmIv.Value) || dte <= 0) return null;
+
+        // La IV ATM de ExpirySummary viene en puntos porcentuales. Al vencer sólo se paga la entrada.
+        double pnlAtExpiry(double terminalSpot)
+        {
+            double pnl = cashUsd - entryFeesUsd;
+            foreach (var leg in legs)
+            {
+                double intrinsic = leg.Type == "CALL" ? Math.Max(0, terminalSpot - leg.Strike!.Value) :
+                    leg.Type == "PUT" ? Math.Max(0, leg.Strike!.Value - terminalSpot) : double.NaN;
+                if (!double.IsFinite(intrinsic)) return double.NaN;
+                pnl += (leg.Side == "BUY" ? 1 : leg.Side == "SELL" ? -1 : double.NaN) * leg.Quantity * leg.Multiplier * intrinsic;
+            }
+            return pnl;
+        }
+
+        double years = dte / 365.0, sigma = atmIv.Value / 100.0, variance = sigma * sigma * years, sd = Math.Sqrt(variance);
+        if (!(sd > 0) || !double.IsFinite(sd)) return null;
+        var boundaries = new[] { 0.0 }.Concat(legs.Select(l => l.Strike!.Value).Distinct().OrderBy(k => k)).Append(double.PositiveInfinity).ToArray();
+        double probability = 0;
+        for (int i = 0; i < boundaries.Length - 1; i++)
+        {
+            double lo = boundaries[i], hi = boundaries[i + 1];
+            double x1 = lo, x2 = double.IsPositiveInfinity(hi) ? lo + Math.Max(1, Math.Abs(lo) * 0.01) : hi;
+            double y1 = pnlAtExpiry(x1), y2 = pnlAtExpiry(x2);
+            if (!double.IsFinite(y1) || !double.IsFinite(y2)) return null;
+            double slope = (y2 - y1) / (x2 - x1), intercept = y1 - slope * x1;
+            if (Math.Abs(slope) < 1e-12)
+            {
+                if (intercept > 0) probability += Cdf(hi, spot, variance, sd) - Cdf(lo, spot, variance, sd);
+                continue;
+            }
+            double root = -intercept / slope, crossing = Math.Clamp(root, lo, hi);
+            if (slope > 0) probability += Cdf(hi, spot, variance, sd) - Cdf(crossing, spot, variance, sd);
+            else probability += Cdf(crossing, spot, variance, sd) - Cdf(lo, spot, variance, sd);
+        }
+        return double.IsFinite(probability) ? Math.Round(Math.Clamp(probability, 0, 1) * 100, 1) : null;
+    }
+
+    private static double Cdf(double price, double spot, double variance, double sd)
+    {
+        if (price <= 0) return 0;
+        if (double.IsPositiveInfinity(price)) return 1;
+        double z = (Math.Log(price / spot) + variance / 2) / sd;
+        double x = Math.Abs(z) / Math.Sqrt(2), t = 1 / (1 + 0.3275911 * x);
+        double erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.Exp(-x * x);
+        return 0.5 * (1 + Math.CopySign(erf, z));
     }
 }

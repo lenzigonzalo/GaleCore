@@ -86,7 +86,7 @@ export interface Paper {
     monthRealizedUsd: number; monthReservedUsd: number; monthCountedUsd: number; monthLimitUsd: number;
   };
   account?: { state: string; ok: boolean; at: string; detail: string };
-  openState?: { riskUsd: number; priceSource: string; valuedAgeSeconds: number | null; valuationStale: boolean; canClose: boolean; closeBlocked: string | null } | null;
+  openState?: { stopReviewRequired?: boolean; riskUsd: number; priceSource: string; valuedAgeSeconds: number | null; valuationStale: boolean; canClose: boolean; closeBlocked: string | null } | null;
   /** `needsWidthOk`: el cierre paga más de lo que la estructura puede valer. `needsStaleOk`: hay patas con precio viejo. Se aceptan aparte; `warning` dice qué. */
   ticketState?: { canConfirm: boolean; blocked: string | null; expired: boolean; warning?: string | null; needsWidthOk?: boolean; needsStaleOk?: boolean; closeResultUsd?: number | null; exitPlan?: PaperExitPlan | null; cost?: CostView | null; /** Entre qué precios se puede poner el límite. */ limitRange?: { min: number; max: number; step: number } | null } | null;
   pendingState?: { limitCredit: number; cancelAt: string | null; text: string } | null;

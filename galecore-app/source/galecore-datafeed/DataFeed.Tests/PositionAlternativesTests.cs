@@ -15,7 +15,7 @@ public class PositionAlternativesTests
     public void HoldAndClose_AreOppositeSidesOfTheSameLine()
     {
         var v = Build(Condor); var hold = v[0]; var close = v[1];
-        Assert.Equal(-17.26, close.RealizedUsd); Assert.Equal(12.60, close.CostUsd); Assert.Equal(-174, close.CashNowUsd); Assert.Equal(0, hold.CostUsd); Assert.Equal(176.60, hold.Best!.FromNowUsd);
+        Assert.Equal(-17.26, close.RealizedUsd); Assert.Equal(12.60, close.CostUsd); Assert.Equal(-174, close.CashNowUsd); Assert.Equal(0, hold.CostUsd); Assert.Equal(174.00, hold.Best!.FromNowUsd); // 162 - 2,663238 - 2,60 contra cerrar ahora a -17,26.
         // Donde mantener deja de ganarle a cerrar, empieza cerrar.
         var range = Assert.Single(hold.BeatsClosing); Assert.Equal(new PriceRange[] { new(null, range.From), new(range.To, null) }, close.BeatsHolding);
         Assert.True(hold.BeatsClosingIfVolUp.Sum(r => r.To - r.From) < range.To - range.From);

@@ -1,0 +1,13 @@
+.tm-today {container-type:inline-size}
+.tm-today section + section {border-top:1px solid var(--separator)}
+.tm-spot {display:flex; gap:20px; flex-wrap:wrap}
+.tm-spot small,.tm-brief small,.tm-today summary {color:var(--text-2); font-size:12px}
+.tm-spot strong {display:block; font:600 20px/1.5 var(--font-mono)}
+.tm-brief {padding:10px 12px; background:var(--selection); font-size:13px}
+.tm-brief p {margin:4px 0; line-height:1.45}
+.tm-plays .tm-brief-row td:first-child {padding:8px 12px; text-align:left; white-space:normal; font-family:var(--font-sans); line-height:1.5}
+.tm-brief-row span {color:var(--text-2)}
+.tm-today summary,.tm-whyplay summary {cursor:pointer; padding:4px 0}
+@container (max-width:540px) {
+  .tm-today > div {grid-column:1 / -1}
+}

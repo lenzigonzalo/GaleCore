@@ -55,6 +55,12 @@ public record SearchAlternative
     public List<ReviewLeg> Legs { get; init; } = new();
     /// <summary>+ cobra, − paga; vendiendo a la compra y comprando a la venta, sin comisión.</summary>
     public double CashUsd { get; init; }
+    /// <summary>Flujo bruto de entrada agregado: positivo si se cobra, negativo si se paga. No incluye comisiones.</summary>
+    public double NetEntryUsd { get; init; }
+    /// <summary>Estimación de buying power para riesgo definido, según el cálculo existente. Null si depende del bróker.</summary>
+    public double? EstimatedMarginUsd { get; init; }
+    /// <summary>Probabilidad de beneficio al vencimiento (0–100). Null si no hay modelo disponible para esta candidata.</summary>
+    public double? PopPct { get; init; }
     public double? MaxGainUsd { get; init; }
     public string? MaxGainNote { get; init; }
     public List<double> Breakevens { get; init; } = new();

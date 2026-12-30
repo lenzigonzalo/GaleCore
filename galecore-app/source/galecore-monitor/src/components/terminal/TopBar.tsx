@@ -19,7 +19,7 @@ export function TopBar({ state, book, price, change, bars, onBars, full, onFull,
 }) {
   const m = (id: string) => state?.metrics.find(x => x.id === id), free = book.info?.capital.freeUsd, ready = book.broker?.ready, mine = book.paper?.access?.mine !== false;
   const figures: [string, number | null | undefined, string][] = [['VIX', m('vol.vix')?.value, m('vol.vix')?.definition ?? ''], ['IV', state?.volatility?.iv30?.value, 'Volatilidad implícita de SPY a 30 días'], ['RV', m('vol.rv21')?.value, m('vol.rv21')?.definition ?? '']];
-  const link = !book.paper ? (book.syncError ? 'Sin conexión' : 'Conectando') : !mine ? 'Cuenta de otra persona' : book.syncError ? 'Sin actualizar' : book.paper.book.broker === 'simulado' ? book.name : `${book.name}${ready ? '' : ' sin conexión'}`;
+  const link = book.analysisOnly ? 'Solo análisis' : !book.paper ? (book.syncError ? 'Sin conexión' : 'Conectando') : !mine ? 'Cuenta de otra persona' : book.syncError ? 'Sin actualizar' : book.paper.book.broker === 'simulado' ? book.name : `${book.name}${ready ? '' : ' sin conexión'}`;
   return <header className="tm-top">
     <Drop label="Menú de GaleCore" className="tm-menu" items={menu}><Menu size={18}/></Drop>
     <h1>SPY</h1>{state && <><strong className="tm-price">{num(price)}</strong><b className={tone(change).trim()}>{pct(change)}</b><span className="tm-when"><Status tone={book.quote.tone}>{book.quote.text}</Status></span></>}
@@ -27,7 +27,7 @@ export function TopBar({ state, book, price, change, bars, onBars, full, onFull,
     {setup}
     <div role="group" aria-label="Período" className="tm-range">{RANGES.map(([n, t]) => <button key={n} type="button" aria-pressed={bars === n} onClick={() => onBars(n)}>{t}</button>)}</div>
     <span className="tm-gap"/>
-    <Drop label={`Cuenta: ${link}`} menu="Cuenta" className="tm-account" items={account}><Status tone={!book.paper || book.syncError || !mine ? 'warning' : ready ? 'ok' : 'error'}>{link}</Status>{mine && free != null && <b>{usd(free)} libres</b>}<ChevronDown size={14}/></Drop>
+    <Drop label={`Cuenta: ${link}`} menu="Cuenta" className="tm-account" items={account}>{book.analysisOnly ? link : <Status tone={!book.paper || book.syncError || !mine ? 'warning' : ready ? 'ok' : 'error'}>{link}</Status>}{mine && free != null && <b>{usd(free)} libres</b>}<ChevronDown size={14}/></Drop>
     <button type="button" className="tm-icon" aria-label={full ? 'Salir de pantalla completa' : 'Pantalla completa'} title={full ? 'Salir de pantalla completa' : 'Pantalla completa'} onClick={onFull}>{full ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>
   </header>;
 }

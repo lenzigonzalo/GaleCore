@@ -5,7 +5,7 @@ import type { ChartModel, Drawing } from './chart/model';
 import { makeScale } from './chart/scale';
 import { addDays } from './dates';
 import { priceNow } from './price';
-import { sharedStops, whyThis } from './windows/PlaysWindow';
+import { exceedsExpiry, riskDraft, scenarioLabel, sharedStops } from './windows/PlaysWindow';
 
 const TODAY = '2026-12-29', bars = Array.from({ length: 100 }, (_, i) => ({ t: addDays(TODAY, i - 99), o: 700, h: 710, l: 690, c: 700, v: 1 }));
 const model = { bars, spot: 700, today: TODAY, on: () => false, panes: [], legs: [], horizon: 40, band: () => null } as unknown as ChartModel, s = makeScale(1300, 700, model, { bars: 60, offset: 0, zoom: 1 });
@@ -32,11 +32,40 @@ test('con el mercado cerrado, o sin la vela de hoy, es un cierre y no el último
   expect(priceNow(state({ marketPhase: 'después' }), false, tick(1000), NOW)).toEqual({ value: 700, tone: 'off', text: 'Cierre del 29 dic' }); expect(priceNow(state({ health: [{ name: 'Precio diario de SPY', state: 'stale', asOf: '2026-12-28', note: null }] }), false, null, NOW).text).toBe('Cierre del 28 dic');
 });
 
-test('el porqué de una jugada sale del criterio y de los casos de la API', () => {
-  const a = { stands: ['la que más gana si nada cambia', 'la más barata de ejecutar'], cases: [{ id: 'igual', netUsd: 40 }, { id: 'baja', netUsd: -210 }], risk: { maxLossUsd: 300, maxLossMissing: null }, roundTripPctOfTarget: 22, roundTripUsd: 12, size: { operable: 1, operableWhy: [] }, events: { crossed: [{ name: 'Fed', date: '2027-01-28' }, { name: 'PCE', date: '2027-01-29' }] } } as unknown as SearchAlternative;
-  expect(whyThis(a, [{ id: 'baja', text: 'SPY baja 3.0 %, a 716', movePct: -3, volPoints: 0 }])).toEqual({ chosen: 'La que más gana si nada cambia: +40 USD; la más barata de ejecutar: 12 USD de ida y vuelta', against: 'pierde 210 USD si SPY baja 3,0 %, a 716; ir y volver cuesta el 22 % del objetivo; cruza Fed, el 28 ene, y 1 más' });
+test('el redondeo del buscador no crea una alerta de riesgo', () => {
+  const row = (loss: number | null, netUsd: number) => ({ risk: { maxLossUsd: loss }, cases: [{ netUsd }] } as SearchAlternative);
+  expect(exceedsExpiry(row(475.6, -476))).toBe(false);
+  expect(exceedsExpiry(row(338.2, -361))).toBe(true);
+  expect(exceedsExpiry(row(null, -361))).toBe(false);
 });
+
+test('los supuestos se presentan sin la explicación del servidor', () => {
+  expect(scenarioLabel({ id: 'baja', text: 'pronóstico', movePct: -3.7, volPoints: 5 })).toBe('SPY −3,7 % · IV +5,0 pts');
+});
+test('un escenario sin supuestos no se presenta como movimiento cero', () => {
+  expect(scenarioLabel(undefined)).toBe('Sin supuestos');
+});
+
 test('lo que frena a todas por igual se dice una vez', () => {
   const a = (...operableWhy: string[]) => ({ size: { operable: 0, operableWhy } }) as unknown as SearchAlternative;
   expect(sharedStops([a('Riesgo abierto.', 'Ya hay una posición.'), a('Ya hay una posición.')])).toEqual(['Ya hay una posición.']); expect(sharedStops([a('Ya hay una posición.'), { size: { operable: 1, operableWhy: [] } } as unknown as SearchAlternative])).toEqual([]);
+});
+
+test('el agente recibe observaciones con procedencia y no una tesis prefabricada', () => {
+  const a = { structure: 'long_call', legs: [], dates: {}, events: { crossed: [], missing: [] }, size: {}, risk: {}, cases: [], stands: ['comprar ahora'] } as unknown as SearchAlternative;
+  const macro = { headline: 'se sostiene', decider: { text: 'esperar a la Fed' }, quality: 'parcial',
+    last: { sessions: 1, spy: { name: 'SPY', move: 0, unit: '%', source: 'dxFeed', asOf: '2026-12-28' }, legs: [{ name: 'VIX', move: 8, state: 'viejo' }] } };
+  const draft = riskDraft(a, { missing: [] } as unknown as Parameters<typeof riskDraft>[1], macro as unknown as Parameters<typeof riskDraft>[2]);
+  expect(draft).toContain('SPY 0 % (1 rueda, 2026-12-28, dxFeed)');
+  expect(draft).not.toMatch(/comprar ahora|se sostiene|esperar a la Fed|VIX/);
+});
+
+test('el borrador incluye sólo eventos cruzados, patas y riesgos sin inventar macro', () => {
+  const a = { structure: 'put_credit_spread', legs: [{ side: 'SELL', type: 'P', quantity: 1, strike: 700, multiplier: 100, expiration: '2027-02-05' }],
+    risk: { maxLossUsd: null }, dates: { planned: '2027-01-15' }, events: { crossed: [{ name: 'Empleo', date: '2027-01-08' }], afterExit: [{ name: 'Fed' }], missing: [] },
+    stands: [], cases: [], size: { unverified: [] }, cashUsd: 50, roundTripUsd: 4 } as unknown as SearchAlternative;
+  const draft = riskDraft(a, { missing: [] } as unknown as Parameters<typeof riskDraft>[1], null);
+  expect(draft).toContain('Empleo'); expect(draft).not.toContain('Fed');
+  expect(draft).toContain('pérdida máxima al vencer no calculada'); expect(draft).toContain('Sin lectura macro');
+  expect(draft).toContain('SELL 1 P 700');
 });

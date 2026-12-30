@@ -171,7 +171,7 @@ public static class PositionReview
         double At(double s) => c + legs.Sum(l => l.Units * (l.IsStock ? s : l.Type == "CALL" ? Math.Max(0, s - l.Strike!.Value) : Math.Max(0, l.Strike!.Value - s)));
         double slope = legs.Where(l => l.IsStock || l.Type == "CALL").Sum(l => l.Units); var points = legs.Where(l => !l.IsStock).Select(l => l.Strike!.Value).Append(0).Select(At).ToList();
         ReviewBound B(double gross, double fee, string note) { double net = gross - fee; return new("numero", Math.Round(net, 2), R(net - closeNow), note); }
-        return (slope > 1e-9 ? No("ilimitado", "gana sin tope si SPY sube") : B(points.Max(), entryFee, "si vence en su mejor precio, sin comisión de salida"),
+        return (slope > 1e-9 ? No("ilimitado", "gana sin tope si SPY sube") : B(points.Max(), entryFee + exitFee, "mejor caso al vencimiento con comisiones de entrada y salida estimadas"),
             slope < -1e-9 ? No("ilimitado", "pierde sin tope si SPY sube") : B(points.Min(), entryFee + exitFee, "si vence en su peor precio; incluye la comisión de salida supuesta"));
     }
 

@@ -146,6 +146,13 @@ public static class PaperCosts
     /// comisiones, así que no cambian la comparación; los importes del texto las incluyen.
     /// </summary>
     public static bool StopProtects(double credit, double maxLossUsd) => StopUsd(credit) < Math.Round(maxLossUsd, 2);
+    // MaxRisk se guarda con ida y vuelta estimadas. Comparamos ambos importes sin comisiones.
+    public static bool StopReviewRequired(PaperPosition open)
+    {
+        var p = open.Position;
+        return !StopProtects(p.EntryCredit, p.MaxRisk - 2 * ShadowFillSimulator.OrderCost(p, TradeStructures.Terms));
+    }
+
     public static string? StopProblem(StructureView v) => StopProtects(v.Credit, v.MaxLoss) ? null
         : $"el stop recién dispara al perder {StopUsd(v.Credit) + v.Costs:0} USD y lo máximo que se puede perder son {v.MaxLoss + v.Costs:0} USD, con costos: no protege";
 

@@ -686,6 +686,8 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var b = Book(); var now = Now;
         if (b.Ticket is not { } t || t.Id != ticketId) throw new PracticeException("Esa orden ya no está preparada.");
         if (t.Broker != b.Broker) throw new PracticeException("Cambió el destino: preparala de nuevo.");
+        if (t.Kind == "close" && t.Reason != "MANUAL" && b.Open is { } heldForReview && PaperCosts.StopReviewRequired(heldForReview))
+            throw new PracticeException("El stop no protege. Revisá la posición y prepará el cierre manualmente.");
         if (now > t.ExpiresAt) { Save(b with { Ticket = null }); throw new PracticeException("La orden preparada venció: preparala de nuevo con precios actuales."); }
         if (TradeMarket.Phase(now) != "abierto") throw new PracticeException("El mercado está cerrado.");
         if (b.Pending != null) throw new PracticeException("Hay una orden en curso.");
@@ -849,6 +851,12 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
     private static StructureView Filled(PaperOrder order, double credit) =>
         order.Structure with { Credit = credit, MaxLoss = Math.Round(order.Structure.MaxLoss + (order.Structure.Credit - credit) * 100, 2) };
 
+    private void WarnStop(string run, PaperPosition held, PaperPosition? previous = null)
+    {
+        if (PaperCosts.StopReviewRequired(held) && (previous == null || !PaperCosts.StopReviewRequired(previous)))
+            Log(run, "Ejecución", "stop", "Revisión manual del stop", "Con el precio ejecutado el stop no protege. Revisá la posición antes de preparar un cierre manual.", position: held.Position.PositionId);
+    }
+
     private Task ApplyAsync(string run, PaperOrder order, OrderResult r)
     {
         if (r.State == "partial") Block(run, "parcial", $"Orden {order.Ref}: {r.Message}.", order);
@@ -865,6 +873,7 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
                 var held = new PaperPosition(p, order.Thesis, b.Broker, order.Ref, new(), order.Situations) { EstimatedEntry = r.Estimated ? order : null, Entry = Broker(b).NeedsConfirmation ? entry : null, EntryPrices = OrderPrices.Of(order.Structure), Late = Late(order) };
                 held = PaperExecutions.Apply(held);
                 Save(b with { Pending = null, Open = held, EntryDates = b.EntryDates.Append(TradeMarket.TodayNy(order.SentAt).ToString("yyyy-MM-dd")).TakeLast(60).ToList() });
+                WarnStop(run, held);
                 Log(run, "Ejecución", held.EstimatedEntry != null ? "stop" : "ok", "Posición abierta", $"{Describe(filled)} a {held.Position.EntryCredit:0.00}." + (held.EstimatedEntry != null ? " Es un precio estimado: confirmalo con el de TWS." : ""), position: p.PositionId);
                 Record("ejecutar", held, entry, false, credit);
             }
@@ -954,7 +963,14 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             bool reviewed = r is { Received: true, Live: true } && PaperExecutions.ToReview(p, now).Any(x => x.Order.Ref == reference && x.Due <= now); if (!changed && !reviewed) continue;
             if (reviewed) next = next with { ReviewedAt = now };
             var done = PaperExecutions.Apply(closing ? p with { Exit = next } : p with { Entry = next });
-            Save(b.Open?.Position.PositionId == id ? b with { Open = done } : b with { Closed = b.Closed.Select(c => c.Position.PositionId == id ? done : c).ToList() });
+            if (b.Open?.Position.PositionId == id)
+            {
+                // Cambió el resultado del borrador. No se cancela ninguna orden enviada.
+                bool invalidate = done.Position.EntryCredit != p.Position.EntryCredit && PaperCosts.StopReviewRequired(done) && b.Ticket?.Kind == "close";
+                Save(b with { Open = done, Ticket = invalidate ? null : b.Ticket });
+                WarnStop(run, done, p);
+            }
+            else Save(b with { Closed = b.Closed.Select(c => c.Position.PositionId == id ? done : c).ToList() });
             if (!changed) continue;
             Record("costos", done, next, closing);
             if (!closing && done.Position.EntryCredit < p.Position.EntryCredit - 0.005 && done.Position.EntryCredit < next.LimitCredit - 0.005) Log(run, "Ejecución", "stop", "IBKR corrigió la entrada a un precio peor que el límite", $"Orden {reference}: {done.Position.EntryCredit:0.00}, con límite {next.LimitCredit:0.00}. Revisala en TWS.", position: id);
@@ -1088,7 +1104,13 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         var marks = open.Marks.Count == 0 || now - open.Marks[^1].At >= TimeSpan.FromMinutes(30) || manual ? open.Marks.Append(new PaperMark(now, pnl, chain.SpotIsClose ? null : spot)).TakeLast(MaxMarks).ToList() : open.Marks;
         var alerts = PaperAccount.Alerts(p, chain.Rows, spot, TradeMarket.TodayNy(now));
         if (chain.SpotIsClose) alerts.Add(new("spy_sin_cotizacion", "media", $"SPY no cotiza: el riesgo de asignación se mira con el último cierre, {spot:0.00}."));
-        DateTime? oldest = stamps.All(t => t != null) ? stamps.Min() : null; var exits = ExitsFor(p.EntryCredit, exitDte); var reason = ShadowFillSimulator.EvaluateExits(valued, exits, value, dte); var stop = open.Stop; (string Title, string Detail)? said = null;
+        DateTime? oldest = stamps.All(t => t != null) ? stamps.Min() : null; var exits = ExitsFor(p.EntryCredit, exitDte);
+        // Un objetivo exige precios vigentes. La fecha y el control preventivo del stop son independientes.
+        if (!PaperLimits.Fresh(chain.AsOf, Now) || PaperCosts.OldLegs(p.Legs.Select(l => (l.Type, l.Strike)), chain.Rows, Now) != null)
+            exits = exits with { TakeProfit = null };
+        bool reviewStop = PaperCosts.StopReviewRequired(open);
+        if (reviewStop) exits = exits with { StopLoss = null };
+        var reason = ShadowFillSimulator.EvaluateExits(valued, exits, value, dte); var stop = open.Stop; (string Title, string Detail)? said = null;
         if (reason != "STOP_LOSS")
         {
             if (stop is { ConfirmedAt: null }) said = ("La pérdida límite no se confirmó", $"La segunda lectura da {pnl:+0.00;−0.00} USD. Fue un precio momentáneo o se recuperó.");
@@ -1116,6 +1138,8 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
             if (manual || marks.Count != open.Marks.Count) Log(run, "Seguimiento", "ok", $"Sigue abierta: {pnl:+0.00;−0.00} USD", $"{spyNow}, faltan {dte} días. Ninguna regla de salida se cumplió.", position: p.PositionId);
             return;
         }
+        // La fecha y los riesgos se siguen mostrando. Sólo el trader puede preparar un cierre.
+        if (reviewStop) return;
         if (onlyWatch) { if (marks.Count != open.Marks.Count) Log(run, "Seguimiento", "stop", "Corresponde cerrar y hay un cierre sin confirmar", $"{ExitName(reason)} No se manda otro: primero hay que saber qué pasó con ése.", position: p.PositionId); return; }
         // Sin la posición confirmada en la cuenta no se prepara un cierre: podría abrir una al revés.
         if (!account.Ok) { if (manual || marks.Count != open.Marks.Count) Log(run, "Seguimiento", "stop", "Corresponde cerrar y no se puede", $"{ExitName(reason)} {account.Detail}", position: p.PositionId); return; }
@@ -1132,7 +1156,9 @@ public class PaperCycle(TradeStateService states, TradeMarket market, TradeFiles
         string run = NewRun();
         var p = TradeStructures.Open(Filled(order, credit), open.Position.EntryAt, "paper:" + b.Broker) with { PositionId = open.Position.PositionId, CurrentDte = open.Position.CurrentDte, UnrealizedPnl = null };
         Log(run, "Ejecución", "ok", "Precio de entrada confirmado por el trader", $"De {open.Position.EntryCredit:0.00} estimado a {credit:0.00}.", position: p.PositionId);
-        Save(b with { Open = open with { Position = p, EstimatedEntry = null }, Ticket = null });
+        var corrected = open with { Position = p, EstimatedEntry = null };
+        Save(b with { Open = corrected, Ticket = null });
+        WarnStop(run, corrected, open);
         if (credit < order.Structure.Credit - 0.005) Block(run, "orden_alterada", $"Orden {order.Ref}: se ejecutó a {credit:0.00}, peor que el límite confirmado de {order.Structure.Credit:0.00}.");
         return Task.CompletedTask;
     }, ct);

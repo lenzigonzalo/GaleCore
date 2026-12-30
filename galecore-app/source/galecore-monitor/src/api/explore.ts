@@ -15,6 +15,7 @@ type DatedEvent = Omit<TradeEvent, 'days'> & { note?: string | null };
 export interface EventSplit { passed: DatedEvent[]; crossed: DatedEvent[]; afterExit: DatedEvent[]; missing: string[] }
 export interface Variant { kind: string; text: string; legs: FullLeg[]; cashChangeUsd: number | null; riskChangeUsd: number | null; costChangeUsd: number | null; fits: boolean | null; limit: string | null; missing: string | null }
 export interface SearchAlternative {
+  netEntryUsd?: number | null; estimatedMarginUsd?: number | null; popPct?: number | null;
   id: string; structure: string; stands: string[]; best?: string | null; contracts: number; legs: FullLeg[]; cashUsd: number; maxGainUsd: number | null; breakevens: number[]; roundTripUsd: number; roundTripPctOfTarget: number | null; target: Rule | null; stop: Rule | null;
   risk: { maxLossUsd: number | null; maxLossMissing: string | null; buyingPower: { kind: string; usd: number | null; note: string }; notionalUsd: number; stress: { netUsd: number; wideNetUsd: number; movePct: number; volPoints: number } | null };
   size: { lossPerContractUsd: number | null; byRisk: number; binding: string | null; operable: number; operableWhy: string[]; unverified: string[] };

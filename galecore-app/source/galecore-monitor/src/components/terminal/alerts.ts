@@ -12,9 +12,9 @@ export const needsRecovery = ({ book, account }: Paper) => !!book.pending || !!b
 const PENDING: Record<string, string> = { working: 'esperando ejecución en IBKR', sending: 'enviándose', received: 'recibida, esperando a IBKR', partial: 'ejecutada en parte', unknown: 'sin confirmar' };
 
 /** Todo lo que hay que saber antes de tocar algo, de lo más grave a lo menos. Lo que bloquea nunca queda sólo adentro de una ventana. */
-export function alertsOf(b: Pick<Book, 'state' | 'stateError' | 'paper' | 'error' | 'syncError' | 'blind' | 'broker' | 'name' | 'info' | 'infoError'>): Alert[] {
+export function alertsOf(b: Pick<Book, 'state' | 'stateError' | 'paper' | 'error' | 'syncError' | 'blind' | 'broker' | 'name' | 'info' | 'infoError'> & { analysisOnly?: boolean }): Alert[] {
   const { paper, state } = b, out: Alert[] = [], add = (a: Alert) => { out.push(a); };
-  if (!paper) add({ id: 'sin-libro', tone: b.syncError ? 'error' : 'info', title: b.syncError ? 'Sin el libro de Paper: se puede mirar, no preparar órdenes.' : 'Leyendo el libro de Paper.', text: b.syncError, retry: b.syncError ? 'libro' : undefined });
+  if (!paper && !b.analysisOnly) add({ id: 'sin-libro', tone: b.syncError ? 'error' : 'info', title: b.syncError ? 'Sin el libro de Paper: se puede mirar, no preparar órdenes.' : 'Leyendo el libro de Paper.', text: b.syncError, retry: b.syncError ? 'libro' : undefined });
   if (paper?.access && !paper.access.mine) add({ id: 'ajena', tone: 'warning', title: 'La cuenta Paper conectada no es tuya: sólo lectura.', text: paper.access.text ?? undefined });
   if (paper && b.blind) add({ id: 'corte', tone: 'error', title: `${b.name} no está conectado y ${paper.book.open ? 'hay una posición abierta' : 'hay una orden enviada'}.`, text: `${sinceText(b.broker)} Sin conciliación ni cierre desde GaleCore.${b.broker?.detail ? ` Estado: ${b.broker.detail.replace(/\.$/, '')}.` : ''}` });
   if (b.error) add({ id: 'fallo', tone: 'error', title: b.error, close: true });

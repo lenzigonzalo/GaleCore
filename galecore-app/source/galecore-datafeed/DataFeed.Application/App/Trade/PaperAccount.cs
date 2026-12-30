@@ -61,7 +61,10 @@ public record PaperTicketState(bool CanConfirm, string? Blocked, bool Expired)
 /// La posición para mostrar: <see cref="RiskUsd"/> incluye costos, igual que el control de riesgo. El resultado sale de precios de mercado leídos
 /// por GaleCore, no del bróker; lo que el bróker confirma es que la posición existe (<see cref="AccountCheck"/>).
 /// </summary>
-public record PaperOpenState(double RiskUsd, string PriceSource, int? ValuedAgeSeconds, bool ValuationStale, bool CanClose, string? CloseBlocked);
+public record PaperOpenState(double RiskUsd, string PriceSource, int? ValuedAgeSeconds, bool ValuationStale, bool CanClose, string? CloseBlocked)
+{
+    public bool StopReviewRequired { get; init; }
+}
 
 public record PaperCan(bool Can, string? Why);
 
@@ -210,6 +213,8 @@ public static class PaperAccount
         bool expired = now >= t.ExpiresAt;
         string? blocked = expired ? "Venció: preparala de nuevo con precios actuales." : phase != "abierto" ? "El mercado está cerrado." : b.Pending != null ? "Hay una orden en curso."
             : !broker.Ready ? $"{broker.Name}: {broker.Detail}." : !account.Ok ? account.Detail : !t.Allowed ? "Un control no pasa." : null;
+        if (t.Kind == "close" && t.Reason != "MANUAL" && b.Open is { } current && PaperCosts.StopReviewRequired(current))
+            blocked = "El stop no protege. Revisá la posición y prepará el cierre manualmente.";
         string? over = t.Kind == "close" && b.Open is { } held ? OverWidth(held.Position, -t.Structure.Credit) : null;
         bool old = t.Kind == "close" && PaperCosts.PreparedOld(t.Structure);
         string? stale = !old ? null : t.Structure.QuotedAt is DateTime q ? $"El precio de alguna pata tenía {(t.Structure.ReadAt!.Value - q).TotalSeconds:0} segundos al preparar el cierre: el mercado puede estar en otro lado." : "Alguna pata no informa la hora de su precio: el mercado puede estar en otro lado.";
@@ -256,6 +261,7 @@ public static class PaperAccount
     {
         int? age = o.Position.LastValuedAt is DateTime v ? (int)(now - v).TotalSeconds : null;
         string? blocked = phase != "abierto" ? "El mercado está cerrado." : b.Pending != null ? "Hay una orden en curso." : !broker.Ready ? $"{broker.Name}: {broker.Detail}." : !account.Ok ? account.Detail : o.Position.ValuationProblems?.FirstOrDefault() is { } p ? $"Sin precio para cerrar: {p}." : noPrices;
-        return new(o.Position.MaxRisk, "Precios de mercado leídos por GaleCore", age, age is not int a || a > ValuationLife.TotalSeconds, blocked == null, blocked);
+        return new(o.Position.MaxRisk, "Precios de mercado leídos por GaleCore", age, age is not int a || a > ValuationLife.TotalSeconds, blocked == null, blocked)
+        { StopReviewRequired = PaperCosts.StopReviewRequired(o) };
     }
 }

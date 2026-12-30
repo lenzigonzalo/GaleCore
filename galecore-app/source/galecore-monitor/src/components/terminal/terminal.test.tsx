@@ -36,7 +36,7 @@ afterEach(() => { jest.restoreAllMocks(); });
 const start = async () => { const r = render(<Trade subscribeSymbol={none} unsubscribeSymbol={none}/>); await screen.findByText('738,00'); return r; };
 
 test('abre con el gráfico, sin nada armado y sin ofrecer órdenes', async () => {
-  await start(); expect(screen.getByRole('img', { name: /Flechas para mover el cursor/ })).toBeTruthy(); expect(screen.queryByRole('button', { name: /Preparar orden|Enviar/ })).toBeNull();
+  await start(); expect(screen.getByRole('img', { name: /Flechas para mover el cursor/ })).toBeTruthy(); expect(screen.queryByRole('button', { name: /Revisar orden|Enviar/ })).toBeNull();
 });
 
 const sleep = (ms: number) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
@@ -56,12 +56,12 @@ test('armada: los números son los de la API, con comisiones, y la salida no cae
 
 test('una pata suelta muestra la pérdida que da la API y no se puede enviar', async () => {
   structure.mockResolvedValue(view({ structure: 'custom', credit: 10.47, maxLoss: 72953, maxGain: 1047, costs: 1.32 })); idea([['SELL', 'P', 738]]); await start(); const b = await bar();
-  await waitFor(() => expect(b.textContent).toContain('−72.954')); expect(b.textContent).toContain('tope 500'); expect(btn(b, 'Enviar').disabled).toBe(true);
+  await waitFor(() => expect(b.textContent).toContain('−72.954')); expect(b.textContent).toContain('tope 500'); expect(btn(b, 'Revisar orden').disabled).toBe(true);
 });
 
 test('lo que el stop no protege se dice en la barra y no se puede enviar', async () => {
   structure.mockResolvedValue(view({ cost: { ...view().cost, stopProblem: 'el stop queda más lejos que la pérdida máxima' } })); idea(); await start(); const b = await bar();
-  expect(await within(b).findByText('No se puede abrir: el stop queda más lejos que la pérdida máxima.')).toBeTruthy(); expect(btn(b, 'Enviar').disabled).toBe(true);
+  expect(await within(b).findByText('No se puede abrir: el stop queda más lejos que la pérdida máxima.')).toBeTruthy(); expect(btn(b, 'Revisar orden').disabled).toBe(true);
 });
 
 test('− y + cambian el precio y la cuenta se vuelve a pedir a la API', async () => {
@@ -71,9 +71,9 @@ test('− y + cambian el precio y la cuenta se vuelve a pedir a la API', async (
 
 test('enviar prepara sin tesis, confirma en la misma barra, y un doble clic no envía', async () => {
   const prepare = jest.spyOn(api.paperApi, 'prepare').mockImplementation(async () => { book = paper({ ticket }, { ticketState: open }); return book; });
-  idea(); await start(); const send = await ready(await bar(), 'Enviar'); fireEvent.click(send); fireEvent.click(send);
+  idea(); await start(); const send = await ready(await bar(), 'Revisar orden'); fireEvent.click(send); fireEvent.click(send);
   const c = await region('Confirmar orden'); expect(prepare).toHaveBeenCalledTimes(1); expect(Object.keys(prepare.mock.calls[0][0])).not.toEqual(expect.arrayContaining(['summary', 'invalidIf']));
-  expect(c.textContent).toMatch(/Vender 1 iron condor · 1,40 crédito · riesgo 365 · .* · IBKR Paper/);
+  expect(c.textContent).toMatch(/Vender 1 · crédito 1,40 · riesgo 365 USD · IBKR Paper/);
   const go = btn(c, 'Enviar a 1,40'); expect(go.disabled).toBe(true); fireEvent.click(go); expect(confirm).not.toHaveBeenCalled();
   await sleep(GUARD_MS + 50); fireEvent.click(btn(c, 'Enviar a 1,40')); expect(confirm).toHaveBeenCalledWith('t1', { width: false, stale: false });
 });
@@ -90,6 +90,31 @@ test('si cambia el precio de la orden preparada hay que confirmar otra vez', asy
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); }); await waitFor(() => expect(within(c).queryByRole('button', { name: 'Enviar a 1,35' })).toBeTruthy(), { timeout: 12_000 });
   expect(btn(c, 'Enviar a 1,35').disabled).toBe(true); fireEvent.click(btn(c, 'Enviar a 1,35')); expect(confirm).not.toHaveBeenCalled();
 }, 20_000);
+
+test('stop fuera de riesgo exige revisión y deja disponible el cierre manual', async () => {
+  book = paper({ open: held }, { openState: { ...info, stopReviewRequired: true } });
+  await start();
+  const p = await region('Posición abierta');
+  expect(within(p).getByRole('alert').textContent).toContain('El stop no protege');
+  expect(within(p).getByText('Revisar')).toBeTruthy();
+  expect(btn(p, 'Preparar cierre').disabled).toBe(false);
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+test('sin almacén configurado queda la terminal de análisis sin órdenes', async () => {
+  idea();
+  jest.spyOn(api.paperApi, 'get').mockRejectedValue({ response: { status: 503, data: { code: 'trade_store_unconfigured' } } });
+  await start();
+  expect(await screen.findByText('Solo análisis')).toBeTruthy();
+  const b = await bar();
+  expect(within(b).getByText('Ver resultado')).toBeTruthy();
+  expect(screen.queryByText('Revisar orden')).toBeNull();
+  expect(screen.queryByText('Libro')).toBeNull();
+  expect(screen.queryByText('Leyendo el libro de Paper.')).toBeNull();
+  expect(screen.getByText('Jugadas')).toBeTruthy();
+  expect(screen.getByRole('img', { name: /Flechas para mover el cursor/ })).toBeTruthy();
+  expect(confirm).not.toHaveBeenCalled();
+});
 
 test('con precio viejo se dice y se acepta aparte', async () => {
   book = paper({ open: held, ticket: closeTicket }, { openState: info, ticketState: { ...open, needsStaleOk: true, warning: 'Hay patas con precio viejo.', closeResultUsd: -31 } }); await start(); const c = await region('Confirmar cierre');
@@ -112,8 +137,8 @@ test('parcial: se dice y manda a TWS, sin reenviar ni cancelar', async () => {
 
 test('cerrar pide confirmación en la barra y un doble clic no cierra', async () => {
   const close = jest.spyOn(api.paperApi, 'close').mockImplementation(async () => { book = paper({ open: held, ticket: closeTicket }, { openState: info, ticketState: { ...open, closeResultUsd: -31 } }); return book; });
-  book = paper({ open: held }, { openState: info }); await start(); const k = await ready(await region('Posición abierta'), 'Cerrar'); fireEvent.click(k, { detail: 1 }); fireEvent.click(k, { detail: 2 });
-  const c = await region('Confirmar cierre'); expect(close).toHaveBeenCalledTimes(1); expect(c.textContent).toContain('Comprar a 1,71 · resultado −31'); fireEvent.click(btn(c, 'Cerrar a 1,71')); expect(confirm).not.toHaveBeenCalled();
+  book = paper({ open: held }, { openState: info }); await start(); const k = await ready(await region('Posición abierta'), 'Preparar cierre'); fireEvent.click(k, { detail: 1 }); fireEvent.click(k, { detail: 2 });
+  const c = await region('Confirmar cierre'); expect(close).toHaveBeenCalledTimes(1); expect(c.textContent).toContain('Comprar para cerrar · resultado estimado −31 USD'); fireEvent.click(btn(c, 'Cerrar a 1,71')); expect(confirm).not.toHaveBeenCalled();
   await sleep(GUARD_MS + 50); fireEvent.click(btn(c, 'Cerrar a 1,71')); expect(confirm).toHaveBeenCalledWith('c1', { width: false, stale: false });
 });
 
@@ -121,7 +146,7 @@ test('al ejecutarse dice «Vendida» y queda la posición; al cerrarse, «Cerrad
   confirm.mockImplementation(async () => { book = paper({ open: held }, { openState: info }); return book; }); book = paper({ ticket }, { ticketState: open }); await start(); const c = await region('Confirmar orden'); await sleep(GUARD_MS + 50); fireEvent.click(btn(c, 'Enviar a 1,40'));
   expect((await region('Orden ejecutada')).textContent).toContain('✓ Vendida a 1,40'); const p = await screen.findByRole('region', { name: 'Posición abierta' }, { timeout: 6000 }); expect(p.textContent).toContain('Falta al objetivo');
   const done = { ...held, position: { ...held.position, status: 'CLOSED', exitAt: new Date().toISOString(), realizedPnl: -31 } };
-  jest.spyOn(api.paperApi, 'close').mockImplementation(async () => { book = paper({ closed: [done] }); return book; }); fireEvent.click(btn(p, 'Cerrar')); expect((await region('Posición cerrada')).textContent).toContain('✓ Cerrada · −31 USD');
+  jest.spyOn(api.paperApi, 'close').mockImplementation(async () => { book = paper({ closed: [done] }); return book; }); fireEvent.click(btn(p, 'Preparar cierre')); expect((await region('Posición cerrada')).textContent).toContain('✓ Cerrada · −31 USD');
 }, 20_000);
 
 test('Detalle está plegado y se recuerda', async () => {
@@ -130,7 +155,7 @@ test('Detalle está plegado y se recuerda', async () => {
 
 test('con IBKR cortado la posición se ve, se avisa y no se puede cerrar', async () => {
   book = paper({ open: held }, { brokers: [{ id: 'ibkr-paper', name: 'IBKR Paper', ready: false, detail: '', lastReadyAt: null }], openState: { ...info, valuationStale: true, canClose: false, closeBlocked: 'IBKR no contesta.' } });
-  await start(); expect(screen.getByText('IBKR Paper no está conectado y hay una posición abierta.')).toBeTruthy(); const p = await region('Posición abierta'); expect(btn(p, 'Cerrar').disabled).toBe(true); expect(within(p).getByText('IBKR no contesta.')).toBeTruthy(); expect(p.textContent).toContain('Resultado sin actualizar');
+  await start(); expect(screen.getByText('IBKR Paper no está conectado y hay una posición abierta.')).toBeTruthy(); const p = await region('Posición abierta'); expect(btn(p, 'Preparar cierre').disabled).toBe(true); expect(within(p).getByText('IBKR no contesta.')).toBeTruthy(); expect(p.textContent).toContain('Resultado sin actualizar');
 });
 
 test('la barra de una idea no muestra los números de la posición, ni al revés', async () => {
@@ -140,7 +165,7 @@ test('la barra de una idea no muestra los números de la posición, ni al revés
 
 test('si la cuenta Paper es de otra persona no se ve nada suyo ni se puede enviar', async () => {
   const text = 'La cuenta la conectó otra persona.'; book = paper({ open: held }, { access: { mine: false, text }, readOnly: text }); idea(); await start(); expect(screen.getByText('La cuenta Paper conectada no es tuya: sólo lectura.')).toBeTruthy(); const b = await bar();
-  await waitFor(() => expect(b.textContent).toContain('−365')); expect(btn(b, 'Enviar').disabled).toBe(true); expect(screen.queryByRole('region', { name: 'Posición abierta' })).toBeNull(); fireEvent.keyDown(document, { key: 'l' }); expect((await win('Libro')).textContent).toBe(`Libro${'IBKR Paper'}${text}`);
+  await waitFor(() => expect(b.textContent).toContain('−365')); expect(btn(b, 'Revisar orden').disabled).toBe(true); expect(screen.queryByRole('region', { name: 'Posición abierta' })).toBeNull(); fireEvent.keyDown(document, { key: 'l' }); expect((await win('Libro')).textContent).toBe(`Libro${'IBKR Paper'}${text}`);
 });
 
 test('tocar el bid en la cadena suma la pata a la barra', async () => {
@@ -149,8 +174,21 @@ test('tocar el bid en la cadena suma la pata a la barra', async () => {
 
 test('tocar una jugada la pone en el gráfico y no prepara nada', async () => {
   const prepare = jest.spyOn(api.paperApi, 'prepare').mockImplementation(never), legs = LEGS.map(([side, type, strike]) => ({ side, type: type === 'P' ? 'PUT' : 'CALL', strike, quantity: 1, multiplier: 100, expiration: EXP }));
-  (exploreApi.search as jest.Mock).mockResolvedValueOnce({ quality: 'completa', dataAt: new Date().toISOString(), summary: '', compareOn: null, cases: [], looked: 1, discards: [], missing: [], assumptions: [], wait: null, pass: null, proposal: null, trace: { id: 't' }, alternatives: [{ id: '1', structure: 'iron_condor', stands: [], contracts: 1, legs, cashUsd: 140, maxGainUsd: 135, breakevens: [], roundTripUsd: 25, risk: { maxLossUsd: 365, maxLossMissing: null }, size: { operable: 1, operableWhy: [] }, cases: [{ id: 'igual', netUsd: 40 }], events: { passed: [], crossed: [], afterExit: [], missing: [] }, variants: [] }] });
-  await start(); fireEvent.keyDown(document, { key: 'j' }); const w = await win('Jugadas'); fireEvent.click(await within(w).findByRole('button', { name: /Iron condor/ })); expect((await bar()).textContent).toContain('Iron condor'); expect(prepare).not.toHaveBeenCalled();
+  (exploreApi.search as jest.Mock).mockResolvedValueOnce({ quality: 'completa', dataAt: new Date().toISOString(), summary: '', compareOn: null, cases: [], looked: 1, discards: [], missing: [], assumptions: [], wait: { reviewOn: '2027-01-08', reviewIf: 'Sale Empleo.' }, pass: { resultUsd: 0, text: 'Quedarse en efectivo.' }, proposal: null, trace: { id: 't' }, alternatives: [{ id: '1', structure: 'iron_condor', stands: [], contracts: 1, legs, cashUsd: 140, maxGainUsd: 135, breakevens: [], roundTripUsd: 25, risk: { maxLossUsd: 365, maxLossMissing: null }, size: { operable: 1, operableWhy: [] }, cases: [{ id: 'igual', netUsd: 40 }], events: { passed: [], crossed: [], afterExit: [], missing: [] }, variants: [] }] });
+  const ask = jest.fn();
+  render(<Trade subscribeSymbol={none} unsubscribeSymbol={none} onAskChat={ask}/>);
+  await screen.findByText('738,00');
+  fireEvent.keyDown(document, { key: 'j' });
+  const w = await win('Jugadas');
+  fireEvent.click(await within(w).findByRole('button', { name: /Detalle de Iron condor/ }));
+  expect(ask).not.toHaveBeenCalled();
+  fireEvent.click(within(w).getByText('Consultar a GaleCore-AI'));
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(ask.mock.calls[0][1]).toContain('pérdida máxima al vencer 365');
+  expect(ask.mock.calls[0][1]).not.toMatch(/Sale Empleo|Quedarse en efectivo/);
+  expect(within(w).queryByText(/Revisar el 8 ene/)).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Idea al frente' })).toBeNull();
+  fireEvent.click(await within(w).findByRole('button', { name: /^Iron condor/ })); expect((await bar()).textContent).toContain('Iron condor'); expect(prepare).not.toHaveBeenCalled();
 });
 
 test('un set up propio cambia el plazo y vuelve al recargar', async () => {
@@ -185,10 +223,10 @@ test('un cierre preparado se ve aunque la posición estuviera oculta, y Escape n
 test('con la cadena cargando se puede armar y enviar, y una pata con precio viejo lo dice', async () => {
   const live = rows.map(r => ({ ...r, streamer: `.${r.type}${r.strike}` })), subscribe = jest.fn(), release = jest.fn();
   jest.spyOn(api.liveSource, 'chain').mockImplementation(async e => ({ expiry: e, spot: 738, asOf: new Date().toISOString(), rows: live, notes: [], loading: true }) as never);
-  idea(); const r = render(<Trade subscribeSymbol={subscribe} unsubscribeSymbol={release}/>); await screen.findByText('738,00'); const b = await bar(); await ready(b, 'Enviar');
+  idea(); const r = render(<Trade subscribeSymbol={subscribe} unsubscribeSymbol={release}/>); await screen.findByText('738,00'); const b = await bar(); await ready(b, 'Revisar orden');
   expect(subscribe.mock.calls.map(c => c[0])).toEqual(expect.arrayContaining(['.P710', '.P705', '.C765', '.C770']));
   const old = Date.now() - 600_000; act(() => { ['.P710', '.P705', '.C765', '.C770'].forEach((s, i) => useMarketStore.getState().updateQuote(s, { bidPrice: i % 2 ? 0.4 : 1.1, askPrice: i % 2 ? 0.5 : 1.2, bidTime: i ? Date.now() : old, askTime: 0 })); });
-  await waitFor(() => expect(b.textContent).toMatch(/1,40 de las \d\d:\d\d/)); expect(btn(b, 'Enviar').disabled).toBe(false); r.unmount(); expect(release).toHaveBeenCalledWith('.P710');
+  await waitFor(() => expect(b.textContent).toMatch(/1,40 de las \d\d:\d\d/)); expect(btn(b, 'Revisar orden').disabled).toBe(false); r.unmount(); expect(release).toHaveBeenCalledWith('.P710');
 });
 
 test('un dibujo se borra solo y se deshace con Ctrl+Z', async () => {

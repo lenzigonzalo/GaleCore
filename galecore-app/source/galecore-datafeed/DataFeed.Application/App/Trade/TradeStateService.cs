@@ -53,7 +53,7 @@ public class TradeStateService(TradeMarket market, TradeFiles files, ILogger<Tra
     private static double Spot(Dictionary<string, List<DailyBar>> bars) =>
         bars.TryGetValue(TradeUniverse.Spy, out var spy) && spy.Count > 0 ? spy[^1].Close : throw new InvalidOperationException("No hay precios diarios de SPY.");
 
-    private Task<List<ExpirySummary>>? _terming;
+    private (double Spot, Task<List<ExpirySummary>>? Read) _terming;
     private (DateOnly Day, DateTime At, Task<(List<TradeEvent> Events, List<string> Missing)>? Read) _calendar;
     internal TimeSpan ScreenWait { get; init; } = TimeSpan.FromMilliseconds(500);
 
@@ -78,7 +78,9 @@ public class TradeStateService(TradeMarket market, TradeFiles files, ILogger<Tra
         var (bars, barsAt, notes) = await market.QuickBarsAsync(ct);
         var spot = Spot(bars);
         var chaining = market.ScreenChainAsync(spot, null, CancellationToken.None);
-        var terming = _terming is { IsCompleted: false } running ? running : _terming = market.TermAsync(spot, CancellationToken.None);
+        var (termSpot, terming) = _terming;
+        if (termSpot != spot || terming is not { IsCompleted: false })
+            _terming = (spot, terming = market.TermAsync(spot, CancellationToken.None));
         var eventing = CalendarAsync();
         await Task.WhenAny(Task.WhenAll(chaining, terming, eventing), Task.Delay(ScreenWait, ct));
         var state = Compose(now, bars, barsAt, notes, DateTime.UtcNow - barsAt > TimeSpan.FromMinutes(1), chaining, terming, eventing);

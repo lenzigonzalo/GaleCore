@@ -62,6 +62,71 @@ public sealed class TradePaperLimitTests : IDisposable
         await c.ConfirmAsync(t.Id, default); b.Held = new() { new(Exp, "P", 700, s), new(Exp, "P", 695, -s) }; b.Next = new("working", null, null, null) { Received = true };
     }
 
+    [Fact]
+    public async Task Corregir_el_credito_estimado_revisa_el_stop_y_retira_el_borrador()
+    {
+        var (c, b, m, k, _) = New();
+        m.Short = (5.60, 5.62); m.Long = (3.08, 3.10);
+        await Prepare(c, 2.49);
+        b.Next = new("filled", 2.49, null, null) { Received = true, Estimated = true };
+        await c.ConfirmAsync((await Ticket(c)).Id, default);
+        b.Held = new() { new(Exp, "P", 700, -1), new(Exp, "P", 695, 1) };
+        m.Short = (3.40, 3.50);
+        k.At = Start.AddMinutes(5);
+        await c.RunAsync(false, null, default);
+        Assert.Equal("TAKE_PROFIT", (await Ticket(c)).Reason);
+        await c.EntryPriceAsync(2.51, default);
+        var view = await c.ViewAsync(default);
+        Assert.True(view.OpenState!.StopReviewRequired);
+        Assert.Null(view.Book.Ticket);
+        Assert.Single(view.Events, e => e.Title == "Revisión manual del stop");
+        Assert.Single(b.Sent);
+    }
+
+    [Theory]
+    [InlineData(2.49, false)]
+    [InlineData(2.50, true)]
+    [InlineData(2.51, true)]
+    public async Task El_stop_se_revisa_con_el_credito_ejecutado(double fill, bool review)
+    {
+        var (c, b, m, k, _) = New();
+        m.Short = (5.60, 5.62); m.Long = (3.08, 3.10);
+        await Prepare(c, 2.49);
+        b.Next = new("filled", fill, null, null) { Received = true };
+        await c.ConfirmAsync((await Ticket(c)).Id, default);
+        b.Held = new() { new(Exp, "P", 700, -1), new(Exp, "P", 695, 1) };
+        Assert.Equal(review, (await c.ViewAsync(default)).OpenState!.StopReviewRequired);
+        if (!review) return;
+
+        m.Short = (3.40, 3.50);
+        k.At = Start.AddMinutes(5);
+        await c.RunAsync(false, null, default);
+        Assert.Null((await Book(c)).Ticket);
+        await c.CloseNowAsync((await Book(c)).Open!.Position.PositionId, default);
+        Assert.Equal("MANUAL", (await Ticket(c)).Reason);
+        Assert.Single(b.Sent);
+    }
+
+    [Theory]
+    [InlineData(91, 0, false)]
+    [InlineData(5, 91, false)]
+    [InlineData(5, 0, true)]
+    public async Task Objetivo_espera_precios_vigentes_y_se_recupera(double legAge, double age, bool noTime)
+    {
+        var (c, b, m, k, _) = New();
+        await Opened(c, b);
+        m.Short = (3.40, 3.50);
+        m.LongAge = legAge; m.Age = age; m.NoTime = noTime;
+        k.At = Start.AddMinutes(5);
+        await c.RunAsync(false, null, default);
+        Assert.Null((await Book(c)).Ticket);
+        m.LongAge = 5; m.Age = 0; m.NoTime = false;
+        k.At = k.At.AddMinutes(5);
+        await c.RunAsync(false, null, default);
+        Assert.Equal("TAKE_PROFIT", (await Ticket(c)).Reason);
+        Assert.Single(b.Sent);
+    }
+
     // ── Decisiones del owner, 29/12/2026 ──
 
     /// <summary>Tastytrade no manda la hora de las opciones: vale la de recepción, con el mismo máximo de 90 s, y se dice. Sin ninguna de las dos no se abre.</summary>

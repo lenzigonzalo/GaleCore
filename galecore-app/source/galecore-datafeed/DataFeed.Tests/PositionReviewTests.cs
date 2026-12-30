@@ -100,12 +100,21 @@ public class PositionReviewTests
     }
 
     [Fact]
+    public void Proyeccion_del_condor_descuenta_ida_y_vuelta()
+    {
+        var (best, worst) = PositionReview.Bounds(ReviewCases.Condor, 145, 2.64, 2.64, -31.28);
+        Assert.Equal(139.72, best.TotalUsd);
+        Assert.Equal(171, best.FromNowUsd);
+        Assert.Equal(-329, worst.FromNowUsd);
+    }
+
+    [Fact]
     public void Risk_IsMeasuredAgainstClosingNow()
     {
         var r = Build(ReviewCases.Position(ReviewCases.Condor, 162), ReviewCases.Photo()).Risk;
         // Cerrar: −4,10 +3,54 −3,55 +2,37 = −1,74 por acción. 162 − 174 − 2,663238 − 2,60.
         Assert.Equal(-17.26, r.CloseNowNetUsd); Assert.Equal(10, r.CrossUsd); Assert.Equal(-7.26, r.MidNetUsd);
-        Assert.Equal(("numero", 159.34, 176.60), (r.BestAtExpiration.Limit, r.BestAtExpiration.TotalUsd!.Value, r.BestAtExpiration.FromNowUsd!.Value));
+        Assert.Equal(("numero", 156.74, 174.00), (r.BestAtExpiration.Limit, r.BestAtExpiration.TotalUsd!.Value, r.BestAtExpiration.FromNowUsd!.Value));
         Assert.Equal((-343.26, -326.00), (r.WorstAtExpiration.TotalUsd!.Value, r.WorstAtExpiration.FromNowUsd!.Value));
     }
 
@@ -114,7 +123,7 @@ public class PositionReviewTests
     {
         var photo = ReviewCases.Photo(); var quotes = photo.Quotes.ToList(); quotes[1] = new(null, 3.6);
         var v = Build(ReviewCases.Position(ReviewCases.Condor, 162), photo with { Quotes = quotes });
-        Assert.Equal("parcial", v.NowQuality.State); Assert.Contains(v.NowQuality.Missing, m => m.Contains("700P")); Assert.Null(v.Risk.CloseNowNetUsd); Assert.Null(v.Risk.BestAtExpiration.FromNowUsd); Assert.Equal(159.34, v.Risk.BestAtExpiration.TotalUsd);
+        Assert.Equal("parcial", v.NowQuality.State); Assert.Contains(v.NowQuality.Missing, m => m.Contains("700P")); Assert.Null(v.Risk.CloseNowNetUsd); Assert.Null(v.Risk.BestAtExpiration.FromNowUsd); Assert.Equal(156.74, v.Risk.BestAtExpiration.TotalUsd);
     }
 
     [Fact]

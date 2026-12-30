@@ -33,6 +33,26 @@ internal static class SearchCases
 
 public class TradeSearchTests
 {
+    [Fact]
+    public void PopUsesTerminalPayoffAndReturnsNullWithoutAtmIv()
+    {
+        var leg = new ReviewLeg("BUY", 1, 100, "CALL", 100, "2027-12-28");
+        double? pop = SearchPop.Calculate(new[] { leg }, -500, 0, 100, 20, 365);
+        Assert.NotNull(pop);
+        Assert.InRange(pop.Value, 36.4, 36.7);
+        Assert.Null(SearchPop.Calculate(new[] { leg }, -500, 0, 100, null, 365));
+    }
+
+    [Fact]
+    public void PopUsesCurveWhenPhotoOnlyHasQuotes()
+    {
+        var chain = SearchCases.Chain("2027-02-05", change: row => row with { Iv = null });
+        Assert.Null(chain.Expiry.AtmIv);
+        var view = Run(new() { Intent = "alcista", Gestion = SearchCases.Plan }, SearchCases.Input(chain));
+        Assert.NotEmpty(view.Alternatives);
+        Assert.All(view.Alternatives, a => Assert.True(a.PopPct is >= 0 and <= 100));
+    }
+
     private static SearchView Run(SearchRequest q, SearchInput? x = null) => TradeSearch.Build(q, x ?? SearchCases.Input(SearchCases.Feb.Value, SearchCases.Mar.Value));
 
     [Theory]
