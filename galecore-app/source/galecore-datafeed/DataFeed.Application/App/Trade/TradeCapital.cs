@@ -43,7 +43,10 @@ public record CapitalView(TradeMandate Mandate, string Account, DateTime At, Cap
 {
     /// <summary>Riesgo de una orden sin resultado, que no está en <c>Base.OpenRiskUsd</c>. Null: no hay ninguna.</summary>
     public double? PossibleRiskUsd { get; init; }
+    /// <summary>Los renglones que suman <c>FreeUsd</c>, con su signo.</summary>
+    public List<CapitalPart> FreeParts { get; init; } = new();
 }
+public record CapitalPart(string Name, double Usd);
 
 public record SizeLimit(string Name, double MaxUsd, double UsedUsd, int Contracts, string Origin)
 {
@@ -91,12 +94,14 @@ public static class TradeCapital
         double? realized = closed.Any(c => c.Position.RealizedPnl == null) ? null : closed.Sum(c => c.Position.RealizedPnl!.Value);
         if (realized == null) problems.Add("Hay un cierre sin resultado: el efectivo queda sin confirmar.");
         double? cash = m.CapitalUsd + contributed + realized; double? options = 0, delta = 0, risk = 0, pnl = 0; double owed = 0; var positions = new List<CapitalPosition>();
+        var parts = new List<CapitalPart> { new("Capital del mandato", m.CapitalUsd) }; if (contributed != 0) parts.Add(new("Aportes y retiros", contributed)); if (realized is double r0 && closed.Count > 0) parts.Add(new("Resultado realizado", r0));
         if (book.Open is { } open)
         {
             var p = open.Position; var tuple = p.Legs.Select(l => (l.Side, l.Type, l.Strike)).ToList(); double worst = OptionPayoff.DebitRange(tuple).Max;
             var costs = PaperExecutions.Costs(open); double entryCosts = costs.EntryUsd, atOpen = Math.Round((worst - p.EntryCredit) * Multiplier + costs.TotalUsd, 2);   // con costos, igual que el control de riesgo
             double? debit = p.ValuationProblems is { Count: > 0 } ? null : p.LastSpreadValue;
-            cash += p.EntryCredit * Multiplier - entryCosts; options = -debit * Multiplier; delta = null; risk = atOpen; owed = Math.Max(0, worst) * Multiplier; pnl = (p.EntryCredit - debit) * Multiplier - entryCosts;
+            parts.Add(new(p.EntryCredit >= 0 ? "Crédito cobrado al abrir" : "Pagado al abrir", p.EntryCredit * Multiplier)); parts.Add(new("Comisión de entrada", -entryCosts)); if (worst > 0) parts.Add(new("Ancho reservado para cerrar", -worst * Multiplier));
+            cash += p.EntryCredit * Multiplier - entryCosts; options = -debit * Multiplier - (costs.TotalUsd - entryCosts); delta = null; risk = atOpen; owed = Math.Max(0, worst) * Multiplier; pnl = (p.EntryCredit - debit) * Multiplier - costs.TotalUsd;   // con la comisión de cerrar, igual que el resultado de la posición
             string? problem = open.EstimatedEntry != null ? "El precio de entrada es estimado." : debit == null ? "Sin precio de cierre." : null;
             if (problem != null) problems.Add(problem);
             if (p.LastValuedAt is DateTime v && now - v > PaperAccount.ValuationLife) problems.Add($"La posición se valuó por última vez el {v:dd/MM HH:mm} UTC.");
@@ -104,10 +109,11 @@ public static class TradeCapital
                 p.EntryCredit, debit, Round(pnl), atOpen, Round((worst - debit) * Multiplier), p.LastValuedAt, problem));
         }
         foreach (var x in m.Moves.Where(x => DateOnly.TryParse(x.Until, System.Globalization.CultureInfo.InvariantCulture, out var until) && until < TradeMarket.TodayNy(now))) problems.Add($"Venció la vigencia de un movimiento de USD {x.Usd:0} ({x.Until}): confirmá si sigue.");
-        double? possible = PaperCycle.PossibleRisk(book);
+        // Una orden sin confirmar puede estar ejecutada: su pérdida máxima no está libre hasta saberlo.
+        double? possible = PaperCycle.PossibleRisk(book); if (possible is double held) parts.Add(new("Orden sin confirmar", -held));
         if (book.Pending != null) problems.Add(possible is double max ? $"Hay una orden sin resultado: puede sumar hasta USD {max:0} de riesgo." : "Hay una orden sin resultado: todavía no se cuenta.");
         var b = new CapitalBase(Round(cash), OptionsUsd: Round(options), Delta: delta, OpenRiskUsd: risk);
-        return new(m, book.Broker, now, b, Round(b.EquityUsd), contributed, Round(realized), Round(pnl), Round(risk / b.EquityUsd * 100), Round(cash - m.ReserveUsd - owed), positions, broker, problems) { PossibleRiskUsd = possible };
+        return new(m, book.Broker, now, b, Round(b.EquityUsd), contributed, Round(realized), Round(pnl), Round(risk / b.EquityUsd * 100), Round(cash - m.ReserveUsd - owed - (possible ?? 0)), positions, broker, problems) { PossibleRiskUsd = possible, FreeParts = m.ReserveUsd > 0 ? parts.Append(new("Reserva", -m.ReserveUsd)).ToList() : parts };
     }
 
     /// <summary>

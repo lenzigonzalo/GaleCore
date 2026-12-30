@@ -18,6 +18,7 @@ const http = require('http');
 const path = require('path');
 const pty = require('@lydell/node-pty');
 const { WebSocketServer } = require('ws');
+const { engineEnvironment } = require('./lab-engine-env');
 const { PROVIDERS, providerBinary, authCommand, authEnvironment, authStatus } = require('./provider-auth');
 
 const PORT = Number(process.env.GALECORE_TERMINAL_PORT || 8770);
@@ -58,7 +59,7 @@ function cleanEnv() {
     // CLAUDE_CODE_OAUTH_TOKEN es la sesión del plan: se deja.
     if (k === 'CLAUDECODE' || (k.startsWith('CLAUDE_CODE_') && k !== 'CLAUDE_CODE_OAUTH_TOKEN') || k === 'ANTHROPIC_API_KEY') delete env[k];
   }
-  return env;
+  return engineEnvironment(env);
 }
 
 const allowed = origin => !!origin && ORIGINS.includes(origin);

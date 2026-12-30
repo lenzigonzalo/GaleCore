@@ -41,12 +41,20 @@ public record AccountCheck(string State, string Detail, DateTime At)
 /// <summary>Si la orden preparada se puede enviar ahora y, si no, por qué.</summary>
 public record PaperTicketState(bool CanConfirm, string? Blocked, bool Expired)
 {
+    /// <summary>El cierre paga más de lo que la estructura puede valer: hay que aceptarlo aparte para que salga.</summary>
+    public bool NeedsWidthOk { get; init; }
+    /// <summary>El cierre se armó con el precio viejo de alguna pata: hay que aceptarlo aparte para que salga.</summary>
+    public bool NeedsStaleOk { get; init; }
     /// <summary>En un cierre: resultado neto estimado si se ejecuta al límite, con la comisión conocida y el supuesto para lo que falta.</summary>
     public double? CloseResultUsd { get; init; }
-    /// <summary>En una apertura: la fecha elegida, la de los 21 días y cuál manda.</summary>
+    /// <summary>En una apertura: la fecha elegida, la de su regla y cuál manda.</summary>
     public PaperExitPlan? ExitPlan { get; init; }
     /// <summary>Algo que hay que ver antes de confirmar y que no lo impide: un cierre que paga más de lo que la estructura puede valer.</summary>
     public string? Warning { get; init; }
+    /// <summary>Lo que costaría ejecutarla a este límite.</summary>
+    public PaperCost? Cost { get; init; }
+    /// <summary>Entre qué valores se puede cambiar el límite; null si no se puede.</summary>
+    public LimitRange? LimitRange { get; init; }
 }
 
 /// <summary>
@@ -107,6 +115,7 @@ public static class PaperAccount
         }
     }
 
+    private static readonly System.Globalization.CultureInfo Es = System.Globalization.CultureInfo.GetCultureInfo("es-AR");
     /// <summary>Lo que puede terminar en acciones: vencimiento cerca y patas vendidas que ya convendría ejercer.</summary>
     public static List<PaperAlert> Alerts(ShadowPosition p, IReadOnlyList<OptionRow> rows, double spot, DateOnly today)
     {
@@ -124,6 +133,7 @@ public static class PaperAccount
             double time = Math.Max(0, mid - intrinsic);
             if (time <= ThinTimeValue) alerts.Add(new("asignacion_" + leg, "alta", $"La {leg} vendida está dentro del dinero y le quedan {time:0.00} de valor de tiempo: pueden asignarla en cualquier momento."));
             else if (call && ex <= expiration && ex.DayNumber - today.DayNumber <= 5 && time <= AssumedDividend) alerts.Add(new("dividendo_" + leg, "alta", $"SPY suele pagar dividendo el {ex:dd/MM}: la {leg} vendida puede ser asignada el día antes."));
+            else alerts.Add(new("adentro_" + leg, "baja", string.Create(Es, $"La {leg} vendida está {intrinsic / spot * 100:0.0} % dentro del dinero, con {time:0.00} de valor de tiempo. Si la asignan, quedás con 100 acciones de SPY {(call ? "vendidas" : "compradas")} a {l.Strike:0.##}.")));
         }
         return alerts;
     }
@@ -193,18 +203,23 @@ public static class PaperAccount
         Checks = t.Checks.Select(c => c.Name != PriceCheck ? c : now >= t.ExpiresAt ? c with { Ok = false, Detail = "la orden venció: preparala de nuevo" }
             : c with { Detail = $"{c.Detail}, al prepararla; se vuelve a leer al enviar" }).ToList(),
     };
-    public const string PriceCheck = "Precio vigente";
+    public const string PriceCheck = "Precio vigente", LegsCheck = "Precio de cada pata", RulesCheck = "Reglas de salida";
 
     public static PaperTicketState TicketState(PaperTicket t, PaperBook b, BrokerStatus broker, AccountCheck account, string phase, DateTime now)
     {
         bool expired = now >= t.ExpiresAt;
         string? blocked = expired ? "Venció: preparala de nuevo con precios actuales." : phase != "abierto" ? "El mercado está cerrado." : b.Pending != null ? "Hay una orden en curso."
             : !broker.Ready ? $"{broker.Name}: {broker.Detail}." : !account.Ok ? account.Detail : !t.Allowed ? "Un control no pasa." : null;
+        string? over = t.Kind == "close" && b.Open is { } held ? OverWidth(held.Position, -t.Structure.Credit) : null;
+        bool old = t.Kind == "close" && PaperCosts.PreparedOld(t.Structure);
+        string? stale = !old ? null : t.Structure.QuotedAt is DateTime q ? $"El precio de alguna pata tenía {(t.Structure.ReadAt!.Value - q).TotalSeconds:0} segundos al preparar el cierre: el mercado puede estar en otro lado." : "Alguna pata no informa la hora de su precio: el mercado puede estar en otro lado.";
         return new(blocked == null, blocked, expired)
         {
             CloseResultUsd = t.Kind == "close" && b.Open is { EstimatedEntry: null } o ? PaperExecutions.Net(o, -t.Structure.Credit) : null,
-            Warning = t.Kind == "close" && b.Open is { } held ? OverWidth(held.Position, -t.Structure.Credit) : null,
-            ExitPlan = t.Kind == "open" ? PaperExitPlan.For(t.Structure.Expiration, t.Thesis.ExitOn) : null,
+            Warning = over == null && stale == null ? null : string.Join(" ", new[] { over, stale }.Where(x => x != null)), NeedsWidthOk = over != null, NeedsStaleOk = old,
+            Cost = PaperCosts.Estimate(t.Structure, t.Kind == "close", t.Kind == "close" ? b.Open is { } leaving ? PaperExecutions.Costs(leaving).ExitUsd : 0 : t.Structure.Costs, phase, now),
+            LimitRange = expired || phase != "abierto" ? null : PaperLimit.Range(t.Structure),
+            ExitPlan = t.Kind == "open" ? PaperExitPlan.For(t.Structure.Expiration, t.Thesis.ExitOn, t.Thesis.Exit) : null,
         };
     }
 
@@ -224,9 +239,9 @@ public static class PaperAccount
     public static PaperResults Results(PaperBook b, DateTime now)
     {
         var known = b.Closed.Where(c => c.Position.RealizedPnl != null).ToList(); var open = b.Closed.Where(c => c.Position.RealizedPnl == null).ToList();
-        bool Month(PaperPosition c) => c.Position.ExitAt >= now.AddDays(-30);
-        double realized = known.Where(Month).Sum(c => c.Position.RealizedPnl!.Value), reserved = open.Where(Month).Sum(c => c.Position.MaxRisk);
-        var mine = known.Where(c => c.Broker == b.Broker).ToList();
+        bool Month(PaperPosition c) => c.Position.ExitAt >= now.AddDays(-30); bool Mine(PaperPosition c) => c.Broker == b.Broker;
+        double realized = known.Where(c => Month(c) && Mine(c)).Sum(c => c.Position.RealizedPnl!.Value), reserved = open.Where(c => Month(c) && Mine(c)).Sum(c => c.Position.MaxRisk);
+        var mine = known.Where(Mine).ToList();
         return new(Math.Round(mine.Sum(c => c.Position.RealizedPnl!.Value), 2), mine.Count, open.Count == 0, Math.Round(open.Sum(c => c.Position.MaxRisk), 2),
             open.Select(c => new PaperReserve(c.Position.PositionId, c.Position.ExitAt, Math.Round(c.Position.MaxRisk, 2),
                 c.Settlement?.Detail ?? "El cierre no tiene precio cargado.", c.EstimatedEntry != null)).ToList(),

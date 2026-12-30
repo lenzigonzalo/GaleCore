@@ -35,6 +35,14 @@
   --series-1:        #94AFFF;
   --series-2:        #E79BD8;
   --series-3:        #D2BC74;
+  /* Etiquetas (Tag): un color por significado. Nunca verde ni rojo de resultado, ni el turquesa de lo activo. */
+  --tag-up:          #8FCBFF;
+  --tag-down:        #EE9FD9;
+  --tag-range:       #BBAEFF;
+  --tag-move:        #D8D39A;
+  --tag-best:        var(--text-1);
+  --tag-limit:       var(--warning);
+  --tag-order:       var(--info);
 
   /* ── Tipografía (§4): escala cerrada ── */
   --font-sans: 'DM Sans', 'Segoe UI', sans-serif;

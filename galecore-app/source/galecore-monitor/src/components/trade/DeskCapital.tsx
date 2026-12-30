@@ -1,12 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { Button } from '../common/Button';
 import { HelpTip } from '../common/HelpTip';
-import { Status, StatusTone } from '../common/Status';
-import { Allocation, AllocationItem, Continuity, deskApi, DeskInfo, requestId } from '../../api/desk';
+import { Status } from '../common/Status';
+import { Allocation, AllocationItem, deskApi, DeskInfo, requestId } from '../../api/desk';
 import { instrumentKind, InstrumentExposure } from '../../api/instrumentLinks';
 import { tradeError } from '../../api/trade';
 import { deskName, Fig } from './Desk';
-import { clock, day, num, usd } from './format';
+import type { Stress } from '../../api/explore';
+import { JUMP, stressWhy } from './DeskMeasures';
+import { clock, day, num, tone, usd } from './format';
 
 /** «1.234,5», «1234.5» y «1234» son números; vacío es null y lo que no se entiende, NaN. */
 export function parseAmount(text: string): number | null {
@@ -14,23 +16,17 @@ export function parseAmount(text: string): number | null {
   const plain = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : /^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t;
   return /^-?\d+(\.\d+)?$/.test(plain) ? Number(plain) : NaN;
 }
-const TONE: Record<Continuity['state'], StatusTone> = { conciliar: 'error', expuesto: 'warning', borrador: 'info', cambio: 'warning', esperando: 'info', cerrada: 'ok', libre: 'off' };
-
-/** Bajo la cabecera: en qué quedaste y cuánto capital del mandato hay. */
-export function CapitalStrip({ info, error, onOpen, onMethod, onResume, onRetry, real }: { /** Lo que tenés de SPY en la cartera real, todos los brokers. */ real?: InstrumentExposure | null; info: DeskInfo | null; error: string; onOpen: () => void; onMethod: () => void; onResume?: () => void; onRetry: () => void }) {
-  if (!info) return <div className="dk-capital">{error ? <><Status tone="warning">Capital sin leer</Status><span>{error}</span><Button compact onClick={onRetry}>Reintentar</Button></> : <span role="status">Leyendo el capital.</span>}</div>;
-  const { capital: c, continuity: k } = info;
-  return <div className="dk-capital">
-    {error && <div className="dk-where"><Status tone="warning">Sin actualizar</Status><span>{error}</span><Button compact onClick={onRetry}>Reintentar</Button></div>}
-    {k.title && <div className="dk-where" title={[k.detail, ...k.changes].filter(Boolean).join(' ')}><Status tone={TONE[k.state]}>{k.title}</Status><span>{[...k.changes, k.detail].filter(Boolean).join(' ')}</span>{k.state === 'borrador' && onResume && <Button compact onClick={onResume}>Retomar</Button>}</div>}
-    <div className="dk-capital-figs"><Fig label={c.mandate.example ? 'Capital de ejemplo' : 'Capital asignado'} value={usd(c.mandate.capitalUsd + c.contributedUsd)}/><Fig label="Valor del mandato" value={usd(c.equityUsd)}/><Fig label="Libre" value={usd(c.freeUsd)}/><Fig label="Riesgo abierto" value={usd(c.base.openRiskUsd)} sub={c.riskPct == null ? undefined : `${num(c.riskPct, 1)} %`}/>{real && <span className="dk-real"><Fig label="SPY en tu cartera real" value={real.rows.length === 0 && real.unavailable?.length ? '—' : usd(real.totalUsd)} sub={real.unavailable?.length ? `sin ${real.unavailable.join(', ')}` : undefined}/></span>}</div>
-    <span className="dk-capital-end"><Button compact onClick={onOpen}>Ver capital</Button><Button compact variant="ghost" onClick={onMethod}>Método e historia</Button></span>
-  </div>;
+/** Cuánto capital del mandato hay, qué está en riesgo y qué haría un salto de un día. */
+export function CapitalFigures({ info, full = false, stress = null, stressError = '', real }: { info: DeskInfo; /** Ya no entra otra posición. */ full?: boolean; /** El golpe de un día sobre lo abierto. */ stress?: Stress | null; stressError?: string; /** Lo que tenés de SPY en la cartera real, todos los brokers. */ real?: InstrumentExposure | null }) {
+  const { capital: c } = info, hit = stress?.rows.find(r => r.shockId === JUMP), shock = stress?.shocks.find(s => s.id === hit?.shockId);
+  // Realizado y abierto ya vienen netos, con la comisión de cerrar: una sola cifra, la misma que resta el valor del mandato.
+  const net = c.realizedUsd == null || c.openPnlUsd == null ? null : c.realizedUsd + c.openPnlUsd;
+  return <div className="dk-capital-figs"><Fig label={c.mandate.example ? 'Capital de ejemplo' : 'Capital asignado'} value={usd(c.mandate.capitalUsd + c.contributedUsd)}/><Fig label="Resultado neto" value={usd(net, 0, true)} cls={tone(net)}/><Fig label={full ? 'Libre, no entra otra' : 'Libre'} value={usd(c.freeUsd)}/><Fig label="Riesgo abierto" value={usd(c.base.openRiskUsd)} sub={c.riskPct == null ? undefined : `${num(c.riskPct, 1)} %`}/>{c.positions.length > 0 && (stressError || stress) && hit?.openUsd == null && <span className="dk-real"><Fig label="Salto 1 día, desde hoy" value="—"/><HelpTip term="Salto 1 día"><p>{stressWhy(stress, stressError)}</p></HelpTip></span>}{hit && hit.openUsd != null && c.positions.length > 0 && <Fig label="Salto 1 día, desde hoy" value={usd(hit.openUsd)} sub={shock && [shock.movePct ? `SPY ${num(shock.movePct, 0)} %` : '', shock.volPoints ? `vol. ${num(shock.volPoints, 0, true)}` : ''].filter(Boolean).join(', ')} cls="neg"/>}{c.possibleRiskUsd != null && <Fig label="Por confirmar" value={'hasta ' + usd(c.possibleRiskUsd)} cls="neg"/>}{real && <span className="dk-real"><Fig label="SPY en tu cartera real" value={real.rows.length === 0 && real.unavailable?.length ? '—' : usd(real.totalUsd)} sub={real.unavailable?.length ? `sin ${real.unavailable.join(', ')}` : undefined}/></span>}</div>;
 }
 
 function Row({ name, value, note }: { name: string; value: string; note?: string }) { return <tr><td>{name}</td><td className="num">{value}</td><td>{note}</td></tr>; }
 
-export function CapitalPage({ info, limits, onChange, real }: { real?: InstrumentExposure | null; info: DeskInfo; limits: { maxLossUsd: number; monthlyLossUsd: number }; onChange: (i: DeskInfo) => void }) {
+export function CapitalPage({ info, limits, shut, onChange, real }: { real?: InstrumentExposure | null; info: DeskInfo; /** Por qué Paper no deja abrir otra ahora. */ shut?: string | null; limits: { maxLossUsd: number; monthlyLossUsd: number; maxOpen: number }; onChange: (i: DeskInfo) => void }) {
   const c = info.capital, m = c.mandate, missing = 'El bróker no lo informó';
   return <div className="dk-page">
     {c.problems.length > 0 && <p className="dk-warn" role="alert">{c.problems.join(' ')}</p>}
@@ -38,12 +34,14 @@ export function CapitalPage({ info, limits, onChange, real }: { real?: Instrumen
     <section><h2>Qué tengo</h2><table className="ui-table compact"><tbody>
       <Row name="Capital del mandato" value={usd(m.capitalUsd)} note={m.example ? 'Ejemplo, hasta que guardes el tuyo' : `Versión ${m.version} · ${day(m.savedAt)}`}/>
       {c.contributedUsd !== 0 && <Row name="Aportes y retiros" value={usd(c.contributedUsd, 0, true)}/>}
-      <Row name="Resultado realizado" value={usd(c.realizedUsd, 2, true)} note={c.realizedUsd == null ? 'Falta el resultado de un cierre' : m.startedAt ? `Desde el ${day(m.startedAt)}` : 'Empieza a contar cuando guardes el mandato'}/>
+      <Row name="Resultado realizado" value={usd(c.realizedUsd, 2, true)} note={c.realizedUsd == null ? 'Falta el resultado de un cierre' : m.startedAt ? `Desde el ${day(m.startedAt)}` : 'Todo lo cerrado en el libro'}/>
       <Row name="Resultado abierto" value={usd(c.openPnlUsd, 2, true)} note={c.positions[0]?.problem ?? undefined}/>
       <Row name="Efectivo" value={usd(c.base.cashUsd, 2)}/><Row name="Opciones, a precio de cierre" value={usd(c.base.optionsUsd, 2, true)}/><Row name="Valor del mandato" value={usd(c.equityUsd, 2)}/>
     </tbody></table></section>
     <section><h2>Qué puedo usar</h2><table className="ui-table compact"><tbody>
-      <Row name="Libre para usar" value={usd(c.freeUsd, 2)} note={m.reserveUsd > 0 ? `Sin la reserva de ${usd(m.reserveUsd)}: ${m.reserveReason}` : c.positions.some(x => x.entryCredit > 0) ? 'Descuenta lo que puede costar cerrar la posición' : 'Sin reserva'}/>
+      {(c.freeParts?.length ?? 0) > 1 && c.freeUsd != null && c.freeParts!.map(p => <Row key={p.name} name={p.name} value={usd(p.usd, 2, true)} note={p.name === 'Reserva' ? m.reserveReason ?? undefined : p.name.startsWith('Ancho') ? 'Lo más que puede valer la estructura al vencer' : undefined}/>)}
+      <tr className="dk-total"><td><b>Libre para usar</b></td><td className="num"><b>{usd(c.freeUsd, 2)}</b></td><td>{c.freeUsd == null ? c.problems[0] : (c.freeParts?.length ?? 0) > 1 ? 'Es la suma de lo de arriba' : ''}</td></tr>
+      <Row name="¿Entra otra posición?" value={c.positions.length >= limits.maxOpen || shut ? 'No' : 'Sí'} note={c.positions.length >= limits.maxOpen ? `Hay ${c.positions.length} abierta y el máximo es ${limits.maxOpen}, aunque quede dinero libre` : shut || `${c.positions.length} de ${limits.maxOpen}`}/>
       <Row name="Por operación" value={usd(m.riskPerTradeUsd ?? limits.maxLossUsd)} note={m.riskPerTradeUsd == null ? 'Límite del piloto' : 'Tu límite'}/>
       <Row name="Riesgo abierto máximo" value={m.openRiskUsd == null ? 'Sin definir' : usd(m.openRiskUsd)}/>
       <Row name="Fondos disponibles en la cuenta" value={usd(c.broker?.availableFunds)} note={c.broker?.availableFunds == null ? missing : 'Cuenta Paper entera; no agranda el mandato'}/>

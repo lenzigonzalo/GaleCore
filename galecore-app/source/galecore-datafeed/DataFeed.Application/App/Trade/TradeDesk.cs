@@ -7,11 +7,14 @@ using Microsoft.Extensions.Logging;
 
 namespace DataFeed.Application.App.Trade;
 
-public record DeskView(CapitalView Capital, ContinuityView Continuity, AllocationView? Allocation, int BrokenRecords, List<TradeDecision> Theses);
+public record DeskView(CapitalView Capital, ContinuityView Continuity, AllocationView? Allocation, int BrokenRecords, List<TradeDecision> Theses)
+{
+    public PaperAccess Access { get; init; } = PaperAccess.Own;
+}
 
 public record MandateEdit(int Version, double CapitalUsd, double? RiskPerTradeUsd, double? OpenRiskUsd, double ReserveUsd, string? ReserveReason);
 
-public record DecisionRequest(string RequestId, string Kind, string Direction, string Reason, string? ReviewIf, string? ReviewOn, DecisionPlan? Plan, List<DecisionAlternative>? Alternatives, DateTime? DataAt, bool NewThesis = false, DecisionOrigin? Origin = null);
+public record DecisionRequest(string RequestId, string Kind, string Direction, string Reason, string? ReviewIf, string? ReviewOn, DecisionPlan? Plan, List<DecisionAlternative>? Alternatives, DateTime? DataAt, bool NewThesis = false, DecisionOrigin? Origin = null, SearchTrace? Search = null);
 
 /// <summary>
 /// Lo que rodea a la mesa: el capital del mandato, el Antes/Después, la ficha del método y el registro de decisiones. Lee el libro de Paper y nunca
@@ -39,7 +42,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
         if (e.ReserveUsd > 0 && string.IsNullOrWhiteSpace(e.ReserveReason)) throw new PracticeException("Escribí para qué es la reserva.");
         if (e.RiskPerTradeUsd is double r && (!Money(r) || r <= 0 || r > PaperLimits.MaxLossUsd)) throw new PracticeException($"El riesgo por operación sólo puede achicar el límite vigente de USD {PaperLimits.MaxLossUsd:0}.");
         if (e.OpenRiskUsd is double o && (!Money(o) || o <= 0 || o > e.CapitalUsd)) throw new PracticeException("El riesgo abierto no puede superar el capital.");
-        var next = was with { Version = was.Version + 1, SavedAt = Now, StartedAt = was.StartedAt ?? paper.FirstEntryAt ?? Now, CapitalUsd = e.CapitalUsd, RiskPerTradeUsd = e.RiskPerTradeUsd, OpenRiskUsd = e.OpenRiskUsd, ReserveUsd = e.ReserveUsd, ReserveReason = e.ReserveReason?.Trim() };
+        var next = was with { Version = was.Version + 1, SavedAt = Now, StartedAt = was.StartedAt ?? paper.FirstEntryAt(user) ?? Now, CapitalUsd = e.CapitalUsd, RiskPerTradeUsd = e.RiskPerTradeUsd, OpenRiskUsd = e.OpenRiskUsd, ReserveUsd = e.ReserveUsd, ReserveReason = e.ReserveReason?.Trim() };
         store.Append(dir, MandateLog, next, Now); store.Write(dir, MandateFile, next);
         return next;
     });
@@ -69,9 +72,9 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
 
     public async Task<DeskView> ViewAsync(Guid user, CancellationToken ct)
     {
-        var (book, account, broker) = await paper.LedgerAsync(ct); var (decisions, broken) = store.Lines<TradeDecision>(user, DecisionsFile); var last = states.Last;
+        var (book, account, broker) = await paper.LedgerAsync(user, ct); var (decisions, broken) = store.Lines<TradeDecision>(user, DecisionsFile); var last = states.Last;
         return new(TradeCapital.View(Mandate(user), book, Now, broker?.Balances), TradeDecisions.Continue(book, account, decisions, last?.Situations.Select(s => s.Id).ToList(), last?.Spot, TradeMarket.TodayNy(Now), last?.Situations.GroupBy(s => s.Id).ToDictionary(g => g.Key, g => g.First().Title)),
-            store.Read<AllocationView>(user, AllocationFile), broken, TradeDecisions.Alive(decisions, book));
+            store.Read<AllocationView>(user, AllocationFile), broken, TradeDecisions.Alive(decisions, book)) { Access = paper.Access(user) };
     }
 
     /// <summary>Antes/Después de sumar una estructura, sin guardar nada. La cantidad es para estudiar: el piloto sigue enviando un contrato.</summary>
@@ -81,7 +84,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
         var state = await states.LiveAsync(ct); var chain = await market.ChainAsync(state.Spot, expiration, ct);
         var v = TradeStructures.Evaluate(structure, chain.Expiry.Label, chain.Expiry.Dte, chain.Spot, chain.Rows, legs);
         if (v.Problem != null) throw new PracticeException("No se pudo armar: " + v.Problem + ".");
-        var (book, _, broker) = await paper.LedgerAsync(ct); var mandate = Mandate(user); var capital = TradeCapital.View(mandate, book, Now, broker?.Balances); var now = capital.Base;
+        var (book, _, broker) = await paper.LedgerAsync(user, ct); var mandate = Mandate(user); var capital = TradeCapital.View(mandate, book, Now, broker?.Balances); var now = capital.Base;
         int days = exitDays ?? Math.Max(1, v.Dte - PaperLimits.ExitDte); var exit = PracticePlan.Exit(v, chain.Rows, chain.Spot, days, v.Credit); ExitView? openExit = null;
         if (book.Open is { } open)
             try
@@ -94,7 +97,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
                 if (close is double from && seen.Problem == null) openExit = PracticePlan.Exit(seen with { Costs = seen.Costs / 2 }, rows.Rows, rows.Spot, days, from);
             }
             catch (Exception ex) when (ex is InvalidOperationException or TimeoutException) { logger.LogWarning("GaleCore Trade: sin precios de la posición abierta ({Error})", ex.GetType().Name); }
-        return TradeCapital.Impact(now, mandate, v, quantity, chain.Spot, await paper.EntryProblemAsync(v, chain, ct), exit, openExit, book.Open != null, broker?.Balances, chain.AsOf);
+        return TradeCapital.Impact(now, mandate, v, quantity, chain.Spot, await paper.EntryProblemAsync(user, v, chain, ct), exit, openExit, book.Open != null, broker?.Balances, chain.AsOf);
     }
 
     /// <summary>Los topes del mandato de esta persona, para quien prepara o confirma una orden.</summary>
@@ -115,6 +118,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
         if (Bad(q.ReviewIf, 300) || (!string.IsNullOrEmpty(q.ReviewOn) && (!DateOnly.TryParseExact(q.ReviewOn, "yyyy-MM-dd", out var review) || review < today))) throw new PracticeException("La fecha de revisión tiene que ser de hoy en adelante.");
         if (q.Alternatives is { Count: > 8 } || q.Alternatives?.Any(a => a.Legs.Count > 4 || a.Structure.Length > 40) == true) throw new PracticeException("Demasiadas alternativas.");
         if (q.Origin is { } from && (string.IsNullOrWhiteSpace(from.Project) || Bad(from.Project, 80) || Bad(from.Chat, 80) || Bad(from.Title, 200))) throw new PracticeException("El origen de la decisión no se entiende.");
+        if (q.Search is { } s && (string.IsNullOrWhiteSpace(s.Id) || s.Id.Length > 64 || Bad(s.Intent, 40) || Bad(s.Quality, 40) || s.Expirations is not { Count: <= 8 } || s.Shown is not { Count: <= 8 } || s.Discards is not { Count: <= 20 } || s.Expirations.Concat(s.Shown).Concat(s.Discards.Keys).Any(t => Bad(t, 200)))) throw new PracticeException("La búsqueda que acompaña a la decisión no se entiende.");
         if (q.Kind == "borrador")
         {
             if (q.Plan is not { } p || new[] { p.Goal, p.Invalidation, p.Responsible }.Any(t => string.IsNullOrWhiteSpace(t) || t.Length > 300) || !DateOnly.TryParseExact(p.ExitOn, "yyyy-MM-dd", out var exit) || exit < today) throw new PracticeException("El borrador necesita objetivo, invalidación, fecha de salida y responsable.");
@@ -131,7 +135,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
             Id = Guid.NewGuid().ToString("N"), RequestId = q.RequestId, ThesisId = active?.ThesisId ?? (q.Kind == "revisar" ? book.Open!.Thesis.ThesisId : null) ?? Guid.NewGuid().ToString("N"), Version = (active?.Version ?? 0) + 1, At = Now,
             DataAt = q.DataAt ?? state?.GeneratedAt, Session = state?.Session, Account = book.Broker, Kind = q.Kind, Direction = q.Direction, Reason = q.Reason.Trim(), ReviewIf = q.ReviewIf?.Trim(), ReviewOn = string.IsNullOrEmpty(q.ReviewOn) ? null : q.ReviewOn,
             Plan = q.Plan, Alternatives = q.Alternatives ?? new(), Spot = state?.Spot, EquityUsd = capital.EquityUsd, OpenRiskUsd = capital.Base.OpenRiskUsd, PositionId = book.Open?.Position.PositionId, OrderRef = book.Pending?.Ref,
-            Situations = state?.Situations.Select(s => s.Id).ToList() ?? new(), Origin = q.Origin,
+            Situations = state?.Situations.Select(s => s.Id).ToList() ?? new(), Origin = q.Origin, Search = q.Search,
         };
         store.Append(dir, DecisionsFile, d, Now);
         return d;
@@ -139,7 +143,7 @@ public class TradeDesk(TradeStateService states, TradeMarket market, PaperCycle 
 
     public async Task<DeskView> DecideAsync(Guid user, DecisionRequest q, CancellationToken ct)
     {
-        var (book, _, broker) = await paper.LedgerAsync(ct);
+        var (book, _, broker) = await paper.LedgerAsync(user, ct);
         Decide(user, q, book, TradeCapital.View(Mandate(user), book, Now, broker?.Balances));
         return await ViewAsync(user, ct);
     }

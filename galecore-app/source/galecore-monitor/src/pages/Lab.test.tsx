@@ -162,3 +162,8 @@ test('WS-0144 R2: «Abrir proyecto» desde Vínculos abre la portada aunque la �
  await waitFor(()=>expect(screen.queryByText('Seguimiento del proyecto')).not.toBeInTheDocument());
  expect(await screen.findByRole('heading',{name:'Estrategia SPY'})).toBeVisible();
 });
+
+test('WS-0157: pedir «Cobré pesos» sin el proyecto Argentina se dice en lugar de no hacer nada',async()=>{
+ render(<Lab onMonitor={()=>{}} projectRequest={{id:'argentina',sequence:1,open:{type:'home',id:''}}}/>);
+ expect(await screen.findByText('No tenés el proyecto Argentina en el Chat: crealo para usar «Cobré pesos».')).toBeInTheDocument();
+});

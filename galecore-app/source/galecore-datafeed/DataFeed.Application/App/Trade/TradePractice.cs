@@ -20,6 +20,8 @@ public record PracticeSession
     public ShadowPosition? Position { get; init; }
     /// <summary>La rueda en que se planeó salir de la posición abierta. Avisa; no cierra sola.</summary>
     public string? ExitDate { get; init; }
+    /// <summary>La regla con que se abrió, igual que en Paper. Null: no eligió, o es una práctica anterior; rigen los 21 días o su fecha si es antes.</summary>
+    public PaperExitRule? ExitRule { get; init; }
     public List<ShadowPosition> Closed { get; init; } = new();
     public List<PracticeStep> Steps { get; init; } = new();
 }
@@ -187,7 +189,7 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         if (view.Problem != null) throw new PracticeException("No se abrió: " + view.Problem + ".");
         if (view.MaxLoss + view.Costs > MaxLossUsd) throw new PracticeException($"No se abrió: puede perder {view.MaxLoss + view.Costs:0} USD y el máximo es {MaxLossUsd:0}.");
         var p = TradeStructures.Open(view, DateTime.UtcNow, "practice:" + s.Id);
-        var valued = Value(s with { Position = p, ExitDate = ExitDate(s, dte, exitDays) });
+        var exit = ExitDate(s, dte, exitDays); var valued = Value(s with { Position = p, ExitDate = exit, ExitRule = exit == null ? null : new("fecha", null, exit, "paper.salida_fecha", PaperExitRule.Current) });
         return valued with { Steps = Add(valued, "abre", thesis, dte, exitDays) };
     }, ct);
 
@@ -223,21 +225,45 @@ public class TradePractice(TradeMarket market, TradeFiles files)
         return Finish(s, debit, "MANUAL", note);
     }, ct);
 
+    /// <summary>Avanza hasta <paramref name="days"/> ruedas. Se frena el primer día en que se cumple una regla de salida de Paper o llega la salida planeada; no cierra.</summary>
     public async Task<PracticeView> AdvanceAsync(string id, int days, CancellationToken ct) => await ChangeAsync(id, s =>
     {
-        var dates = Dates();
+        var dates = Dates(); var reached = new List<string>();
         for (int k = 0; k < Math.Clamp(days, 1, 21); k++)
         {
             int next = dates.IndexOf(s.Date) + 1;
             if (next <= 0 || next >= dates.Count) break;
-            var before = s.Position;
+            var before = s.Position; var met = Met(s);
             s = Value(s with { Date = dates[next], Day = s.Day + 1 });
             if (before != null && s.Position == null) break;   // venció: se frena para que se vea
-            // Llegó la salida planeada: también se frena, y decide el trader. Después de ese día se puede seguir.
-            if (s.ExitDate is { } exit && string.CompareOrdinal(s.Date, exit) >= 0 && string.CompareOrdinal(dates[next - 1], exit) < 0) break;
+            // Una regla que hoy se cumple y ayer no, o la salida planeada: se frena y decide el trader. Después de ese día se puede seguir.
+            reached = Met(s).Except(met).ToList();
+            bool planned = s.ExitDate is { } exit && string.CompareOrdinal(s.Date, exit) >= 0 && string.CompareOrdinal(dates[next - 1], exit) < 0;
+            if (planned || reached.Count > 0) break;
         }
-        return s with { Steps = Add(s, "avanza", null) };
+        return s with { Steps = Add(s, "avanza", reached.Count > 0 ? "Se frenó: " + string.Join(" ", reached) : null) };
     }, ct);
+
+    /// <summary>
+    /// Las reglas de salida de Paper que la posición cumple con el cierre de esta rueda, todas y en palabras. Se evalúan de a una para que
+    /// ninguna tape a otra. Sin cotización de una pata no se pueden revisar objetivo ni stop; la fecha, sí.
+    /// </summary>
+    private static List<string> Met(PracticeSession s)
+    {
+        if (s.Position is not { CurrentDte: var current } p) return new();
+        var expiration = p.Legs[0].Expiration!;
+        int dte = current ?? p.EntryDte; var plan = PaperExitPlan.For(expiration, s.ExitDate, s.ExitRule);
+        var all = PaperCycle.ExitsFor(p.EntryCredit, plan.Dte(expiration));
+        var priced = p.UnrealizedPnl != null ? p.LastSpreadValue : null;
+        var list = new List<string>();
+        foreach (var rule in new[] { new DeterministicExits { StopLoss = all.StopLoss }, new DeterministicExits { TakeProfit = all.TakeProfit }, new DeterministicExits { TimeExit = all.TimeExit } })
+        {
+            if (rule.TimeExit == null && priced == null) continue;
+            if (ShadowFillSimulator.EvaluateExits(p, rule, priced ?? 0, dte) is not { } reason) continue;
+            list.Add(reason == "TIME_EXIT" ? $"{PaperCycle.ExitName(reason).TrimEnd('.')} ({plan.Why})." : PaperCycle.ExitName(reason));
+        }
+        return list;
+    }
 
     public async Task<PracticeView> RevealAsync(string id, CancellationToken ct) => await ChangeAsync(id, s => s with { Revealed = true }, ct, true);
 
@@ -288,7 +314,7 @@ public class TradePractice(TradeMarket market, TradeFiles files)
     private PracticeSession Finish(PracticeSession s, double debit, string reason, string? note)
     {
         var closed = ShadowFillSimulator.Close(s.Position!, debit, reason, DateTime.UtcNow);
-        var next = s with { Position = null, ExitDate = null, Closed = s.Closed.Append(closed).ToList() };
+        var next = s with { Position = null, ExitDate = null, ExitRule = null, Closed = s.Closed.Append(closed).ToList() };
         return next with { Steps = next.Steps.Append(new PracticeStep(s.Day, reason == "MANUAL" ? "cierra" : "vence", note, Spot(s.Date), closed.RealizedPnl)).ToList() };
     }
 

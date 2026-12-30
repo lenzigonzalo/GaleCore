@@ -61,3 +61,14 @@ test('ninguna regla queda en verde con más de una rueda de atraso', () => {
   // Un fin de semana largo no es atraso: la última rueda fue la del jueves 24.
   expect(estadoVigilancia(v({ lastAt: '2026-12-24T17:55:00Z' }), new Date('2026-12-27T18:00:00Z')).tone).toBe('ok');
 });
+
+test('carteraDe: un total con MEP dudoso lo dice con sus motivos y el total al último MEP sano', () => {
+  expect(carteraDe({ totalUsd: 1000, totalIsDoubtful: true, totalAtLastGoodFxUsd: 950, fx: { reasons: ['Saltó 12 %.'] } }).mepDudoso).toEqual({ motivo: 'Saltó 12 %.', totalSano: 950 });
+  expect(carteraDe({ totalUsd: 1000, fx: { reasons: [] } }).mepDudoso).toBeUndefined();
+});
+
+test('carteraDe: un broker que nunca se conectó o se dejó afuera no es un dato que falta; uno que sumaba y se desconectó, sí', () => {
+  const brokers = [{ id: 't', name: 'Tastytrade', status: 'ok' }, { id: 'i', name: 'IBKR', status: 'missing' }, { id: 'o', name: 'IOL', status: 'excluded' }, { id: 's', name: 'Otro', status: 'soon' }];
+  expect(carteraDe({ totalUsd: 10, brokers }).sinDatos).toEqual([]);
+  expect(carteraDe({ totalUsd: 10, brokers, gaps: [{ name: 'IBKR', kind: 'disconnected' }] }).sinDatos).toEqual(['IBKR']);
+});

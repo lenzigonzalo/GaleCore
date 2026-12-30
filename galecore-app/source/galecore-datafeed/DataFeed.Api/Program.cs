@@ -241,10 +241,21 @@ namespace DataFeed
             builder.Services.AddSingleton<DataFeed.Application.App.Trade.PaperCycle>();
             builder.Services.AddSingleton<DataFeed.Application.App.Trade.UserFiles>();
             builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeDesk>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeSearchService>();
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeRadarService>();
             builder.Services.AddSingleton<DataFeed.Application.App.Trade.TradeLayers>();
             builder.Services.AddSingleton<DataFeed.Application.App.Trade.ChainPhotos>();
             if (!string.IsNullOrWhiteSpace(builder.Configuration["Trade:DataDirectory"]))
                 builder.Services.AddHostedService<PaperCycleService>();
+            // Avisos de Trade: apagados salvo que se elija un canal. Hoy sólo existe «local», que escribe en un archivo y no manda nada afuera.
+            builder.Services.AddSingleton<DataFeed.Application.App.Trade.PaperNotices>();
+            if (!string.IsNullOrWhiteSpace(builder.Configuration["Trade:DataDirectory"]) && builder.Configuration["Trade:Notices:Channel"] == "local")
+            {
+                builder.Services.AddSingleton<DataFeed.Application.App.Trade.LocalNoticeChannel>();
+                builder.Services.AddSingleton<DataFeed.Application.App.Trade.INoticeChannel>(s => s.GetRequiredService<DataFeed.Application.App.Trade.LocalNoticeChannel>());
+                builder.Services.AddSingleton<DataFeed.Application.App.Trade.ILifeSignal>(s => s.GetRequiredService<DataFeed.Application.App.Trade.LocalNoticeChannel>());
+                builder.Services.AddHostedService<PaperNoticeService>();
+            }
 
             // Trading Runtime SHADOW (Phase 1) — store in-memory + loops. Arranca INERTE (switch OFF).
             // Namespace separado (App.Runtime), switches independientes, sin FK a users/accounts.
@@ -307,6 +318,15 @@ namespace DataFeed
             builder.Services.AddSingleton<DataFeed.Infrastructure.Providers.Ibkr.IIbkrFlexClient>(sp =>
                 new DataFeed.Infrastructure.Providers.Ibkr.IbkrFlexClient(sp.GetRequiredService<IHttpClientFactory>(),
                     sp.GetRequiredService<ILogger<DataFeed.Infrastructure.Providers.Ibkr.IbkrFlexClient>>()));
+            // Foto diaria de la cartera y sus consultas (WS-0120): operaciones aproximadas, efectivo ocioso, historia y exposición.
+            // Sin base no hay fotos: el servicio de fondo no hace nada y las consultas con fotos salen vacías.
+            DataFeed.Application.App.Brokers.IPortfolioSnapshotStore? snapshotStore = null;
+            if (dbConfigured)
+            {
+                var snapshotDbOptions = new DbContextOptionsBuilder<GaleCoreDbContext>()
+                    .UseNpgsql(galeCoreDb).UseSnakeCaseNamingConvention().Options;
+                snapshotStore = new DataFeed.Application.App.Brokers.EfPortfolioSnapshotStore(() => new GaleCoreDbContext(snapshotDbOptions));
+            }
             builder.Services.AddSingleton<DataFeed.Application.App.Brokers.BrokersService>(sp =>
             {
                 DataFeed.Application.App.Brokers.IBrokerStore? store = null;
@@ -350,18 +370,36 @@ namespace DataFeed
                         var transactions = await mediator.Send(new DataFeed.Application.Data.Tastytrade.AccountTransactions.AccountTransactionsRequest { StartDate = from }, ct);
                         var balances = await mediator.Send(new DataFeed.Application.Data.Tastytrade.AccountBalances.AccountBalancesRequest { WithHistory = true }, ct);
                         return (transactions, balances.NetLiqHistory);
+                    },
+                    // Sólo lectura de las fotos: último valor bueno de un broker que falta y el efecto del MEP.
+                    // Contraste del MEP: CCL del momento y la serie diaria del MEP (último mes). Sin serie, se contrasta sólo con el CCL.
+                    mepContext: async ct =>
+                    {
+                        using var scope = sp.CreateScope();
+                        var mediator = scope.ServiceProvider.GetRequiredService<IMediator>();
+                        var quotes = await mediator.Send(new DataFeed.Application.Data.Argentina.ArgentinaDolaresRequest(), ct);
+                        var points = new List<DataFeed.Application.App.Brokers.MepPoint>();
+                        try
+                        {
+                            var series = await mediator.Send(new DataFeed.Application.Data.Argentina.ArgentinaSeriesRequest
+                                { Serie = "dolar", Casa = "bolsa", Desde = DateTime.UtcNow.AddDays(-30).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) }, ct);
+                            foreach (var r in series.Data as Newtonsoft.Json.Linq.JArray ?? new Newtonsoft.Json.Linq.JArray())
+                                if ((string?)r["fecha"] is { } date && (decimal?)r["venta"] is { } venta)
+                                    points.Add(new DataFeed.Application.App.Brokers.MepPoint(date, (decimal?)r["compra"], venta));
+                        }
+                        catch (DataFeed.Infrastructure.Providers.UpstreamSourceException) { }
+                        return new DataFeed.Application.App.Brokers.MepContext(quotes.Data.FirstOrDefault(q => q.Casa == "contadoconliqui"), points);
+                    },
+                    snapshots: snapshotStore == null ? null : (userId, from, ct) => snapshotStore.LoadAsync(userId, from, null, ct),
+                    // SPY para comparar el rendimiento: las mismas velas de Trade. Si tardan, la comparación se omite con motivo.
+                    spy: async ct =>
+                    {
+                        var (bars, _, _) = await sp.GetRequiredService<DataFeed.Application.App.Trade.TradeMarket>()
+                            .BarsAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(15), ct);
+                        return bars.GetValueOrDefault("SPY");
                     });
             });
 
-            // Foto diaria de la cartera y sus consultas (WS-0120): operaciones aproximadas, efectivo ocioso, historia y exposición.
-            // Sin base no hay fotos: el servicio de fondo no hace nada y las consultas con fotos salen vacías.
-            DataFeed.Application.App.Brokers.IPortfolioSnapshotStore? snapshotStore = null;
-            if (dbConfigured)
-            {
-                var snapshotDbOptions = new DbContextOptionsBuilder<GaleCoreDbContext>()
-                    .UseNpgsql(galeCoreDb).UseSnakeCaseNamingConvention().Options;
-                snapshotStore = new DataFeed.Application.App.Brokers.EfPortfolioSnapshotStore(() => new GaleCoreDbContext(snapshotDbOptions));
-            }
             builder.Services.AddSingleton<DataFeed.Application.App.Brokers.PortfolioSnapshotRunner>(sp =>
                 new DataFeed.Application.App.Brokers.PortfolioSnapshotRunner(
                     sp.GetRequiredService<DataFeed.Application.App.Brokers.BrokersService>(),
@@ -572,6 +610,8 @@ namespace DataFeed
                 app.UseAuthentication();
             }
 
+            // La credencial de la IA (WS-0157): sólo lectura y cuentas. Inerte mientras no haya AiAccess:Keys.
+            app.UseMiddleware<AiAccessMiddleware>();
             app.UseMiddleware<ApiKeyMiddleware>();
 
             // La política del hub se evalúa aunque no haya autenticación configurada (en ese caso

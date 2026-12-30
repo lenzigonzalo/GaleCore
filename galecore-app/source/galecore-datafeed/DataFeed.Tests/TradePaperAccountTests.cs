@@ -42,7 +42,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
         {
             if (Missing) throw new NoExpirationException("No existe el vencimiento.");
             if (Down) throw new InvalidOperationException("Tastytrade no responde");
-            OptionRow R(double k, double mid) => new(k, "P", mid - 0.01, mid + 0.01, 0.15, -0.2, 0.01, null, null, 1, 1);
+            OptionRow R(double k, double mid) => new(k, "P", mid - 0.01, mid + 0.01, 0.15, -0.2, 0.01, null, null, 1, 1) { QuotedAt = clock.At.AddSeconds(-3) };
             int dte = DateOnly.Parse(expiration).DayNumber - TodayNy(clock.At).DayNumber;
             return Task.FromResult(new TradeChain(new ExpirySummary(expiration, dte, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), Spot, clock.At, new() { R(700, Short), R(695, Long) }, null, null, null, new()) { SpotIsClose = SpotIsClose });
         }
@@ -69,9 +69,9 @@ public sealed partial class TradePaperAccountTests : IDisposable
     private static readonly List<BrokerLeg> Held = new() { new("2027-01-29", "P", 700, -1), new("2027-01-29", "P", 695, 1) };
     private static string State(PaperBook b, BrokerAccount? a, DateTime? now = null) => PaperAccount.Compare(b, a, now ?? Now).State;
 
-    private (PaperCycle Cycle, TradeFiles Files) Cycle(FakeBroker broker, PaperBook? book = null, TradeMarket? market = null, TimeProvider? clock = null)
+    private (PaperCycle Cycle, TradeFiles Files) Cycle(FakeBroker broker, PaperBook? book = null, TradeMarket? market = null, TimeProvider? clock = null, Guid? owner = null)
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Trade:DataDirectory"] = _dir }).Build();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Trade:DataDirectory"] = _dir, [PaperOwner.Setting] = owner?.ToString() }).Build();
         var files = new TradeFiles(config, NullLogger<TradeFiles>.Instance);
         if (book != null) files.Write(Path.Combine(files.Folder("paper")!, "book.json"), book with { Broker = "ibkr-paper" });
         var c = new PaperCycle(new TradeStateService(market!, files, NullLogger<TradeStateService>.Instance), market!, files, new IPaperBroker[] { broker }, NullLogger<PaperCycle>.Instance, clock);
@@ -162,6 +162,7 @@ public sealed partial class TradePaperAccountTests : IDisposable
         var book = new PaperBook { Broker = "ibkr-paper", Closed = new() { Closed("gana", 80, 5), Closed("vieja", -200, 45), Closed("sin", null, 2), Closed("sin-vieja", null, 40) } };
         var r = PaperAccount.Results(book, Now);
         Assert.Equal((-120, 2, false), (r.RealizedUsd, r.RealizedCloses, r.Complete)); Assert.Equal(726.4, r.ReservedUsd); Assert.Equal(new[] { "sin", "sin-vieja" }, r.Reserves.Select(x => x.PositionId));
+        var other = PaperAccount.Results(book with { Broker = "simulado" }, Now); Assert.Equal((0, 0, 0), (other.MonthRealizedUsd, other.MonthReservedUsd, other.MonthCountedUsd));   // el freno de un destino no carga con el otro
         Assert.Equal((80, 363.2, -283.2), (r.MonthRealizedUsd, r.MonthReservedUsd, r.MonthCountedUsd));
         r = PaperAccount.Results(book with { Closed = book.Closed.Select(c => c.Position.RealizedPnl == null ? c with { Position = c.Position with { RealizedPnl = -50 } } : c).ToList() }, Now);
         Assert.True(r.Complete); Assert.Equal((0, -220, 30), (r.ReservedUsd, r.RealizedUsd, r.MonthCountedUsd));
@@ -252,12 +253,21 @@ public sealed partial class TradePaperAccountTests : IDisposable
         OptionRow Row(string t, double mid) => new(700, t, mid - 0.01, mid + 0.01, null, null, null, null, null, null, null);
         string[] Ids(ShadowPosition x, double spot, DateOnly d, params OptionRow[] rows) => PaperAccount.Alerts(x, rows, spot, d).Select(a => a.Id).ToArray();
         Assert.Empty(Ids(p, 710, today, Row("P", 0.5)));
-        Assert.Empty(Ids(p, 690, today, Row("P", 12)));
+        Assert.Equal(new[] { "adentro_700P" }, Ids(p, 690, today, Row("P", 12)));   // con valor de tiempo informa y no prepara nada
+        var inside = PaperAccount.Alerts(p, new[] { Row("P", 12) }, 690, today).Single(); Assert.Equal("baja", inside.Severity); Assert.Contains("100 acciones de SPY compradas a 700", inside.Text);
         Assert.Equal(new[] { "asignacion_700P" }, Ids(p, 690, today, Row("P", 10.1)));
         Assert.Equal(new[] { "sin_precio_700P" }, Ids(p, 690, today));
         Assert.Equal(new[] { "vence_pronto" }, Ids(p, 710, new DateOnly(2027, 1, 25))); Assert.Equal(new[] { "vence_hoy" }, Ids(p, 710, new DateOnly(2027, 1, 29)));
         var call = p with { Legs = p.Legs.Select(l => l with { Type = "CALL", Expiration = "2027-04-02" }).ToList() };
-        Assert.Equal(new[] { "dividendo_700C" }, Ids(call, 710, new DateOnly(2027, 3, 16), Row("C", 11.5))); Assert.Empty(Ids(call, 710, new DateOnly(2027, 3, 1), Row("C", 11.5)));
+        Assert.Equal(new[] { "dividendo_700C" }, Ids(call, 710, new DateOnly(2027, 3, 16), Row("C", 11.5))); Assert.Equal(new[] { "adentro_700C" }, Ids(call, 710, new DateOnly(2027, 3, 1), Row("C", 11.5)));
+    }
+
+    [Fact]
+    public async Task Una_vendida_adentro_del_dinero_se_avisa_y_no_prepara_el_cierre()
+    {
+        var (c, broker, market, _) = Live(OpenBook); broker.Account = new(true, null, Held); (market.Spot, market.Short, market.Long) = (699, 2.10, 0.70);
+        await c.RunAsync(false, null, default);
+        var v = await c.ViewAsync(default); Assert.StartsWith("adentro_", v.Book.Open!.Alerts.Single().Id); Assert.Null(v.Book.Ticket); Assert.Equal(0, broker.Submitted);
     }
 
     [Fact]

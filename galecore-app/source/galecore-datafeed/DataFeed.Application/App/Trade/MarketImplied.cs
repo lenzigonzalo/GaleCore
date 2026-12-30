@@ -288,6 +288,9 @@ public static class MarketImplied
         return (best.C, Math.Sqrt(best.E / q.Count));
     }
 
+    /// <summary>Probabilidad neutral de terminar debajo de <paramref name="price"/> con una curva ya ajustada; null fuera de los strikes que la sostienen.</summary>
+    internal static double? Below(ImpliedCurve c, double price) => price < c.Lowest || price > c.Highest ? null : Math.Log(price / c.Forward) is var k ? Terminal(k, c.W(k), c.Slope(k)) : null;
+
     /// <summary>P(terminar debajo) con varianza total w y su pendiente por log-strike.</summary>
     private static double Terminal(double k, double w, double slope) { double s = Math.Sqrt(w), d2 = -k / s - s / 2; return Normal.CDF(0, 1, -d2) + Pdf(d2) * slope / (2 * s); }
 

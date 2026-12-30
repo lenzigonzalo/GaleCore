@@ -3,19 +3,21 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { TradeState, StructureView } from '../../api/trade';
 import type { Impact, PesosResult } from '../../api/desk';
 import { pesosQuestion, readDraft } from '../argentina/Pesos';
-import { asOf, crossing } from './DeskChart';
+import { crossing } from './DeskChart';
 import { parseAmount } from './DeskCapital';
+import { LegsTable } from './Desk';
 import { DecideForm, DraftForm } from './DeskDecide';
 import { impactText } from './DeskImpact';
 import { layerOptions, operationMarks, waitMarks } from './layers';
 
+jest.mock('../../api/explore', () => ({ exploreApi: { radar: () => new Promise(() => undefined), reading: () => new Promise(() => undefined), search: () => new Promise(() => undefined), scenarios: () => new Promise(() => undefined), stress: () => new Promise(() => undefined), closing: () => new Promise(() => undefined) } }));
 const event = (name: string, days: number) => ({ name, kind: 'macro', date: '2027-01-13', time: '08:30', days, source: 'BLS' });
 // Prueba F: hoy 28/12/2026, vencimiento 05/02/2027 (39 días), CPI el 13/01 (16 días).
 const state = { events: [event('Empleo', 11), event('Inflación (CPI)', 16)], move: null } as unknown as TradeState;
 
 test('F · mover la salida del 12 al 13 de enero suma el CPI y no toca el vencimiento', () => {
-  expect(crossing(state, 39, 15).map(e => [e.text, e.inside])).toEqual([['NFP', true], ['CPI', false]]);
-  expect(crossing(state, 39, 16).map(e => [e.text, e.inside])).toEqual([['NFP', true], ['CPI', true]]);
+  expect(crossing(state, 39, 15).map(e => [e.text, e.inside])).toEqual([['Empleo', true], ['CPI', false]]);
+  expect(crossing(state, 39, 16).map(e => [e.text, e.inside])).toEqual([['Empleo', true], ['CPI', true]]);
 });
 
 test('los importes se leen como se escriben acá y lo dudoso no es un número', () => {
@@ -23,11 +25,8 @@ test('los importes se leen como se escriben acá y lo dudoso no es un número', 
   ['12a', '1.2.3', '1,2,3', '--5'].forEach(t => expect(parseAmount(t)).toBeNaN());
 });
 
-test('una capa sin datos lo explica en el selector y en Práctica no aparecen las de hoy', () => {
-  const base = { layers: null, error: '', chain: null, state, operations: [], waits: [] };
-  expect(layerOptions({ ...base, practice: false, error: 'x' }).find(o => o.id === 'hy')!.missing).toBe('no se pudo leer');
-  expect(layerOptions({ ...base, practice: false, waits: null }).find(o => o.id === 'esperas')!.missing).toBe('no se pudo leer');
-  expect(layerOptions({ ...base, practice: true }).map(o => o.id)).toEqual(['niveles', 'recorridos']);
+test('en Práctica las capas son las que no revelan el día, y la que no se puede dice por qué', () => {
+  expect(layerOptions(state).map(o => [o.id, o.missing])).toEqual([['niveles', null], ['recorridos', 'falta historia']]);
   expect(operationMarks(null)).toEqual([]);
   expect(waitMarks([{ kind: 'esperar', session: null, reason: 'x' }, { kind: 'esperar', session: '2026-12-24', reason: 'x' }] as never)).toHaveLength(1);
 });
@@ -48,9 +47,15 @@ test('esperar pide motivo y cuándo volver', async () => {
   await waitFor(() => expect(back).toHaveBeenCalled()); expect(save).toHaveBeenCalledWith('esperar', { reason: 'Sin ruptura', reviewIf: 'cierra sobre 760', reviewOn: undefined });
 });
 
+test('al retomar un borrador se dice si cambió lo que cobra', () => {
+  const show = (was: number) => render(<DraftForm was={was} initial={{ reason: 'Idea', plan: null }} view={view} exitOn="2027-01-15" goal="g" invalid="i" blocked="" pending={false} onSave={jest.fn()} onPrepare={jest.fn()} back={() => undefined} priceAt={async c => ({ ...view, credit: c })}/>);
+  const { unmount } = show(1.2); expect(screen.getByText('El precio cambió: cuando lo guardaste cobraba 1,20; ahora 1,00.')).toBeTruthy(); unmount();
+  show(1); expect(screen.queryByText(/El precio cambió/)).toBeNull();
+});
+
 test('el borrador se guarda con el mercado cerrado y no prepara la orden solo', async () => {
   const save = jest.fn().mockResolvedValue({}), prepare = jest.fn();
-  render(<DraftForm view={view} exitOn="2027-01-15" goal="Cerrar a 0,50" invalid="SPY cierra bajo 719" blocked="Mercado cerrado." pending={false} onSave={save} onPrepare={prepare} back={() => undefined}/>);
+  render(<DraftForm view={view} exitOn="2027-01-15" goal="Cerrar a 0,50" invalid="SPY cierra bajo 719" blocked="Mercado cerrado." pending={false} onSave={save} onPrepare={prepare} back={() => undefined} priceAt={async c => ({ ...view, credit: c })}/>);
   fireEvent.change(screen.getByLabelText('Tesis'), { target: { value: 'Idea' } }); fireEvent.change(screen.getByLabelText('Responsable'), { target: { value: 'Yo' } });
   fireEvent.click(screen.getByRole('button', { name: 'Guardar borrador' }));
   const order = await screen.findByRole('button', { name: 'Preparar orden' }) as HTMLButtonElement;
@@ -65,27 +70,13 @@ test('los pesos piden lo que falta y la pregunta al chat no habla de Trade', () 
   expect(text).toContain('$ 1.000.000'); expect(text).not.toMatch(/SPY|Paper|opciones/i);
 });
 
-test('en vivo se puede cambiar la salida sin que caiga la pantalla y el vencimiento no se mueve', async () => {
-  const { Desk } = require('./Desk') as typeof import('./Desk'), day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10), label = day(39);
-  const live = { mode: 'live', spot: 750, prices: [{ t: day(-2), o: 1, h: 2, l: 1, c: 750, v: 1 }], averages: {}, levels: [], events: [], term: [{ label, dte: 39, impliedPct: 3, atmStrike: 750 }], move: null, generatedAt: 'x', volatility: {}, metrics: [], situations: [] } as unknown as TradeState;
-  const source = { chain: () => new Promise(() => undefined), compare: () => new Promise(() => undefined), exit: () => new Promise(() => undefined) } as never;
-  const limits = { maxLossUsd: 500, exitDte: 21, takeProfitPct: 50, stopLossPct: 100, debitStopPct: 50 } as never;
-  window.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} } as never;
-  render(<Desk state={live} source={source} limits={limits} blocked="" review={() => null} price={750}
-    desk={{ layers: { layers: [], pastEvents: [], missing: [], sessions: [1, 2, 15, 16, 18, 39] } as never, layersError: '', operations: [], waits: [], resume: null, canDecide: true, decide: async () => undefined }}/>);
-  const exit = screen.getByLabelText('Salida') as HTMLSelectElement; expect(exit.selectedOptions[0].textContent).toContain('18 d');
-  fireEvent.change(exit, { target: { value: exit.options[2].value } });
-  expect((screen.getByLabelText('Salida') as HTMLSelectElement).selectedOptions[0].textContent).toContain('15 d'); expect((screen.getByLabelText('Vencimiento') as HTMLSelectElement).value).toBe(label);
-});
-
-test('ver una rueda pasada no deja nada posterior', () => {
-  const state = { prices: ['01', '02', '03'].map((d, i) => ({ t: '2026-12-' + d, o: 1, h: 1, l: 1, c: 100 + i, v: 1 })), averages: { 50: [1, 2, 3] }, events: [{ name: 'CPI', date: '2026-12-10', days: 3 }], move: {}, partial: true };
-  const series = { id: 'vix', points: [{ t: '2026-12-01', v: 10 }, { t: '2026-12-03', v: 30 }], last: 30, lastDate: '2026-12-03', percentile: 99 };
-  const p = asOf({ state, series, price: 102, past: [{ date: '2026-12-03' }], marks: [{ date: '2026-12-01' }, { date: '2026-12-03' }], legs: [{}], structure: {}, chain: {}, horizon: {} } as any, 1);
-  expect(p.state.prices).toHaveLength(2); expect(p.price).toBe(101); expect(p.state.averages['50']).toEqual([1, 2]);
-  expect(p.series).toMatchObject({ last: 10, lastDate: '2026-12-01', percentile: null }); expect(JSON.stringify(p)).not.toContain('2026-12-03'); expect(JSON.stringify(p)).not.toContain('2026-12-10');
-  expect(asOf({ state, series: { ...series, id: 'hy' }, price: 1, past: [], marks: [], legs: [] } as any, 0).series).toBeNull();
-  expect([p.chain, p.structure, p.horizon]).toEqual([null, null, null]); expect(p.legs).toEqual([]);
+test('la salida se elige por días, por plazo o por fecha, y va con la orden', async () => {
+  const prepare = jest.fn(), v = { ...view, dte: 39, expiration: '2027-02-05' }; render(<DraftForm view={v} exitOn="2027-01-15" proposed={21} chosen={false} initial={{ reason: 'Idea', plan: null }} goal="g" invalid="i" blocked="" pending={false} onSave={async () => undefined} onPrepare={prepare} back={() => undefined} priceAt={async c => ({ ...v, credit: c })}/>);
+  const set = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } }), send = async (name: string) => { await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(screen.getByRole('button', { name })); };
+  set('Responsable', 'Ana'); expect(screen.getByText('Salís el 15 ene 2027. Vence 5 feb.')).toBeTruthy(); set('Días antes', '7'); expect(screen.getByText('Salís el 29 ene 2027. Vence 5 feb.')).toBeTruthy();
+  await send('Guardar borrador'); await send('Preparar orden'); expect(prepare.mock.calls[0][3]).toEqual({ exit: { exitDte: 7 } });
+  set('Salida', 'plazo'); expect(screen.getByText('Salís el 16 ene 2027. Vence 5 feb.')).toBeTruthy(); await send('Guardar borrador'); await send('Preparar orden'); expect(prepare.mock.calls[1][3]).toEqual({ exit: { termPct: 50 } });
+  set('% del plazo', '100'); expect(screen.getByText('La salida tiene que ser después de hoy y antes del vencimiento.')).toBeTruthy();
 });
 
 test('con una idea en curso se elige seguirla o empezar otra; sin ninguna no se pregunta', async () => {
@@ -99,4 +90,16 @@ test('con una idea en curso se elige seguirla o empezar otra; sin ninguna no se 
 test('la vela viaja al chat con su identificador', () => {
   const { candleRefOf } = require('./layers') as typeof import('./layers');
   expect(candleRefOf({ t: '2026-12-22', c: 750 }, 1.2)).toMatchObject({ id: 'rueda:SPY:2026-12-22', label: 'SPY · 22 dic 2026' });
+});
+
+test('la pata que ya no cotiza se marca y no muestra las puntas de antes', () => {
+  const row = (type: string, strike: number, bid: number | null) => ({ type, strike, bid, ask: bid == null ? null : bid + 0.1, iv: 0.12, openInterest: 10 }), of = (rows: unknown[]) => ({ rows }) as never, legs = [{ side: 'SELL', type: 'PUT', strike: 726 }, { side: 'SELL', type: 'CALL', strike: 741 }] as never;
+  render(<LegsTable legs={legs} chain={of([row('P', 726, 6.3), row('C', 741, 11)])} latest={of([row('P', 726, 6.5)])}/>);
+  expect(screen.getAllByText('Sin precio')).toHaveLength(1); expect(screen.queryByText('11,00')).toBeNull(); expect(screen.getByText('6,30')).toBeTruthy();
+});
+
+test('el borrador dice que faltan las fechas en vez de callar', () => {
+  render(<DraftForm view={view} datesMissing="No se pudieron leer las fechas de la Fed: puede haber un anuncio antes de salir." exitOn="2027-01-15" goal="g" invalid="i" blocked="" pending={false} onSave={jest.fn()} onPrepare={jest.fn()} back={() => undefined} priceAt={async c => ({ ...view, credit: c })}/>);
+  const note = screen.getByText(/No se pudieron leer las fechas de la Fed/);
+  expect(note.compareDocumentPosition(screen.getByLabelText('Responsable')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();   // al lado de la salida: más abajo no entra en la pantalla
 });

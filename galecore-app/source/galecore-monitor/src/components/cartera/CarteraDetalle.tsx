@@ -87,6 +87,7 @@ function Contenido({ d, exposicion, actividad, opciones, onSymbol }: { onSymbol?
       { label: disponible, value: d.availableUsd == null ? undefined : usd(d.availableUsd),
         missing: `${sinDisponible.join(' ni ') || 'El broker'} no informa el disponible para operar` },
     ]}/>
+    {d.totalIsDoubtful && <p className="cd-evo-warn"><Status tone="warning">{['MEP dudoso: el valor puede no ser correcto.', ...(d.fxNotes ?? [])].join(' ')}</Status></p>}
     <Evolucion a={actividad}/>
     <div className="cd-grid">
       <section className="cd-card" aria-label="Exposición">

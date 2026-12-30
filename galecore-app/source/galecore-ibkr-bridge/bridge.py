@@ -58,6 +58,22 @@ def max_loss(legs: list[dict], credit: float) -> float:
     return -min(credit + pay(s) for s in [0.0, *(l["strike"] for l in legs)]) * 100
 
 
+def wrong_sign(legs: list[dict], credit: float, closing: bool, market: list[float]) -> str | None:
+    """
+    El límite es un crédito con signo: + cobra, − paga. Con el signo al revés, una orden que cobra 1,62 pagaría 1,62. Al abrir alcanza con las patas: tiene que
+    poder ganar y poder perder. Al cerrar, pagar de más por la horquilla está permitido, así que se compara con el mercado que leyó la API: sin él no sale.
+    """
+    calls = sum((1 if l["side"] == "BUY" else -1) for l in legs if l["right"] == "C")
+    pay = [sum((1 if l["side"] == "BUY" else -1) * max(0.0, (s - l["strike"]) if l["right"] == "C" else (l["strike"] - s)) for l in legs) for s in [0.0, *(l["strike"] for l in legs)]]
+    best = float("inf") if calls > 0 else max(pay)
+    if not closing and credit + best <= 0: return "a ese límite no puede ganar: revisá si cobra o paga"
+    if not closing and credit + min(pay) >= 0: return "a ese límite no puede perder: no es un precio posible"
+    if closing and credit > 0 and min(pay) >= 0: return "cerrar esa posición paga, no cobra: el signo del límite está al revés"
+    if closing and not market: return "al cierre le falta el precio de mercado: sin él no se puede comprobar el signo"
+    if market and credit and all(m * credit < 0 for m in market): return f"el mercado {'cobra' if credit < 0 else 'paga'} y el límite {'paga' if credit < 0 else 'cobra'}: el signo está al revés"
+    return None
+
+
 def validate(o: dict) -> dict:
     """Devuelve la orden normalizada o explica por qué no se manda."""
     try:
@@ -72,6 +88,10 @@ def validate(o: dict) -> dict:
     if not 2 <= len(legs) <= 4 or any(l["side"] not in ("BUY", "SELL") or l["right"] not in ("C", "P") or not 0 < l["strike"] < 5000 for l in legs): raise Rejected("las patas no son válidas")
     if len({(l["right"], l["strike"]) for l in legs}) != len(legs): raise Rejected("hay patas repetidas")
     if not abs(out["limitCredit"]) < 100: raise Rejected("el límite no es válido")
+    if abs(float(o["limitCredit"]) - out["limitCredit"]) > 1e-6: raise Rejected("el límite va de a un centavo")   # redondearlo sería cambiarlo
+    try: market = [float(o[k]) for k in ("naturalCredit", "midCredit") if o.get(k) is not None]
+    except (TypeError, ValueError) as e: raise Rejected("la orden está incompleta") from e
+    if bad := wrong_sign(legs, out["limitCredit"], out["closing"], market): raise Rejected(bad)
     if not out["closing"]:
         loss = max_loss(legs, out["limitCredit"]) + 2 * COST_PER_CONTRACT * len(legs)
         if not loss <= MAX_LOSS_USD: raise Rejected(f"puede perder {loss:.0f} USD y el máximo es {MAX_LOSS_USD:.0f}")

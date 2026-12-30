@@ -1,5 +1,6 @@
 import apiClient from './client';
 import type { ChatOrigin } from './hilo';
+import type { SearchTrace } from './explore';
 import type { Leg, StructureView, TradeEvent } from './trade';
 
 /** Contratos de `App/Trade/Desk`, `Layers`, `Photos` y `App/Ars`. Todo llega calculado; un null es «no se sabe». */
@@ -9,7 +10,7 @@ export interface CapitalPosition { positionId: string; structure: string; strike
 export interface BrokerBalances { netLiquidation: number | null; cash: number | null; availableFunds: number | null; initialMargin: number | null; maintenanceMargin: number | null; excessLiquidity: number | null }
 export interface Capital {
   mandate: Mandate; account: string; at: string; base: { cashUsd: number | null; optionsUsd: number | null; delta: number | null; openRiskUsd: number | null }; equityUsd: number | null; contributedUsd: number;
-  realizedUsd: number | null; openPnlUsd: number | null; riskPct: number | null; freeUsd: number | null; positions: CapitalPosition[]; broker: BrokerBalances | null; problems: string[];
+  realizedUsd: number | null; openPnlUsd: number | null; riskPct: number | null; freeUsd: number | null; positions: CapitalPosition[]; broker: BrokerBalances | null; problems: string[]; possibleRiskUsd?: number | null; /** Los renglones que suman `freeUsd`. */ freeParts?: { name: string; usd: number }[];
 }
 export type DecisionKind = 'esperar' | 'descartar' | 'borrador' | 'revisar';
 export interface DecisionPlan { goal: string; invalidation: string; exitOn: string; responsible: string }
@@ -19,7 +20,7 @@ export interface Continuity { state: 'conciliar' | 'expuesto' | 'borrador' | 'es
 export interface AllocationItem { name: string; usd: number; invested: boolean }
 export interface Allocation { totalUsd: number; items: AllocationItem[]; assignedUsd: number; investedUsd: number; unassignedUsd: number; excessUsd: number; problem: string | null }
 export interface DeskInfo { capital: Capital; continuity: Continuity; allocation: Allocation | null; brokenRecords: number; /** Las ideas en curso, una por dirección. */ theses?: Decision[] }
-export interface DecisionBody { requestId: string; kind: DecisionKind; direction: string; reason: string; reviewIf?: string; reviewOn?: string; plan?: DecisionPlan; alternatives?: Alternative[]; dataAt?: string | null; newThesis?: boolean; origin?: ChatOrigin | null }
+export interface DecisionBody { requestId: string; kind: DecisionKind; direction: string; reason: string; reviewIf?: string; reviewOn?: string; plan?: DecisionPlan; alternatives?: Alternative[]; dataAt?: string | null; newThesis?: boolean; origin?: ChatOrigin | null; /** Qué se buscó y qué quedó afuera. */ search?: SearchTrace | null }
 
 export interface ImpactSide { name: string; quantity: number; cashUsd: number | null; optionsUsd: number | null; sharesUsd: number; billsUsd: number; equityUsd: number | null; delta: number | null; riskUsd: number | null; costsUsd: number; problem: string | null }
 export interface Impact {

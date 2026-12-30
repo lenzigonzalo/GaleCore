@@ -50,4 +50,19 @@ function mergedSettings(kb, local) {
   return { ...base, permissions };
 }
 
-module.exports = { permissionRules, saveUserRules, mergedSettings };
+// WS-0157 (B9): reglas que el Lab suma siempre, además de las de knowledge/.claude/settings.json. Las de Read y Edit valen para las
+// herramientas de archivos; las de Bash y PowerShell, para el texto del comando.
+const abs = p => { const s = path.resolve(p).replace(/\\/g, '/'); return '//' + (/^[A-Za-z]:/.test(s) ? s[0].toLowerCase() + s.slice(2) : s.replace(/^\/+/, '')); };
+function protectedRules({ root, kb, local }) {
+  const secret = ['//**/galecore-app/dev/.local/**', '//**/bridge.token', '//**/ibkr-account.txt', '//**/.galecore-ai.env', '//**/.credentials.json',
+    '~/.codex/auth.json', '~/.codex/.sandbox-secrets/**', '~/AppData/Local/GaleCore/**', '~/.galecore/session.json', '~/.ssh/**'];
+  const code = ['galecore-app/**', 'galecore-ai/src/**', 'galecore-ai/tests/**', 'galecore-ai/docs/**', 'galecore-lab/*.js'].map(p => abs(root) + '/' + p);
+  const readOnly = ['galecore-ai/config/**', 'install/**', 'galecore-lab/**'].map(p => abs(root) + '/' + p);
+  const own = [abs(kb) + '/.claude/**', '//**/.claude/settings*.json', ...['claude-permissions.json', 'connectors.json', 'broker-queries.json'].map(f => abs(local) + '/' + f)];
+  // El puente y los puertos de IBKR, el ok de una orden, y las llaves del propio Lab.
+  const words = ['bridge.token', ':8795', ':7496', ':7497', ':4001', ':4002', '/Confirm', '/bootstrap', 'claude-permissions.json'];
+  return { deny: [...[...secret, ...code].flatMap(p => ['Read(' + p + ')', 'Edit(' + p + ')']), ...[...readOnly, ...own].map(p => 'Edit(' + p + ')'),
+    ...words.flatMap(w => ['Bash(*' + w + '*)', 'PowerShell(*' + w + '*)'])] };
+}
+
+module.exports = { permissionRules, saveUserRules, mergedSettings, protectedRules };

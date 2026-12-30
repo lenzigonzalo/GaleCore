@@ -23,14 +23,14 @@ namespace DataFeed.Application.App.Trade;
 /// Lee el mercado para GaleCore Trade (WS-0157), sólo a pedido: sin nadie mirando no corre nada. La historia diaria se guarda en
 /// <c>Trade:DataDirectory</c> (sin esa carpeta queda en memoria) y después sólo se piden las últimas ruedas.
 /// </summary>
-public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService streaming, IConfiguration config, ILogger<TradeMarket> logger)
+public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService streaming, IConfiguration config, ILogger<TradeMarket> logger)
 {
     /// <summary>Desde acá hay historia diaria de todo el universo en DXLink.</summary>
     private static readonly DateTime HistoryStart = new(2022, 12, 20, 0, 0, 0, DateTimeKind.Utc);
     private static readonly TimeSpan BarsTtl = TimeSpan.FromSeconds(60), ChainTtl = TimeSpan.FromSeconds(45), GreeksTtl = TimeSpan.FromMinutes(5);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private readonly SemaphoreSlim _barsLock = new(1, 1), _chainLock = new(1, 1);
+    private readonly SemaphoreSlim _barsLock = new(1, 1), _gexLock = new(1, 1);
     /// <summary>Tal como los manda el proveedor (<c>_raw</c>, lo que se guarda) y con cada precio puesto en claro (<c>_bars</c>, lo que se usa).</summary>
     private Dictionary<string, List<DailyBar>> _raw = new(), _bars = new();
     private Dictionary<string, TradeDividendList> _dividends = new();
@@ -47,7 +47,14 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private List<string> _barNotes = new(), _discarded = new();
     private DateTime _barsAt = DateTime.MinValue;
     private bool _diskRead;
-    private readonly ConcurrentDictionary<string, (DateTime At, TradeChain Chain)> _chains = new();
+    private readonly ConcurrentDictionary<string, (DateTime At, Task<ChainRead> Read)> _chains = new();
+    /// <summary>Una lectura de la cadena: primero precios y griegas (<c>Base</c>); volumen, OI y paredes llegan después (<c>Full</c>).</summary>
+    private sealed record ChainRead(TradeChain Base, Task<TradeChain> Full);
+    private Task<(Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)>? _refreshing;
+    private (DateOnly Day, DateTime At, Task<List<(Expiration Exp, int Dte)>>? Read) _expirations;
+    /// <summary>Cuánto espera la pantalla a la historia nueva y a lo que completa la cadena antes de mostrar lo que hay.</summary>
+    internal TimeSpan QuickWait { get; init; } = TimeSpan.FromMilliseconds(500);
+    internal TimeSpan ExtrasWait { get; init; } = TimeSpan.FromMilliseconds(700);
     private readonly ConcurrentDictionary<string, (DateTime At, GammaExposureResponse Gex)> _gex = new();
     private (DateTime At, List<ExpirySummary> Rows) _term = (DateTime.MinValue, new());
 
@@ -108,9 +115,24 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
             var full = TradeUniverse.All.Where(s => !next.TryGetValue(s.Symbol, out var b) || b.Count < 300).ToList();
             var final = new HashSet<string>(_finalSpy);
             void Take(Dictionary<string, List<DailyBar>> fresh) { Merge(next, fresh); if (fresh.TryGetValue(TradeUniverse.Spy, out var spy)) foreach (var b in spy.Where(b => string.CompareOrdinal(b.Date, today) < 0)) final.Add(b.Date); }
-            foreach (var chunk in full.Chunk(6)) Take(await CandlesAsync(chunk.Select(s => (s.Symbol, HistoryStart)), TimeSpan.FromSeconds(25), ct));
             var rest = TradeUniverse.All.Except(full).Select(s => (s.Symbol, Date(next[s.Symbol][^1].Date).AddDays(-10))).ToList();
-            foreach (var chunk in rest.Chunk(17)) Take(await CandlesAsync(chunk, TimeSpan.FromSeconds(8), ct));
+            // Los dividendos y las tandas de velas van a la vez; las tandas, de a tres como mucho.
+            var dividends = RefreshDividendsAsync(now);
+            using var three = new SemaphoreSlim(3, 3);
+            async Task<Dictionary<string, List<DailyBar>>> Gated(IEnumerable<(string, DateTime)> wanted, int seconds)
+            {
+                await three.WaitAsync(ct);
+                try { return await CandlesAsync(wanted, TimeSpan.FromSeconds(seconds), ct); }
+                finally { three.Release(); }
+            }
+            var chunks = full.Chunk(6).Select(c => (Wanted: c.Select(s => (s.Symbol, HistoryStart)).ToList(), Seconds: 25)).Concat(rest.Chunk(17).Select(c => (Wanted: c.ToList(), Seconds: 8))).ToList();
+            try
+            {
+                // La primera va sola: con el proveedor caído se sabe ahí y las demás ya no se piden.
+                foreach (var c in chunks.Take(1)) Take(await Gated(c.Wanted, c.Seconds));
+                foreach (var fresh in await Task.WhenAll(chunks.Skip(1).Select(c => Gated(c.Wanted, c.Seconds)))) Take(fresh);
+            }
+            finally { await dividends; }   // no quedan solos aunque las velas se corten
             var notes = new List<string>(); var doubts = new List<string>();
             foreach (var s in TradeUniverse.All)
             {
@@ -121,15 +143,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
                 var window = today[..4] is var y ? $"{int.Parse(y) - 2}{today[4..]}" : today;
                 notes.AddRange(n.Where(x => string.CompareOrdinal(System.Text.RegularExpressions.Regex.Match(x, @"\d{4}-\d\d-\d\d").Value, window) > 0));
             }
-            await RefreshDividendsAsync(now);
-            var fixedBars = new Dictionary<string, List<DailyBar>>(); var doubtful = new HashSet<string>();
-            foreach (var (symbol, raw) in next)
-            {
-                if (TradeUniverse.All.All(s => s.Symbol != symbol || s.Group == "volatilidad")) { fixedBars[symbol] = raw; continue; }
-                var (adjusted, n) = TradeAdjustments.Apply(symbol, raw, _dividends.GetValueOrDefault(symbol), today, Phase(now) == "después");
-                if (adjusted.Any(x => x.Doubtful)) doubtful.Add(symbol);
-                fixedBars[symbol] = adjusted; doubts.AddRange(n.TakeLast(1));
-            }
+            var (fixedBars, doubtful) = Adjust(next, _dividends, now, doubts);
             foreach (var n in notes.Except(_barNotes)) logger.LogInformation("GaleCore Trade: {Note}", n);
             _raw = next; _finalSpy = final; _bars = fixedBars;   // juntas: una lectura cortada no puede dejar la marca sin la vela
             _doubtful = doubtful;
@@ -141,6 +155,66 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
             return (_bars, _barsAt, _barNotes);
         }
         finally { _barsLock.Release(); }
+    }
+
+    private static (Dictionary<string, List<DailyBar>> Bars, HashSet<string> Doubtful) Adjust(Dictionary<string, List<DailyBar>> raw, Dictionary<string, TradeDividendList> dividends, DateTime now, List<string> doubts)
+    {
+        var fixedBars = new Dictionary<string, List<DailyBar>>(); var doubtful = new HashSet<string>();
+        foreach (var (symbol, bars) in raw)
+        {
+            if (TradeUniverse.All.All(s => s.Symbol != symbol || s.Group == "volatilidad")) { fixedBars[symbol] = bars; continue; }
+            var (adjusted, n) = TradeAdjustments.Apply(symbol, bars, dividends.GetValueOrDefault(symbol), TodayNy(now).ToString("yyyy-MM-dd"), Phase(now) == "después");
+            if (adjusted.Any(x => x.Doubtful)) doubtful.Add(symbol);
+            fixedBars[symbol] = adjusted; doubts.AddRange(n.TakeLast(1));
+        }
+        return (fixedBars, doubtful);
+    }
+
+    /// <summary>
+    /// Para la pantalla: la historia al día si llega en <see cref="QuickWait"/>; si no, la que ya había (en memoria o en disco), con su hora en <c>At</c>,
+    /// mientras la lectura sigue. Sin nada guardado, espera. Quien decide o liquida usa <see cref="BarsAsync"/>.
+    /// </summary>
+    public virtual async Task<(Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)> QuickBarsAsync(CancellationToken ct)
+    {
+        if (DateTime.UtcNow - _barsAt < BarsTtl) return (_bars, _barsAt, _barNotes);
+        var refresh = _refreshing is { IsCompleted: false } running ? running : _refreshing = BarsAsync(CancellationToken.None);
+        if (await Task.WhenAny(refresh, Task.Delay(QuickWait, ct)) == refresh) return await refresh;
+        _ = refresh.ContinueWith(t => logger.LogWarning(t.Exception, "GaleCore Trade: no se pudo actualizar la historia"), TaskContinuationOptions.OnlyOnFaulted);
+        if (_bars.ContainsKey(TradeUniverse.Spy)) return (_bars, _barsAt, _barNotes);
+        if (Saved() is { } saved) return saved;
+        return await refresh.WaitAsync(ct);
+    }
+
+    private (Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)? _saved;
+
+    /// <summary>Lo guardado en disco, sin pedir nada ni tocar el estado de la lectura en curso.</summary>
+    private (Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)? Saved()
+    {
+        if (_saved != null || BarsFile is not { } file || !File.Exists(file)) return _saved;
+        var raw = ReadDisk<List<DailyBar>>(BarsFile);
+        if (!raw.TryGetValue(TradeUniverse.Spy, out var spy) || spy.Count == 0) return null;
+        var doubts = new List<string>();
+        var (bars, _) = Adjust(raw, ReadDisk<TradeDividendList>(DividendsFile), DateTime.UtcNow, doubts);
+        return _saved = (bars, File.GetLastWriteTimeUtc(file), doubts);
+    }
+
+    /// <summary>
+    /// SPY para armar la cadena en pantalla, sin esperar la historia: con la rueda abierta, su cotización; cerrada, el último cierre guardado.
+    /// <c>IsStale</c>: abierto y sin cotización, así que el precio es de un cierre y no es el de ahora.
+    /// </summary>
+    public virtual async Task<(double Spot, bool IsStale)> SpotAsync(CancellationToken ct)
+    {
+        bool open = Phase(DateTime.UtcNow) == "abierto";
+        if (open)
+            try
+            {
+                var live = await LiveAsync(new[] { TradeUniverse.Spy }, new[] { "Quote" }, TimeSpan.FromSeconds(3), ct);
+                if (SpotOf(live.GetValueOrDefault((TradeUniverse.Spy, "Quote"))) is { } q) return ((q.Bid + q.Ask) / 2, false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning(ex, "GaleCore Trade: sin cotización de SPY"); }
+        var (bars, _, _) = await QuickBarsAsync(ct);
+        if (!bars.TryGetValue(TradeUniverse.Spy, out var spy) || spy.Count == 0) throw new InvalidOperationException("No hay precios de SPY.");
+        return (spy[^1].Close, open && (spy[^1].Date != TodayNy(DateTime.UtcNow).ToString("yyyy-MM-dd") || DateTime.UtcNow - _barsAt >= BarsTtl));
     }
 
     private HashSet<string> _finalSpy = new();
@@ -276,7 +350,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         return await scope.ServiceProvider.GetRequiredService<IMediator>().Send(request, ct);
     }
 
-    private async Task<List<(Expiration Exp, int Dte)>> ExpirationsAsync(CancellationToken ct)
+    internal virtual async Task<List<(Expiration Exp, int Dte)>> ExpirationsAsync(CancellationToken ct)
     {
         var today = TodayNy(DateTime.UtcNow);
         OptionChainsResponse chain;
@@ -288,11 +362,22 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
             .Where(e => e.Item2 >= 1).OrderBy(e => e.Item2).ToList();
     }
 
+    /// <summary>La lista de vencimientos y strikes casi no cambia: se guarda cinco minutos.</summary>
+    private async Task<List<(Expiration Exp, int Dte)>> CachedExpirationsAsync(CancellationToken ct)
+    {
+        var today = TodayNy(DateTime.UtcNow); var (day, at, read) = _expirations;
+        if (read == null || day != today || read.IsFaulted || read.IsCanceled || DateTime.UtcNow - at > GreeksTtl)
+            _expirations = (today, DateTime.UtcNow, read = ExpirationsAsync(CancellationToken.None));
+        var list = await read.WaitAsync(ct);
+        if (list.Count == 0) _expirations = default;
+        return list;
+    }
+
     /// <summary>Estructura temporal: el strike central de unos doce vencimientos, de una semana a cuatro meses (dos símbolos cada uno).</summary>
-    public async Task<List<ExpirySummary>> TermAsync(double spot, CancellationToken ct)
+    public virtual async Task<List<ExpirySummary>> TermAsync(double spot, CancellationToken ct)
     {
         if (DateTime.UtcNow - _term.At < GreeksTtl) return _term.Rows;
-        var all = await ExpirationsAsync(ct);
+        var all = await CachedExpirationsAsync(ct);
         var wanted = new[] { 2, 7, 14, 21, 28, 60, 90, 120 }.Select(t => all.OrderBy(e => Math.Abs(e.Dte - t)).FirstOrDefault())
             .Concat(all.Where(e => e.Dte is >= 30 and <= 45)).Where(e => e.Exp != null).DistinctBy(e => e.Exp.ExpirationDate).OrderBy(e => e.Dte).ToList();
         var picks = wanted.Select(e => (e.Exp, e.Dte, Strike: e.Exp.strikes.Where(s => s.CallStreamerSymbol != null && s.PutStreamerSymbol != null)
@@ -308,7 +393,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         return rows;
     }
 
-    private async Task<Dictionary<(string, string), JObject>> LiveAsync(IReadOnlyList<string> symbols, string[] types, TimeSpan timeout, CancellationToken ct)
+    internal virtual async Task<Dictionary<(string, string), JObject>> LiveAsync(IReadOnlyList<string> symbols, string[] types, TimeSpan timeout, CancellationToken ct)
     {
         var subs = symbols.SelectMany(s => types.Select(t => (s, t, (long?)null))).ToList();
         var items = await streaming.RequestSnapshotAsync(subs, _ => true, timeout, ct).WaitAsync(timeout + ConnectGrace * 2, ct);   // una cadena entera tarda más en suscribirse
@@ -317,7 +402,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         return map;
     }
 
-    private static OptionRow Row(double strike, string type, string streamer, string? occ, Dictionary<(string, string), JObject> live, GammaExposureStrike? g = null)
+    internal static OptionRow Row(double strike, string type, string streamer, string? occ, Dictionary<(string, string), JObject> live, GammaExposureStrike? g = null)
     {
         live.TryGetValue((streamer, "Quote"), out var q); live.TryGetValue((streamer, "Greeks"), out var k); live.TryGetValue((streamer, "Trade"), out var t);
         double? iv = Num(k?["volatility"]) ?? (g == null ? null : type == "C" ? g.CallIV : g.PutIV);
@@ -327,63 +412,120 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
         double? volume = Num(t?["dayVolume"]);
         if (volume != null && (long?)t!["dayId"] is long day && day != (TodayNy(DateTime.UtcNow).DayNumber - new DateOnly(1970, 1, 1).DayNumber)) volume = 0;
         return new OptionRow(strike, type, Num(q?["bidPrice"]), Num(q?["askPrice"]), iv is > 0 ? iv : null, iv is > 0 ? delta : null, Num(k?["gamma"]) ?? (type == "C" ? g?.CallGamma : g?.PutGamma),
-            Num(k?["theta"]), Num(k?["vega"]), volume, oi is > 0 ? oi : null, streamer, occ) { BidSize = Num(q?["bidSize"]), AskSize = Num(q?["askSize"]), QuotedAt = QuotedAt(q) };
+            Num(k?["theta"]), Num(k?["vega"]), volume, oi is > 0 ? oi : null, streamer, occ) { BidSize = Num(q?["bidSize"]), AskSize = Num(q?["askSize"]), QuotedAt = QuotedAt(q) ?? ReceivedAt(q), ByReceipt = QuotedAt(q) == null && ReceivedAt(q) != null };
     }
 
+    /// <summary>Cuándo llegó ese precio a GaleCore. Viaja con él aunque salga de la memoria: si la fuente se corta, envejece.</summary>
+    private static DateTime? ReceivedAt(JObject? q) => Num(q?["receivedAt"]) is double ms && ms > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)ms).UtcDateTime : null;
     private static DateTime? QuotedAt(JObject? q) => q == null ? null : DataFreshness.QuoteTime((long)(Num(q["bidTime"]) ?? 0), (long)(Num(q["askTime"]) ?? 0), (long)(Num(q["eventTime"]) ?? 0));
 
     /// <summary>La cotización de SPY; null si falta una punta o están cruzadas.</summary>
     internal static SpotQuote? SpotOf(JObject? q) =>
-        Num(q?["bidPrice"]) is double bid && Num(q?["askPrice"]) is double ask && bid > 0 && ask >= bid ? new(bid, ask, Num(q!["bidSize"]), Num(q["askSize"]), QuotedAt(q)) : null;
+        Num(q?["bidPrice"]) is double bid && Num(q?["askPrice"]) is double ask && bid > 0 && ask >= bid ? new(bid, ask, Num(q!["bidSize"]), Num(q["askSize"]), QuotedAt(q) ?? ReceivedAt(q)) { ByReceipt = QuotedAt(q) == null && ReceivedAt(q) != null } : null;
 
     /// <summary>
     /// La cadena de un vencimiento (por defecto, el de 30 a 45 días más cercano a 37): cotización y volumen del momento, griegas y OI
-    /// del cálculo de gamma que ya usa Mercado. Strikes a menos de 12 % del precio.
+    /// del cálculo de gamma que ya usa Mercado. Strikes a menos de 12 % del precio. Espera todo.
     /// </summary>
-    public async Task<TradeChain> ChainAsync(double spot, string? expiration, CancellationToken ct, bool fresh = false)
+    public virtual async Task<TradeChain> ChainAsync(double spot, string? expiration, CancellationToken ct, bool fresh = false) =>
+        await (await ReadChainAsync(spot, expiration, ct, fresh)).Full.WaitAsync(ct);
+
+    /// <summary>
+    /// La misma cadena para la pantalla: precios y griegas enseguida. Si volumen, OI y paredes no llegan en <see cref="ExtrasWait"/>, va sin ellos, lo dice y
+    /// queda marcada <c>Loading</c>; el pedido siguiente ya los trae.
+    /// </summary>
+    public virtual async Task<TradeChain> ScreenChainAsync(double spot, string? expiration, CancellationToken ct)
     {
-        var all = await ExpirationsAsync(ct);
+        var read = await ReadChainAsync(spot, expiration, ct, false);
+        await Task.WhenAny(read.Full, Task.Delay(ExtrasWait, ct));
+        return read.Full.IsCompletedSuccessfully ? read.Full.Result : read.Base;
+    }
+
+    private async Task<ChainRead> ReadChainAsync(double spot, string? expiration, CancellationToken ct, bool fresh)
+    {
+        var all = await CachedExpirationsAsync(ct);
         var (exp, dte) = expiration != null ? all.FirstOrDefault(e => e.Exp.ExpirationDate == expiration)
             : all.Where(e => e.Dte is >= 30 and <= 45).OrderBy(e => Math.Abs(e.Dte - 37)).FirstOrDefault();
         if (exp == null) throw new NoExpirationException(expiration == null ? "No hay vencimientos de 30 a 45 días." : $"No existe el vencimiento {expiration}.");
         var key = exp.ExpirationDate;
-        if (!fresh && _chains.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < ChainTtl) return hit.Chain;
-        await _chainLock.WaitAsync(ct);
-        try
+        Task<ChainRead> task;
+        // Un candado corto: sólo para que dos pedidos del mismo vencimiento compartan la lectura.
+        lock (_chains)
         {
-            if (!fresh && _chains.TryGetValue(key, out hit) && DateTime.UtcNow - hit.At < ChainTtl) return hit.Chain;
-            var notes = new List<string>();
-            GammaExposureResponse? gex = null;
-            if (_gex.TryGetValue(key, out var g) && DateTime.UtcNow - g.At < GreeksTtl) gex = g.Gex;
+            if (!fresh && _chains.TryGetValue(key, out var hit) && DateTime.UtcNow - hit.At < ChainTtl && !hit.Read.IsFaulted && !hit.Read.IsCanceled) task = hit.Read;
             else
             {
-                try
-                {
-                    gex = await SendAsync(new GammaExposureRequest { Symbol = TradeUniverse.Spy, TargetDte = dte, MaxDTE = dte, ExpirationTypes = CreditSpreadCandidateBuilder.ExpirationTypes }, ct);
-                    if (gex?.Expiration != key) { notes.Add("Griegas y OI: vinieron de otro vencimiento y no se usan."); gex = null; }
-                    else _gex[key] = (DateTime.UtcNow, gex);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning(ex, "GaleCore Trade: sin griegas de {Exp}", key); notes.Add("Griegas y OI: la fuente no respondió."); }
+                task = FetchChainAsync(spot, exp, dte);
+                _chains[key] = (DateTime.UtcNow, task);
             }
+        }
+        var read = await task.WaitAsync(ct);
+        // Sin ninguna cotización no se guarda: el pedido siguiente vuelve a leer.
+        if (!read.Base.Rows.Any(r => r.Quoted))
+            lock (_chains) if (_chains.TryGetValue(key, out var c) && c.Read == task) _chains.TryRemove(key, out _);
+        return read;
+    }
+
+    private async Task<ChainRead> FetchChainAsync(double spot, Expiration exp, int dte)
+    {
+        await Task.Yield();   // nada de esto corre dentro del candado
+        var key = exp.ExpirationDate;
+        var strikes = exp.strikes.Select(s => (K: double.Parse(s.StrikePrice, CultureInfo.InvariantCulture), S: s))
+            .Where(s => Math.Abs(s.K / spot - 1) <= 0.12 && s.S.CallStreamerSymbol != null && s.S.PutStreamerSymbol != null).OrderBy(s => s.K).ToList();
+        var symbols = strikes.SelectMany(s => new[] { s.S.CallStreamerSymbol, s.S.PutStreamerSymbol }).ToList();
+        // Precios primero en la cola de la fuente; volumen y gamma salen a la vez, sin frenarlos.
+        var quoting = LiveAsync(symbols, new[] { "Quote", "Greeks" }, TimeSpan.FromSeconds(10), CancellationToken.None);
+        // La mayoría de los strikes lejanos no operó en el día: sin evento Trade no se espera de más.
+        var trading = LiveAsync(symbols, new[] { "Trade" }, TimeSpan.FromSeconds(4), CancellationToken.None);
+        var exposing = GexAsync(key, dte);
+        var live = await quoting;
+        var at = DateTime.UtcNow;
+
+        TradeChain Compose(Dictionary<(string, string), JObject> map, GammaExposureResponse? gex, List<string> notes, bool loading)
+        {
             var byStrike = gex?.Strikes.ToDictionary(s => s.Strike) ?? new();
-            var strikes = exp.strikes.Select(s => (K: double.Parse(s.StrikePrice, CultureInfo.InvariantCulture), S: s))
-                .Where(s => Math.Abs(s.K / spot - 1) <= 0.12 && s.S.CallStreamerSymbol != null && s.S.PutStreamerSymbol != null).OrderBy(s => s.K).ToList();
-            var symbols = strikes.SelectMany(s => new[] { s.S.CallStreamerSymbol, s.S.PutStreamerSymbol }).ToList();
-            // La mayoría de los strikes lejanos no operó en el día: sin evento Trade no se espera de más.
-            var live = await LiveAsync(symbols, new[] { "Quote", "Greeks" }, TimeSpan.FromSeconds(10), ct);
-            foreach (var (k, v) in await LiveAsync(symbols, new[] { "Trade" }, TimeSpan.FromSeconds(4), ct)) live[k] = v;
             var rows = strikes.SelectMany(s => new[]
             {
-                Row(s.K, "C", s.S.CallStreamerSymbol, s.S.call, live, byStrike.GetValueOrDefault(s.K)),
-                Row(s.K, "P", s.S.PutStreamerSymbol, s.S.put, live, byStrike.GetValueOrDefault(s.K)),
+                Row(s.K, "C", s.S.CallStreamerSymbol, s.S.call, map, byStrike.GetValueOrDefault(s.K)),
+                Row(s.K, "P", s.S.PutStreamerSymbol, s.S.put, map, byStrike.GetValueOrDefault(s.K)),
             }).ToList();
             int quoted = rows.Count(r => r.Quoted);
             if (quoted < rows.Count) notes.Add($"Cotizan {quoted} de {rows.Count} opciones de este vencimiento.");
-            var chain = new TradeChain(TradeChainMath.Summarize(key, dte, spot, rows), spot, DateTime.UtcNow, rows, gex?.CallWall, gex?.PutWall, gex?.GammaZeroLevel, notes);
-            if (quoted > 0) _chains[key] = (DateTime.UtcNow, chain);
-            return chain;
+            return new TradeChain(TradeChainMath.Summarize(key, dte, spot, rows), spot, at, rows, gex?.CallWall, gex?.PutWall, gex?.GammaZeroLevel, notes) { Loading = loading };
         }
-        finally { _chainLock.Release(); }
+
+        async Task<TradeChain> CompleteAsync()
+        {
+            var map = new Dictionary<(string, string), JObject>(live);
+            var notes = new List<string>();
+            try { foreach (var (k, v) in await trading) map[k] = v; }
+            catch (TimeoutException) { notes.Add("Volumen: la fuente no respondió."); }
+            var (gex, problem) = await exposing;
+            if (problem != null) notes.Insert(0, problem);
+            return Compose(map, gex, notes, false);
+        }
+
+        var full = CompleteAsync();
+        _ = full.ContinueWith(t => logger.LogWarning(t.Exception, "GaleCore Trade: no se completó la cadena"), TaskContinuationOptions.OnlyOnFaulted);
+        return new(Compose(live, null, new() { "Volumen, OI y paredes: cargando." }, true), full);
+    }
+
+    /// <summary>Gamma de un vencimiento (griegas de respaldo, OI y paredes). Es lo más lento: de a uno, con su propio límite y sin frenar precios.</summary>
+    private async Task<(GammaExposureResponse? Gex, string? Problem)> GexAsync(string key, int dte)
+    {
+        if (_gex.TryGetValue(key, out var g) && DateTime.UtcNow - g.At < GreeksTtl) return (g.Gex, null);
+        await _gexLock.WaitAsync();
+        try
+        {
+            if (_gex.TryGetValue(key, out g) && DateTime.UtcNow - g.At < GreeksTtl) return (g.Gex, null);
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var gex = await SendAsync(new GammaExposureRequest { Symbol = TradeUniverse.Spy, TargetDte = dte, MaxDTE = dte, ExpirationTypes = CreditSpreadCandidateBuilder.ExpirationTypes }, limit.Token).WaitAsync(limit.Token);
+            if (gex?.Expiration != key) return (null, "Griegas y OI: vinieron de otro vencimiento y no se usan.");
+            _gex[key] = (DateTime.UtcNow, gex);
+            return (gex, null);
+        }
+        catch (Exception ex) { logger.LogWarning(ex, "GaleCore Trade: sin griegas de {Exp}", key); return (null, "Griegas y OI: la fuente no respondió."); }
+        finally { _gexLock.Release(); }
     }
 
     /// <summary>
@@ -392,18 +534,31 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     /// </summary>
     public virtual async Task<TradeChain> LegsAsync(string expiration, IEnumerable<double> strikes, CancellationToken ct)
     {
-        var (exp, dte) = (await ExpirationsAsync(ct)).FirstOrDefault(e => e.Exp.ExpirationDate == expiration);
-        if (exp == null) throw new NoExpirationException($"No existe el vencimiento {expiration}.");
-        var wanted = strikes.ToHashSet();
-        var found = exp.strikes.Select(s => (K: double.Parse(s.StrikePrice, CultureInfo.InvariantCulture), S: s)).Where(s => wanted.Contains(s.K) && s.S.CallStreamerSymbol != null && s.S.PutStreamerSymbol != null).ToList();
-        var live = await LiveAsync(found.SelectMany(s => new[] { s.S.CallStreamerSymbol, s.S.PutStreamerSymbol }).Append(TradeUniverse.Spy).ToList(), new[] { "Quote" }, TimeSpan.FromSeconds(3), ct);
+        var chains = await LegsAsync(new Dictionary<string, IReadOnlyCollection<double>> { [expiration] = strikes.ToHashSet() }, ct);
+        return chains.GetValueOrDefault(expiration) ?? throw new NoExpirationException($"No existe el vencimiento {expiration}.");
+    }
+
+    /// <summary>
+    /// Lo mismo para patas de varios vencimientos, en un solo pedido: todas quedan con el mismo SPY y la misma hora. Leídas una por una, el SPY de cada vencimiento es otro y el resultado de un
+    /// calendar se corre. Un vencimiento que no existe no vuelve.
+    /// </summary>
+    public virtual async Task<Dictionary<string, TradeChain>> LegsAsync(IReadOnlyDictionary<string, IReadOnlyCollection<double>> wanted, CancellationToken ct)
+    {
+        var found = (await CachedExpirationsAsync(ct)).Where(e => wanted.ContainsKey(e.Exp.ExpirationDate)).Select(e => (e.Exp, e.Dte, Strikes: e.Exp.strikes.Select(s => (K: double.Parse(s.StrikePrice, CultureInfo.InvariantCulture), S: s))
+            .Where(s => wanted[e.Exp.ExpirationDate].Contains(s.K) && s.S.CallStreamerSymbol != null && s.S.PutStreamerSymbol != null).ToList())).ToList();
+        if (found.Count == 0) return new();
+        var symbols = found.SelectMany(f => f.Strikes).SelectMany(s => new[] { s.S.CallStreamerSymbol, s.S.PutStreamerSymbol }).ToList();
+        var live = await LiveAsync(symbols.Append(TradeUniverse.Spy).ToList(), new[] { "Quote" }, TimeSpan.FromSeconds(3), ct);
         var at = DateTime.UtcNow;
         // Las griegas no deciden nada acá: si no llegan rápido, la estructura se muestra sin ellas.
-        foreach (var (k, v) in await LiveAsync(found.SelectMany(s => new[] { s.S.CallStreamerSymbol, s.S.PutStreamerSymbol }).ToList(), new[] { "Greeks" }, TimeSpan.FromSeconds(2), ct)) live[k] = v;
+        foreach (var (k, v) in await LiveAsync(symbols, new[] { "Greeks" }, TimeSpan.FromSeconds(2), ct)) live[k] = v;
         var quote = SpotOf(live.GetValueOrDefault((TradeUniverse.Spy, "Quote")));
         double spot = quote != null ? (quote.Bid + quote.Ask) / 2 : (await BarsAsync(ct)).Bars[TradeUniverse.Spy][^1].Close;
-        var rows = found.SelectMany(s => new[] { Row(s.K, "C", s.S.CallStreamerSymbol, s.S.call, live), Row(s.K, "P", s.S.PutStreamerSymbol, s.S.put, live) }).ToList();
-        return new TradeChain(TradeChainMath.Summarize(expiration, dte, spot, rows), spot, at, rows, null, null, null, new()) { SpotQuote = quote, SpotIsClose = quote == null };
+        return found.ToDictionary(f => f.Exp.ExpirationDate, f =>
+        {
+            var rows = f.Strikes.SelectMany(s => new[] { Row(s.K, "C", s.S.CallStreamerSymbol, s.S.call, live), Row(s.K, "P", s.S.PutStreamerSymbol, s.S.put, live) }).ToList();
+            return new TradeChain(TradeChainMath.Summarize(f.Exp.ExpirationDate, f.Dte, spot, rows), spot, at, rows, null, null, null, new()) { SpotQuote = quote, SpotIsClose = quote == null };
+        });
     }
 
     // ── Eventos ──
@@ -412,7 +567,7 @@ public class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingService st
     private static readonly HashSet<string> Revisions = new() { "2023-02-10", "2024-01-10", "2024-02-09", "2024-08-21" };
 
     /// <summary>Eventos con fecha conocida a esa fecha, y qué no se pudo saber. FRED no publica fechas futuras: por eso PIB y PCE faltan.</summary>
-    public async Task<(List<TradeEvent> Events, List<string> Missing)> EventsAsync(DateOnly from, DateOnly to, bool live, CancellationToken ct)
+    public virtual async Task<(List<TradeEvent> Events, List<string> Missing)> EventsAsync(DateOnly from, DateOnly to, bool live, CancellationToken ct)
     {
         var events = new List<TradeEvent>(); var missing = new List<string>();
         void Add(string name, string kind, DateOnly d, string? time, string source) { if (d >= from && d <= to) events.Add(new(name, kind, d.ToString("yyyy-MM-dd"), time, d.DayNumber - from.DayNumber, source)); }

@@ -172,7 +172,7 @@ public class TradeTests
         Assert.True(sell.AtExit[1][4] > 0 && buy.AtExit[1][4] < 0);
     }
 
-    private static TradeChain Chain(DateTime asOf) => new(new ExpirySummary("2027-01-29", 37, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), 700, asOf, Rows(), null, null, null, new());
+    private static TradeChain Chain(DateTime asOf) => new(new ExpirySummary("2027-01-29", 37, 700, 15, 20, 3, 17, 13, 2, -2, 1, 1, 1, 1), 700, asOf, Rows().Select(r => r with { QuotedAt = asOf }).ToList(), null, null, null, new());
     private static readonly BrokerStatus Ready = new("simulado", "Simulado", true, "");
     private static List<string> Failed(StructureView v, PaperBook? b = null, DateTime? at = null, DateTime? asOf = null, BrokerStatus? broker = null) =>
         PaperCycle.Risk(v, Chain(asOf ?? at ?? Open), b ?? new PaperBook(), broker ?? Ready, at ?? Open).Where(c => !c.Ok).Select(c => c.Name).ToList();
@@ -200,7 +200,10 @@ public class TradeTests
         var position = new PaperPosition(p, thesis, "simulado", null, new(), new());
         Assert.Contains("Una sola posición", Failed(v, new PaperBook { Open = position }));
         var lost = position with { Position = p with { Status = "CLOSED", ExitAt = Open.AddDays(-2), RealizedPnl = -1000 } };
-        Assert.Contains("Pérdida del mes", Failed(v, new PaperBook { Closed = new() { lost } }));
+        Assert.Contains("Pérdida del mes", Failed(v, new PaperBook { Broker = "simulado", Closed = new() { lost } }));
+        // Cuenta lo que arriesga la nueva: justo hasta el freno pasa, un dólar más no. Y cada destino lleva el suyo.
+        PaperBook Lost(double usd, string broker = "simulado") => new() { Broker = broker, Closed = new() { position with { Position = lost.Position with { RealizedPnl = -usd } } } }; double room = PaperLimits.MonthlyLossUsd - v.MaxLoss - v.Costs;
+        Assert.DoesNotContain("Pérdida del mes", Failed(v, Lost(room - 0.01))); Assert.Contains("Pérdida del mes", Failed(v, Lost(room + 1))); Assert.DoesNotContain("Pérdida del mes", Failed(v, Lost(1000, "ibkr-paper")));
     }
 
     [Fact]

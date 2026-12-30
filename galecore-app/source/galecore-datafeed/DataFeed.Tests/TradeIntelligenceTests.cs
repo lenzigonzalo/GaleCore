@@ -122,6 +122,13 @@ public class TradeIntelligenceTests
     }
 
     [Fact]
+    public void Un_origen_vota_una_sola_vez_por_situacion()
+    {
+        var all = Enumerable.Range(0, 30).SelectMany(cut => View(State(cut: cut, fall: 12)).Situations).ToList(); Assert.Contains(all, x => x.Evidence.Any(e => e.Text.Contains("no suma")));
+        foreach (var x in all) { var o = x.Evidence.Where(e => e.Stance is "a_favor" or "en_contra").Select(e => TradeRadar.Origin(e.MetricId)).ToList(); Assert.Equal(o.Count, o.Distinct().Count()); Assert.DoesNotContain(TradeRadar.Origin(x.Evolution.MetricId!), o); }
+    }
+
+    [Fact]
     public void Un_dato_que_falta_no_apoya_ni_contradice()
     {
         var bars = Bars(); bars["HYG"] = bars["HYG"].Select((b, i) => i == 459 ? b with { Doubtful = true } : b).ToList();

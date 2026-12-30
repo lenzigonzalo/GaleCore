@@ -77,6 +77,11 @@
 .ui-status.info { --st:var(--info); } .ui-status.off { --st:var(--text-off); color:var(--text-2); }
 .ui-status.running::before { background:var(--interaction); animation:pulse-dot 1.6s ease-in-out infinite; }
 
+/* ── Etiqueta: qué es, con un color fijo por significado (§3.1) ── */
+.ui-tag { --tg:var(--text-2); display:inline-block; flex:none; padding:0 6px; border-radius:4px; background:color-mix(in srgb,var(--tg) 15%,transparent); color:var(--tg); font:500 var(--font-label)/20px var(--font-sans); white-space:nowrap; }
+.ui-tag.up { --tg:var(--tag-up); } .ui-tag.down { --tg:var(--tag-down); } .ui-tag.range { --tg:var(--tag-range); } .ui-tag.move { --tg:var(--tag-move); }
+.ui-tag.best { --tg:var(--tag-best); } .ui-tag.limit { --tg:var(--tag-limit); } .ui-tag.order { --tg:var(--tag-order); }
+
 /* ── Franja de cifras ── */
 .ui-figures { display:flex; flex-wrap:wrap; gap:var(--space-4) var(--space-6); }
 .ui-figure { display:flex; flex-direction:column; gap:2px; min-width:0; }

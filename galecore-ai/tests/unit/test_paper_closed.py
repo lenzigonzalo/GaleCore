@@ -100,5 +100,15 @@ async def test_a_response_without_a_book_is_an_error_not_an_empty_history(monkey
 
 def test_no_capability_can_write_in_trade():
     trade = {k: r for k, r in _ROUTE_TABLE.items() if r["path"].startswith("/App/Trade")}
-    assert trade and all(r["method"] == "GET" and "{" not in r["path"] for r in trade.values()), trade
+    # Las tres que calculan van por POST porque llevan una estructura; `test_trade_calc.py` revisa que su código no escriba.
+    calculates = {k for k, r in trade.items() if r["method"] != "GET"}
+    assert calculates == {"trade.search", "trade.scenarios", "trade.paper_stress"}
+    assert trade and all("{" not in r["path"] for r in trade.values()), trade
     assert [r["path"] for r in trade.values() if r["path"].startswith("/App/Trade/Paper")] == ["/App/Trade/Paper"]
+
+
+def test_a_book_of_someone_else_is_not_an_empty_history():
+    text = "Todavía no conectaste tu cuenta Paper."
+    data = _ROUTE_TABLE[CAPABILITY]["project"]({"book": {"closed": []}, "access": {"mine": False, "text": text}})
+    assert data["sin_cuenta"] == text and data["cerradas"] == []
+    assert "sin_cuenta" not in _ROUTE_TABLE[CAPABILITY]["project"](VIEW | {"access": {"mine": True, "text": None}})

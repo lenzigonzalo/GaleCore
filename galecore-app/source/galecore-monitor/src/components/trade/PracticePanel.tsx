@@ -31,7 +31,7 @@ export function practiceFocus(p: PracticePosition, revealed: boolean, limits: Pa
   return { structure: p.structure, legs: p.legs, expiration: null, dte: p.dte, credit: p.credit,
     body: (chain: TradeChain | null, v: StructureView | null) => { const e = v && p.structure !== 'reverse_iron_condor' ? exitsOf(p.credit, limits, v.costs) : null;
       return <section aria-label="Posición de la práctica"><h2 className="dk-title">{deskName(p.structure)} {strikesOf(p.legs)}<span>{p.dte} DTE</span></h2>
-        <div className="dk-big"><Fig label="P&L neto" value={p.pnl == null ? '—' : usd(p.pnl, 0, true)} cls={tone(p.pnl)}/><Fig label="Riesgo" value={num(p.maxRisk, 0)}/><Fig label="A strike corto" {...toShort(p.legs, spot)}/></div>
+        <div className="dk-big"><Fig label="P&L neto" value={p.pnl == null ? '—' : usd(p.pnl, 0, true)} cls={tone(p.pnl)}/><Fig label="Riesgo" value={num(p.maxRisk, 0)}/><Fig {...toShort(p.legs, spot)}/></div>
         {p.problem && <p className="dk-warn">Sin valuar: {p.problem}.</p>}
         <div className="dk-grid4"><Fig label="Entrada" value={num(p.credit, 2, true)}/><Fig label="Take profit" value={e ? num(Math.abs(e.tp)) : '—'} sub={e && num(e.tpNet, 0, true)}/><Fig label="Stop loss" value={e?.sl == null ? '—' : num(Math.abs(e.sl))} sub={e?.slNet == null ? undefined : num(e.slNet, 0, true)}/><Fig label="Salida" value={p.exitDays == null ? '—' : p.exitDays > 0 ? `${p.exitDays} d` : 'Cumplida'} cls={p.exitDays != null && p.exitDays <= 0 ? 'warn' : ''}/>
           <Fig label="Delta" value={num(v?.greeks?.delta, 1)}/><Fig label="Gamma" value={num(v?.greeks?.gamma)}/><Fig label="Theta/día" value={num(v?.greeks?.thetaPerDay, 2, true)}/><Fig label="Vega" value={num(v?.greeks?.vegaPerVolPoint, 1)}/></div>

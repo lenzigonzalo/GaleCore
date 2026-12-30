@@ -28,6 +28,8 @@ export interface CarteraDetalle {
   brokers: CuentaCartera[]; holdings: Tenencia[]; cashLines: EfectivoCartera[];
   /** Spreads de opciones de Tastytrade (van en su filtro, con su detalle). */
   positions: unknown[];
+  /** El MEP con que se pasaron los pesos está fuera de lugar, con sus motivos. */
+  totalIsDoubtful?: boolean; fxNotes?: string[];
 }
 
 export async function fetchCarteraDetalle(scope: CarteraScope): Promise<CarteraDetalle> {
@@ -57,6 +59,11 @@ export interface Rendimiento {
   id: PeriodoId; label: string; from?: string; to?: string; startUsd?: number; endUsd?: number;
   depositsUsd: number; withdrawalsUsd: number; gainUsd?: number; twrPct?: number; note?: string;
 }
+/** Rendimiento sin depósitos ni retiros (`returns[]`): lo calcula la API. Un dato que no se sabe no viene. */
+export interface RendimientoNeto {
+  id: PeriodoId; from?: string; to?: string; status: 'ok' | 'doubtful' | 'unavailable'; reasons: string[];
+  validFrom?: string; validTo?: string; gainUsd?: number; twrPct?: number; mwrPct?: number; benchmark?: { symbol: string; twrPct?: number; reason?: string };
+}
 export interface Operacion {
   broker: string; id: string; orderId?: string; kind: string; at?: string; date: string; symbol?: string; underlying?: string;
   description?: string; side?: 'buy' | 'sell'; quantity?: number; price?: number; amount: number; currency: string; amountUsd?: number; fees?: number;
@@ -68,7 +75,7 @@ export interface ActividadCuenta {
 }
 export interface Actividad {
   asOf: string; scope: CarteraScope; from: string; to: string; brokers: ActividadCuenta[];
-  series: PuntoValor[]; periods: Rendimiento[]; operations: GrupoOperacion[]; warnings: string[];
+  series: PuntoValor[]; periods: Rendimiento[]; operations: GrupoOperacion[]; warnings: string[]; returns?: RendimientoNeto[];
 }
 
 /** Operaciones reales, depósitos/retiros y rendimiento Hoy/Semana/Mes/Año de toda la cartera o de una cuenta. */

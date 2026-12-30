@@ -27,7 +27,7 @@ function setup(t, { pending = [{ key: 'resumen-diario', approved: true }], exit 
     });
     return proc;
   };
-  const agents = createAgents({ root, environment: () => ({ X: '1' }), binary: 'claude', execute, spawnProcess, timeoutMs: 50, skillFile, localAgents: false });
+  const agents = createAgents({ root, environment: () => ({ X: '1', GALECORE_BASE_URL: 'http://127.0.0.1:1' }), binary: 'claude', execute, spawnProcess, timeoutMs: 50, skillFile, localAgents: false });
   return { agents, calls, procs };
 }
 
@@ -303,7 +303,8 @@ test('BF-0036: Claude recibe la lista de lo aprobado (con su `at`) para que `age
   const origPush = calls.spawn.push.bind(calls.spawn);
   calls.spawn.push = s => { seen = JSON.parse(fs.readFileSync(s.opts.env.GALECORE_AGENT_APPROVALS, 'utf8')); return origPush(s); };
   assert.equal(await agents.applyOnce(), 'done');
-  assert.equal(calls.spawn[0].opts.env.X, '1');                       // el resto del entorno sigue
+  assert.equal(calls.spawn[0].opts.env.GALECORE_BASE_URL, 'http://127.0.0.1:1');   // sigue lo que el motor usa
+  assert.equal(calls.spawn[0].opts.env.X, undefined);                 // y nada más (WS-0157, B9)
   assert.deepEqual(seen.map(i => [i.key, i.at]), [['a', 'T1']]);
   assert.equal(fs.existsSync(calls.spawn[0].opts.env.GALECORE_AGENT_APPROVALS), false);   // se borra al terminar
 });

@@ -8,7 +8,8 @@ const { modelOptions, selection, modelFlags, normalize } = require('./lab-models
 const { createSharing } = require('./lab-sharing');
 const { codexConnectors, claudeConnectors, recordClaudeInit, listConnectors, knownConnector, setConnector, setToolMode, allowAlways, describeMcp } = require('./lab-brokers');
 const { authStatus, createCodexLogin, createClaudeLogin } = require('./provider-auth');
-const { permissionRules, saveUserRules, mergedSettings } = require('./lab-permissions');
+const { permissionRules, saveUserRules, mergedSettings, protectedRules } = require('./lab-permissions');
+const { engineEnvironment } = require('./lab-engine-env');
 
 // BF-0020: el chat del Lab tiene prioridad sobre las tareas del VPS y nunca se rechaza. No ocupa un lugar del semáforo de
 // task_service.py: deja una marca `chat-<usuario>.lock` en GALECORE_TASKS_SLOTS_DIR, que toca al empezar, cada minuto
@@ -683,7 +684,8 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     const file=path.join(local,'contexts',chat.id+'.md');fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,context);
     // Un solo --settings: el del producto con las reglas del usuario (lab-permissions.js) y las de IOL si va.
     const settings=mergedSettings(kb,local);
-    for(const k of ['allow','deny'])settings.permissions[k]=[...new Set([...(settings.permissions[k]||[]),...broker[k]])];
+    const guard=protectedRules({root,kb,local});
+    for(const k of ['allow','deny'])settings.permissions[k]=[...new Set([...(settings.permissions[k]||[]),...broker[k],...(guard[k]||[])])];
     const settingsFile=path.join(local,'contexts',chat.id+'.settings.json');fs.writeFileSync(settingsFile,JSON.stringify(settings));
     // stdio mantiene los permisos en el chat también en CLI anteriores a --permission-prompts.
     // Los modos son los de PERMISSION_MODES: nunca bypassPermissions.
@@ -730,7 +732,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       // Lo mide el arnés de pruebas y lo ve el trader en «Qué recibió el modelo» (WS-0129): el pedido tal cual (menciones,
       // aviso de reemplazo), los hechos y la capacidad; lo fijo y lo que suma el adaptador del motor, por nombre y tamaño.
       ask.context={...(options.preface?{preface:options.preface}:{}),facts,asked,fixed:{product:Buffer.byteLength(product),project:p.id,projectSize:Buffer.byteLength(here),...(resume?{resume:Buffer.byteLength(resume)}:{}),...(engine.added?.length?{adapter:engine.added}:{})}};saveChat(chat);
-      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:{...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',GALECORE_CHAT_ID:chat.id||'',GALECORE_PROJECT_ID:p.id||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})},windowsHide:true,stdio:['pipe','pipe','pipe']});
+      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:engineEnvironment({...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',GALECORE_CHAT_ID:chat.id||'',GALECORE_PROJECT_ID:p.id||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})}),windowsHide:true,stdio:['pipe','pipe','pipe']});
       const decoder=new StringDecoder('utf8');let pending='';
       const claude=chat.provider!=='codex';
       job.write=o=>{if(!proc.stdin.destroyed&&!proc.stdin.writableEnded)proc.stdin.write(JSON.stringify(o)+'\n');};
@@ -752,7 +754,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
   }
   const codexLogin=createCodexLogin({binary:()=>{refreshBinaries();return binaries.codex||null;},spawnProcess});
   const claudeLogin=createClaudeLogin({binary:()=>{refreshBinaries();return binaries.claude||null;},spawnProcess});
-  const connectorOpts=()=>({local,binary:binaries.claude,codexBinary:binaries.codex,env:environment(),spawnProcess});
+  const connectorOpts=()=>({local,binary:binaries.claude,codexBinary:binaries.codex,env:engineEnvironment(environment()),spawnProcess});
   async function route(req,res,url,json,readBody){
     const parts=url.pathname.split('/').filter(Boolean);
     // WS-0098: versiones, editar (versión nueva), activar y duplicar estrategias desde la ficha (CLI del harness, sin shell).

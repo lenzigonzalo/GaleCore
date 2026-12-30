@@ -22,26 +22,27 @@ public record LayersView(DateTime At, List<TradeLayer> Layers, List<TradeEvent> 
 }
 
 /// <summary>Las capas del gráfico. Se piden una vez y prenderlas o apagarlas no vuelve a pedir nada.</summary>
-public class TradeLayers(TradeMarket market, IServiceScopeFactory scopes, ILogger<TradeLayers> logger)
+public class TradeLayers(TradeMarket market, IServiceScopeFactory scopes, ILogger<TradeLayers> logger, TimeProvider? clock = null)
 {
     private static readonly TimeSpan Life = TimeSpan.FromHours(3), Retry = TimeSpan.FromMinutes(10);
     private const int Shown = 252;
+    private DateTime Now => (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime;
     private readonly SemaphoreSlim _lock = new(1, 1);
     private LayersView? _view; private DateTime _until;
 
     public static List<int> Ahead(DateOnly today, int days = 60) => Enumerable.Range(1, days).Where(d => today.AddDays(d) is var x && x.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && NyseCalendar.Kind(x) != NyseDay.Closed).ToList();
 
     // Las ruedas que vienen cambian cada día aunque las series sigan guardadas.
-    public async Task<LayersView> GetAsync(CancellationToken ct) => await ReadAsync(ct) with { Sessions = Ahead(TradeMarket.TodayNy(DateTime.UtcNow)) };
+    public async Task<LayersView> GetAsync(CancellationToken ct) => await ReadAsync(ct) with { Sessions = Ahead(TradeMarket.TodayNy(Now)) };
 
     private async Task<LayersView> ReadAsync(CancellationToken ct)
     {
-        if (_view is { } v && DateTime.UtcNow < _until) return v;
+        if (_view is { } v && Now < _until) return v;
         await _lock.WaitAsync(ct);
         try
         {
-            if (_view is { } again && DateTime.UtcNow < _until) return again;
-            var now = DateTime.UtcNow; var today = TradeMarket.TodayNy(now); var (bars, _, _) = await market.BarsAsync(ct);
+            if (_view is { } again && Now < _until) return again;
+            var now = Now; var today = TradeMarket.TodayNy(now); var (bars, _, _) = await market.BarsAsync(ct);
             var spy = bars.GetValueOrDefault(TradeUniverse.Spy) ?? new(); var from = spy.Count > Shown ? spy[^Shown].Date : spy.FirstOrDefault()?.Date ?? today.AddYears(-1).ToString("yyyy-MM-dd");
             var rates = FredAsync("DGS2", 1, today, ct); var credit = FredAsync("BAMLH0A0HYM2", 100, today, ct); var past = PastAsync(Day(from), today.AddDays(-1), ct);
             await Task.WhenAll(rates, credit, past);

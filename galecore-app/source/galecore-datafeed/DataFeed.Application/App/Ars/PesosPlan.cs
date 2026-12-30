@@ -107,8 +107,8 @@ public static class PesosPlan
         {
             var mep = Data<List<ArgentinaDolar>>("dolares")?.FirstOrDefault(x => x.Casa == "bolsa");
             // Un salto así en un día suele ser un dato roto: no se calculan dólares con él.
-            bool odd = mep?.VarDiariaPct is decimal move && Math.Abs(move) > 8;
-            list.Add(odd ? new("Dólar MEP", null, null, (double?)mep!.Venta, "ARS por USD, venta", null, "USD", "El tipo de cambio puede bajar", board!.Blocks["dolares"].Source ?? "", mep.FechaActualizacion, $"Dato a verificar: cambió {mep.VarDiariaPct:0.#} % en un día.") : mep?.Venta is decimal px and > 0 ? new($"Dólar MEP · USD {ars / (double)px:0.##}", null, null, (double)px, "ARS por USD, venta", null, "USD", "El tipo de cambio puede bajar", board!.Blocks["dolares"].Source ?? "", mep.FechaActualizacion, "Referencia: el precio real sale de comprar y vender el bono, con comisión y parking.")
+            bool odd = mep?.VarDiariaPct is decimal move && Math.Abs(move) > 8 || mep?.Dudoso == true;
+            list.Add(odd ? new("Dólar MEP", null, null, (double?)mep!.Venta, "ARS por USD, venta", null, "USD", "El tipo de cambio puede bajar", board!.Blocks["dolares"].Source ?? "", mep.FechaActualizacion, mep.Dudoso ? "Dato a verificar: la compra y la venta vienen muy separadas." : $"Dato a verificar: cambió {mep.VarDiariaPct:0.#} % en un día.") : mep?.Venta is decimal px and > 0 ? new($"Dólar MEP · USD {ars / (double)px:0.##}", null, null, (double)px, "ARS por USD, venta", null, "USD", "El tipo de cambio puede bajar", board!.Blocks["dolares"].Source ?? "", mep.FechaActualizacion, "Referencia: el precio real sale de comprar y vender el bono, con comisión y parking.")
                 : new("Dólar MEP", null, null, null, "", null, "USD", "El tipo de cambio puede bajar", "", null, "Sin cotización ahora."));
         }
         if (board == null) list.Add(new("Tasas en pesos", null, null, null, "", null, "ARS", "", "", null, "La fuente no respondió: la comparación queda parcial."));

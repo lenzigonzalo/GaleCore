@@ -153,7 +153,8 @@ entries:
     serves: >-
       Decidir si hoy hay algo para hacer en SPY con opciones o conviene pasar: posición y decisión vigente, qué cambió, qué
       va en contra, costo, riesgo y cuándo revisarlo, con las cifras de la mesa de Trade. También si la volatilidad o la
-      prima están caras o baratas (implícita contra realizada) y qué hacer con lo abierto: cerrar o seguir, o cerca del stop.
+      prima están caras o baratas (implícita contra realizada), qué hacer con lo abierto (cerrar o seguir, o cerca del stop) y
+      qué aprendí de una operación Paper que cerré.
     example_requests:
       - ¿Hago algo en SPY o paso?
       - ¿Conviene vender un iron condor en SPY hoy?
@@ -163,15 +164,19 @@ entries:
       - ¿Opero SPY hoy?
       - ¿Cómo ves la volatilidad implícita de SPY?
       - ¿Qué hago con mi posición de SPY?
+      - ¿Por qué voy perdiendo si SPY no se movió?
+      - ¿Qué puedo hacer si creo que SPY no se mueve hasta el 20?
     skill: skills/mesa-spy/SKILL.md
     output_contract: galecore_ai.contracts.research.ResearchContent
-    galecore_capabilities: []
+    galecore_capabilities: [trade.radar, trade.reading, trade.implied, trade.search, trade.scenarios, trade.paper_review, trade.paper_stress, account.paper_closed]
     data_needs: []
     flow:
       - mesa   # --expiration AAAA-MM-DD si el trader nombra un vencimiento
+      - galecore get   # search, scenarios, paper_review, paper_stress, radar, reading, implied
     stored_as: none
     controls:
       - "Read-only: condenses what GaleCore Trade already computed; a read that failed is listed in `falta`, never filled in"
+      - "The three POST reads only calculate: a test reads their GaleCore code and fails if one starts writing"
       - "Not checked - that the verdict is right; past cases of a situation are context, not a proven edge"
 
   - id: strategy_followup

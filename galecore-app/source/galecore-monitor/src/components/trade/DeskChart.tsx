@@ -1,20 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ExitView, StructureView, TradeChain, TradeEvent, TradeState } from '../../api/trade';
-import type { Decision, TradeLayer } from '../../api/desk';
+import type { ExitView, StructureView, TradeChain, TradeState } from '../../api/trade';
 import { Button } from '../common/Button';
-import { candleRefOf, candleText, DayMark, decisionRefOf, layerLine, layerSub } from './layers';
-import { DayNews } from './DayNews';
-import type { ChatRef } from '../lab/chatRefs';
-import type { ChatOrigin } from '../../api/hilo';
 import { compact, day, num, pct, usd } from './format';
-import { deskName, strikesOf } from './Desk';
 
-export type DeskView = 'precio' | 'volatilidad' | 'payoff' | 'escenarios' | 'impacto';
+export type DeskView = 'precio' | 'volatilidad' | 'payoff' | 'escenarios';
 export interface DeskLeg { side: string; type: string; strike: number }
 /** Hasta dónde mira el gráfico: el vencimiento elegido o el de la posición abierta. */
 export interface Horizon { label: string; dte: number; impliedPct: number | null }
 
-const EVENTS: [RegExp, string, number][] = [[/^Empleo/, 'NFP', 0], [/CPI/, 'CPI', 1], [/Fed/, 'FOMC', 0]];
+const EVENTS: [RegExp, string, number][] = [[/^Empleo/, 'Empleo', 0], [/CPI/, 'CPI', 1], [/Fed/, 'Fed', 0]];
 /** Los eventos con fecha conocida hasta el vencimiento, en orden. */
 export const planned = (state: TradeState, dte: number) => state.events.flatMap(e => { const hit = EVENTS.find(([name]) => name.test(e.name)); return hit && e.days >= 0 && e.days <= dte ? [{ text: hit[1], days: e.days }] : []; }).sort((a, b) => a.days - b.days);
 /** Los mismos eventos, separados por la salida: mover la salida cambia cuáles atraviesa la operación, no el vencimiento. */
@@ -31,53 +25,13 @@ function useSize() {
   return { ref, ...size };
 }
 
-/** El gráfico grande de la mesa: precio con las patas encima, volatilidad o payoff. Dibuja lo que llega de la API; no valúa. */
-export function DeskChart(p: { view: DeskView; state: TradeState; price: number; range: number; layer: string; series: TradeLayer | null; past: TradeEvent[]; marks: DayMark[]; notes?: DayMark[]; decisions?: Decision[]; onAsk?: (text: string, refs?: ChatRef[]) => void; onOrigin?: (o: ChatOrigin) => void;
-  /** La rueda fijada, si la maneja la mesa (así la puede abrir el chat o el calendario). */ pin?: string | null; onPin?: (t: string | null) => void; /** Las noticias del día: sólo en vivo. */ news?: boolean; chain: TradeChain | null; structure: StructureView | null;
-  legs: DeskLeg[]; horizon: Horizon | null; onMove?: (leg: number, strike: number) => void;
+/** El gráfico grande de la práctica: precio con las patas encima, volatilidad o payoff. Dibuja lo que llega de la API; no valúa. */
+export function DeskChart(p: { view: DeskView; state: TradeState; price: number; range: number; layer: string; chain: TradeChain | null; structure: StructureView | null; legs: DeskLeg[]; horizon: Horizon | null; onMove?: (leg: number, strike: number) => void;
   exitDays?: number | null; sessions?: number[]; onExit?: (days: number) => void; outcome?: ExitView | null; outcomeError?: string }) {
-  const { ref, w, h } = useSize(), [cut, setCut] = useState<string | null>(null);
-  // Una rueda pedida desde afuera se ve con lo de hoy: sale de «como ese día».
-  useEffect(() => { if (p.pin) setCut(null); }, [p.pin]);
-  const k = cut == null ? -1 : p.state.prices.findIndex(b => b.t === cut);
-  return <div className="dk-chart" ref={ref}>{w > 200 && h > 120 && (p.view === 'precio' ? k >= 0 ? <><Price key={cut} {...asOf(p, k)} replay w={w} h={h}/><Replay state={p.state} k={k} decisions={p.decisions ?? []} onAsk={p.onAsk} onOrigin={p.onOrigin} back={() => setCut(null)}/></> : <Price {...p} onReplay={t => { p.onPin?.(null); setCut(t); }} w={w} h={h}/> : p.view === 'volatilidad' ? <Vol {...p} w={w} h={h}/> : p.view === 'escenarios' ? <Scenarios {...p} w={w} h={h}/> : <Payoff {...p} w={w} h={h}/>)}</div>;
+  const { ref, w, h } = useSize();
+  return <div className="dk-chart" ref={ref}>{w > 200 && h > 120 && (p.view === 'precio' ? <Price {...p} w={w} h={h}/> : p.view === 'volatilidad' ? <Vol {...p} w={w} h={h}/> : p.view === 'escenarios' ? <Scenarios {...p} w={w} h={h}/> : <Payoff {...p} w={w} h={h}/>)}</div>;
 }
-type Drawn = Parameters<typeof DeskChart>[0] & { w: number; h: number; onReplay?: (t: string) => void; replay?: boolean };
-
-/** El gráfico como se veía al cierre de esa rueda: sin velas, capas, eventos ni estructura posteriores. */
-export function asOf(p: Parameters<typeof DeskChart>[0], k: number): Parameters<typeof DeskChart>[0] {
-  const t = p.state.prices[k].t, cut = <T extends { date: string | null }>(list: T[]) => list.filter(e => e.date != null && e.date <= t);
-  // El valor, el cambio y el percentil de la capa son de hoy: se rehacen con lo que había.
-  // Tasa y crédito se publican la rueda siguiente: ese día todavía no se conocían.
-  const late = p.series != null && ['us2y', 'hy'].includes(p.series.id), points = p.series?.points.filter(q => late ? q.t < t : q.t <= t) ?? [], end = points[points.length - 1], before = points[points.length - 6];
-  const averages = Object.fromEntries(Object.entries(p.state.averages).map(([name, v]) => [name, v.slice(0, k + 1)]));
-  return { ...p, state: { ...p.state, prices: p.state.prices.slice(0, k + 1), averages, events: [], move: null, partial: false }, price: p.state.prices[k].c, series: p.series && end ? { ...p.series, points, last: end.v, lastDate: end.t, change5: before ? end.v - before.v : null, percentile: null } : null,
-    past: cut(p.past), marks: cut(p.marks), notes: cut(p.notes ?? p.marks), onAsk: undefined, onPin: undefined, pin: undefined, news: false, chain: null, structure: null, legs: [], horizon: null, exitDays: null, sessions: [], outcome: null };
-}
-
-const KIND = { esperar: 'Esperaste', descartar: 'Descartaste', borrador: 'Dejaste un borrador', revisar: 'Revisaste la posición' } as const;
-/** Lo que se decidió ese día y, sólo si se pide, qué hizo SPY después. No es el resultado de una operación. */
-function Replay({ state, k, decisions, onAsk, onOrigin, back }: { state: TradeState; k: number; decisions: Decision[]; onAsk?: (text: string, refs?: ChatRef[]) => void; onOrigin?: (o: ChatOrigin) => void; back: () => void }) {
-  const [shown, setShown] = useState(false), t = state.prices[k].t, own = decisions.filter(d => d.session === t), close = state.prices[k].c;
-  const leave = useRef(back); leave.current = back;
-  useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); leave.current(); } }; document.addEventListener('keydown', key); return () => document.removeEventListener('keydown', key); }, []);
-  // La vela en curso no es un cierre.
-  const closed = state.partial ? state.prices.length - 1 : state.prices.length, move = (i: number) => i > k && i < closed ? pct((state.prices[i].c / close - 1) * 100) : 'todavía no pasó';
-  const at = (date: string) => { const i = state.prices.findIndex(b => b.t >= date); return i < 0 ? closed : i; };
-  return <section className="dk-pin replay" aria-label={`Como se veía el ${day(t, true)}`}><h3>Al {day(t, true)}<Button compact variant="ghost" autoFocus onClick={back}>Volver a hoy</Button></h3>
-    {own.length === 0 ? <p>No guardaste ninguna decisión ese día.</p> : own.map(d => <div key={d.id}><p><b>{KIND[d.kind]}</b>: {d.reason}{d.reviewIf ? ` · Lo revisabas si: ${d.reviewIf}` : ''}</p>
-      {d.alternatives.length > 0 && <ul>{d.alternatives.map((a, i) => <li key={i}>{deskName(a.structure)} {strikesOf(a.legs)} · {num(a.credit, 2, true)}{a.chosen ? ' · elegida' : ''}</li>)}</ul>}
-      <DecisionLinks d={d} onAsk={onAsk} onOrigin={onOrigin}/></div>)}
-    {!shown ? <Button compact onClick={() => setShown(true)}>Ver qué pasó después</Button> : <><dl>{[1, 5, 20].map(n => <React.Fragment key={n}><dt>{n === 1 ? 'SPY a 1 rueda' : `SPY a ${n} ruedas`}</dt><dd>{move(k + n)}</dd></React.Fragment>)}
-      {own.filter(d => d.plan).slice(-1).map(d => <React.Fragment key="exit"><dt>SPY a la salida, {day(d.plan!.exitOn)}</dt><dd>{move(at(d.plan!.exitOn))}</dd></React.Fragment>)}</dl><p>Es el movimiento de SPY, no el resultado de una operación.</p></>}</section>;
-}
-
-/** Preguntar por una decisión guardada, o volver al chat del que salió. */
-function DecisionLinks({ d, onAsk, onOrigin }: { d: Decision; onAsk?: (text: string, refs?: ChatRef[]) => void; onOrigin?: (o: ChatOrigin) => void }) {
-  if (!onAsk && !(d.origin?.chat && onOrigin)) return null;
-  return <div className="dk-links">{onAsk && <Button compact onClick={() => onAsk(`¿Por qué decidí esto el ${day(d.session ?? d.at, true)} y qué cambió desde entonces?`, [decisionRefOf(d)])}>Preguntar en el chat</Button>}
-    {d.origin?.chat && onOrigin && <Button compact variant="ghost" title={d.origin.title ?? undefined} onClick={() => onOrigin(d.origin!)}>Abrir el chat de origen</Button>}</div>;
-}
+type Drawn = Parameters<typeof DeskChart>[0] & { w: number; h: number };
 
 /** Resultado el día de la salida según SPY y la volatilidad, y al vencimiento. Los números vienen de la API. */
 function Scenarios({ outcome: o, outcomeError, legs, exitDays }: Drawn) {
@@ -90,16 +44,16 @@ function Scenarios({ outcome: o, outcomeError, legs, exitDays }: Drawn) {
     <p>{end ? 'USD netos al vencimiento.' : `USD netos saliendo en ${o.exitDays} días. Estimado con la misma variación de IV en todas las patas y ${usd(o.exitSpreadUsd)} de spread al salir.`}</p></div>;
 }
 
-function Price({ state, price, range, layer, series, past, marks: dayMarks, notes = dayMarks, decisions = [], onAsk, onOrigin, onReplay, pin: held, onPin, news, replay, chain, structure, legs, horizon, onMove, exitDays, sessions = [], onExit, w, h }: Drawn) {
+function Price({ state, price, range, layer, chain, structure, legs, horizon, onMove, exitDays, sessions = [], onExit, w, h }: Drawn) {
   const svg = useRef<SVGSVGElement>(null);
-  const [drag, setDrag] = useState<{ i: number; strike: number } | null>(null), [at, setAt] = useState<number | null>(null), [pull, setPull] = useState<number | null>(null), [own, setOwn] = useState<string | null>(null), pin = onPin ? held ?? null : own, setPin = onPin ?? setOwn, moved = useRef(false);
-  const levels = layer === 'niveles', strip = series && series.points.length > 1 ? 104 : 0;
+  const [drag, setDrag] = useState<{ i: number; strike: number } | null>(null), [at, setAt] = useState<number | null>(null), [pull, setPull] = useState<number | null>(null), [pin, setPin] = useState<string | null>(null), moved = useRef(false);
+  const levels = layer === 'niveles';
   const shown = drag ? legs.map((l, i) => i === drag.i ? { ...l, strike: drag.strike } : l) : legs;
   // Con la rueda en curso, la última vela sigue al precio que muestra la cabecera.
   const bars = state.prices.slice(-range).map((b, i, all) => state.partial && i === all.length - 1 ? { ...b, c: price, h: Math.max(b.h, price), l: Math.min(b.l, price) } : b), offset = state.prices.length - bars.length, n = bars.length;
   const ratio = state.move && state.move.dte ? state.move.sessions / state.move.dte : 5 / 7;
   const ahead = horizon ? Math.max(1, Math.round(horizon.dte * ratio)) : 1;
-  const right = w - 158, bottom = h - 60 - strip, step = right / (n + ahead + 1), x = (i: number) => (i + .5) * step, now = x(n - 1), end = x(n - 1 + ahead);
+  const right = w - 158, bottom = h - 60, step = right / (n + ahead + 1), x = (i: number) => (i + .5) * step, now = x(n - 1), end = x(n - 1 + ahead);
   const implied = horizon?.impliedPct == null ? null : horizon.impliedPct / 100;
   // La mitad de los recorridos de igual plazo se movió menos que esto; sin dirección.
   const typical = layer === 'recorridos' && state.move?.medianAbsPct != null && state.move.label === horizon?.label ? state.move.medianAbsPct / 100 : null;
@@ -109,24 +63,22 @@ function Price({ state, price, range, layer, series, past, marks: dayMarks, note
   const y = (v: number) => (hi - v) / (hi - lo) * bottom;
   const gap = hi - lo > 110 ? 20 : 10, ticks: number[] = []; for (let v = Math.ceil(lo / gap) * gap; v < hi; v += gap) ticks.push(v);
   const cone = (sign: number, size: number) => Array.from({ length: 41 }, (_, i) => `${now + (end - now) * i / 40},${y(price * (1 + sign * Math.sqrt(i / 40) * size))}`).join(' ');
-  const volume = Math.max(1, ...bars.map(b => b.v || 0)), byDay = useMemo(() => new Map(series?.points.map(q => [q.t, q.v]) ?? []), [series]);
-  const line = strip ? bars.flatMap((b, i) => byDay.has(b.t) ? [{ i, v: byDay.get(b.t)! }] : []) : [], s0 = Math.min(...line.map(q => q.v)), s1 = Math.max(...line.map(q => q.v));
-  const sy = (v: number) => h - 8 - (s1 === s0 ? .5 : (v - s0) / (s1 - s0)) * (strip - 46);
+  const volume = Math.max(1, ...bars.map(b => b.v || 0));
   const averages = (['50', '200'] as const).map(k => ({ k, color: k === '50' ? 'var(--series-1)' : 'var(--series-2)', values: (state.averages[k] ?? []).slice(offset) }));
-  const same = chain && horizon && chain.expiry.label === horizon.label;
-  const walls = layer === 'gamma' && same ? ([['Call wall', chain!.callWall], ['Gamma 0', chain!.gammaZero], ['Put wall', chain!.putWall]] as [string, number | null][]).filter(l => l[1] != null && l[1]! > lo && l[1]! < hi) as [string, number][] : [];
   const dated = !horizon ? [] : EVENTS.flatMap(([name, text, row]) => state.events.filter(q => name.test(q.name) && q.days >= 0 && q.days <= horizon.dte).slice(0, sessions.length ? 2 : 1).map(e => ({ text, row, e })));
   // Con el plan de salida pueden caer dos eventos pegados: cada rótulo va al renglón que tiene más lugar.
   if (sessions.length) { const last = [-1e9, -1e9]; dated.sort((a, b) => a.e.days - b.e.days).forEach(d => { const z = now + d.e.days / horizon!.dte * (end - now); d.row = z - last[0] >= 46 || last[0] <= last[1] ? 0 : 1; last[d.row] = z; }); }
   const marks = [
     { text: 'SPY', v: price, color: 'var(--canvas)', bold: true, spot: true },
     ...(implied == null ? [] : [{ text: 'Straddle +', v: price * (1 + implied), color: 'var(--interaction)' }, { text: 'Straddle −', v: price * (1 - implied), color: 'var(--interaction)' }]),
-    ...walls.map(([text, v]) => ({ text, v, color: 'var(--series-3)' })),
     ...(!drag && structure ? structure.breakevens.map(v => ({ text: 'Equilibrio', v, color: 'var(--text-2)' })) : []),
     ...(typical == null ? [] : [{ text: 'Mediana +', v: price * (1 + typical), color: 'var(--series-2)' }, { text: 'Mediana −', v: price * (1 - typical), color: 'var(--series-2)' }]),
     ...(levels ? averages.flatMap(a => { const v = a.values[a.values.length - 1]; return v == null ? [] : [{ text: 'MM' + a.k, v, color: a.color }]; }) : []),
-    ...shown.map(l => ({ text: `${l.side === 'SELL' ? '−1' : '+1'} ${l.type[0]}`, v: l.strike, color: 'var(--text-1)', bold: true, leg: true })),
-  ].map(m => ({ spot: false, leg: false, bold: false, ...m, py: y(m.v) })).sort((a, b) => a.py - b.py);
+    // Las patas de un mismo lado que caerían encimadas van en un solo rótulo, con una guía a cada strike.
+    ...['C', 'P'].flatMap((t): { text: string; v: number; color: string; bold: boolean; leg?: boolean; alone?: boolean; to?: number[] }[] => { const own = shown.filter(l => l.type[0] === t).sort((a, b) => b.strike - a.strike), tight = !drag && own.length > 1 && y(own[own.length - 1].strike) - y(own[0].strike) < 40;
+      return tight ? [{ text: `${t === 'P' ? 'Put' : 'Call'} ${own.map(l => (l.side === 'SELL' ? '−' : '+') + strikeText(l.strike)).join(' ')}`, v: own.reduce((a, l) => a + l.strike, 0) / own.length, color: 'var(--text-1)', bold: true, alone: true, to: own.map(l => l.strike) }]
+        : own.map(l => ({ text: `${l.side === 'SELL' ? '−1' : '+1'} ${l.type[0]}`, v: l.strike, color: 'var(--text-1)', bold: true, leg: true })); }),
+  ].map(m => ({ spot: false, leg: false, bold: false, alone: false, to: [m.v], ...m, py: y(m.v) })).sort((a, b) => a.py - b.py);
   for (let k = 0; k < 40; k++) for (let i = 1; i < marks.length; i++) { const d = 20 - (marks[i].py - marks[i - 1].py); if (d > 0) { marks[i].py += d / 2; marks[i - 1].py -= d / 2; } }
   const cuts = structure && structure.payoff.length > 1 && !drag ? [lo, ...[...structure.breakevens].sort((a, b) => a - b).filter(b => b > lo && b < hi), hi] : [];
   const result = (v: number) => structure!.payoff.reduce((a, b) => Math.abs(b.price - v) < Math.abs(a.price - v) ? b : a).atExpiry;
@@ -138,7 +90,6 @@ function Price({ state, price, range, layer, series, past, marks: dayMarks, note
   const bar = at == null ? null : bars[at], out = pull ?? (exitDays != null && exitDays > 0 ? exitDays : null), dayX = (d: number) => now + d / Math.max(1, horizon?.dte ?? 1) * (end - now);
   const nearest = (clientX: number) => { const d = (clientX - svg.current!.getBoundingClientRect().left - now) / (end - now) * horizon!.dte; return [...sessions.filter(q => q < horizon!.dte), horizon!.dte].reduce((a, b) => Math.abs(b - d) < Math.abs(a - d) ? b : a); };
   const change = (i: number) => { const before = i > 0 ? bars[i - 1].c : state.prices[offset - 1]?.c; return before ? (bars[i].c / before - 1) * 100 : null; };
-  const eventsOf = (t: string) => past.filter(e => e.date === t), marksOf = (t: string) => dayMarks.filter(m => m.date === t);
   const pinned = pin == null ? -1 : bars.findIndex(b => b.t === pin), P = pinned < 0 ? null : bars[pinned];
   const dayAt = (clientX: number) => { const i = Math.floor((clientX - svg.current!.getBoundingClientRect().left) / step); return i >= 0 && i < n ? i : null; };
   const unpin = () => { setPin(null); svg.current?.focus(); };
@@ -148,29 +99,21 @@ function Price({ state, price, range, layer, series, past, marks: dayMarks, note
     const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0; if (!d) return; e.preventDefault(); setAt(Math.max(0, Math.min(n - 1, (at ?? n) + d)));
   };
   return <>{P ? <section className={'dk-pin' + (x(pinned) < right / 2 ? ' right' : '')} aria-label={`Rueda del ${day(P.t, true)}`} onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); unpin(); } }}><h3>{day(P.t, true)}<Button compact variant="ghost" autoFocus onClick={unpin}>Cerrar</Button></h3>
-      <dl><dt>Cierre</dt><dd>{num(P.c)} · {pct(change(pinned))}</dd><dt>Apertura</dt><dd>{num(P.o)}</dd><dt>Rango</dt><dd>{num(P.l)}–{num(P.h)} · {pct((P.h - P.l) / P.l * 100, 1, false)}</dd><dt>Volumen</dt><dd>{P.v ? compact(P.v) : '—'}</dd>{series && <><dt>{series.name}</dt><dd>{byDay.has(P.t) ? `${num(byDay.get(P.t), series.unit === 'pb' ? 0 : 2)} ${series.unit}` : '—'}</dd></>}</dl>
-      <ul>{eventsOf(P.t).map(e => <li key={e.name}>{e.name}{e.time ? ` · ${e.time} NY` : ''} · {e.source}</li>)}{notes.filter(m => m.date === P.t).map((m, i) => <li key={'m' + i}>{m.text}</li>)}<li>Velas: DXLink</li></ul>
-      {!replay && decisions.filter(d => d.session === P.t).slice(-1).map(d => <DecisionLinks key={d.id} d={d} onAsk={onAsk} onOrigin={onOrigin}/>)}
-      {onAsk && <Button compact onClick={() => onAsk(candleText(P, change(pinned), eventsOf(P.t)), [candleRefOf(P, change(pinned))])}>Preguntar por esta rueda</Button>}{onReplay && pinned < n - 1 && <Button compact onClick={() => onReplay(P.t)}>Ver como ese día</Button>}
-      {news && <DayNews date={P.t}/>}</section>
-    : <div className="dk-read">{bar ? `${day(bar.t)}  ${num(bar.c)}  ${pct(change(at!))}  rango ${pct((bar.h - bar.l) / bar.l * 100, 1, false)}${bar.v ? `  vol ${compact(bar.v)}` : ''}${[...eventsOf(bar.t).map(e => e.name), ...marksOf(bar.t).map(m => m.text)].map(t => '\n' + t).join('')}` : ''}</div>}
+      <dl><dt>Cierre</dt><dd>{num(P.c)} · {pct(change(pinned))}</dd><dt>Apertura</dt><dd>{num(P.o)}</dd><dt>Rango</dt><dd>{num(P.l)}–{num(P.h)} · {pct((P.h - P.l) / P.l * 100, 1, false)}</dd><dt>Volumen</dt><dd>{P.v ? compact(P.v) : '—'}</dd></dl>
+      <p>Velas: DXLink</p></section>
+    : <div className="dk-read">{bar ? `${day(bar.t)}  ${num(bar.c)}  ${pct(change(at!))}  rango ${pct((bar.h - bar.l) / bar.l * 100, 1, false)}${bar.v ? `  vol ${compact(bar.v)}` : ''}` : ''}</div>}
     <svg ref={svg} width={w} height={h} role="img" tabIndex={0} onKeyDown={key} onClick={e => { if (moved.current) { moved.current = false; return; } const i = dayAt(e.clientX); if (i != null) setPin(bars[i].t); }} aria-label={`SPY y ${shown.length ? 'las patas elegidas' : 'su movimiento implícito'}${horizon ? ` hasta ${day(horizon.label)}` : ''}`}
       onPointerMove={e => { if (pull != null) { setPull(nearest(e.clientX)); return; } if (drag) { const k = allowed(drag.i, e.clientY); if (k != null && k !== drag.strike) setDrag({ ...drag, strike: k }); return; } setAt(dayAt(e.clientX)); }}
       onPointerLeave={() => { if (!drag) setAt(null); }} onPointerCancel={() => { setDrag(null); setPull(null); }}
       onPointerUp={() => { if (pull != null) { const d = pull; setPull(null); if (d !== exitDays) onExit?.(d); return; } if (!drag) return; const d = drag; setDrag(null); if (d.strike !== legs[d.i].strike) onMove?.(d.i, d.strike); }} onPointerDown={() => { moved.current = false; }}>
       {ticks.map(v => <g key={v}><line x1={0} x2={right} y1={y(v)} y2={y(v)} className="dk-grid"/>{y(v) > 8 && marks.every(m => Math.abs(m.py - y(v)) > 19) && <text x={w - 14} y={y(v) + 5} textAnchor="end">{v}</text>}</g>)}
       {bars.map((b, i) => i > 0 && b.t.slice(0, 7) !== bars[i - 1].t.slice(0, 7) && /^\d{4}-/.test(b.t) && x(i) < now - 40 ? <text key={b.t} x={x(i)} y={bottom + 20} textAnchor="middle">{day(b.t).split(' ')[1]}</text> : null)}
-      <line x1={now + step / 2} x2={now + step / 2} y1={0} y2={bottom + 4} className="dk-today"/><text x={now + step / 2} y={bottom + 20} textAnchor="middle" className="strong">{replay ? day(bars[n - 1].t) : 'hoy'}</text>
+      <line x1={now + step / 2} x2={now + step / 2} y1={0} y2={bottom + 4} className="dk-today"/><text x={now + step / 2} y={bottom + 20} textAnchor="middle" className="strong">hoy</text>
       {horizon && <text x={end} y={bottom + 20} textAnchor="middle" className="strong">{day(horizon.label)}</text>}
       {dated.map(({ text, row, e }) => { const z = now + e.days / horizon!.dte * (end - now); return <g key={text + e.days} opacity={out != null && e.days > out ? .4 : 1}><title>{`${e.name} · ${day(e.date)}${e.time ? ` ${e.time} Nueva York` : ''} · ${e.source}`}</title><line x1={z} x2={z} y1={0} y2={bottom} className="dk-event"/><text x={z} y={bottom + (row ? 54 : 38)} textAnchor={w < 600 && text === 'FOMC' ? 'start' : 'middle'} className="event">{text}</text></g>; })}
-      {walls.map(([text, v]) => <line key={text} x1={0} x2={right} y1={y(v)} y2={y(v)} stroke="var(--series-3)" strokeDasharray="1 5"/>)}
       {levels && averages.map(a => <polyline key={a.k} fill="none" stroke={a.color} strokeWidth={1.5} points={a.values.flatMap((v, i) => v == null || v < lo || v > hi ? [] : [`${x(i)},${y(v)}`]).join(' ')}/>)}
       {bars.map((b, i) => b.v > 0 && <rect key={'v' + i} x={x(i) - Math.max(1.5, step * .62) / 2} width={Math.max(1.5, step * .62)} y={bottom - b.v / volume * bottom * .14} height={b.v / volume * bottom * .14} fill="var(--text-3)" opacity={.4}/>)}
       {bars.map((b, i) => { const color = b.c >= b.o ? 'var(--positive)' : 'var(--negative)', bw = Math.max(1.5, step * .62); return <g key={i}><line x1={x(i)} x2={x(i)} y1={y(b.h)} y2={y(b.l)} stroke={color}/><rect x={x(i) - bw / 2} width={bw} y={y(Math.max(b.o, b.c))} height={Math.max(1, Math.abs(y(b.o) - y(b.c)))} fill={color}/></g>; })}
-      {bars.map((b, i) => eventsOf(b.t).some(e => e.kind !== 'vencimiento' && e.kind !== 'feriado') && <circle key={'e' + i} cx={x(i)} cy={bottom - 4} r={3} fill="var(--warning)"/>)}
-      {bars.flatMap((b, i) => marksOf(b.t).map((m, j) => { const up = m.kind !== 'out', cy = up ? y(b.l) + 12 : y(b.h) - 12; return <path key={`m${i}-${j}`} d={m.kind === 'wait' ? `M${x(i)} ${cy - 6}l6 6l-6 6l-6-6z` : up ? `M${x(i)} ${cy - 6}l6 11h-12z` : `M${x(i)} ${cy + 6}l6-11h-12z`} fill="var(--interaction)" stroke="var(--canvas)"/>; }))}
-      {strip > 0 && series && <g><line x1={0} x2={w} y1={h - strip + 2} y2={h - strip + 2} className="dk-grid"/><text x={0} y={h - strip + 20} className="title">{layerLine(series)}</text><text x={right} y={h - strip + 20} textAnchor="end">{layerSub(series)}</text>
-        {line.length > 1 ? <><polyline fill="none" stroke="var(--series-1)" strokeWidth={1.5} points={line.map(q => `${x(q.i)},${sy(q.v)}`).join(' ')}/><text x={right + 10} y={h - strip + 44}>{num(s1, series.unit === 'pb' ? 0 : 2)}</text><text x={right + 10} y={h - 8}>{num(s0, series.unit === 'pb' ? 0 : 2)}</text></> : <text x={0} y={h - 30}>Sin datos en este período.</text>}</g>}
       {implied != null && [1, -1].map(s => <polyline key={s} fill="none" stroke="var(--interaction)" strokeWidth={1.5} points={cone(s, implied)}/>)}
       {typical != null && [1, -1].map(s => <polyline key={s} fill="none" stroke="var(--series-2)" strokeWidth={1.5} strokeDasharray="6 4" points={cone(s, typical)}/>)}
       <line x1={now} x2={right} y1={y(price)} y2={y(price)} stroke="var(--text-1)" strokeDasharray="2 4"/>
@@ -179,9 +122,9 @@ function Price({ state, price, range, layer, series, past, marks: dayMarks, note
         {onMove && <g className="dk-handle" data-leg={i} onPointerDown={e => { e.preventDefault(); e.stopPropagation(); moved.current = true; svg.current!.setPointerCapture?.(e.pointerId); setDrag({ i, strike: l.strike }); }}><rect x={right - 50} y={y(l.strike) - 12} width={38} height={24} fill="transparent"/><rect x={right - 44} y={y(l.strike) - 8} width={26} height={16} rx={4} fill="var(--text-1)"/><path d={`M${right - 37} ${y(l.strike) - 2.5}h12M${right - 37} ${y(l.strike) + 2.5}h12`} stroke="var(--canvas)" strokeWidth={1.5}/></g>}</g>)}
       {horizon && out != null && <g className={onExit ? 'dk-out' : undefined} onPointerDown={e => { if (!onExit) return; e.preventDefault(); e.stopPropagation(); moved.current = true; svg.current!.setPointerCapture?.(e.pointerId); setPull(out); }}>
         <rect x={dayX(out)} width={Math.max(0, end - dayX(out))} y={0} height={bottom} fill="var(--canvas)" opacity={.55} pointerEvents="none"/><line x1={dayX(out)} x2={dayX(out)} y1={24} y2={bottom} stroke="var(--interaction)" strokeWidth={2}/><rect x={dayX(out) - 8} width={16} y={24} height={bottom - 24} fill="transparent"/>
-        <rect x={Math.min(dayX(out), right - 44) - 44} y={2} width={88} height={22} rx={4} fill="var(--interaction)"/><text x={Math.min(dayX(out), right - 44)} y={18} textAnchor="middle" style={{ fill: 'var(--canvas)', fontWeight: 600 }}>Salida {out}d</text></g>}
-      {marks.map((m, i) => <g key={i}>{m.spot && <rect x={right + 4} y={m.py - 10} width={148} height={20} rx={3} fill="var(--text-1)"/>}<text x={right + 10} y={m.py + 5} style={{ fill: m.color, fontWeight: m.bold ? 600 : 400 }}>{m.text}</text><text x={w - 14} y={m.py + 5} textAnchor="end" style={{ fill: m.color, fontWeight: 600 }}>{m.leg ? strikeText(m.v) : num(m.v)}</text></g>)}
-      {at != null && at < n && <line x1={x(at)} x2={x(at)} y1={0} y2={strip ? h : bottom} className="dk-cursor"/>}
+        <rect x={Math.min(dayX(out), right - 60) - 60} y={2} width={120} height={22} rx={4} fill="var(--interaction)"/><text x={Math.min(dayX(out), right - 60)} y={18} textAnchor="middle" style={{ fill: 'var(--canvas)', fontWeight: 600 }}>Salida {out} d</text></g>}
+      {marks.map((m, i) => <g key={i}>{m.spot && <rect x={right + 4} y={m.py - 10} width={148} height={20} rx={3} fill="var(--text-1)"/>}<text x={right + 10} y={m.py + 5} style={{ fill: m.color, fontWeight: m.bold ? 600 : 400 }}>{m.text}</text>{!m.spot && m.to.map(v => (m.alone || Math.abs(m.py - y(v)) > 3) && <line key={v} x1={right} y1={y(v)} x2={right + 8} y2={m.py} stroke={m.color} opacity={.6}/>)}{!m.alone && <text x={w - 14} y={m.py + 5} textAnchor="end" style={{ fill: m.color, fontWeight: 600 }}>{m.leg ? strikeText(m.v) : num(m.v)}</text>}</g>)}
+      {at != null && at < n && <line x1={x(at)} x2={x(at)} y1={0} y2={bottom} className="dk-cursor"/>}
       {pinned >= 0 && <line x1={x(pinned)} x2={x(pinned)} y1={0} y2={bottom} className="dk-today"/>}
     </svg></>;
 }
@@ -220,10 +163,10 @@ function Vol({ state, chain, legs, horizon, w, h }: Drawn) {
   </svg>;
 }
 
-function Payoff({ structure: v, price, horizon, outcome, w, h }: Drawn) {
+function Payoff({ state, structure: v, price, horizon, outcome, w, h }: Drawn) {
   const [at, setAt] = useState<number | null>(null);
   if (!v || v.payoff.length < 2) return <p className="dk-empty">Sin estructura para valuar.</p>;
-  const left = 60, top = 28, pw = w - left - 20, ph = h - top - 34, pts = v.payoff.map(q => ({ x: q.price, end: q.atExpiry, now: outcome ? outcome.curve.find(c => c.price === q.price)?.pnl ?? null : q.today })), when = !outcome ? 'T+0' : outcome.exitDays >= outcome.dte ? 'Salida al vencer' : `Salida ${outcome.exitDays}d`;
+  const left = 60, top = 28, pw = w - left - 20, ph = h - top - 34, pts = v.payoff.map(q => ({ x: q.price, end: q.atExpiry, now: outcome ? outcome.curve.find(c => c.price === q.price)?.pnl ?? null : q.today })), when = !outcome ? 'T+0' : outcome.exitDays >= outcome.dte ? 'Salida al vencer' : `Salida ${`${outcome.exitDays} d`}`;
   const move = horizon?.impliedPct == null ? .035 : horizon.impliedPct / 100, a = Math.max(pts[0].x, Math.min(price * (1 - move * 2.2), ...v.legs.map(l => l.strike - 5))), b = Math.min(pts[pts.length - 1].x, Math.max(price * (1 + move * 2.2), ...v.legs.map(l => l.strike + 5)));
   const inside = pts.filter(q => q.x >= a && q.x <= b), ys = inside.flatMap(q => q.now == null ? [q.end] : [q.end, q.now]), m = (Math.max(...ys) - Math.min(...ys)) * .1 || 10, lo = Math.min(...ys, 0) - m, hi = Math.max(...ys, 0) + m;
   const x = (p: number) => left + (p - a) / (b - a) * pw, y = (q: number) => top + (hi - q) / (hi - lo) * ph, s = b - a > 110 ? 20 : 10, xs: number[] = [], yt: number[] = [], ystep = hi - lo > 900 ? 200 : 100;

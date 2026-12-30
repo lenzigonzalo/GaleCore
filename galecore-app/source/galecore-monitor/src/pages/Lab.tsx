@@ -20,7 +20,7 @@ import { useLabOrganization } from '../store/useLabOrganization';
 import { projectColor } from '../components/lab/labColors';
 import { LabRailFavorites } from '../components/lab/LabRailFavorites';
 import { ChatRef, useChatRefs } from '../components/lab/chatRefs';
-import type { ChatOrigin, Target } from '../api/hilo';
+import { PROJECT, type ChatOrigin, type Target } from '../api/hilo';
 import './Lab.css';
 import { useTextSize } from '../components/settings/TextSizeSettings';
 import { setVisibleInterval } from '../utils/visibleInterval';
@@ -153,6 +153,8 @@ export function Lab({ onMonitor, onNavigate = () => {}, sidebarHidden = false, o
   useEffect(() => {
     if (!projectRequest || handledRequest.current === projectRequest.sequence || !state) return;
     const target = state.projects.find(item => item.id === projectRequest.id);
+    // «Cobré pesos» se pide desde otras pantallas: sin ese proyecto, se dice en vez de no hacer nada.
+    if (!target && projectRequest.id === PROJECT.pesos) { handledRequest.current = projectRequest.sequence; setError('No tenés el proyecto Argentina en el Chat: crealo para usar «Cobré pesos».'); }
     if (!target) return;
     handledRequest.current = projectRequest.sequence; selectProject(target);
     const open = projectRequest.open;

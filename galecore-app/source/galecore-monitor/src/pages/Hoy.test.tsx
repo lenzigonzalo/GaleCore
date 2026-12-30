@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Hoy } from './Hoy';
 import { fetchAgenda } from '../api/agenda';
 import { fetchMyNews } from '../api/news';
@@ -11,7 +11,8 @@ import { fetchMarketDataBatch } from '../api/marketdata';
 // Inicio 60/40 (owner 08/12): los casos de la guía §11.1 — varias decisiones suben arriba, datos parciales se nombran.
 jest.mock('../api/space', () => ({ __esModule: true, fetchSpace: jest.fn() }));
 jest.mock('../api/lab', () => ({ __esModule: true, decideFicha: jest.fn() }));
-jest.mock('../api/vigilando', () => ({ __esModule: true, useVigilando: () => ({ items: mockVigiles, reload: jest.fn() }) }));
+jest.mock('../api/vigilando', () => ({ __esModule: true, useVigilando: () => ({ items: mockVigiles, reload: mockReload, error: mockVigError, loaded: true }) }));
+let mockVigError: string | null = null, mockReload = jest.fn();
 let mockVigiles: object[] = [];
 jest.mock('../api/marketdata', () => ({ __esModule: true, fetchMarketDataBatch: jest.fn() }));
 jest.mock('../api/hoy', () => ({ __esModule: true, ...jest.requireActual('../api/hoy'), fetchCartera: jest.fn(), fetchEvolucion: jest.fn() }));
@@ -19,6 +20,7 @@ jest.mock('../api/agenda', () => ({ __esModule: true, fetchAgenda: jest.fn() }))
 jest.mock('../api/news', () => ({ __esModule: true, ...jest.requireActual('../api/news'), fetchMyNews: jest.fn() }));
 jest.mock('../api/desk', () => ({ __esModule: true, deskApi: { get: jest.fn() } }));
 jest.mock('../components/cartera/CarteraDetalle', () => ({ __esModule: true, CarteraDetalle: () => null }));
+jest.mock('../components/account/NetLiqChart', () => ({ __esModule: true, NetLiqChart: () => null }));
 
 const ficha = (id: string) => ({ id, estado: 'requiere_decision', decision: '¿Cubrimos ' + id + '?', actualizada: '2026-12-05T10:00:00Z', alternativas: [] });
 const agent = { kind: 'agent', key: 'cartera', title: 'cartera', content: JSON.stringify({ name: 'Cartera', fichas: [ficha('a'), ficha('b')] }), format: 'json', visibility: 'private', version: 1, updatedAt: '', owner: '', isOwn: true };
@@ -39,7 +41,7 @@ test('varias decisiones: van arriba, antes de la cartera, y los datos parciales 
   const decide = container.querySelector('.hoy > .hoy-decide');
   expect(decide).not.toBeNull();
   expect(decide!.compareDocumentPosition(screen.getByRole('region', { name: 'Tu cartera' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(await screen.findByText('Sin datos de IOL')).toBeInTheDocument();
+  expect(await screen.findByText('Total parcial: sin datos de IOL')).toBeInTheDocument();
   expect(screen.getByText('1.000,00 USD')).toBeInTheDocument();
 });
 
@@ -82,4 +84,104 @@ test('Vigilando: una regla atrasada no tapa la falla de un agente', async () => 
   render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
   expect(await screen.findByText('Una falló en la última pasada')).toBeInTheDocument();
   expect(screen.getByText(/1 regla: sin revisar desde/)).toBeInTheDocument(); mockVigiles = [];
+});
+
+// WS-0157 (H2): una lectura que falla se dice y se puede reintentar; nunca se muestra como «no hay nada».
+test('si no se leen las piezas, no dice que no hay agentes ni decisiones: dice que falló y reintenta', async () => {
+  (fetchSpace as jest.Mock).mockRejectedValueOnce(new Error('caída')).mockResolvedValue({ items: [agent], shared: [] });
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  const decide = await screen.findByRole('region', { name: 'Te pide decisión' });
+  expect(await within(decide).findByText('No se pudieron leer las decisiones pendientes')).toBeInTheDocument();
+  expect(screen.queryByText(/Activá Cartera|Nada para decidir/)).toBeNull();
+  fireEvent.click(within(decide).getByRole('button', { name: 'Reintentar' }));
+  expect(await screen.findByRole('heading', { name: 'Te pide decisión (2)' })).toBeInTheDocument();
+});
+
+test('cartera, evolución, Trade, noticias y agenda que fallan ofrecen reintentar y se recuperan', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
+  (fetchCartera as jest.Mock).mockRejectedValueOnce(new Error('x'));
+  (fetchEvolucion as jest.Mock).mockRejectedValueOnce(new Error('x'));
+  (fetchMyNews as jest.Mock).mockRejectedValueOnce(new Error('x'));
+  (fetchAgenda as jest.Mock).mockRejectedValueOnce(new Error('x'));
+  (deskApi.get as jest.Mock).mockRejectedValueOnce({ response: { status: 500 } }).mockResolvedValue({ capital: { positions: [] }, continuity: { state: 'libre', title: '', detail: '', changes: [] } });
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()} onTrade={jest.fn()}/>);
+  const retry = async (region: string, text: string) => {
+    const r = screen.getByRole('region', { name: region });
+    expect(await within(r).findByText(text)).toBeInTheDocument();
+    fireEvent.click(within(within(r).getByText(text).closest('p')!).getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(within(screen.getByRole('region', { name: region })).queryByText(text)).toBeNull());
+  };
+  await retry('Tu cartera', 'No se pudo leer la cartera');
+  await retry('Tu cartera', 'No se pudo leer la evolución');
+  await retry('Trade', 'No se pudo leer Trade');
+  await retry('Noticias', 'No se pudieron leer las noticias');
+  await retry('Próximos eventos', 'No se pudo leer la agenda');
+  expect(screen.getByText('1.000,00 USD')).toBeInTheDocument();
+});
+
+test('noticias: si ninguna fuente respondió, es un error y no «nada»', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
+  (fetchMyNews as jest.Mock).mockResolvedValue({ items: [], missing: ['Yahoo', 'Finnhub'], none: true });
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  expect(await screen.findByText('No se pudieron leer las noticias')).toBeInTheDocument();
+  expect(screen.queryByText(/Sin noticias|Nada en las fuentes/)).toBeNull();
+});
+
+test('Vigilando sin lectura no dice «nada activo»; con dato anterior lo muestra y avisa', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
+  const reload = jest.fn();
+  mockVigError = 'lectura';
+  mockReload = reload;
+  const first = render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  const vig = () => screen.getByRole('region', { name: 'Vigilando' });
+  expect(await within(vig()).findByText('No se pudo leer lo que se vigila')).toBeInTheDocument();
+  expect(within(vig()).queryByText(/Nada activo/)).toBeNull();
+  fireEvent.click(within(vig()).getByRole('button', { name: 'Reintentar' })); expect(reload).toHaveBeenCalled();
+  first.unmount();
+  mockVigiles = [{ id: 'r', kind: 'rule', status: 'active', health: 'ok', lastAt: '2026-01-05T15:00:00Z' }];
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  expect(within(vig()).getByText('1 regla activa')).toBeInTheDocument();
+  expect(within(vig()).getByText('No se pudo actualizar lo que se vigila: es la lectura anterior')).toBeInTheDocument();
+  mockVigiles = []; mockVigError = null; mockReload = jest.fn();
+});
+
+test('cartera con un cierre viejo o sin brokers: lo dice', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
+  (fetchCartera as jest.Mock).mockResolvedValue({ totalUsd: null, cashUsd: null, cashPct: null, sinDatos: ['IOL'] });
+  const first = render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  expect(await screen.findByText('No se pudo leer la cartera')).toBeInTheDocument(); first.unmount();
+  const real = jest.requireActual('../api/hoy') as typeof import('../api/hoy');
+  (fetchCartera as jest.Mock).mockResolvedValue(real.carteraDe({ totalUsd: 1000, gaps: [{ name: 'IBKR', kind: 'stale', lastGoodDate: '2026-12-22' }] } as never));
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  expect(await screen.findByText('Incluye un cierre viejo: IBKR del 22/12')).toBeInTheDocument();
+});
+
+// WS-0157 (4.6, 4.4): un depósito no se ve como ganancia y un MEP dudoso se dice.
+test('el mes se lee con su rendimiento sin depósitos; sin número, el motivo', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
+  const puntos = [{ date: '2026-11-30', totalUsd: 1000 }, { date: '2026-12-28', totalUsd: 2000 }];
+  (fetchEvolucion as jest.Mock).mockResolvedValue({ puntos, avisos: [], mes: { from: '2026-11-30', to: '2026-12-28', status: 'ok', reasons: [], gainUsd: -10, twrPct: -1, spyPct: 2 } });
+  const first = render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  expect(await screen.findByText('Mes, sin depósitos ni retiros: −1,00 % · SPY +2,00 %')).toBeInTheDocument();
+  first.unmount();
+  (fetchEvolucion as jest.Mock).mockResolvedValue({ puntos, avisos: [], mes: { from: '2026-11-30', to: '2026-12-28', status: 'unavailable', reasons: ['Falta la historia de IOL.'] } });
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  expect(await screen.findByText('Sin rendimiento del mes: Falta la historia de IOL.')).toBeInTheDocument();
+});
+
+test('MEP dudoso: se dice en Inicio con el total al último MEP sano', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
+  (fetchCartera as jest.Mock).mockResolvedValue({ totalUsd: 1000, cashUsd: null, cashPct: null, sinDatos: [], mepDudoso: { motivo: 'Saltó 12 %.', totalSano: 950 } });
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  expect(await screen.findByText('MEP dudoso: el total puede no ser correcto. Saltó 12 %. Con el último MEP sano: 950,00 USD')).toBeInTheDocument();
+});
+
+
+test('un broker caído se rotula como total parcial y lleva a Brokers', async () => {
+  (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
+  const brokers = jest.fn();
+  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()} onBrokers={brokers}/>);
+  const card = screen.getByRole('region', { name: 'Tu cartera' });
+  fireEvent.click(await within(card).findByRole('button', { name: 'Revisar en Brokers' }));
+  expect(brokers).toHaveBeenCalled();
 });

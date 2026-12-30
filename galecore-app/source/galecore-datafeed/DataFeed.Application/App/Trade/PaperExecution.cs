@@ -6,10 +6,11 @@ namespace DataFeed.Application.App.Trade;
 /// <summary>Una ejecución de una pata, como la informó el bróker. <c>Commission</c> llega después: null hasta entonces. <c>ReplacedBy</c>: el bróker la corrigió con otra.</summary>
 public record PaperFill(string ExecId, string Occ, string Side, double Price, double Quantity, DateTime? ExecutedAt = null, double? Commission = null, string? Currency = null, string? ReplacedBy = null);
 
-/// <summary>Lo que cotizaba una pata. <c>QuotedAt</c> es la hora de la cotización según el proveedor; null: no la informó. No es una ejecución.</summary>
+/// <summary>Lo que cotizaba una pata. <c>QuotedAt</c> es la hora de la cotización según el proveedor o, con <c>ByReceipt</c>, la hora en que llegó a GaleCore; null: ninguna. No es una ejecución.</summary>
 /// <summary>Una pata y lo que cotizaba. El vencimiento, la cantidad y el multiplicador son de cada pata. Acciones: <c>Type</c> STOCK, sin strike ni vencimiento.</summary>
 public record PaperQuote(string Side, string Type, double? Strike, double? Bid, double? Ask, double? Iv, double? Delta, double? Gamma, double? Theta, double? Vega, double? BidSize, double? AskSize, DateTime? QuotedAt)
 {
+    public bool ByReceipt { get; init; }
     public string? Occ { get; init; }
     public string? Expiration { get; init; }
     public double Quantity { get; init; } = 1;
@@ -54,6 +55,8 @@ public record PaperEvidence(DateTime At, string Moment, string? PositionId, stri
     public string? Actor { get; init; }
     public int? Dte { get; init; }
     public double? Limit { get; init; }
+    /// <summary>El límite lo eligió el trader; false: es el natural del momento en que se preparó.</summary>
+    public bool? LimitChosen { get; init; }
     public double? Pnl { get; init; }
     public SpotQuote? Spy { get; init; }
     public string? Source { get; init; }
@@ -170,7 +173,7 @@ public static class PaperExecutions
     public static List<PaperQuote> Quotes(IEnumerable<(string Side, string Type, double Strike)> legs, IReadOnlyList<OptionRow> rows) => legs.Select(l =>
     {
         string type = l.Type.StartsWith('P') ? "P" : "C"; var r = rows.FirstOrDefault(r => r.Type == type && r.Strike == l.Strike);
-        return new PaperQuote(l.Side, type == "P" ? "PUT" : "CALL", l.Strike, r?.Bid, r?.Ask, r?.Iv, r?.Delta, r?.Gamma, r?.Theta, r?.Vega, r?.BidSize, r?.AskSize, r?.QuotedAt) { Occ = r?.Occ };
+        return new PaperQuote(l.Side, type == "P" ? "PUT" : "CALL", l.Strike, r?.Bid, r?.Ask, r?.Iv, r?.Delta, r?.Gamma, r?.Theta, r?.Vega, r?.BidSize, r?.AskSize, r?.QuotedAt) { Occ = r?.Occ, ByReceipt = r?.ByReceipt ?? false };
     }).ToList();
 
     /// <summary>Qué falta en una lectura, con su motivo, y qué tan vieja es su punta más vieja.</summary>
@@ -183,8 +186,9 @@ public static class PaperExecutions
             string leg = $"{q.Strike:0.##}{q.Type[0]}";
             if (q.Bid == null || q.Ask == null) missing.Add($"{leg}: sin cotización");
             else if (q.BidSize == null || q.AskSize == null) missing.Add($"{leg} tamaño: no informado");
-            if (q.QuotedAt is not DateTime at) missing.Add($"{leg} hora: no informada");
-            else if (chain.AsOf is DateTime read) oldest = Math.Max(oldest ?? 0, Math.Round((read - at).TotalSeconds, 1));
+            if (q.QuotedAt == null) missing.Add($"{leg} hora: no informada");
+            else if (q.ByReceipt) missing.Add($"{leg} hora: no informada, se usa la de recepción");
+            if (q.QuotedAt is DateTime at && chain.AsOf is DateTime read) oldest = Math.Max(oldest ?? 0, Math.Round((read - at).TotalSeconds, 1));
             if (q.Iv == null || q.Delta == null || q.Gamma == null || q.Theta == null || q.Vega == null) missing.Add($"{leg} IV o griegas: no llegaron a tiempo");
         }
         return new(missing.Count == 0 ? "completa" : "parcial", missing, oldest);
@@ -227,23 +231,66 @@ public record PaperLinks
     public string? MethodologyVersion { get; init; }
 }
 
-/// <summary>Cuándo toca salir por tiempo. Manda la primera fecha entre la que eligió el trader y los 21 días al vencimiento.</summary>
+/// <summary>
+/// La salida por tiempo que se eligió al abrir, con su fecha ya resuelta: así pasar de día no la mueve. Es de esa posición, no del producto. <c>Kind</c>: dias (antes de
+/// vencer), plazo (parte del plazo que pasó) o fecha. Después se puede adelantar, nunca correr.
+/// </summary>
+public record PaperExitRule(string Kind, double? Value, string On, string Name, string Version)
+{
+    public const string Current = "2026-12-29";
+    public string Text => Kind switch { "dias" => Value == 1 ? "1 día antes de vencer" : $"{Value:0} días antes de vencer", "plazo" => $"al {Value:0.##} % del plazo", _ => "la fecha que elegiste" };
+
+    /// <summary>
+    /// Una sola forma por posición; sin ninguna, los 21 días que propone Paper. Los días salen de <see cref="TradePlan.Rules"/>, la misma cuenta que analizar. Siempre queda
+    /// una rueda para salir antes del primer vencimiento.
+    /// </summary>
+    public static PaperExitRule Of(string firstExpiration, DateOnly today, string? date = null, TradePlan? plan = null)
+    {
+        static string S(DateOnly d) => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        if (plan is { TargetPct: not null } or { StopPct: not null }) throw new PracticeException("Acá se elige cuándo salir. El objetivo y el stop de Paper no cambian por operación.");
+        if (new object?[] { date, plan?.ExitDte, plan?.TermPct }.Count(x => x != null) > 1) throw new PracticeException("Elegí una sola salida por tiempo: días antes de vencer, parte del plazo o una fecha.");
+        if (plan?.Problem is { } bad) throw new PracticeException(bad);
+        var first = DateOnly.ParseExact(firstExpiration, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture); var last = first.AddDays(-1);
+        while (!PositionReview.Trades(last)) last = last.AddDays(-1);
+        if (date != null)
+        {
+            if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", out var on) || on <= today) throw new PracticeException("La fecha de salida tiene que ser posterior a hoy.");
+            if (on > last) throw new PracticeException($"La salida tiene que ser antes del primer vencimiento: a más tardar el {S(last)}.");
+            if (!PositionReview.Trades(on)) throw new PracticeException("Ese día no hay rueda: elegí una fecha en que abra la bolsa.");
+            return new("fecha", null, date, "paper.salida_fecha", Current);
+        }
+        bool asked = plan is { ExitDte: not null } or { TermPct: not null }; int left = (asked ? plan! : new TradePlan(ExitDte: PaperLimits.ExitDte)).Rules(first.DayNumber - today.DayNumber).ExitDte!.Value;
+        var by = first.AddDays(-left); if (by > last) by = last;
+        if (asked && left < 1) throw new PracticeException($"La salida tiene que ser antes del primer vencimiento: a más tardar el {S(last)}.");
+        if (asked && by <= today) throw new PracticeException("Con esa salida ya habría que estar afuera: elegí una posterior a hoy.");
+        if (plan?.TermPct is double pct) return new("plazo", pct, S(by), "paper.salida_plazo", Current);
+        return left == PaperLimits.ExitDte ? new("dias", left, S(by), PaperLimits.ExitRule, PaperLimits.ExitRuleVersion) : new("dias", left, S(by), "paper.salida_dias", Current);
+    }
+}
+
+/// <summary>
+/// Cuándo toca salir por tiempo. <c>RuleDate</c>: la de la regla con que se abrió. <c>Chosen</c>: la fecha que eligió el trader, al abrir o al adelantarla. Manda la primera.
+/// Las posiciones de antes no guardaron su regla: siguen con los 21 días, o con su fecha si era anterior.
+/// </summary>
 public record PaperExitPlan(string? Chosen, string RuleDate, string Effective)
 {
-    /// <summary>Qué regla fijó <c>RuleDate</c>. Los 21 días son de la política vigente de Paper, no una regla universal.</summary>
-    public string Rule => PaperLimits.ExitRule;
-    public string RuleVersion => PaperLimits.ExitRuleVersion;
+    public string Rule { get; init; } = PaperLimits.ExitRule;
+    public string RuleVersion { get; init; } = PaperLimits.ExitRuleVersion;
+    public string Kind { get; init; } = "dias";
+    /// <summary>La regla de esta posición, en palabras.</summary>
+    public string RuleText { get; init; } = $"{PaperLimits.ExitDte} días antes de vencer";
 
-    /// <summary>La fecha que manda la eligió el trader; false: son los 21 días.</summary>
+    /// <summary>La fecha que manda la eligió el trader; false: sale de la regla.</summary>
     public bool ByTrader => Chosen != null && string.CompareOrdinal(Chosen, RuleDate) <= 0;
 
-    public static PaperExitPlan For(string expiration, string? chosen)
+    public static PaperExitPlan For(string expiration, string? chosen, PaperExitRule? own = null)
     {
-        string rule = DateOnly.ParseExact(expiration, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture).AddDays(-PaperLimits.ExitDte).ToString("yyyy-MM-dd");
-        return new(chosen, rule, chosen != null && string.CompareOrdinal(chosen, rule) < 0 ? chosen : rule);
+        string rule = own?.On ?? DateOnly.ParseExact(expiration, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture).AddDays(-PaperLimits.ExitDte).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var plan = new PaperExitPlan(chosen, rule, chosen != null && string.CompareOrdinal(chosen, rule) < 0 ? chosen : rule);
+        return own == null ? plan : plan with { Rule = own.Name, RuleVersion = own.Version, Kind = own.Kind, RuleText = own.Text };
     }
 
     /// <summary>Días al vencimiento en la fecha que manda.</summary>
     public int Dte(string expiration) => DateOnly.Parse(expiration, System.Globalization.CultureInfo.InvariantCulture).DayNumber - DateOnly.Parse(Effective, System.Globalization.CultureInfo.InvariantCulture).DayNumber;
-    public string Why => ByTrader ? "la fecha que elegiste" : $"{PaperLimits.ExitDte} días al vencimiento";
+    public string Why => ByTrader ? "la fecha que elegiste" : RuleText;
 }

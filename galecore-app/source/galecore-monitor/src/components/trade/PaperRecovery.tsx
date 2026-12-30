@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { Paper, PaperPosition, PaperRepair } from '../../api/trade';
 import { Button } from '../common/Button';
+import { useAsking } from './TwoStep';
 import { clock, day, legText, num, structureName } from './format';
 
 export type RepairProps = {
@@ -23,6 +24,7 @@ function Review({ kind, target = '', question, position, explanation, disabled, 
   const [note, setNote] = useState('');
   const [review, setReview] = useState(false);
   const [attempt, setAttempt] = useState('');
+  const armed = useAsking(editing && review, () => setReview(false));
   const net = (kind === 'price' && mode === 'net') || (kind === 'unblock' && answer === 'yes');
   const verify = kind === 'verify';
   const numeric = net || verify || kind === 'entry' || kind === 'price' || (kind === 'outside' && !position?.estimatedEntry);
@@ -37,6 +39,7 @@ function Review({ kind, target = '', question, position, explanation, disabled, 
   const submit = async () => {
     if (!valid || disabled || busy) return;
     if (!review) { setReview(true); return; }
+    if (!armed) return;
     const result = net ? { pnlUsd: n, note: note.trim(), confirm: override } : {};
     let action: PaperRepair;
     switch (kind) {
@@ -68,9 +71,9 @@ function Review({ kind, target = '', question, position, explanation, disabled, 
     {review && kind === 'outside' && (!numeric || !amount.trim()) && <p>Quedará sin resultado hasta que lo cargues.</p>}
     {override && <p role="alert">{error}</p>}
     <div className="tr-row">
-      <Button compact variant="primary" disabled={disabled || !!busy || !valid} pending={busy === kind} onClick={submit}>
-        {!review ? 'Revisar' : override ? 'Confirmar excepción' : 'Confirmar · ' + labels[kind]}</Button>
       {review && <Button compact disabled={!!busy} onClick={() => setReview(false)}>Editar</Button>}
+      <Button compact variant="primary" disabled={disabled || !!busy || !valid || (review && !armed)} pending={busy === kind} onClick={submit}>
+        {!review ? 'Revisar' : override ? 'Confirmar excepción' : 'Confirmar · ' + labels[kind]}</Button>
       <Button compact disabled={!!busy} onClick={() => edit(false)}>Volver</Button>
     </div>
   </div>;
@@ -85,7 +88,7 @@ export function Recovery({ paper, ...props }: RepairProps & { paper: Paper }) {
   const missing = book.closed.filter(c => c.position.realizedPnl == null);
   return <>
     {pending && <section className="pp-attention" key={pending.ref + pending.state}>
-      <h2>{pending.kind === 'open' ? 'Apertura' : 'Cierre'} · {pending.state === 'working' ? 'orden viva' : pending.state === 'partial' ? 'ejecución parcial' : 'sin confirmar'}</h2>
+      <h2>{pending.kind === 'open' ? 'Apertura' : 'Cierre'} · {pending.state === 'working' ? 'esperando ejecución' : pending.state === 'sending' ? 'enviando' : pending.state === 'received' ? 'recibida, esperando a IBKR' : pending.state === 'partial' ? 'ejecución parcial' : 'sin confirmar'}</h2>
       <p className="num">{pending.ref} · {day(pending.sentAt)} {clock(pending.sentAt)} ARG
         {pending.structure && ' · ' + structureName(pending.structure.structure) + ' · límite ' + num(pending.structure.credit) + ' USD/acción'}</p>
       {pending.structure && <p className="tr-legs">
@@ -93,6 +96,7 @@ export function Recovery({ paper, ...props }: RepairProps & { paper: Paper }) {
         <span>{day(pending.structure.expiration,true)}</span>
       </p>}
       {pending.cancelAskedAt && <p>Cancelación solicitada a las {clock(pending.cancelAskedAt)} ARG · falta confirmación.</p>}
+      {pending.kind === 'open' && paper.possibleRiskUsd != null && <p>Riesgo posible hasta saber el resultado: {num(paper.possibleRiskUsd, 0)} USD.</p>}
       {pending.state === 'unknown' && <p>Sin reenvío. La cuenta decide si se ejecutó. Destrabe disponible después de dos minutos.</p>}
       {pending.state === 'partial' ? <p>Revisá las patas ejecutadas en TWS. Resolvé la diferencia allí antes de desbloquear.</p> :
         <div className="pp-actions">

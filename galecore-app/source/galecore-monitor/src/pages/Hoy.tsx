@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { fmtAmount } from '../utils/formatters';
+import { fmtAmount, fmtChangePct } from '../utils/formatters';
 import { NetLiqChart } from '../components/account/NetLiqChart';
 import { fetchSpace, SpaceItem } from '../api/space';
 import { decideFicha } from '../api/lab';
@@ -10,7 +10,8 @@ import { Status } from '../components/common/Status';
 import { uncheckedSince } from '../utils/marketSession';
 import { agoText } from '../components/shadow/ficha';
 import { HoyAgenda, HoyNoticias, HoyTrade } from '../components/hoy/HoyBloques';
-import { Cartera, EvolucionCartera, FichaPendiente, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
+import { LecturaFallida } from '../components/hoy/LecturaFallida';
+import { Cartera, EvolucionCartera, FichaPendiente, MesNeto, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
 import { CarteraDetalle } from '../components/cartera/CarteraDetalle';
 import { ChatRef, useOfferRefs, visto } from '../components/lab/chatRefs';
@@ -21,10 +22,19 @@ import './Hoy.css';
 
 /** La serie diaria de la cartera unificada con el mismo gráfico que la cartera por dentro (verde si sube, rojo si baja). */
 function Evolucion({ e, dicho }: { e: EvolucionCartera; /** Brokers que la tarjeta ya nombró como caídos. */ dicho: string[] }) {
-  const p = e.puntos;
+  const p = e.puntos, m = e.mes;
   return <>{e.avisos.filter(a => !dicho.some(b => a.startsWith(b))).map(a => <p key={a} className="hoy-missing"><Status tone="warning">{a}</Status></p>)}
     {p.length < 2 ? <p className="hoy-evo-empty">Todavía no hay dos días para dibujar.</p>
-      : <NetLiqChart points={p.map(x => ({ time: x.date, value: x.totalUsd }))} up={p[p.length - 1].totalUsd >= p[0].totalUsd} label="Valor de la cartera en el mes"/>}</>;
+      // El color es el de la ganancia sin depósitos: una curva que sube por un depósito no es una ganancia.
+      : <NetLiqChart points={p.map(x => ({ time: x.date, value: x.totalUsd }))} up={m?.gainUsd == null ? null : m.gainUsd >= 0} label="Valor de la cartera en el mes"/>}
+    {m && <RendimientoMes m={m}/>}</>;
+}
+
+/** El rendimiento del mes sin depósitos ni retiros; sin número, el motivo. */
+function RendimientoMes({ m }: { m: MesNeto }) {
+  if (m.twrPct == null) return <p className="hoy-missing"><Status tone="info">Sin rendimiento del mes: {m.reasons[0] ?? 'falta el valor al inicio'}</Status></p>;
+  return <><p className="hoy-evo-ret">Mes, sin depósitos ni retiros: {fmtChangePct(m.twrPct)}{m.spyPct != null ? ` · SPY ${fmtChangePct(m.spyPct)}` : ''}</p>
+    {m.status !== 'ok' && m.reasons.length > 0 && <p className="hoy-missing"><Status tone="warning">Con reservas: {m.reasons.join(' ')}</Status></p>}</>;
 }
 
 function FichaCard({ p, onDone, onAskChat }: { p: FichaPendiente; onDone: (title: string) => void; onAskChat: (project: string | null, text: string) => void }) {
@@ -68,7 +78,15 @@ const proyectoLegible = (id: string) => id.replace(/[-_]+/g, ' ').replace(/^./, 
 /** Qué hace dentro de su estrategia: la entrada, la invalidación o el agente. */
 const papelDe = (v: Vigil) => v.kind === 'agent' ? 'Agente' : v.rule?.role === 'entry' ? 'Entrada' : v.rule?.role === 'invalidation' ? 'Invalidación' : 'Aviso';
 
-function VigilandoLista({ items, onBack, onAgentes }: { items: Vigil[]; onBack: () => void; onAgentes: () => void }) {
+/** Qué falló al leer lo que se vigila, con su reintento. */
+function VigilandoFalla({ vig }: { vig: ReturnType<typeof useVigilando> }) {
+  if (!vig.error) return null;
+  return vig.error === 'corridas' ? <LecturaFallida text="No se pudieron leer las pasadas de los agentes" onRetry={vig.reload} stale/>
+    : <LecturaFallida text={vig.items.length ? 'No se pudo actualizar lo que se vigila: es la lectura anterior' : 'No se pudo leer lo que se vigila'} onRetry={vig.reload} stale={vig.items.length > 0}/>;
+}
+
+function VigilandoLista({ vig, onBack, onAgentes }: { vig: ReturnType<typeof useVigilando>; onBack: () => void; onAgentes: () => void }) {
+  const items = vig.items;
   const row = (v: Vigil, n = 1) => {
     const e = estadoVigilancia(v);
     const meta = [v.kind === 'agent' ? v.cadence : `cada ${v.cadence}`, v.lastAt && `última pasada ${agoText(v.lastAt)}`].filter(Boolean).join(' · ');
@@ -103,7 +121,8 @@ function VigilandoLista({ items, onBack, onAgentes }: { items: Vigil[]; onBack: 
   return <div className="rs hoy">
     <button className="btn hoy-back" onClick={onBack}><ChevronLeft size={16}/> Hoy</button>
     <h1 className="hoy-title">Vigilando</h1>
-    {activas.length ? seccion(activas, 'Activas') : <p>Nada activo ahora.</p>}
+    <VigilandoFalla vig={vig}/>
+    {activas.length ? seccion(activas, 'Activas') : vig.error === 'lectura' ? null : <p>{vig.loaded ? 'Nada activo ahora.' : 'Leyendo…'}</p>}
     {otras.length > 0 && seccion(otras, 'En pausa o terminadas')}
     <Button className="hoy-vig-go" onClick={onAgentes}>Gestionar agentes</Button>
   </div>;
@@ -114,30 +133,40 @@ function refCartera(c: Cartera): ChatRef {
   return { id: 'cartera:todas', kind: 'cartera', label: 'Tu cartera', at: visto(),
     summary: [c.totalUsd != null ? `total ${fmtAmount(c.totalUsd)}` : 'sin total',
       c.cashUsd != null ? `efectivo ${fmtAmount(c.cashUsd)}${c.cashPct != null ? ` (${Math.round(c.cashPct)} %)` : ''}` : '',
-      c.sinDatos.length ? `sin datos de ${c.sinDatos.join(', ')}` : ''].filter(Boolean).join(' · '),
+      c.sinDatos.length ? `sin datos de ${c.sinDatos.join(', ')}` : '', c.mepDudoso ? 'MEP dudoso' : ''].filter(Boolean).join(' · '),
     tools: ['galecore get account.portfolio', 'galecore get account.portfolio_history', 'galecore get account.portfolio_changes'] };
 }
 
-export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade }: { onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void; onSymbol?: (symbol: string) => Promise<void>; onTrade?: () => void }) {
+export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade, onBrokers }: { /** Configuración → Brokers, para reconectar el que falta. */ onBrokers?: () => void; onNavigate: (tab: Tab) => void; onAskChat: (project: string | null, text: string) => void; onSymbol?: (symbol: string) => Promise<void>; onTrade?: () => void }) {
   const [detail, setDetail] = useState(false);
   const [vigilando, setVigilando] = useState(false);
   const [pieces, setPieces] = useState<SpaceItem[] | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [cartera, setCartera] = useState<Cartera | null>(null);
-  const [carteraError, setCarteraError] = useState(false);
+  const [carteraError, setCarteraError] = useState(false), [carteraTick, setCarteraTick] = useState(0);
   const vig = useVigilando(null, true);
-  const [evolucion, setEvolucion] = useState<EvolucionCartera | 'error' | null>(null);
+  const [evolucion, setEvolucion] = useState<EvolucionCartera | null>(null);
+  const [evolucionError, setEvolucionError] = useState(false), [evolucionTick, setEvolucionTick] = useState(0);
+  const [piecesError, setPiecesError] = useState(false);
 
+  // Si falla, queda lo último leído: nunca una lista vacía que parezca «no hay nada».
   const loadFichas = useCallback(() => {
-    fetchSpace('agent').then(r => setPieces(r.items)).catch(() => setPieces([]));
+    setPiecesError(false);
+    fetchSpace('agent').then(r => setPieces(r.items)).catch(() => setPiecesError(true));
   }, []);
   useEffect(() => { loadFichas(); }, [loadFichas]);
   useEffect(() => {
     let active = true;
+    setCarteraError(false);
     fetchCartera().then(c => { if (active) setCartera(c); }).catch(() => { if (active) setCarteraError(true); });
-    fetchEvolucion().then(p => { if (active) setEvolucion(p); }).catch(() => { if (active) setEvolucion('error'); });
     return () => { active = false; };
-  }, []);
+  }, [carteraTick]);
+  useEffect(() => {
+    let active = true;
+    setEvolucionError(false);
+    fetchEvolucion().then(p => { if (active) setEvolucion(p); }).catch(() => { if (active) setEvolucionError(true); });
+    return () => { active = false; };
+  }, [evolucionTick]);
 
   // Contexto del chat (WS-0129): la cartera tal como se ve, para sumarla con el «+» del chat.
   useOfferRefs('inicio:cartera', cartera ? [refCartera(cartera)] : []);
@@ -147,15 +176,17 @@ export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade }: { onNavigate: 
     <CarteraDetalle onNavigate={onNavigate} onSymbol={onSymbol}/>
   </div>;
 
-  if (vigilando) return <VigilandoLista items={vig.items} onBack={() => setVigilando(false)} onAgentes={() => onNavigate('agentes')}/>;
+  if (vigilando) return <VigilandoLista vig={vig} onBack={() => setVigilando(false)} onAgentes={() => onNavigate('agentes')}/>;
 
   const pending = pieces ? fichasPendientes(pieces) : [];
   const watching = resumenVigilando(vig.items);
   // Una decisión pendiente sube arriba, a todo el ancho (guía §2.1: lo urgente primero aunque su región sea secundaria).
   // Sin decisiones va como una tarjeta más (título adentro), alineada con la cartera; con decisiones, arriba con sus fichas.
+  const piecesFail = piecesError && <LecturaFallida text={pieces ? 'No se pudieron actualizar las decisiones pendientes' : 'No se pudieron leer las decisiones pendientes'} onRetry={loadFichas} stale={!!pieces}/>;
   const decisiones = pending.length
     ? <section className="hoy-decide" aria-label="Te pide decisión">
         <h2>Te pide decisión ({pending.length})</h2>
+        {piecesFail}
         {notes.map((n, i) => <p className="hoy-note" key={i} role="status">Anotado: {n}</p>)}
         {pending.map(p => <FichaCard key={p.agent + '/' + p.ficha.id} p={p} onAskChat={onAskChat}
           onDone={title => { setNotes(n => [...n, title]); loadFichas(); }}/>)}
@@ -163,7 +194,7 @@ export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade }: { onNavigate: 
     : <section className="rs-card hoy-block hoy-decide" aria-label="Te pide decisión">
         <h2>Te pide decisión</h2>
         {notes.map((n, i) => <p className="hoy-note" key={i} role="status">Anotado: {n}</p>)}
-        <p>{!pieces ? 'Leyendo…' : hayAgentes(pieces) ? 'Nada para decidir' : 'Activá Cartera u otro agente, o creá uno desde el chat'}</p>
+        {piecesFail || <p>{!pieces ? 'Leyendo…' : hayAgentes(pieces) ? 'Nada para decidir' : 'Activá Cartera u otro agente, o creá uno desde el chat'}</p>}
       </section>;
   return <div className="rs hoy">
     <h1 className="hoy-title">Hoy</h1>
@@ -175,9 +206,16 @@ export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade }: { onNavigate: 
           {cartera && cartera.totalUsd != null
             ? <div className="hoy-total"><strong>{fmtAmount(cartera.totalUsd)}</strong>
                 {cartera.cashUsd != null && <span>Efectivo {fmtAmount(cartera.cashUsd)}{cartera.cashPct != null ? ` (${Math.round(cartera.cashPct)} %)` : ''}</span>}</div>
-            : <p>{carteraError ? 'No se pudo leer la cartera' : cartera ? 'Sin datos de la cartera' : 'Leyendo la cartera…'}</p>}
-          {cartera?.sinDatos.length ? <p className="hoy-missing"><Status tone="warning">Sin datos de {cartera.sinDatos.join(', ')}</Status></p> : null}
-          {evolucion === 'error' ? <p className="hoy-evo-empty" role="alert">No se pudo leer la evolución.</p> : evolucion && <Evolucion e={evolucion} dicho={cartera?.sinDatos ?? []}/>}
+            : !carteraError && <p>{!cartera ? 'Leyendo la cartera…' : cartera.sinDatos.length ? '' : 'Sin datos de la cartera'}</p>}
+          {carteraError ? <LecturaFallida text={cartera?.totalUsd != null ? 'No se pudo actualizar la cartera' : 'No se pudo leer la cartera'} onRetry={() => setCarteraTick(t => t + 1)} stale={cartera?.totalUsd != null}/>
+            : cartera && cartera.totalUsd == null && cartera.sinDatos.length > 0 ? <LecturaFallida text="No se pudo leer la cartera" onRetry={() => setCarteraTick(t => t + 1)}/> : null}
+          {cartera?.mepDudoso && <p className="hoy-missing"><Status tone="warning">{['MEP dudoso: el total puede no ser correcto.', cartera.mepDudoso.motivo,
+            cartera.mepDudoso.totalSano != null ? `Con el último MEP sano: ${fmtAmount(cartera.mepDudoso.totalSano)}` : ''].filter(Boolean).join(' ')}</Status></p>}
+          {cartera?.viejos?.length ? <p className="hoy-missing"><Status tone="warning">Incluye un cierre viejo: {cartera.viejos.join(', ')}</Status></p> : null}
+          {cartera?.sinDatos.length ? <p className="hoy-missing"><Status tone="warning">{cartera.totalUsd != null ? 'Total parcial: sin' : 'Sin'} datos de {cartera.sinDatos.join(', ')}</Status>
+            {onBrokers && <Button compact className="hoy-brokers" onClick={onBrokers}>Revisar en Brokers</Button>}</p> : null}
+          {evolucionError && <LecturaFallida text="No se pudo leer la evolución" onRetry={() => setEvolucionTick(t => t + 1)} stale={!!evolucion}/>}
+          {evolucion && <Evolucion e={evolucion} dicho={cartera?.sinDatos ?? []}/>}
         </section>
         <HoyNoticias/>
       </div>
@@ -187,15 +225,16 @@ export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade }: { onNavigate: 
         <section className="rs-card hoy-block" aria-label="Vigilando">
           <button className="hoy-link" onClick={() => setVigilando(true)}>
             <h2>Vigilando</h2>
-            <p>{watching.reglas + watching.agentes > 0
+            {(vig.items.length > 0 || vig.error !== 'lectura') && <p>{vig.loaded === false ? 'Leyendo…' : watching.reglas + watching.agentes > 0
               ? [watching.reglas ? `${watching.reglas} ${watching.reglas === 1 ? 'regla activa' : 'reglas activas'}` : '',
                  watching.agentes ? `${watching.agentes} ${watching.agentes === 1 ? 'agente activo' : 'agentes activos'}` : ''].filter(Boolean).join(' · ')
-              : 'Nada activo ahora'}</p>
+              : 'Nada activo ahora'}</p>}
             {watching.sinRevisar && <p className="hoy-sub"><Status tone="warning">{watching.sinRevisar.n === 1 ? '1 regla' : `${watching.sinRevisar.n} reglas`}: {uncheckedSince(watching.sinRevisar.desde).toLowerCase()}</Status></p>}
             {watching.fallaron > 0 && <p className="hoy-sub"><Status tone="error">{watching.fallaron === 1 ? 'Una falló' : `${watching.fallaron} fallaron`} en la última pasada</Status></p>}
             {watching.ultimo?.ok && !watching.sinRevisar && <p className="hoy-sub"><Status tone={watching.ultimo.vieja ? 'off' : 'ok'}>Última pasada {agoText(watching.ultimo.at)}</Status></p>}
             {watching.inactivas > 0 && <p className="hoy-sub">{watching.inactivas} en pausa o terminadas</p>}
           </button>
+          <VigilandoFalla vig={vig}/>
         </section>
         <HoyAgenda/>
       </div>

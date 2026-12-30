@@ -1,4 +1,5 @@
 import apiClient from './client';
+import type { RendimientoNeto } from './cartera';
 import type { SpaceItem } from './space';
 import { missedLastSession, uncheckedSince } from '../utils/marketSession';
 import type { Vigil } from './vigilando';
@@ -59,8 +60,8 @@ export function borradorDeFicha(p: FichaPendiente): string {
 // ── Cartera consolidada ──
 
 export interface CarteraBroker { id: string; name: string; status: string }
-export interface Cartera { totalUsd: number | null; cashUsd: number | null; cashPct: number | null; sinDatos: string[] }
-interface ConsolidatedResponse { totalUsd?: number | null; brokers?: CarteraBroker[]; cash?: { amountUsd?: number | null }[] }
+export interface Cartera { totalUsd: number | null; cashUsd: number | null; cashPct: number | null; sinDatos: string[]; /** El MEP está fuera de lugar: por qué, y el total con el último sano. */ mepDudoso?: { motivo: string; totalSano: number | null }; /** Sumados con un cierre atrasado: «IBKR del 22/12». */ viejos?: string[] }
+interface ConsolidatedResponse { totalUsd?: number | null; brokers?: CarteraBroker[]; cash?: { amountUsd?: number | null }[]; gaps?: { name: string; kind: string; lastGoodDate?: string | null }[]; totalIsDoubtful?: boolean; totalAtLastGoodFxUsd?: number | null; fx?: { reasons?: string[] } | null }
 
 /** Total y efectivo tal como los suma la API (nada más); los brokers que no dieron datos van aparte. */
 export function carteraDe(r: ConsolidatedResponse): Cartera {
@@ -68,7 +69,17 @@ export function carteraDe(r: ConsolidatedResponse): Cartera {
   const amounts = (r.cash ?? []).map(c => c.amountUsd).filter((n): n is number => typeof n === 'number');
   const cash = amounts.length ? amounts.reduce((a, b) => a + b, 0) : null;
   return { totalUsd: total, cashUsd: cash, cashPct: cash != null && total ? (cash / total) * 100 : null,
-    sinDatos: (r.brokers ?? []).filter(b => b.status !== 'ok').map(b => b.name) };
+    // Falta un dato sólo de un broker que falló o que sumaba y se desconectó: el que nunca se conectó o se dejó afuera no (igual que la API).
+    sinDatos: Array.from(new Set([...(r.brokers ?? []).filter(b => ['error', 'invalid', 'partial'].includes(b.status)).map(b => b.name),
+      ...(r.gaps ?? []).filter(g => g.kind !== 'stale').map(g => g.name)])),
+    ...viejosDe(r.gaps ?? []),
+    ...(r.totalIsDoubtful ? { mepDudoso: { motivo: (r.fx?.reasons ?? []).join(' '), totalSano: r.totalAtLastGoodFxUsd ?? null } } : {}) };
+}
+
+const dia = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+function viejosDe(gaps: { name: string; kind: string; lastGoodDate?: string | null }[]): { viejos?: string[] } {
+  const viejos = gaps.filter(g => g.kind === 'stale').map(g => g.lastGoodDate ? `${g.name} del ${dia(g.lastGoodDate)}` : g.name);
+  return viejos.length ? { viejos } : {};
 }
 
 export async function fetchCartera(): Promise<Cartera> {
@@ -110,15 +121,19 @@ export function estadoVigilancia(v: Vigil, now = new Date()): { tone: 'ok' | 'wa
 // ── Evolución de la cartera ──
 
 export interface PuntoCartera { date: string; totalUsd: number }
-export interface EvolucionCartera { puntos: PuntoCartera[]; avisos: string[] }
+/** El mes sin depósitos ni retiros, tal como lo mide la API. */
+export interface MesNeto { from?: string; to?: string; status: string; reasons: string[]; gainUsd?: number; twrPct?: number; spyPct?: number }
+export interface EvolucionCartera { puntos: PuntoCartera[]; avisos: string[]; mes?: MesNeto }
 
 /**
  * El valor día por día del mes, de la misma fuente que «Ver detalle» (`Portfolio/Activity`: lo que informa cada broker). Las fotos
  * guardadas (`Portfolio/History`) dependen de que la PC estuviera prendida y mostraban otro total.
  */
 export async function fetchEvolucion(): Promise<EvolucionCartera> {
-  const { data } = await apiClient.get<{ series?: { date: string; valueUsd: number }[]; warnings?: string[]; brokers?: { warnings?: string[] }[] }>('/Data/Portfolio/Activity', { params: { period: 'month' }, timeout: 90_000 });
-  return { puntos: (data?.series ?? []).filter(p => typeof p.valueUsd === 'number').map(p => ({ date: p.date, totalUsd: p.valueUsd })),
+  const { data } = await apiClient.get<{ series?: { date: string; valueUsd: number }[]; warnings?: string[]; brokers?: { warnings?: string[] }[]; returns?: RendimientoNeto[] }>('/Data/Portfolio/Activity', { params: { period: 'month' }, timeout: 90_000 });
+  const m = data?.returns?.find(r => r.id === 'month');
+  return { ...(m ? { mes: { from: m.from, to: m.to, status: m.status, reasons: m.reasons ?? [], gainUsd: m.gainUsd, twrPct: m.twrPct, spyPct: m.benchmark?.twrPct } } : {}),
+    puntos: (data?.series ?? []).filter(p => typeof p.valueUsd === 'number').map(p => ({ date: p.date, totalUsd: p.valueUsd })),
     // El aviso habla de esta serie, no del total de arriba, que se lee aparte y puede tener a ese broker.
     avisos: [...(data?.warnings ?? []).map(w => w.replace('el total no lo incluye', 'el gráfico no lo incluye')), ...(data?.brokers ?? []).flatMap(b => b.warnings ?? [])] };
 }

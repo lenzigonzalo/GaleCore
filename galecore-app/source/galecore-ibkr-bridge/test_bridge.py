@@ -10,6 +10,7 @@ from bridge import BUDGET, Bridge, max_loss, validate, Rejected, within
 REF = "GCT-0123456789ab"
 CONDOR = [("SELL", "P", 707), ("BUY", "P", 702), ("SELL", "C", 761), ("BUY", "C", 766)]
 def order(ref=REF, legs=CONDOR, credit=1.23, closing=False, **k):
+    if closing: k = {"naturalCredit": credit, **k}   # la API manda siempre el mercado; al cerrar es obligatorio
     return {"reference": ref, "closing": closing, "quantity": 1, "limitCredit": credit, "expiration": "2027-01-29", "legs": [{"side": s, "right": r, "strike": x} for s, r, x in legs], **k}
 
 
@@ -493,6 +494,26 @@ class BridgeTest(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(max_loss(legs(CONDOR), 1.23), 377); self.assertEqual(max_loss(legs([("SELL", "C", 700), ("BUY", "P", 690)]), 1), float("inf"))
         for bad in (order(legs=[("SELL", "P", 707), ("BUY", "P", 697)]), order(quantity=2), order(quantity=True), order(credit=float("nan")), order(ref="x"), order(legs=CONDOR[:1]), {}):
             with self.assertRaises(Rejected): validate(bad)
+
+    async def test_un_limite_con_el_signo_al_reves_no_sale(self):
+        """+ cobra, − paga, al abrir y al cerrar. Los de dos puntos de ancho pasaban el control de pérdida máxima aunque pagaran por cobrar."""
+        vende, compra = [("SELL", "P", 700), ("BUY", "P", 698)], [("BUY", "P", 700), ("SELL", "P", 698)]; market = lambda n, m: {"naturalCredit": n, "midCredit": m}
+        bad = [order(legs=vende, credit=-0.60), order(legs=compra, credit=0.60), order(legs=vende, credit=2.00), order(legs=compra, credit=-2.00),
+               order(legs=compra, credit=0.60, closing=True), order(legs=vende, credit=-0.60, closing=True, **market(0.60, 0.65)), order(legs=vende, credit=-0.60, **market(0.60, 0.65))]
+        for o in bad:
+            ib = FakeIB(); ib._positions = holding(vende if o["legs"][0]["side"] == "BUY" else compra) if o["closing"] else []
+            r = await self.bridge(ib).submit(o); self.assertEqual((r["state"], ib.sent), ("rejected", []), o)
+        good = [order(legs=vende, credit=0.60, **market(0.55, 0.60)), order(legs=compra, credit=-0.60), order(legs=compra, credit=-0.60, closing=True), order(legs=vende, credit=0.60, closing=True),
+                order(legs=compra, credit=-2.30, closing=True, **market(-2.30, -1.90)), order(legs=vende, credit=-0.01, closing=True, **market(-0.01, 0.01))]   # más que el ancho y un centavo por la horquilla: se permiten
+        for o in good: self.assertEqual(validate(o)["limitCredit"], o["limitCredit"])
+
+    def test_un_cierre_sin_precio_de_mercado_no_sale(self):
+        with self.assertRaisesRegex(Rejected, "precio de mercado"): validate(order(legs=[("SELL", "P", 700), ("BUY", "P", 698)], credit=-0.60, closing=True, naturalCredit=None))
+
+    def test_el_limite_no_se_redondea_y_el_riesgo_se_cuenta_con_el(self):
+        with self.assertRaisesRegex(Rejected, "centavo"): validate(order(credit=1.235))
+        with self.assertRaisesRegex(Rejected, "puede perder"): validate(order(credit=0.05))   # el condor de cinco puntos, a un límite peor, pasa los 500
+        self.assertNotIn("naturalCredit", validate(order(naturalCredit=1.20, midCredit=1.30)))   # la orden anotada no cambia: la misma referencia sigue siendo la misma orden
 
     def test_registro_ilegible_frena_el_arranque(self):
         (self.dir / "ibkr-orders.json").write_text("{roto")

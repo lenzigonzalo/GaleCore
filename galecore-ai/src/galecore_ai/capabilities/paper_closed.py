@@ -46,4 +46,7 @@ def project(data: Any) -> dict:
     book = data.get("book") if isinstance(data, dict) else None
     if not isinstance(book, dict) or not isinstance(book.get("closed"), list):
         raise TypeError("la respuesta de GaleCore no trae el libro Paper")
+    access = data.get("access") or {}
+    if access.get("mine") is False:   # el libro es de otra persona: vacío no quiere decir que este usuario no haya operado
+        return {"que_es": _WHAT_IT_IS, "sin_cuenta": access.get("text"), "cerradas": []}
     return {"que_es": _WHAT_IT_IS, "cerradas": [_closed(c) for c in book["closed"]]}

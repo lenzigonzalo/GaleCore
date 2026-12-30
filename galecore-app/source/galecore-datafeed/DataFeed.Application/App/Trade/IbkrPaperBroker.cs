@@ -40,6 +40,7 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
     public async Task<BrokerStatus> StatusAsync(CancellationToken ct)
     {
         try { var s = await SendAsync<StatusDto>(Request(HttpMethod.Get, "/status"), 3, ct); return new(BrokerId, Name, s.Ready, s.Detail) { Link = s.Link, LastTryAt = s.LastTryAt }; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new(BrokerId, Name, false, "el puente tarda en contestar") { Link = "lento" }; }
         catch (Exception ex) when (!ct.IsCancellationRequested) { return new(BrokerId, Name, false, ex is InvalidOperationException ? ex.Message : "el puente no responde") { Link = "apagado" }; }
     }
 
@@ -48,7 +49,7 @@ public class IbkrPaperBroker(IHttpClientFactory http, IConfiguration config, Tra
         var request = Request(HttpMethod.Post, "/orders");
         request.Content = JsonContent.Create(new
         {
-            reference, closing, quantity = 1, limitCredit = Math.Round(s.Credit, 2), expiration = s.Expiration,
+            reference, closing, quantity = 1, limitCredit = Math.Round(s.Credit, 2), naturalCredit = s.NaturalCredit, midCredit = s.NaturalCredit == null ? (double?)null : s.MidCredit, expiration = s.Expiration,
             legs = s.Legs.Select(l => new { side = l.Side, right = l.Type == "PUT" ? "P" : "C", strike = l.Strike }),
         });
         // El puente lee el tamaño del pedido: sin esto .NET lo manda en partes, sin tamaño, y la orden no sale.

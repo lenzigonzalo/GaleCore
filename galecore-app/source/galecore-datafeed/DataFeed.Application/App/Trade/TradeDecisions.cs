@@ -39,6 +39,8 @@ public record TradeDecision
     public List<string> Situations { get; init; } = new();
     /// <summary>De dónde salió: el proyecto y el chat del Lab desde donde se volvió a la mesa. Null: se decidió directo acá.</summary>
     public DecisionOrigin? Origin { get; init; }
+    /// <summary>Lo que se miró y se descartó antes de decidir, también si se pasó. Null: se decidió sin buscar.</summary>
+    public SearchTrace? Search { get; init; }
 }
 
 public record DecisionOrigin(string Project, string? Chat, string? Title);
@@ -55,6 +57,7 @@ public record DecisionHistory(List<TradeDecision> Decisions, List<DecisionOutcom
 
 public static class TradeDecisions
 {
+    private static readonly System.Globalization.CultureInfo Es = System.Globalization.CultureInfo.GetCultureInfo("es-AR");
     public static readonly string[] Kinds = { "esperar", "descartar", "borrador", "revisar" };
 
     public static string DirectionOf(string structure) => structure switch
@@ -94,7 +97,8 @@ public static class TradeDecisions
         if (last?.Kind == "descartar" && Alive(decisions, b).OrderBy(d => d.At).LastOrDefault() is { } alive) last = alive;
         if (last == null || last.Kind == "descartar") return Of("libre", null, null);
         if (b.Closed.LastOrDefault(c => c.Broker == b.Broker && c.Position.ExitAt >= last.At) is { } done) return Of("cerrada", "Operación cerrada", $"Resultado {done.Position.RealizedPnl:+0.00;−0.00} USD. Volver a entrar es una decisión nueva.");
-        if (last.Kind == "borrador") return Of("borrador", "Tenés un borrador sin enviar", last.Reason);
+        if (last.Kind == "borrador") return Of("borrador", "Tenés un borrador sin enviar", last.Reason,
+            spot is double p && last.Spot is double q && Math.Abs(p - q) >= 0.005 ? new() { string.Create(Es, $"SPY pasó de {q:N2} a {p:N2}.") } : null);
         var changes = new List<string>();
         if (DateOnly.TryParse(last.ReviewOn, System.Globalization.CultureInfo.InvariantCulture, out var due) && due <= today) changes.Add($"Llegó la fecha de revisión ({due:dd/MM}).");
         if (situations != null)

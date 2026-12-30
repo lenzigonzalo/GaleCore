@@ -37,6 +37,23 @@ public class IbkrPaperBrokerTests
         finally { puente.Stop(); Directory.Delete(dir, true); }
     }
 
+    /// <summary>Tardar y estar apagado se arreglan distinto: la pantalla no puede decir lo mismo.</summary>
+    [Fact]
+    public async Task Un_puente_que_tarda_no_se_confunde_con_uno_apagado()
+    {
+        var dir = Directory.CreateTempSubdirectory("puente").FullName;
+        Directory.CreateDirectory(Path.Combine(dir, "paper")); File.WriteAllText(Path.Combine(dir, "paper", "bridge.token"), "prueba");
+        var puente = new TcpListener(IPAddress.Loopback, 0); puente.Start(); int puerto = ((IPEndPoint)puente.LocalEndpoint).Port;
+        try
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Trade:DataDirectory"] = dir, ["Trade:IbkrBridgeUrl"] = $"http://127.0.0.1:{puerto}" }).Build();
+            var broker = new IbkrPaperBroker(new Factory(), config, new TradeFiles(config, NullLogger<TradeFiles>.Instance));
+            var lento = await broker.StatusAsync(CancellationToken.None); Assert.False(lento.Ready); Assert.Equal("el puente tarda en contestar", lento.Detail); Assert.Equal("lento", lento.Link);
+            puente.Stop(); var apagado = await broker.StatusAsync(CancellationToken.None); Assert.False(apagado.Ready); Assert.Equal("el puente no responde", apagado.Detail); Assert.Equal("apagado", apagado.Link);
+        }
+        finally { puente.Stop(); Directory.Delete(dir, true); }
+    }
+
     /// <summary>Lee como el puente: sólo los bytes que declara Content-Length.</summary>
     private static async Task<(int? Tamano, string Cuerpo)> Recibir(TcpListener puente)
     {

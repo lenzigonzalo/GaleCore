@@ -1,7 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { Paper, PaperPosition } from '../../api/trade';
 import { Recovery } from './PaperRecovery';
+import { GUARD_MS } from './TwoStep';
 
 const at = '2026-01-05T15:00:00Z';
 const closed: PaperPosition = {
@@ -26,7 +27,9 @@ function mount(book: Partial<Paper['book']>, disabled = false) {
   const { rerender } = render(ui(''));
   return { repair, fail: (message: string) => rerender(ui(message)) };
 }
-const click = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+// Lo que confirma tarda en poder tocarse: se espera antes de cada clic.
+beforeEach(() => { jest.useFakeTimers(); }); afterEach(() => { jest.useRealTimers(); });
+const click = (name: RegExp) => { act(() => { jest.advanceTimersByTime(GUARD_MS); }); fireEvent.click(screen.getByRole('button', { name })); };
 const fill = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const order = { ref: 'test-order', kind: 'open', state: 'working', sentAt: '2026-01-05T15:00:00Z' };
 

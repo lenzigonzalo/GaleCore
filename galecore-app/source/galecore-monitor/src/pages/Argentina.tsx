@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '../components/common/Button';
 import {
   ArgentinaBlock, ArgentinaBoard, ArgentinaDolar, ArgentinaFuturo, ArgentinaLetra, ArgentinaPoint, ArgentinaSeriesItem,
   fetchArgentinaBoard,
@@ -166,11 +167,11 @@ function Skeleton() {
 }
 
 /** Los pesos de cada uno primero; el tablero del país puede fallar sin taparlos. */
-export function Argentina() {
-  return <Country/>;
+export function Argentina({ onPesos }: { onPesos?: () => void }) {
+  return <Country onPesos={onPesos}/>;
 }
 
-function Country() {
+function Country({ onPesos }: { onPesos?: () => void }) {
   const [board, setBoard] = useState<ArgentinaBoard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -209,7 +210,7 @@ function Country() {
   const res = bl.reservas?.ok ? bl.reservas.data! : undefined;
 
   return <div className="ar-page">
-    <div className="ar-head"><h1>Argentina</h1><span>Actualizado {fmtDate(board.asOf)}</span></div>
+    <div className="ar-head"><h1>Argentina</h1><span>Actualizado {fmtDate(board.asOf)}</span>{onPesos && <Button compact onClick={onPesos}>Cobré pesos</Button>}</div>
     <div className="ar-strip">
       {dolarStat('Oficial', casa('oficial'))}
       {dolarStat('MEP', casa('bolsa'))}

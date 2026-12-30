@@ -92,6 +92,22 @@ public static class TradeMath
         return (expected, residual);
     }
 
+    /// <summary>
+    /// Igual que la anterior, pero contra dos series a la vez y sólo el residuo. Sirve para el crédito: contra SPY solo, una suba de tasas parecería un problema de crédito.
+    /// </summary>
+    public static double[] Residual(double[] y, double[] a, double[] b, int window = BetaWindow) => Map(y.Length, i =>
+    {
+        var k = Enumerable.Range(Math.Max(0, i - window), Math.Min(i, window)).Where(j => double.IsFinite(y[j]) && double.IsFinite(a[j]) && double.IsFinite(b[j])).ToList();
+        if (k.Count < window * 0.8) return double.NaN;
+        double my = k.Average(j => y[j]), ma = k.Average(j => a[j]), mb = k.Average(j => b[j]);
+        double saa = k.Sum(j => (a[j] - ma) * (a[j] - ma)), sbb = k.Sum(j => (b[j] - mb) * (b[j] - mb)), sab = k.Sum(j => (a[j] - ma) * (b[j] - mb));
+        double say = k.Sum(j => (a[j] - ma) * (y[j] - my)), sby = k.Sum(j => (b[j] - mb) * (y[j] - my));
+        double det = saa * sbb - sab * sab;
+        if (!(det > 1e-9 * saa * sbb)) return double.NaN;   // las dos series dicen lo mismo: no se puede repartir el efecto
+        double betaA = (say * sbb - sby * sab) / det, betaB = (sby * saa - say * sab) / det;
+        return y[i] - my - betaA * (a[i] - ma) - betaB * (b[i] - mb);
+    });
+
     public static double[] Correlation(double[] a, double[] b, int n) => Map(a.Length, i =>
     {
         if (i < n) return double.NaN;

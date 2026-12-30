@@ -19,7 +19,9 @@ export async function fetchDayNews(symbol: string, day: string, signal?: AbortSi
   const { data } = await api.get('/Data/News', { params: { tickers: symbol, day, limit: 200 }, timeout: 45_000, signal });
   return { items: marketFirst(data?.data?.items ?? []), missing: missing(data?.data?.sources) };
 }
-export async function fetchMyNews(limit = 5): Promise<{ items: UserNewsItem[]; missing: string[] }> {
+/** `none`: ninguna fuente respondió, así que una lista vacía es un error y no «sin noticias». */
+export async function fetchMyNews(limit = 5): Promise<{ items: UserNewsItem[]; missing: string[]; none?: boolean }> {
   const { data } = await api.get('/App/GaleCore/News', { params: { limit }, timeout: 60_000 });
-  return { items: data?.items ?? [], missing: missing(data?.sources) };
+  const failed = missing(data?.sources);
+  return { items: data?.items ?? [], missing: failed, none: failed.length > 0 && failed.length === (data?.sources?.length ?? 0) };
 }

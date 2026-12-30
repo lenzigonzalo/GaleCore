@@ -35,6 +35,8 @@ def _paper(desk: dict) -> dict:
     return {
         "que_es": "IBKR Paper: simulado, no es dinero real",
         "leido": capital.get("at"),
+        # El libro Paper tiene un dueño: si no es este usuario, las posiciones vacías no dicen nada de la cuenta.
+        **({"sin_cuenta": desk["access"].get("text")} if (desk.get("access") or {}).get("mine") is False else {}),
         # Sin el bróker, lo de abajo es sólo el registro de Trade: «sin posiciones» no está comprobado.
         "confirmado_con_ibkr": capital.get("broker") is not None,
         "mandato": {**_pick(mandate, "name", "capitalUsd", "reserveUsd"),

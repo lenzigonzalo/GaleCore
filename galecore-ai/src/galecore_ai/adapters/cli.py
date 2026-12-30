@@ -877,6 +877,13 @@ async def _cmd_galecore(args: argparse.Namespace) -> None:
         return
     from galecore_ai.application import gap_log
     from galecore_ai.capabilities.dispatcher import _ROUTE_TABLE
+    log = _mission_log(args.mission) if args.mission else None
+    if args.capability not in _ROUTE_TABLE:
+        why = "no es una lectura de GaleCore que la IA tenga; órdenes, cierres y decisiones se hacen en Trade"
+        if log:
+            log("refused", args.capability, why)
+        _error_out(f"{args.capability}: {why}. `galecore list` da las que hay", exit_code=_EXIT_VALIDATION_ERROR)
+        return
     contract = next((c for c in KNOWN_CAPABILITIES if c.capability_id == args.capability), None)
     accepted = [p.name for p in contract.parameters] if contract else []
     declared = {n.lower() for n in accepted}
@@ -905,6 +912,8 @@ async def _cmd_galecore(args: argparse.Namespace) -> None:
     def _invalid(error: str, why: str, latency_ms: int | None) -> None:
         noted = gap_log.add(knowledge_dir(), need=f"Llamada inválida a {args.capability}", kind="invalid_call",
                             why=why[:300], instead="se le indicó al motor cómo llamarla", project="")
+        if log and slug is None:
+            log("refused", args.capability, why)
         hint = f"esta capacidad acepta {', '.join(accepted)}"
         if unknown:
             hint += f"; parámetro desconocido: {', '.join(unknown)}"
@@ -914,15 +923,26 @@ async def _cmd_galecore(args: argparse.Namespace) -> None:
                    "missing_params": missing, "unknown_params": unknown, "accepted_params": accepted, "hint": hint,
                    "gap": {"id": noted["id"], "count": noted["count"]}}, exit_code=_EXIT_VALIDATION_ERROR)
 
+    slug = None
     if missing:
         _invalid(f"faltan parámetros: {', '.join(missing)}",
                  f"faltan: {', '.join(missing)}; de más: {', '.join(unknown) or '-'}", None)
         return
+    if log:
+        kept = log("already", args.capability, params)
+        if kept:   # leída antes en esta misión: sale de la evidencia, no se pide otra vez
+            _galecore_out(args, {"capability": args.capability, "ok": True, "params": params, "source": "GALECORE_VERIFIED", "already_read": True,
+                                 "retrieved_at": kept["retrieved_at"], "ref": kept["ref"]}, kept["data"])
+            return
+        slug = _evidence_slug(args.capability, params, datetime.now(UTC))
+        log("asking", args.capability, params, slug)
     result = await dispatcher.invoke(args.capability, params)
+    if not result.ok and log:
+        log("read_failed", slug, (str(result.error).strip().splitlines() or ["sin detalle"])[0])
     if not result.ok:
         first_line = str(result.error).strip().splitlines()[0][:300] if result.error else ""   # no stack trace for the host
-        if unknown and re.search(r"HTTP 400|\bVALIDATION\b", str(result.error)):   # only the caller's validation error
-            _invalid(first_line, f"{str(result.error)[:200]}; parámetros de más: {', '.join(unknown)}", result.latency_ms)
+        if (unknown and "HTTP 400" in str(result.error)) or re.search(r"\bVALIDATION\b", str(result.error)):   # only the caller's validation error
+            _invalid(first_line, f"{str(result.error)[:200]}; parámetros de más: {', '.join(unknown) or '-'}", result.latency_ms)
             return
         noted = gap_log.add(knowledge_dir(), need=f"Error de API en {args.capability}", kind="api_error",
                             why=str(result.error)[:300], instead="se siguió con lo disponible", project="")
@@ -933,7 +953,7 @@ async def _cmd_galecore(args: argparse.Namespace) -> None:
     retrieved = datetime.now(UTC)
     body = {"capability": args.capability, "ok": True, "params": params, "latency_ms": result.latency_ms,
             "source": "GALECORE_VERIFIED", "retrieved_at": retrieved.isoformat()}
-    if args.keep:   # batería 17/10: a citable `evidence:<id>` in one call, instead of hand-writing the evidence JSON
+    if args.keep or log:   # batería 17/10: a citable `evidence:<id>` in one call, instead of hand-writing the evidence JSON
         from galecore_ai.contracts.evidence import EvidenceSeries, PayloadScope
         content = EvidenceContent(
             source="galecore", tool=f"galecore get {args.capability}",
@@ -942,24 +962,68 @@ async def _cmd_galecore(args: argparse.Namespace) -> None:
                                    observation_dates=retrieved.isoformat())],
             payload=json.dumps(result.data, ensure_ascii=False), payload_scope=PayloadScope.FULL)
         try:
-            doc, _ = save_evidence(kb=_build_knowledge_base(), slug=_evidence_slug(args.capability, params, retrieved),
-                                   prompt=args.keep, host=RecordHost(provider="galecore-ai galecore get", model=None),
+            doc, _ = save_evidence(kb=_build_knowledge_base(), slug=slug or _evidence_slug(args.capability, params, retrieved),
+                                   prompt=args.keep or f"misión {args.mission}", host=RecordHost(provider="galecore-ai galecore get", model=None),
                                    content=content, now=retrieved)
         except KnowledgeError as exc:
+            if log:
+                log("read_failed", slug, f"llegó y no se pudo guardar: {exc}")
             _knowledge_error_out(exc)
             return
         body["ref"] = f"evidence:{doc.id}"   # cite this in a research's sources
+        if log:
+            log("read_done", slug, body["ref"], retrieved)
+    _galecore_out(args, body, result.data)
+
+
+def _mission_log(mission_id: str):
+    """`log(acción, …)` sobre esa misión; una misión que no existe o está dañada corta antes de pedir nada."""
+    from galecore_ai.application import mission
+    kb = _build_knowledge_base()
+
+    def log(action: str, *args, **kw):
+        try:
+            return getattr(mission, action)(kb, mission_id, *args, now=datetime.now(UTC), **kw)
+        except KnowledgeError as exc:
+            _knowledge_error_out(exc)
+    try:
+        mission.events(kb, mission_id)
+    except KnowledgeError as exc:
+        _knowledge_error_out(exc)
+    return log
+
+
+async def _cmd_mission(args: argparse.Namespace) -> None:
+    from galecore_ai.application import mission
+    kb, now, c = _build_knowledge_base(), datetime.now(UTC), args.mission_command
+    try:
+        if c == "show" and not args.id:
+            _json_out(mission.listing(kb))
+            return
+        if c == "start":
+            args.id = mission.start(kb, slug=args.slug, question=args.question, steps=args.step, now=now)
+        elif c == "note":
+            mission.note(kb, args.id, text=args.text, kind=args.kind, refs=args.ref or [], done=args.done, now=now)
+        elif c == "close":
+            mission.close(kb, args.id, outcome=args.outcome, refs=args.ref or [], now=now)
+        out = mission.show(kb, args.id, now=now)
+        _json_out(out if c == "show" else {k: out[k] for k in ("id", "state", "next")})
+    except KnowledgeError as exc:
+        _knowledge_error_out(exc)
+
+
+def _galecore_out(args: argparse.Namespace, body: dict, data: object) -> None:
     if args.out:   # big answers (a chain is ~1 MB) go to a file; the host reads only what it needs
         out = Path(args.out).resolve()
         run_dir = os.environ.get("GALECORE_AI_RUN_DIR")   # a scheduled run writes only inside its own directory
         if run_dir and not out.is_relative_to(Path(run_dir).resolve()):
             _error_out(f"--out must be inside {run_dir} in a scheduled run", exit_code=_EXIT_VALIDATION_ERROR)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(result.data, ensure_ascii=False), encoding="utf-8")
-        keys = list(result.data) if isinstance(result.data, dict) else None
+        out.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        keys = list(data) if isinstance(data, dict) else None
         _json_out({**body, "out": str(out), "bytes": out.stat().st_size, "top_level_keys": keys})
     else:
-        _json_out({**body, "data": result.data})
+        _json_out({**body, "data": data})
 
 
 async def _cmd_space(args: argparse.Namespace) -> None:
@@ -2080,12 +2144,33 @@ def build_parser() -> _JsonArgumentParser:
     gc_sub = p_gc.add_subparsers(dest="galecore_command", required=True)
     gc_sub.add_parser("list", help="Every GaleCore capability the harness can ask for, with its parameters")
     p_gc_get = gc_sub.add_parser("get", help="Ask one capability; JSON on stdout, or the payload to --out")
-    p_gc_get.add_argument("capability", choices=[c.capability_id for c in KNOWN_CAPABILITIES])
+    p_gc_get.add_argument("capability", help="One of `galecore list`")
     p_gc_get.add_argument("--symbol", help="Symbol (an OCC or streamer option symbol for option_greeks); calendars take none")
     p_gc_get.add_argument("--param", action="append", help="Extra parameter key=value (e.g. interval=1d)")
     p_gc_get.add_argument("--out", help="Write the payload to this file and print only a summary")
     p_gc_get.add_argument("--keep", metavar="PROMPT", help="Also keep the answer as evidence (the trader's request "
                           "here) and print its `ref`, ready to cite as a source of a research")
+    p_gc_get.add_argument("--mission", metavar="ID", help="Do it inside a mission: kept as evidence and logged; if that mission already has "
+                          "this same read and it is fresh, it comes from the evidence instead of asking again (WS-0157)")
+
+    p_mi = sub.add_parser("mission", help="Un pedido largo que se puede cortar y retomar: pregunta, pasos, lecturas, faltantes y límites (WS-0157)")
+    mi_sub = p_mi.add_subparsers(dest="mission_command", required=True)
+    p_mi_start = mi_sub.add_parser("start", help="Abre la misión con la pregunta del trader y sus pasos")
+    p_mi_start.add_argument("--slug", required=True, help="Nombre corto; el id es <fecha>-<slug>")
+    p_mi_start.add_argument("--question", required=True)
+    p_mi_start.add_argument("--step", action="append", required=True, help="Un paso, en orden (se repite)")
+    p_mi_show = mi_sub.add_parser("show", help="Qué se hizo, qué falta y cómo seguir; sin id, la lista")
+    p_mi_show.add_argument("id", nargs="?")
+    p_mi_note = mi_sub.add_parser("note", help="Anota un hallazgo, un antecedente, lo que falta o un límite; --done N cierra ese paso")
+    p_mi_note.add_argument("id")
+    p_mi_note.add_argument("--text", required=True)
+    p_mi_note.add_argument("--kind", default="hallazgo", choices=["hallazgo", "antecedente", "falta", "limite"])
+    p_mi_note.add_argument("--ref", action="append", help="evidence:<id>, research:<id>… que lo sostiene (se repite)")
+    p_mi_note.add_argument("--done", type=int, metavar="N")
+    p_mi_close = mi_sub.add_parser("close", help="Cierra la misión con su conclusión")
+    p_mi_close.add_argument("id")
+    p_mi_close.add_argument("--outcome", required=True)
+    p_mi_close.add_argument("--ref", action="append")
 
     p_space = sub.add_parser("space", help="Your space in GaleCore: profile, objectives, conventions, memory, skills, "
                                            "agents, data; own or shared (GC-AI-0021)")
@@ -2686,6 +2771,8 @@ def main() -> None:
             asyncio.run(_cmd_supervise(args))
         elif args.command == "performance":
             asyncio.run(_cmd_performance(args))
+        elif args.command == "mission":
+            asyncio.run(_cmd_mission(args))
         elif args.command == "mesa":
             asyncio.run(_cmd_mesa(args))
         elif args.command == "state":

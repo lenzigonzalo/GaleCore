@@ -9,7 +9,7 @@ import { DESTINATIONS } from './navigation';
 const SECTIONS: Array<[Tab, string]> = [...DESTINATIONS.map(({ id, label }) => [id, label] as [Tab, string]), ['config', 'Configuración']];
 
 /** Busca sólo colecciones existentes: destinos locales y símbolos de GaleCore. */
-export function WorkspaceSearch({ onNavigate, onSymbol, expanded = false }: { onNavigate: (tab: Tab) => void; onSymbol: (symbol: string) => Promise<void>; expanded?: boolean }) {
+export function WorkspaceSearch({ onNavigate, onSymbol, onPesos, expanded = false }: { onPesos?: () => void; onNavigate: (tab: Tab) => void; onSymbol: (symbol: string) => Promise<void>; expanded?: boolean }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [results, setResults] = useState<SymbolSearchResult[]>([]);
@@ -56,7 +56,9 @@ export function WorkspaceSearch({ onNavigate, onSymbol, expanded = false }: { on
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, []);
-  const sections = SECTIONS.filter(([, label]) => label.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const plain = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
+  const sections = SECTIONS.filter(([, label]) => plain(label).includes(plain(query.trim())));
+  const pesos = !!onPesos && plain('Cobré pesos').includes(plain(query.trim()));
   return <div className={'workspace-search-launcher' + (expanded ? ' workspace-search-expanded' : '')} ref={wrap}>
     <button ref={launcher} className={expanded ? 'workspace-search-box' : 'workspace-icon-button'} aria-label="Buscar en GaleCore" title="Buscar · Ctrl K" onClick={() => setOpen(true)}><Search size={20} />{expanded && <span>Buscar ticker</span>}</button>
     {open && <div className="workspace-search-overlay" onMouseDown={e => { if (e.target === e.currentTarget) setOpen(false); }}><section className="workspace-command" role="dialog" aria-modal="true" aria-label="Buscar en GaleCore"
@@ -66,12 +68,13 @@ export function WorkspaceSearch({ onNavigate, onSymbol, expanded = false }: { on
       onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }} /><button aria-label="Cerrar búsqueda" onClick={() => setOpen(false)}><X size={20} /></button></div>
     <div className="workspace-search-results">
       {sections.map(([tab, label]) => <button key={tab} onClick={() => { onNavigate(tab); setOpen(false); setQuery(''); }}>{label}</button>)}
+      {pesos && <button onClick={() => { onPesos!(); setOpen(false); setQuery(''); }}>Cobré pesos</button>}
       {loading && <p>Buscando…</p>}{error && <p role="alert">{error}</p>}
       {results.map(r => <button key={r.symbol} onClick={async () => {
         try { await onSymbol(r.symbol); setOpen(false); setQuery(''); }
         catch (e) { setError(e instanceof Error ? e.message : 'No se pudo abrir el símbolo.'); }
       }}><strong>{r.symbol}</strong><span>{r.description}</span></button>)}
-      {!loading && !error && query.trim() && !sections.length && !results.length && <p>Sin resultados</p>}
+      {!loading && !error && query.trim() && !sections.length && !pesos && !results.length && <p>Sin resultados</p>}
     </div></section></div>}
   </div>;
 }

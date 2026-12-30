@@ -4,10 +4,11 @@ namespace DataFeed.Application.App.Trade;
 public record OptionRow(double Strike, string Type, double? Bid, double? Ask, double? Iv, double? Delta, double? Gamma,
     double? Theta, double? Vega, double? Volume, double? OpenInterest, string? Streamer = null, string? Occ = null)
 {
-    /// <summary>Contratos en cada punta y hora de la cotización según el proveedor. Null: no los informó.</summary>
+    /// <summary>Contratos en cada punta y hora de la cotización. Tastytrade no manda la hora de las opciones: ahí es la hora en que GaleCore recibió el precio y <c>ByReceipt</c> lo dice. Null: ninguna de las dos.</summary>
     public double? BidSize { get; init; }
     public double? AskSize { get; init; }
     public DateTime? QuotedAt { get; init; }
+    public bool ByReceipt { get; init; }
     public bool Quoted => Bid is >= 0 && Ask is > 0 && Ask >= Bid;
     public double? Mid => Quoted ? (Bid!.Value + Ask!.Value) / 2 : null;
 }
@@ -24,9 +25,12 @@ public record TradeChain(ExpirySummary Expiry, double Spot, DateTime? AsOf, List
     public SpotQuote? SpotQuote { get; init; }
     /// <summary>SPY no cotizó en esta lectura: <c>Spot</c> es el último cierre diario y no sirve como precio del momento.</summary>
     public bool SpotIsClose { get; init; }
+    /// <summary>Volumen, OI y paredes todavía no llegaron: volver a pedirla.</summary>
+    public bool Loading { get; init; }
 }
 
-public record SpotQuote(double Bid, double Ask, double? BidSize, double? AskSize, DateTime? QuotedAt);
+public record SpotQuote(double Bid, double Ask, double? BidSize, double? AskSize, DateTime? QuotedAt) { /// <summary>El proveedor no mandó la hora: es la de recepción en GaleCore.</summary>
+    public bool ByReceipt { get; init; } }
 
 /// <summary>Un evento con fecha conocida. <c>Sessions</c> = ruedas que faltan; <c>Date</c> es null en la práctica a ciegas.</summary>
 public record TradeEvent(string Name, string Kind, string? Date, string? Time, int Days, string Source);
@@ -96,4 +100,13 @@ public record TradeState
     public List<TradeEvent> Events { get; init; } = new();
     public List<SourceHealth> Health { get; init; } = new();
     public List<string> Missing { get; init; } = new();
+    /// <summary>Qué fechas de datos macro no se pudieron leer. Null: están. Sin esto, una lista vacía se lee como que no hay nada antes de salir.</summary>
+    public string? DatesMissing
+    {
+        get
+        {
+            bool all = Missing.Any(m => m.StartsWith("Fechas de eventos")), data = all || Missing.Any(m => m.StartsWith("Fechas de inflación")), fed = all || Missing.Any(m => m.StartsWith("Reuniones de la Fed"));
+            return !data && !fed ? null : $"No se pudieron leer las fechas de {(data && fed ? "inflación, empleo y la Fed" : data ? "inflación y empleo" : "la Fed")}: puede haber un anuncio antes de salir.";
+        }
+    }
 }

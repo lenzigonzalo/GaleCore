@@ -8,9 +8,11 @@ import { Segmented } from '../components/common/Segmented';
 import { ChoiceChips } from '../components/common/ChoiceChips';
 import { Switch } from '../components/common/Switch';
 import { Status } from '../components/common/Status';
+import { Tag } from '../components/common/Tag';
 import { FigureStrip } from '../components/common/FigureStrip';
 import { DataTable } from '../components/common/DataTable';
 import { fmtAmount, fmtChangePct, fmtPp } from '../utils/formatters';
+import { TwoStep } from '../components/trade/TwoStep';
 import { AgentFlow, FlowConfig, FlowRun } from './AgentFlow';
 import './Agentes.css';
 import './DevDiseno.css';
@@ -181,6 +183,11 @@ export function DevDiseno() {
         <Status tone="ok">Activa</Status><Status tone="running">Corriendo</Status><Status tone="warning">Dato de hace 3 días</Status>
         <Status tone="error">Sin conexión con IBKR</Status><Status tone="info">Rueda cerrada</Status><Status tone="off">En pausa</Status>
       </div>
+      <h3>Etiqueta</h3>
+      <div className="dd-row">
+        <Tag kind="up">Alcista</Tag><Tag kind="down">Bajista</Tag><Tag kind="range">Neutral</Tag><Tag kind="move">Movimiento</Tag>
+        <Tag kind="best">Menor pérdida</Tag><Tag kind="limit">Sólo analizar</Tag><Tag kind="order">Abierta</Tag><Tag>Cierre manual</Tag>
+      </div>
       <h3>Franja de cifras</h3>
       <FigureStrip label="Cuenta" figures={[
         { label: 'Patrimonio', value: fmtAmount(128460.25), delta: fmtChangePct(0.68) + ' hoy', main: true },
@@ -210,6 +217,11 @@ export function DevDiseno() {
       <AgentFlow config={{ ...FLOW, uses: [] }} runs={[]} when={flowWhen}/>
       <h3>Con corridas (elegir en «Ver»: completada con informe, fallida sin origen)</h3>
       <AgentFlow config={FLOW} runs={FLOW_RUNS} when={flowWhen}/>
+    </Section>
+
+    <Section id="dos-pasos" title="Confirmar en dos pasos (Trade, WS-0157)">
+      <p>«Volver» queda bajo el clic, el que confirma tarda un instante en poder tocarse y Escape cancela.</p>
+      <div className="dd-row"><TwoStep label="Enviar orden" confirm="Sí, enviar a 1,45" onConfirm={() => setLog('Enviar orden')}/><span>Última acción: {log}</span></div>
     </Section>
 
     <Section id="angosto" title="Angosto (360 px)">

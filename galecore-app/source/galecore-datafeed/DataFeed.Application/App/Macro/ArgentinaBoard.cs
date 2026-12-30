@@ -56,7 +56,7 @@ public class ArgentinaSeriesItem
 }
 
 public record ArgentinaDolar(string Casa, string Nombre, decimal? Compra, decimal? Venta, decimal? BrechaPct, string FechaActualizacion,
-    decimal? VarDiariaPct, string? VarDiariaContra, List<ArgentinaPoint> Serie);
+    decimal? VarDiariaPct, string? VarDiariaContra, List<ArgentinaPoint> Serie, bool Dudoso = false);
 
 public record ArgentinaLetra(string Ticker, decimal? Precio, decimal? TnaPct, decimal? TeaPct, decimal? TemPct, string? Vencimiento,
     int? Dias, decimal? VariacionPct);
@@ -230,13 +230,20 @@ public class MacroArgentinaHandler(IMediator mediator, IServiceScopeFactory? sco
     {
         var quotes = await mediator.Send(new ArgentinaDolaresRequest(), ct);
         var failed = new System.Collections.Concurrent.ConcurrentBag<string>();
+        // Días cuya compra y venta vienen rotas en la fuente: se muestran en la serie, pero no sirven de referencia.
+        var broken = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
         var series = await Task.WhenAll(quotes.Data.Select(async q =>
         {
             if (!Casas.Contains(q.Casa)) return new List<ArgentinaPoint>();
             try
             {
                 var s = await mediator.Send(new ArgentinaSeriesRequest { Serie = "dolar", Casa = q.Casa }, ct);
-                return Points(((s.Data as JArray) ?? new JArray()).Select(r => new JObject { ["fecha"] = r["fecha"], ["valor"] = r["venta"] }));
+                var raw = (s.Data as JArray) ?? new JArray();
+                foreach (var r in raw)
+                    if (r["compra"]?.Type is JTokenType.Integer or JTokenType.Float && r["venta"]?.Type is JTokenType.Integer or JTokenType.Float
+                        && Brokers.MepCheck.BrokenSpread(r["compra"]!.Value<decimal>(), r["venta"]!.Value<decimal>()))
+                        broken[$"{q.Casa}|{r["fecha"]}"] = true;
+                return Points(raw.Select(r => new JObject { ["fecha"] = r["fecha"], ["valor"] = r["venta"] }));
             }
             catch (Exception e) when (e is not OperationCanceledException) { failed.Add($"{q.Casa}: {e.Message}"); return new List<ArgentinaPoint>(); }
         }));
@@ -246,9 +253,10 @@ public class MacroArgentinaHandler(IMediator mediator, IServiceScopeFactory? sco
             // Contra el último valor de la serie con fecha anterior a la del dato actual (la serie suele repetir el día).
             var day = (q.FechaActualizacion ?? "").Length >= 10 ? q.FechaActualizacion![..10] : "";
             var prev = day == "" || q.Venta is null ? null
-                : s.LastOrDefault(p => string.CompareOrdinal(p.Fecha.Length >= 10 ? p.Fecha[..10] : p.Fecha, day) < 0);
+                : s.LastOrDefault(p => string.CompareOrdinal(p.Fecha.Length >= 10 ? p.Fecha[..10] : p.Fecha, day) < 0 && !broken.ContainsKey($"{q.Casa}|{p.Fecha}"));
             decimal? daily = prev is { Valor: not 0 } ? Math.Round((q.Venta!.Value / prev.Valor - 1m) * 100m, 2) : null;
-            return new ArgentinaDolar(q.Casa, q.Nombre, q.Compra, q.Venta, q.BrechaPct, q.FechaActualizacion, daily, prev?.Fecha, s);
+            return new ArgentinaDolar(q.Casa, q.Nombre, q.Compra, q.Venta, q.BrechaPct, q.FechaActualizacion, daily, prev?.Fecha, s,
+                q.Venta is { } v && Brokers.MepCheck.BrokenSpread(q.Compra, v));
         }).ToList();
         var notes = new List<string>(quotes.Notes) { "VarDiariaPct = venta actual / último valor de la serie diaria de ArgentinaDatos con fecha anterior a la del dato actual − 1 (en %); VarDiariaContra = esa fecha. Serie = venta, último año." };
         foreach (var f in failed) notes.Add($"No se pudo leer la serie diaria de {f}.");

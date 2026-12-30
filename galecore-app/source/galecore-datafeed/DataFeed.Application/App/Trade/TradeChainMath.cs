@@ -51,9 +51,18 @@ public record StructureView
     public string Expiration { get; init; } = "";
     public int Dte { get; init; }
     public List<CandidateLeg> Legs { get; init; } = new();
-    /// <summary>Lo que se cobra (+) o paga (−) vendiendo al bid y comprando al ask.</summary>
+    /// <summary>Lo que se cobra (+) o paga (−): vendiendo al bid y comprando al ask, o al límite que eligió el trader. El riesgo y los resultados salen de acá.</summary>
     public double Credit { get; init; }
     public double MidCredit { get; init; }
+    /// <summary>Al bid y al ask de esa lectura, aunque se haya elegido otro límite. Null: guardada por una versión anterior.</summary>
+    public double? NaturalCredit { get; init; }
+    /// <summary><c>Credit</c> lo eligió el trader. false: es el natural.</summary>
+    public bool LimitChosen { get; init; }
+    /// <summary>Cuándo se leyó, y la hora de la punta más vieja según el proveedor.</summary>
+    public DateTime? ReadAt { get; init; }
+    public DateTime? QuotedAt { get; init; }
+    /// <summary>Lo que costaría ejecutarla. Sólo en las respuestas de análisis en vivo.</summary>
+    public PaperCost? Cost { get; init; }
     public double MaxLoss { get; init; }
     /// <summary>null: la ganancia no tiene tope.</summary>
     public double? MaxGain { get; init; }
@@ -100,7 +109,8 @@ public static class TradeStructures
         }
     }
 
-    public static StructureView Evaluate(string structure, string expiration, int dte, double spot, IReadOnlyList<OptionRow> rows, IReadOnlyList<StructureLeg> legs)
+    /// <param name="limit">El límite elegido, en signo de crédito: riesgo, ganancia, equilibrios y curva se calculan con él. Null: el natural.</param>
+    public static StructureView Evaluate(string structure, string expiration, int dte, double spot, IReadOnlyList<OptionRow> rows, IReadOnlyList<StructureLeg> legs, double? limit = null)
     {
         StructureView Bad(string why) => new() { Structure = structure, Expiration = expiration, Dte = dte, Problem = why };
         if (legs.Count is 0 or > 4) return Bad("la estructura tiene que tener de 1 a 4 patas");
@@ -114,7 +124,7 @@ public static class TradeStructures
             priced.Add((new CandidateLeg { Side = l.Side, Type = l.Type == "P" ? "PUT" : "CALL", Strike = l.Strike, Expiration = expiration,
                 OccSymbol = row.Occ, StreamerSymbol = row.Streamer, Delta = row.Delta, Bid = row.Bid, Ask = row.Ask, Quantity = 1 }, row, l.Side == "BUY" ? 1 : -1));
         }
-        double credit = Math.Round(-priced.Sum(p => p.Sign * ShadowFillSimulator.EntryPrice(p.Leg, Terms)!.Value), 4);
+        double natural = Math.Round(-priced.Sum(p => p.Sign * ShadowFillSimulator.EntryPrice(p.Leg, Terms)!.Value), 4), credit = limit ?? natural;
         double mid = Math.Round(-priced.Sum(p => p.Sign * p.Row.Mid!.Value), 4);
         var tuple = priced.Select(p => (p.Leg.Side, p.Leg.Type, p.Leg.Strike)).ToList();
         var (min, max) = OptionPayoff.DebitRange(tuple);
@@ -149,7 +159,7 @@ public static class TradeStructures
         return new StructureView
         {
             Structure = structure, Expiration = expiration, Dte = dte, Legs = priced.Select(p => p.Leg).ToList(),
-            Credit = credit, MidCredit = mid, MaxLoss = Math.Round(loss, 2), MaxGain = double.IsFinite(gain) ? Math.Round(gain, 2) : null,
+            Credit = credit, MidCredit = mid, NaturalCredit = natural, LimitChosen = limit != null, MaxLoss = Math.Round(loss, 2), MaxGain = double.IsFinite(gain) ? Math.Round(gain, 2) : null,
             Costs = Math.Round(costs, 2), Breakevens = breakevens.Select(b => Math.Round(b, 2)).Distinct().ToList(), Greeks = greeks,
             Payoff = points.Select(s => new PayoffPoint(Math.Round(s, 2), Math.Round(At(s), 2),
                 hasIv ? Math.Round((Model(s) - model0) * 100, 2) : null)).ToList(),

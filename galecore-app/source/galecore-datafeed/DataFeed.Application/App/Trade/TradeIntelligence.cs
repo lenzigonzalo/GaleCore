@@ -322,14 +322,16 @@ public static class TradeIntelligence
                 + (peak == last ? " Hoy marca su extremo." : $" Su extremo fue {Show(m.X[peak])}, hace {(last - peak == 1 ? "una rueda" : last - peak + " ruedas")}."),
         };
         var evidence = new List<SituationEvidence>(); var watch = new List<SituationWatch>();
+        // Un origen vota una sola vez, con el mismo mapa que el Radar; el de la propia situación ya está contado.
+        var voted = new HashSet<string> { TradeRadar.Origin(v.Metrics[0]) };
         foreach (var r in TradeEvidence.Rules.GetValueOrDefault(v.Id) ?? new())
         {
             bool computed = r.Metric.StartsWith("x."); var em = computed ? null : x.Metrics[r.Metric]; var (name, unit) = computed ? TradeEvidence.Derived[r.Metric] : (em!.Name, em.Unit);
             double raw = computed ? extra[r.Metric] : em!.X[last], seen = r.By switch { 'p' => em!.P[last], 'd' => (raw - em!.X[last - 5]) / Typical(em.X, last, 5), _ => raw }; bool known = double.IsFinite(raw) && double.IsFinite(seen);
             string what = r.By switch { 'p' => "percentil", 'd' => "cambio", _ => "valor" }, rule = Flag(r.Metric) ? $"Si {(r.Up ? "hay" : "no hay")}, apoya {r.Hypothesis}; si {(r.Up ? "no" : "hay")}, {(r.Against < -0.5 ? "no dice nada" : "la contradice")}." : Rule(r, unit);
             string shown = !known ? "sin dato" : TradeStateBuilder.Show(raw, Flag(r.Metric) ? "de 11" : unit).Replace(" de 11", "") + (r.By == 'p' ? $", percentil {seen:0}" : r.By == 'd' ? $", {seen.ToString("0.0", Es)} veces su cambio típico en 5 ruedas" : "");
-            string stance = known ? r.Stance(seen) : "sin_dato";
-            evidence.Add(new($"{name}: {shown}.", stance, r.Hypothesis, Flag(r.Metric) ? "evento" : r.Metric is "x.corr21" or "macro.corr" ? "asociacion" : "dato", computed ? "cálculo propio" : "tablero", r.Metric, N(raw), rule));
+            string stance = known ? r.Stance(seen) : "sin_dato"; bool repeated = stance is "a_favor" or "en_contra" && !voted.Add(TradeRadar.Origin(r.Metric)); if (repeated) stance = "neutral";
+            evidence.Add(new($"{name}: {shown}.{(repeated ? " Sale de la misma medida que otra: no suma." : "")}", stance, r.Hypothesis, Flag(r.Metric) ? "evento" : r.Metric is "x.corr21" or "macro.corr" ? "asociacion" : "dato", computed ? "cálculo propio" : "tablero", r.Metric, N(raw), rule));
             if (!known || Flag(r.Metric)) continue;   // un sí o no del calendario no tiene umbral que vigilar
             bool supports = stance == "a_favor"; double cut = supports ? r.Against : r.For; bool above = supports ? !r.Up : r.Up;
             watch.Add(new($"{name} {(above ? "sobre" : "bajo")} {Cut(cut, r.By, unit)}", r.Metric, what, above ? ">" : "<", Math.Round(cut, 4), N(seen), supports ? "descarta" : "confirma", r.Hypothesis));

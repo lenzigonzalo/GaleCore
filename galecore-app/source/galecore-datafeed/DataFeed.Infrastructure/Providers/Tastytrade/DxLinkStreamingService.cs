@@ -745,8 +745,11 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
             }
             finally
             {
+                // La baja no se espera: el conteo se descuenta acá mismo y el envío hace su cola con los demás (FIFO), así que
+                // quien ya tiene su respuesta no paga además el ritmo de las bajas.
                 foreach (var grp in refCountGroups)
-                    await UnsubscribeBatchAsync(grp.Select(s => s.Symbol), new[] { grp.Key });
+                    _ = UnsubscribeBatchAsync(grp.Select(s => s.Symbol).ToList(), new[] { grp.Key })
+                        .ContinueWith(t => _logger.LogWarning(t.Exception, "Baja de snapshot DxLink fallida"), TaskContinuationOptions.OnlyOnFaulted);
 
                 foreach (var s in candleSubs)
                     await CandleUnsubscribeAsync(s.Symbol);

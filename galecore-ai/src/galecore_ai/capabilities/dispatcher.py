@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from galecore_ai.capabilities import paper_closed
+from galecore_ai.capabilities import paper_closed, trade_calc
 from galecore_ai.capabilities.registry import (
     CapabilityNotAllowedError,
     CapabilityNotFoundError,
@@ -200,6 +200,22 @@ _ROUTE_TABLE: dict[str, dict[str, Any]] = {
     "trade.compare": {"method": "GET", "path": "/App/Trade/Compare", "param_key": "", "source_param": "", "timeout": 120},
     "trade.chain": {"method": "GET", "path": "/App/Trade/Chain", "param_key": "", "source_param": "", "timeout": 120},
     "trade.chain_photos": {"method": "GET", "path": "/App/Trade/Photos", "param_key": "", "source_param": ""},
+    # WS-0157: las mismas cuentas que ve el trader. Las tres que van por POST llevan una estructura: calculan y no guardan, y son las
+    # únicas de Trade permitidas (`test_trade_calc.py` revisa el controlador). `user`: leen el libro Paper o su mandato, van con su sesión.
+    "trade.radar": {"method": "GET", "path": "/App/Trade/Radar", "param_key": "", "source_param": "", "timeout": 120, "no_params": True,
+                    "project": trade_calc.radar},
+    "trade.reading": {"method": "GET", "path": "/App/Trade/Reading", "param_key": "", "source_param": "", "timeout": 120,
+                      "check": trade_calc.reading_query, "project": trade_calc.reading},
+    "trade.implied": {"method": "GET", "path": "/App/Trade/Implied", "param_key": "", "source_param": "", "timeout": 120,
+                      "check": trade_calc.implied_query, "project": trade_calc.implied},
+    "trade.paper_review": {"method": "GET", "path": "/App/Trade/Position/Review", "param_key": "", "source_param": "", "timeout": 120,
+                           "user": True, "check": trade_calc.review_query, "project": trade_calc.review},
+    "trade.paper_stress": {"method": "POST", "path": "/App/Trade/Stress", "param_key": "", "source_param": "", "timeout": 120,
+                           "user": True, "body": trade_calc.stress_body, "project": trade_calc.stress},
+    "trade.scenarios": {"method": "POST", "path": "/App/Trade/Scenarios", "param_key": "", "source_param": "", "timeout": 120,
+                        "user": True, "body": trade_calc.scenarios_body, "project": trade_calc.scenarios},
+    "trade.search": {"method": "POST", "path": "/App/Trade/Search", "param_key": "", "source_param": "", "timeout": 120,
+                     "user": True, "body": trade_calc.search_body, "project": trade_calc.search},
     "market_data.option_greeks": {
         "method": "GET",
         "path": "/Data/Tastytrade/MarketData/Greeks",
@@ -243,6 +259,8 @@ def _ars(key: str, value: object) -> float:
 
 def build_json_body(route: dict, parameters: dict) -> dict:
     """Parameters as the JSON body of a POST capability; ``name:amount[:date];...`` becomes a list of items."""
+    if "body" in route:
+        return route["body"](parameters)
     body = {"source": "chat", "reserveArs": 0, "goal": "pesos", **{k: v for k, v in parameters.items() if v is not None}}
     for key in route.get("items", []):
         rows = [r.split(":") for r in str(body.get(key) or "").split(";") if r.strip()]
@@ -317,7 +335,7 @@ class CapabilityDispatcher:
         url = f"{self._base_url}{route['path']}"
         query_params = {} if route.get("no_params") else self._build_query_params(route, parameters)
         headers = self._build_headers()
-        if capability_id.startswith("account."):
+        if capability_id.startswith("account.") or route.get("user"):
             # BF-0026: without the user GaleCore answers with its system account, which is another trader's.
             try:
                 if self._user_auth is None:
@@ -326,12 +344,14 @@ class CapabilityDispatcher:
             except Exception as exc:  # noqa: BLE001 - any failure means: no user, so no account
                 return CapabilityResult(
                     capability_id,
-                    error=f"The real account needs the user's GaleCore login and there is none ({exc}); not answered",
+                    error=f"This read needs the user's GaleCore login and there is none ({exc}); not answered",
                     latency_ms=int((time.monotonic() - t0) * 1000),
                 )
 
         # Execute
         try:
+            if "check" in route:
+                query_params = route["check"](parameters)
             async with httpx.AsyncClient(timeout=max(self._timeout, route.get("timeout", 0))) as client:
                 if route["method"] == "POST":
                     response = await client.post(url, json=build_json_body(route, parameters), headers=headers)
@@ -340,6 +360,9 @@ class CapabilityDispatcher:
 
             elapsed = int((time.monotonic() - t0) * 1000)
 
+            if response.status_code == 404 and "trade_no_position" in response.text:
+                # «No hay una posición abierta» es una respuesta, no una falla de la API.
+                return CapabilityResult(capability_id, data={"sin_posicion": True, "detalle": response.json().get("error")}, latency_ms=elapsed)
             if response.status_code != 200:
                 return CapabilityResult(
                     capability_id,
@@ -367,7 +390,7 @@ class CapabilityDispatcher:
         except (ValueError, KeyError, TypeError) as exc:
             return CapabilityResult(
                 capability_id,
-                error=f"Unexpected error calling {capability_id}: {exc}",
+                error=str(exc) if str(exc).startswith("VALIDATION") else f"Unexpected error calling {capability_id}: {exc}",
                 latency_ms=int((time.monotonic() - t0) * 1000),
             )
 

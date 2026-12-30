@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import csv
-import hashlib
 import io
 import json
 import os
@@ -28,12 +27,11 @@ import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from galecore_ai.application import hilo, market_clock, model_run
+from galecore_ai.application import event_log, hilo, market_clock, model_run
 from galecore_ai.application.catalog_check import CODE_RUNNERS, cli_commands
 from galecore_ai.application.followup import history as followup_history
 from galecore_ai.application.followup import run_followup
@@ -57,8 +55,6 @@ NO_STRATEGY = "sin estrategia: no hay seguimiento"   # not a fault: an agent wit
 LOCK_STALE_MINUTES = 30
 REPAIR_SECONDS = 240         # the correction round
 LOCK_MARGIN_SECONDS = 120    # what a model run leaves free under the stale-lock age (saving, LATEST.md, commit)
-STATE_LOCK_TIMEOUT_SECONDS = 15
-STATE_LOCK_STALE_SECONDS = 120
 SCHEDULER_FOLDER = "GaleCore-AI"
 # GC-AI-0023: the task that applies the monitor's on/off requests and publishes the agents' state to GaleCore.
 SYNC_TASK = f"{SCHEDULER_FOLDER}\\espacio-agentes"
@@ -338,41 +334,12 @@ def _save(kb: KnowledgeBase, task: TaskDefinition) -> None:
 
 def events(kb: KnowledgeBase, task_id: str) -> list[dict]:
     """The task's log, oldest first; a broken hash chain raises (an edited or removed line is visible)."""
-    path = _dir(kb, task_id) / "events.jsonl"
-    if not path.is_file():
-        return []
-    out, prev = [], None
-    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-        ev = json.loads(line)
-        if ev.get("prev") != prev:
-            raise KnowledgeError(f"task {task_id}: events.jsonl line {n} breaks the hash chain (INTEGRITY_FAILED)")
-        prev = hashlib.sha256(line.encode("utf-8")).hexdigest()
-        out.append(ev)
-    return out
+    return event_log.read(_dir(kb, task_id) / "events.jsonl", f"task {task_id}")
 
 
-@contextmanager
-def _state_lock(kb: KnowledgeBase, task_id: str, timeout: float = STATE_LOCK_TIMEOUT_SECONDS):
+def _state_lock(kb: KnowledgeBase, task_id: str, timeout: float = event_log.LOCK_TIMEOUT_SECONDS):
     """Serializes every read-modify-write of task.json and events.jsonl (chat commands and scheduled runs)."""
-    path = _dir(kb, task_id) / "state.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
-            if time.time() - path.stat().st_mtime > STATE_LOCK_STALE_SECONDS:
-                path.unlink(missing_ok=True)       # a writer died holding it; its write never completed
-                continue
-            if time.monotonic() > deadline:
-                raise TaskError(f"task {task_id} is being changed by another process; try again") from None
-            time.sleep(0.05)
-    try:
-        os.close(fd)
-        yield
-    finally:
-        path.unlink(missing_ok=True)
+    return event_log.lock(_dir(kb, task_id) / "state.lock", TaskError(f"task {task_id} is being changed by another process; try again"), timeout)
 
 
 def _event(kb: KnowledgeBase, task_id: str, kind: str, now: datetime, **data) -> dict:
@@ -380,17 +347,9 @@ def _event(kb: KnowledgeBase, task_id: str, kind: str, now: datetime, **data) ->
         return _append(kb, task_id, kind, now, **data)
 
 
-def _append(kb: KnowledgeBase, task_id: str, kind: str, now: datetime, **data) -> dict:
+def _append(kb: KnowledgeBase, task_id: str, kind: str, now: datetime, /, **data) -> dict:
     """Append one event; the caller holds the state lock."""
-    path = _dir(kb, task_id) / "events.jsonl"
-    existing = events(kb, task_id)
-    prev = None
-    if existing:
-        prev = hashlib.sha256(path.read_text(encoding="utf-8").splitlines()[-1].encode("utf-8")).hexdigest()
-    ev = {"at": now.isoformat(), "event": kind, "prev": prev, **data}
-    with path.open("a", encoding="utf-8", newline="\n") as fh:
-        fh.write(json.dumps(ev, ensure_ascii=False, sort_keys=True) + "\n")
-    return ev
+    return event_log.append(_dir(kb, task_id) / "events.jsonl", f"task {task_id}", kind, now, **data)
 
 
 # ── schedule helpers ─────────────────────────────────────────────

@@ -29,6 +29,7 @@ const TOKEN = crypto.randomBytes(32).toString('hex');
 const sessions = new Map();
 const UUID = /^[0-9a-f-]{36}$/i;
 const { createWorkspaces } = require('./lab-workspaces');
+const { engineEnvironment } = require('./lab-engine-env');
 const { createBinaryRefresher } = require('./provider-auth');
 fs.mkdirSync(LOCAL, { recursive: true });
 try {
@@ -160,7 +161,7 @@ function newSession(body) {
     else args.push('--session-id', s.nativeId);
   }
   s.term = pty.spawn(binaries[body.provider], args, {
-    cwd: project.dir, env: environment(), name: 'xterm-256color',
+    cwd: project.dir, env: engineEnvironment(environment()), name: 'xterm-256color',
     cols: dimension(body.cols, 20, 400, 100), rows: dimension(body.rows, 5, 200, 30),
   });
   sessions.set(id, s);

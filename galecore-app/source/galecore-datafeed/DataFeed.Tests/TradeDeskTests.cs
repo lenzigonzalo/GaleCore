@@ -249,7 +249,7 @@ public sealed partial class TradePaperAccountTests
 
     private (TradeDesk Desk, PaperCycle Cycle, FakeBroker Broker, UserFiles Store) Desk(PaperBook book, Clock clock)
     {
-        var broker = new FakeBroker(); var market = new FakeMarket(clock); var (cycle, files) = Cycle(broker, book, market, clock); var store = new UserFiles(files);
+        var broker = new FakeBroker(); var market = new FakeMarket(clock); var (cycle, files) = Cycle(broker, book, market, clock, Ana); var store = new UserFiles(files);
         return (new TradeDesk(new TradeStateService(market, files, NullLogger<TradeStateService>.Instance), market, cycle, store, new ConfigurationBuilder().Build(), null!, NullLogger<TradeDesk>.Instance, clock), cycle, broker, store);
     }
     private static DecisionRequest Wait(string id, string kind = "esperar") => new(id, kind, "alcista", "Espero la ruptura", "SPY cierra sobre 720", null, null, null, null);
@@ -260,8 +260,8 @@ public sealed partial class TradePaperAccountTests
         var p = Position(Now.AddDays(-1)); p = p with { Position = p.Position with { EntryCredit = 1, LastSpreadValue = 1.60, LastValuedAt = Now } };
         var (desk, _, broker, _) = Desk(new PaperBook { Open = p }, new Clock(Now)); broker.Account = new(true, null, Held);
         var v = await desk.ViewAsync(Ana, default); var x = v.Capital.Positions.Single();
-        // Con 1,30 de comisión de entrada: caja 10.098,70; valor −160; patrimonio 9.938,70.
-        Assert.Equal((10_098.70, -160d, 9_938.70), (v.Capital.Base.CashUsd, v.Capital.Base.OptionsUsd, v.Capital.EquityUsd)); Assert.Equal((-61.3, 402.6, 340d), (x.PnlUsd, x.RiskAtOpenUsd, x.RemainingLossUsd));
+        // Con 1,30 de comisión al entrar y 1,30 estimada al salir: caja 10.098,70; valor −161,30; patrimonio 9.937,40, que es el capital más el resultado neto de la posición.
+        Assert.Equal((10_098.70, -161.30, 9_937.40), (Math.Round(v.Capital.Base.CashUsd!.Value, 2), Math.Round(v.Capital.Base.OptionsUsd!.Value, 2), Math.Round(v.Capital.EquityUsd!.Value, 2))); Assert.Equal(PaperExecutions.Net(p, 1.60), x.PnlUsd); Assert.Equal((-62.6, 402.6, 340d), (x.PnlUsd, x.RiskAtOpenUsd, x.RemainingLossUsd));
         Assert.Equal(("expuesto", "Ya estás expuesto"), (v.Continuity.State, v.Continuity.Title));
         var draft = new DecisionRequest("r1", "borrador", "alcista", "otra", null, null, new("+50 %", "bajo 700", "2027-01-08", "Ana"), new() { new("put_credit_spread", "2027-01-29", 1, new(), 1, 400, 4, true) }, null);
         await Assert.ThrowsAsync<PracticeException>(() => desk.DecideAsync(Ana, draft, default)); Assert.Equal(0, broker.Submitted);
@@ -315,6 +315,15 @@ public sealed partial class TradePaperAccountTests
         var v = Go(new(2026, 12, 29), wait, no); Assert.Equal("esperando", v.State); Assert.Equal("espera", v.Last!.Id); Assert.Equal("t1", v.ThesisId);
         Assert.Equal("cambio", Go(new(2027, 1, 5), wait, no).State);
         Assert.Equal("libre", Go(new(2026, 12, 29), wait, D("fin", "t1", "descartar", "alcista", 1)).State);
+    }
+
+    [Fact]
+    public void Un_borrador_dice_si_SPY_se_movio_desde_que_se_guardo()
+    {
+        var draft = new TradeDecision { Id = "a", ThesisId = "t", Account = "ibkr-paper", Kind = "borrador", Direction = "neutral", Reason = "rango", At = Now, Spot = 738.24 };
+        ContinuityView Go(double? spot) => TradeDecisions.Continue(new PaperBook { Broker = "ibkr-paper" }, new AccountCheck("igual", "", Now), new[] { draft }, null, spot, new(2026, 12, 29));
+        Assert.Equal("SPY pasó de 738,24 a 741,94.", Assert.Single(Go(741.94).Changes)); Assert.Equal("borrador", Go(741.94).State);
+        Assert.Empty(Go(738.24).Changes); Assert.Empty(Go(null).Changes);
     }
 
     [Fact]

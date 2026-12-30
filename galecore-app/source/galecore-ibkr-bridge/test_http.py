@@ -22,7 +22,7 @@ def done(legs=CONDOR, ref=REF, fee=None):
     out = execs(legs, ref)
     for f in out:
         f.contract.symbol, f.contract.lastTradeDateOrContractMonth = "SPY", "20270129"
-        f.execution.time, f.execution.permId, f.execution.cumQty = datetime(2026, 12, 28, 15, 40, tzinfo=timezone.utc), 7, Decimal(1)
+        f.execution.time, f.execution.permId, f.execution.cumQty = datetime(2026, 12, 28, 15, 10, tzinfo=timezone.utc), 7, Decimal(1)
         f.execution.execId = f"{ref[-2:]}{f.contract.right}{f.contract.strike:g}.01"
         f.commissionReport = NS(execId=f.execution.execId if fee else "", commissionAndFees=fee, currency="USD" if fee else "")
     return out
@@ -66,15 +66,15 @@ class HttpTest(unittest.TestCase):
     def test_abrir_y_cerrar(self):
         ib = FakeIB(); self.start(ib)
         code, r = self.ask("POST", "/orders", order()); self.assertEqual((code, r["state"], r["credit"], r["received"]), (200, "filled", 1.25, True))
-        ib._positions, ib.price = holding(), Decimal("1.70")
-        code, r = self.ask("POST", "/orders", order(ref=REF2, legs=CLOSE, credit=-1.70, closing=True))
-        self.assertEqual((code, r["state"], r["credit"], len(ib.sent)), (200, "filled", -1.70, 2))
+        ib._positions, ib.price = holding(), Decimal("1.86")
+        code, r = self.ask("POST", "/orders", order(ref=REF2, legs=CLOSE, credit=-1.86, closing=True))
+        self.assertEqual((code, r["state"], r["credit"], len(ib.sent)), (200, "filled", -1.86, 2))
 
     def test_el_tope_diario_no_impide_cerrar(self):
-        ib = FakeIB(); b = self.start(ib); ib._positions, ib.price = holding(), Decimal("1.70")
+        ib = FakeIB(); b = self.start(ib); ib._positions, ib.price = holding(), Decimal("1.86")
         for i in range(8): b.ledger[f"GCT-{i:012x}"] = {"state": "cancelled", "day": b.today()}
         self.assertEqual(self.ask("POST", "/orders", order())[1]["state"], "rejected")
-        self.assertEqual(self.ask("POST", "/orders", order(ref=REF2, legs=CLOSE, credit=-1.70, closing=True))[1]["state"], "filled")
+        self.assertEqual(self.ask("POST", "/orders", order(ref=REF2, legs=CLOSE, credit=-1.86, closing=True))[1]["state"], "filled")
 
     def test_sin_tamano_no_sale_y_se_nota(self):
         """El formato del 28/12: en partes y sin Content-Length."""
@@ -140,15 +140,15 @@ class HttpTest(unittest.TestCase):
         ib = FakeIB(); rows = done(); ib.fills = lambda: rows; self.start(ib)
         self.ask("POST", "/orders", order()); r = self.ask("GET", f"/orders/{REF}")[1]
         self.assertEqual((len(r["fills"]), {x["commission"] for x in r["fills"]}), (4, {None}))
-        rows[:] = done(fee=Decimal("0.7723")); r = self.ask("GET", f"/orders/{REF}")[1]
-        self.assertEqual([(x["commission"], x["currency"]) for x in r["fills"]], [(0.7723, "USD")] * 4)
+        rows[:] = done(fee=Decimal("0.6618")); r = self.ask("GET", f"/orders/{REF}")[1]
+        self.assertEqual([(x["commission"], x["currency"]) for x in r["fills"]], [(0.6618, "USD")] * 4)
         self.start(FakeIB()); self.assertEqual(len(self.ask("GET", f"/orders/{REF}")[1]["fills"]), 4)   # tras reiniciar siguen
 
     def test_un_cierre_que_nunca_llego_al_puente_se_destraba_con_la_posicion_en_la_cuenta(self):
         """La API anotó el cierre y el pedido se perdió antes del puente: la posición sigue ahí y hay que poder cerrarla."""
-        ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); ib._positions, ib.price = holding(), Decimal("1.70")
+        ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); ib._positions, ib.price = holding(), Decimal("1.86")
         self.start(ib); r = self.ask("POST", f"/orders/{REF2}/resolve", self.told(True))[1]; self.assertEqual(r["state"], "rejected"); self.assertIsNone(r["doubt"])
-        r = self.ask("POST", "/orders", order(ref="GCT-cccccccccccc", legs=CLOSE, credit=-1.70, closing=True))[1]; self.assertEqual((r["state"], len(ib.sent)), ("filled", 2))
+        r = self.ask("POST", "/orders", order(ref="GCT-cccccccccccc", legs=CLOSE, credit=-1.86, closing=True))[1]; self.assertEqual((r["state"], len(ib.sent)), ("filled", 2))
 
     @staticmethod
     def told(closing, days=0): return {"closing": closing, "sentAt": (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()}
@@ -177,7 +177,7 @@ class HttpTest(unittest.TestCase):
 
     def test_no_se_da_por_no_enviada_si_ibkr_la_conoce(self):
         ib = FakeIB(); self.start(ib); self.ask("POST", "/orders", order()); ib._positions = holding()
-        ib.completed = [NS(contract=NS(symbol="SPY"), order=NS(orderRef=REF2, lmtPrice=1.7), orderStatus=NS(status="Filled", filled=1))]
+        ib.completed = [NS(contract=NS(symbol="SPY"), order=NS(orderRef=REF2, lmtPrice=1.86), orderStatus=NS(status="Filled", filled=1))]
         self.assertEqual(self.ask("POST", f"/orders/{REF2}/resolve")[1]["state"], "unknown")
         ib.completed, ib.executions = [], done(CLOSE, REF2); self.assertEqual(self.ask("POST", f"/orders/{REF2}/resolve")[1]["state"], "unknown")
 

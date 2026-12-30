@@ -128,3 +128,9 @@ def test_the_pilot_cap_is_the_one_in_trade():
         pytest.skip("galecore-app is not next to galecore-ai")
     found = re.search(r"MaxLossUsd\s*=\s*(\d+)", "".join(p.read_text(encoding="utf-8") for p in folder.glob("*.cs")))
     assert found and int(found.group(1)) == mesa.PILOT_CAP_USD
+
+
+def test_a_paper_book_of_someone_else_is_said():
+    text = "Todavía no conectaste tu cuenta Paper."
+    desk = DATA["account.trade_desk"] | {"access": {"mine": False, "text": text}}
+    assert mesa._paper(desk)["sin_cuenta"] == text and "sin_cuenta" not in mesa._paper(DATA["account.trade_desk"])

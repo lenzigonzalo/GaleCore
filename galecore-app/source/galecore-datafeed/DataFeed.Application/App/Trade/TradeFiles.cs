@@ -18,6 +18,9 @@ public class TradeFiles(IConfiguration config, ILogger<TradeFiles> logger)
 
     public string? Root => string.IsNullOrWhiteSpace(config["Trade:DataDirectory"]) ? null : config["Trade:DataDirectory"];
 
+    /// <summary>Quién es el dueño del libro Paper, si lo dice la configuración de esta PC.</summary>
+    public string? PaperOwner => config[Trade.PaperOwner.Setting];
+
     public string? Folder(string name)
     {
         if (Root == null) return null;
@@ -101,6 +104,19 @@ public class TradeFiles(IConfiguration config, ILogger<TradeFiles> logger)
             if (lines.Count < take && Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + "-*.jsonl").Max() is { } old) lines = Of(old).Concat(lines).TakeLast(take).ToList();
             return lines;
         }
+    }
+
+    /// <summary>Todos los renglones de una bitácora que contengan alguno de esos textos, también los archivados.</summary>
+    public List<string> Find(string file, params string[] texts)
+    {
+        var found = new List<string>();
+        lock (_lock)
+            foreach (var f in Directory.GetFiles(Path.GetDirectoryName(file)!, Path.GetFileNameWithoutExtension(file) + "-*.jsonl").Append(file).Where(File.Exists))
+            {
+                using var r = new StreamReader(new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), Encoding.UTF8);
+                while (r.ReadLine() is { } line) if (texts.Any(line.Contains)) found.Add(line);
+            }
+        return found;
     }
 
     /// <summary>Un registro lleno no puede impedir un cierre: se archiva con su fecha, sin borrar nada, y se sigue en uno nuevo.</summary>

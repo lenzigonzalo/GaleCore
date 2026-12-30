@@ -2,7 +2,7 @@
 
     python fake_ibkr.py CARPETA [segundos hasta ejecutar] [segundos hasta informar la comisión]
 
-Repite el condor de IBKR Paper del 28/12/2026. Escribe el puerto en la salida y termina cuando se cierra la entrada.
+Repite un condor como el de las pruebas, con precios y comisiones inventados. Escribe el puerto en la salida y termina cuando se cierra la entrada.
 """
 import asyncio, sys, threading, time
 from datetime import datetime, timezone
@@ -14,8 +14,8 @@ from bridge import Bridge, make_handler
 from test_bridge import FakeIB
 
 # Precio y comisión de cada pata, al abrir y al cerrar.
-OPEN = {("C", 768.0): (2.23, 0.7723), ("C", 763.0): (3.21, 0.778913), ("P", 705.0): (4.57, 0.781714), ("P", 700.0): (4.06, 0.7723)}
-CLOSE = {("C", 768.0): (2.13, 0.776688), ("C", 763.0): (3.19, 0.7723), ("P", 705.0): (4.82, 0.7723), ("P", 700.0): (4.18, 0.780911)}
+OPEN = {("C", 768.0): (2.31, 0.6618), ("C", 763.0): (3.34, 0.668431), ("P", 705.0): (4.71, 0.671207), ("P", 700.0): (4.12, 0.6618)}
+CLOSE = {("C", 768.0): (2.22, 0.666105), ("C", 763.0): (3.36, 0.6618), ("P", 705.0): (4.93, 0.6618), ("P", 700.0): (4.21, 0.670214)}
 
 
 class CondorIB(FakeIB):
