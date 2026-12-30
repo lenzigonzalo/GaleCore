@@ -38,3 +38,11 @@ test('Ctrl K abre, Escape cierra y devuelve foco a la lupa',()=>{
   expect(screen.getByRole('textbox')).toHaveFocus();fireEvent.keyDown(document,{key:'Escape'});
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();expect(screen.getByRole('button',{name:'Buscar en GaleCore'})).toHaveFocus();
 });
+
+test('«Cobré pesos» se encuentra con o sin acento', () => {
+  const pesos = jest.fn(); render(<WorkspaceSearch onNavigate={() => {}} onSymbol={async () => {}} onPesos={pesos}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Buscar en GaleCore' }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'cobre' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cobré pesos' }));
+  expect(pesos).toHaveBeenCalled();
+});

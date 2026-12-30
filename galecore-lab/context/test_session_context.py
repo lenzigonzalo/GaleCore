@@ -128,3 +128,14 @@ def test_a_hung_provider_does_not_take_the_rest_of_the_context():  # BF-0038
     assert len(killed) == 1
     assert "[reloj] fixture" in text and "[calendario NY]" in text and "[espacio] demo" in text
     assert "SPY: consulta fallida" in text and "[mapa de GaleCore] Lo que GaleCore sirve" in text
+
+
+def test_real_accounts_and_paper_are_told_apart_in_the_map():  # WS-0157
+    text, _ = context({"capabilities": [{"id": c.capability_id, "params": []} for c in KNOWN_CAPABILITIES]})
+    real = next(line for line in text.splitlines() if line.startswith("- account (REAL)"))
+    assert "portfolio" in real and "trade_desk" not in real
+    assert "- account (PAPER, simulado): trade_desk" in text
+    # «REAL» lo dice cada contrato: una capacidad nueva de cuenta que no lo sea tiene que separarse en el mapa
+    described = {c.capability_id: c.description for c in KNOWN_CAPABILITIES}
+    names = [n.split("(")[0].strip() for n in real.split(": ", 1)[1].split(", ")]
+    assert all(described["account." + n].startswith("REAL") for n in names)

@@ -32,7 +32,7 @@ jest.mock('./pages/Gex', () => ({Gex:({indicator,onIndicatorChange}:any)=><secti
   {mockUseGexStore(s=>s.selectedSymbol)} {indicator}<button onClick={()=>onIndicatorChange('price')}>Precio</button><button onClick={()=>onIndicatorChange('iv')}>IV</button>
 </section>}));
 
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => { sessionStorage.clear(); window.history.replaceState(null, '', '/'); });   // la sección también viaja en la dirección
 
 test('watchlist abre Precio desde Inicio y Lab y conserva el indicador al cambiar ticker dentro de Mercado', async () => {
   mockUseGexStore.setState({selectedSymbol:null,tickers:['SPY','AAPL','QQQ'],rules:{} as any,rulesError:null});

@@ -300,7 +300,7 @@ function Content({ data }: { data: Loaded }) {
       </Block>
 
       {!instance && (
-        <Empty text="No hay instancias SHADOW. Se crean con POST /App/Runtime/Deploy." />
+        <Empty text="Esta estrategia no corre en SHADOW. Se prende desde el chat de su proyecto, al aprobarla." />
       )}
 
       {instance && (

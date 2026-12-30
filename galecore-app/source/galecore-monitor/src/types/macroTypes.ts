@@ -15,7 +15,7 @@ export interface MacroMetric {
   actualTo: string | null; inputRefs: string[]; formulaVersion: string; qualityStatus: string; limitations: string[];
 }
 export interface MacroEvent {
-  id: string; name: string; date: string; source: string; sourceRef: string;
+  id: string; name: string; date: string; /** HH:mm de Nueva York, si la fuente lo da. */ time?: string | null; source: string; sourceRef: string;
   retrievedAt: string; timestampPrecision: string; limitations: string[];
   /** Balance de una empresa de la watchlist (Tastytrade): el panel de detalle muestra estos datos en vez del texto de fecha programada. */
   earnings?: { symbol: string; timeOfDay: string | null; estimated: boolean | null; consensusEps: number | null; reported?: boolean; reportedEps?: number | null };

@@ -24,10 +24,13 @@
 .hoy-decide .hoy-block { margin-bottom:0; }
 .hoy .hoy-sub { margin-top:8px; color:var(--text-secondary); }
 .hoy .hoy-missing { margin-top:12px; }
-/* Angosta: una columna en el orden acordado (decisión, cartera, mercado, vigilando). */
+/* Lectura que falló (WS-0157): qué no se pudo leer y su reintento, junto al bloque afectado. */
+.hoy .hoy-fail { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin:8px 0; }
+/* Angosta: una columna en el orden acordado (decisión, cartera, vigilando); lo demás, después. */
 @container (max-width: 760px) {
   .hoy-grid { grid-template-columns:minmax(0,1fr); }
   .hoy-main, .hoy-side { display:contents; }
+  .hoy-main > *, .hoy-side > * { order:3; }
   .hoy-grid .hoy-decide { order:0; } .hoy-grid [aria-label="Tu cartera"] { order:1; }
   .hoy-grid [aria-label="Vigilando"] { order:2; }
 }
@@ -55,3 +58,12 @@
 .hoy-vig-meta { color:var(--text-3); font-size:13px; text-align:right; }
 @container (max-width: 640px) { .hoy-vig-row { grid-template-columns:90px minmax(0,1fr); } .hoy-vig-meta { grid-column:2; text-align:left; } .hoy-vig-row .ui-status { grid-column:2; } }
 .hoy .hoy-block .hoy-evo-empty { margin-top:16px; color:var(--text-2); font-size:14px; }
+.hoy .hoy-go { display:flex; align-items:center; gap:4px; }
+.hoy-rows, .hoy-news { list-style:none; margin:0; padding:0; font-size:15px; }
+.hoy-rows li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-top:1px solid var(--separator); } .hoy-rows li:first-child, .hoy-news li:first-child { border-top:0; }
+.hoy-rows li span:last-child { color:var(--text-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.hoy-news li { padding:10px 0; border-top:1px solid var(--separator); } .hoy-news a, .hoy-news b { color:var(--text-1); font-weight:500; text-decoration:none; } .hoy-news a:hover { text-decoration:underline; text-underline-offset:3px; }
+.hoy-news span { display:block; margin-top:2px; color:var(--text-2); font-size:14px; }
+.hoy .hoy-retry { margin-top:12px; }
+.hoy-evo-ret { margin:0; color:var(--text-1); font-size:var(--font-row); }
+.hoy .hoy-brokers { margin-left:12px; }

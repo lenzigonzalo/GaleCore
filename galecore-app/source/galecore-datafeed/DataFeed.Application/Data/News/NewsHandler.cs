@@ -22,6 +22,9 @@ namespace DataFeed.Application.Data.News
         /// <summary>Tope de noticias devueltas (1 a 200). Vacío = 50.</summary>
         public int? Limit { get; set; }
 
+        /// <summary>Sólo lo publicado ese día de Nueva York (YYYY-MM-DD), dentro de los últimos 30. Manda sobre <c>Days</c>.</summary>
+        public string? Day { get; set; }
+
         /// <summary>
         /// Sin tope de cantidad: lo usa <c>UserNewsService</c> para rankear todo antes de cortar. Interno a propósito: así
         /// el binding del query no lo expone y el tope de 200 sigue valiendo para quien llama a la API.
@@ -121,6 +124,17 @@ namespace DataFeed.Application.Data.News
 
             var now = DateTime.UtcNow;
             var since = now.AddDays(-days);
+            var until = now.AddMinutes(5);
+            DateOnly? only = null;
+            if (!string.IsNullOrWhiteSpace(request.Day))
+            {
+                if (!DateOnly.TryParseExact(request.Day.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+                    throw new ValidationException("Day debe ser YYYY-MM-DD");
+                (since, until) = DayWindow(day);
+                only = day;
+                if (since > now || since < now.AddDays(-MaxDays))
+                    throw new ValidationException($"Day debe estar dentro de los últimos {MaxDays} días");
+            }
             // Lo que se pide y se guarda siempre es la ventana máxima; `since` sólo filtra después.
             var fetchSince = now.AddDays(-MaxDays);
             var tasks = new List<Task<Outcome>>();
@@ -139,7 +153,13 @@ namespace DataFeed.Application.Data.News
             {
                 var from = DateOnly.FromDateTime(fetchSince);
                 var to = DateOnly.FromDateTime(now);
-                tasks.Add(Read("finnhub", t, () => !finnhub.HasKey, c => finnhub.GetCompanyNewsAsync(t, from, to, c), cancellationToken));
+                // Finnhub recorta los pedidos largos y deja sólo lo más nuevo: para un día se pide (y se guarda) ese día. El de Nueva
+                // York toca dos fechas UTC, y van por separado para que el recorte de la segunda no se coma la primera.
+                if (only is { } d)
+                    foreach (var date in new[] { d, d.AddDays(1) }.Where(x => x <= to))
+                        tasks.Add(Read("finnhub", $"{t}:{date:yyyy-MM-dd}", () => !finnhub.HasKey, c => finnhub.GetCompanyNewsAsync(t, date, date, c), cancellationToken));
+                else
+                    tasks.Add(Read("finnhub", t, () => !finnhub.HasKey, c => finnhub.GetCompanyNewsAsync(t, from, to, c), cancellationToken));
                 tasks.Add(Read("yahoo", t, () => false, c => yahoo.GetNewsAsync(t, 20, c), cancellationToken));
                 tasks.Add(Read("sec", t, () => !secConfigured, c => Read8KAsync(sec, t, fetchSince, c), cancellationToken));
             }
@@ -147,7 +167,7 @@ namespace DataFeed.Application.Data.News
             // La ventana se aplica antes de contar: el count de cada fuente es lo que aportó dentro de los días pedidos
             // (el feed de la Fed, por ejemplo, trae semanas de comunicados).
             var outcomes = (await Task.WhenAll(tasks))
-                .Select(o => o with { Items = o.Items.Where(i => i.PublishedAt >= since && i.PublishedAt <= now.AddMinutes(5)).ToList() })
+                .Select(o => o with { Items = o.Items.Where(i => i.PublishedAt >= since && i.PublishedAt < until).ToList() })
                 .ToList();
 
             var ordered = Deduplicate(outcomes.SelectMany(o => o.Items))
@@ -168,6 +188,14 @@ namespace DataFeed.Application.Data.News
                 },
                 Data = new NewsResult(items, Summarize(outcomes)),
             };
+        }
+
+        /// <summary>El día de Nueva York, de medianoche a medianoche, en UTC.</summary>
+        public static (DateTime From, DateTime To) DayWindow(DateOnly day)
+        {
+            var ny = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+            DateTime Utc(DateOnly d) => TimeZoneInfo.ConvertTimeToUtc(d.ToDateTime(TimeOnly.MinValue), ny);
+            return (Utc(day), Utc(day.AddDays(1)));
         }
 
         private static List<string> ParseTickers(string? raw)

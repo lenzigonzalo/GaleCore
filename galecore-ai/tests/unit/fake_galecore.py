@@ -7,7 +7,7 @@ import json
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
 from galecore_ai.application.strategy import galecore_spec_hash
@@ -111,3 +111,51 @@ def galecore_deploy_server(specs_status: int = 200, deploy_status: int = 200, re
     finally:
         server.shutdown()
         server.server_close()
+
+
+class FrozenGaleCore:
+    """GaleCore congelado: contesta `answers` (ruta → JSON) y a lo demás 503. Anota cada pedido; puede negar la sesión o
+    quedarse colgado en una ruta. Lo usan la prueba de la misión y la evaluación (`tests/evals`)."""
+
+    def __init__(self, answers: dict[str, object]):
+        self.asked, self.login, self.hang = [], True, set()
+        self.hanging, self.release = threading.Event(), threading.Event()
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _send(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _any(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                path = self.path.partition("?")[0]
+                if path == "/App/GaleCore/Auth/Login":
+                    return self._send(200, {"accessToken": "t", "expiresIn": 3600}) if outer.login else self._send(401, {"error": "sesión"})
+                outer.asked.append((self.command, path))
+                if path in outer.hang:
+                    outer.hanging.set()
+                    outer.release.wait(60)
+                    return None
+                if path not in answers:
+                    return self._send(503, {"error": "sin respuesta"})
+                return self._send(200, answers[path])
+
+            do_GET = do_POST = do_PUT = do_DELETE = _any
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()

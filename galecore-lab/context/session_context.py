@@ -115,8 +115,12 @@ def galecore_map():
     except (ValueError, KeyError, TypeError):
         return "[mapa de GaleCore] no disponible: `galecore list`."
     areas = {}
+    # Las cuentas reales y la de Paper comparten el prefijo `account`: en el mapa van separadas (WS-0157).
+    worlds = {"account.trade_desk": "account (PAPER, simulado)", "account.trade_decisions": "account (decisiones en Trade)",
+              "account.pesos_plans": "account (planes de pesos)"}
     for c in caps:
         area, _, name = c["id"].partition(".")
+        area = worlds.get(c["id"], "account (REAL)" if area == "account" else area)
         areas.setdefault(area, []).append(name + _params_hint(c.get("params")))
     lines = ["[mapa de GaleCore] Lo que GaleCore sirve (`galecore get <área.nombre> --param k=v`; "
              "el detalle: `galecore list`):"]

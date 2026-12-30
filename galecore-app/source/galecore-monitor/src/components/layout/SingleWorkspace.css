@@ -97,3 +97,21 @@
 .workspace-nav-resize:hover{background:var(--border)}
 .workspace-nav-toggle{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin-left:6px;border:0;border-radius:8px;background:none;color:var(--text-secondary);cursor:pointer}
 .workspace-nav-toggle:hover{background:var(--bg-tertiary);color:var(--text-primary)}
+/* Celular (WS-0157): la barra es un cajón sobre el contenido y los paneles de la derecha pasan abajo, para que el centro use todo el ancho. */
+.workspace-nav-backdrop{position:absolute;inset:0;z-index:70;background:#0009}
+@media(max-width:600px){
+ .workspace-body{flex-direction:row}
+ .workspace-body>.workspace-navigation.drawer{position:absolute;left:0;top:0;bottom:0;z-index:80;width:260px;max-height:none;padding:16px 12px 12px;border-right:1px solid var(--border-dark);border-bottom:0;overflow:auto;box-shadow:12px 0 32px #0008}
+ .workspace-body>.workspace-navigation.drawer:not(.open){display:none}
+ .workspace-body>.workspace-navigation.drawer:not(.compact) nav{display:block}
+ .workspace-body>.workspace-navigation.drawer:not(.compact) .workspace-nav-entry{justify-content:flex-start;min-height:44px;font-size:16px;padding:10px}
+ .workspace-body>.workspace-navigation.drawer:not(.compact) .workspace-nav-entry span{display:inline}
+ .workspace-body>.workspace-navigation.drawer:not(.compact) .workspace-group-label{display:block}
+ .workspace-body>.workspace-navigation.drawer:not(.compact) .workspace-nav-group{border-bottom:0;margin-bottom:14px;padding-bottom:0}
+ .workspace-body>.workspace-navigation.drawer.compact{width:56px;padding:10px 0;overflow:visible}
+ .workspace-shell.has-watchlist-dock,.workspace-shell.has-watchlist-dock.watchlist-expanded{padding-right:0;padding-bottom:48px}
+ .workspace-shell .lw-tools{top:auto;left:0;width:auto;height:48px;display:flex;justify-content:space-around;align-items:center;padding:0 8px;border-left:0;border-top:1px solid var(--border)}
+ .workspace-shell .lw-tools>button{width:56px;height:44px}
+ .workspace-shell .lw-account{position:static}
+ .workspace-shell .lw-drawer{inset:0 0 48px 0;width:100%!important;max-width:none;height:auto;border-left:0}
+}

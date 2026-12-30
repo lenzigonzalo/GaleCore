@@ -207,3 +207,31 @@ test('evolución: si no se puede leer, lo dice y el resto del detalle sigue', as
   expect(await screen.findByText('No se pudo leer la evolución.')).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Exposición' })).toBeInTheDocument();
 });
+
+// WS-0157 (4.6, 4.4): el rendimiento sin depósitos con su comparación, sus motivos y el MEP dudoso a la vista.
+const retorno = (over: object = {}) => ({ id: 'month', from: '2026-11-13', to: '2026-12-14', status: 'ok', reasons: [], twrPct: -0.26, mwrPct: -0.3, benchmark: { symbol: 'SPY', twrPct: 1.2 }, ...over });
+
+test('rendimiento sin depósitos: SPY del mismo período, ponderado por dinero y motivos cuando hay reservas', async () => {
+  (fetchActividad as jest.Mock).mockImplementation(() => Promise.resolve(actividad({ returns: [retorno({ status: 'doubtful', reasons: ['El rendimiento no incluye a IOL: no respondió.'] })] })));
+  render(<CarteraDetalle onNavigate={jest.fn()}/>);
+  const evo = await screen.findByRole('region', { name: 'Evolución' });
+  expect(await within(evo).findByText('SPY en el mismo período +1,20 % · Ponderado por dinero −0,30 %')).toBeInTheDocument();
+  expect(within(evo).getByText('Con reservas: El rendimiento no incluye a IOL: no respondió.')).toBeInTheDocument();
+});
+
+test('sin número: se dice el motivo, desde cuándo sí se puede y no se ve como ganancia', async () => {
+  const periods = actividad().periods.map(p => p.id === 'month' ? { ...p, gainUsd: undefined, twrPct: undefined, note: 'IBKR: faltan fotos.' } : p);
+  (fetchActividad as jest.Mock).mockImplementation(() => Promise.resolve(actividad({ periods,
+    returns: [retorno({ status: 'unavailable', twrPct: undefined, mwrPct: undefined, benchmark: undefined, reasons: ['IBKR: faltan fotos.'], validFrom: '2026-12-01', validTo: '2026-12-14' })] })));
+  render(<CarteraDetalle onNavigate={jest.fn()}/>);
+  const evo = await screen.findByRole('region', { name: 'Evolución' });
+  expect(await within(evo).findByTitle('IBKR: faltan fotos.')).toHaveTextContent('—');
+  expect(within(evo).getByText('Se puede medir del 01/12 al 14/12.')).toBeInTheDocument();
+  expect(within(evo).queryByText(/SPY en el mismo/)).toBeNull();
+});
+
+test('un MEP dudoso se ve junto al valor, con su motivo', async () => {
+  (fetchCarteraDetalle as jest.Mock).mockImplementation((scope: string) => Promise.resolve({ ...detalle(scope), totalIsDoubtful: true, fxStatus: 'doubtful', fxNotes: ['Saltó 12 % contra el día anterior.'] }));
+  render(<CarteraDetalle onNavigate={jest.fn()}/>);
+  expect(await screen.findByText('MEP dudoso: el valor puede no ser correcto. Saltó 12 % contra el día anterior.')).toBeInTheDocument();
+});

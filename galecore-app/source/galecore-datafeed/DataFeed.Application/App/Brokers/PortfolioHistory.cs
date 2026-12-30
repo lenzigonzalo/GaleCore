@@ -103,6 +103,9 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? TotalUsd { get; set; }
         /// <summary>false si algún broker de la foto no tuvo dato (caído o inválido): el total es de menos brokers.</summary>
         public bool Complete { get; set; }
+        /// <summary>true = el MEP de esa foto está fuera de lugar. La foto queda como se guardó.</summary>
+        public bool FxDoubtful { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? FxRate { get; set; }
         public List<HistoryBrokerView> Brokers { get; set; } = new();
     }
 
@@ -147,6 +150,8 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PctOfPortfolio { get; set; }
         public List<ExposureRowView> Rows { get; set; } = new();
         public List<ExposureMissingView> Missing { get; set; } = new();
+        /// <summary>Brokers que no respondieron: con alguno acá, el total es parcial y una lista vacía no significa «no tenés».</summary>
+        public List<string> Unavailable { get; set; } = new();
         public List<string> Notes { get; set; } = new();
     }
 
@@ -412,14 +417,55 @@ namespace DataFeed.Application.App.Brokers
                         notes.Add(ValuationNotes.GetValueOrDefault((r.BrokerId, valuation)) ?? $"Cambió la valuación de {r.BrokerId}.");
                     lastValuation[r.BrokerId] = valuation;
                 }
+                foreach (var gone in lastValuation.Keys.Where(k => day.All(r => r.BrokerId != k)).OrderBy(k => k, StringComparer.Ordinal))
+                {
+                    point.Complete = false;
+                    notes.Add($"{gone} no está en la foto de este día y antes sumaba.");
+                }
                 if (notes.Count > 0) { point.Comparable = false; point.BreakNote = string.Join(" ", notes); }
                 var totals = point.Brokers.Where(b => b.TotalUsd != null).Select(b => b.TotalUsd!.Value).ToList();
                 if (totals.Count > 0) point.TotalUsd = Math.Round(totals.Sum(), 2);
                 response.Points.Add(point);
             }
+            MarkDoubtfulFx(response, window);
             response.From = response.Points.FirstOrDefault()?.Date;
             if (response.Points.Count == 0) response.Note = "Todavía no hay fotos de la cartera: la historia empieza con la primera.";
             return response;
+        }
+
+        /// <summary>
+        /// Marca los días cuyo MEP está fuera de lugar. Sólo importa donde hay pesos; ese día y el siguiente no son
+        /// comparables con el anterior (la diferencia es del tipo de cambio roto, no rendimiento).
+        /// </summary>
+        private static void MarkDoubtfulFx(PortfolioHistoryResponse response, IReadOnlyList<SnapshotRecord> window)
+        {
+            var days = window.Where(r => HasData(r.Status)).GroupBy(r => Format(r.Date)).Select(g =>
+            {
+                var payloads = g.Select(ParsePayload).ToList();
+                var fx = payloads.Select(p => p.Fx).FirstOrDefault(f => f is { Rate: > 0 });
+                var pesos = payloads.Any(p => p.Positions.Any(x => x.Currency == "ARS" && x.MarketValue is not (null or 0m))
+                    || p.Cash.Any(c => c.Currency == "ARS" && c.Amount is not (null or 0m)));
+                return (Date: g.Key, Fx: fx, Pesos: pesos);
+            }).Where(d => d.Fx != null).OrderBy(d => d.Date, StringComparer.Ordinal).ToList();
+
+            var doubtful = MepCheck.DoubtfulPhotos(days.Select(d => (d.Fx!.Rate, d.Fx.Status == MepCheck.Doubtful)).ToList());
+            var points = response.Points.ToDictionary(p => p.Date);
+            foreach (var d in days) points[d.Date].FxRate = d.Fx!.Rate;
+            foreach (var (i, note) in doubtful.OrderBy(x => x.Key))
+            {
+                if (!days[i].Pesos) continue;
+                var at = response.Points.FindIndex(p => p.Date == days[i].Date);
+                response.Points[at].FxDoubtful = true;
+                Break(response.Points[at], note);
+                if (at + 1 < response.Points.Count) Break(response.Points[at + 1], "El día anterior tiene el MEP dudoso.");
+            }
+
+            static void Break(HistoryPointView p, string note)
+            {
+                p.Comparable = false;
+                if (p.BreakNote == null) p.BreakNote = note;
+                else if (!p.BreakNote.Contains(note, StringComparison.Ordinal)) p.BreakNote += " " + note;
+            }
         }
 
         // ── exposición por subyacente ─────────────────────────────────────────────────────────────────────────
@@ -534,7 +580,10 @@ namespace DataFeed.Application.App.Brokers
             response.Notes.Add("Acciones, ETF y CEDEAR por valor de mercado en USD; opciones por delta × cantidad × multiplicador × precio del subyacente (delta de GaleCore).");
             if (response.Missing.Count > 0) response.Notes.Add("Lo que está en «missing» no suma: falta algún dato para calcularlo.");
             foreach (var b in consolidated.Brokers.Where(b => b.Status is "error" or "invalid"))
+            {
+                response.Unavailable.Add(b.Name);
                 response.Notes.Add($"{b.Name} no respondió: su parte no está incluida.");
+            }
             return response;
         }
     }

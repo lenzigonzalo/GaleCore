@@ -89,6 +89,12 @@ namespace DataFeed.Api.Hubs
         // Suscripciones de precio (existentes)
         // ═══════════════════════════════════════════════════════════════════════
 
+        private Dictionary<(string Symbol, bool Greeks), int> Held()
+        {
+            lock (Context.Items)
+                return Context.Items.TryGetValue("held", out var v) ? (Dictionary<(string, bool), int>)v! : (Dictionary<(string, bool), int>)(Context.Items["held"] = new Dictionary<(string, bool), int>())!;
+        }
+
         /// <summary>
         /// Cliente se suscribe a un simbolo. Si includeGreeks=true, tambien recibe Greeks (para opciones).
         /// </summary>
@@ -99,7 +105,9 @@ namespace DataFeed.Api.Hubs
             // Agregar al grupo del simbolo para recibir broadcasts
             await Groups.AddToGroupAsync(Context.ConnectionId, symbol);
 
-            // Registrar suscripcion en DxLink
+            // Registrar suscripcion en DxLink, y anotarla para soltarla si la conexión se cae sin darse de baja.
+            var held = Held();
+            lock (held) held[(symbol, includeGreeks)] = held.GetValueOrDefault((symbol, includeGreeks)) + 1;
             await _streaming.SubscribeAsync(symbol, eventTypes);
 
             _logger.LogInformation("Cliente {ConnectionId} suscripto a {Symbol} (Greeks: {IncludeGreeks})",
@@ -114,6 +122,13 @@ namespace DataFeed.Api.Hubs
             var eventTypes = includeGreeks ? OptionEventTypes : DefaultEventTypes;
 
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, symbol);
+            var held = Held();
+            lock (held)
+            {
+                // Sólo se da de baja lo que esta conexión pidió: si no, se le corta el precio a otra.
+                if (!held.TryGetValue((symbol, includeGreeks), out var n)) return;
+                if (n > 1) held[(symbol, includeGreeks)] = n - 1; else held.Remove((symbol, includeGreeks));
+            }
             await _streaming.UnsubscribeAsync(symbol, eventTypes);
 
             _logger.LogInformation("Cliente {ConnectionId} desuscripto de {Symbol}",
@@ -205,8 +220,12 @@ namespace DataFeed.Api.Hubs
 
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
-            // No hay nada que limpiar por conexión: los grupos los maneja SignalR, y las
-            // suscripciones a DXLink llevan refcount adentro de DxLinkStreamingService.
+            // Los grupos los maneja SignalR; las suscripciones a DXLink de esta conexión se sueltan acá: al cerrar la pantalla no queda nada pedido.
+            var held = Held();
+            List<KeyValuePair<(string Symbol, bool Greeks), int>> left;
+            lock (held) { left = held.ToList(); held.Clear(); }
+            foreach (var ((symbol, greeks), count) in left)
+                for (int i = 0; i < count; i++) await _streaming.UnsubscribeAsync(symbol, greeks ? OptionEventTypes : DefaultEventTypes);
             _logger.LogInformation("Cliente {ConnectionId} desconectado", Context.ConnectionId);
             await base.OnDisconnectedAsync(exception);
         }

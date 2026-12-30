@@ -21,7 +21,8 @@ APP_SOURCE = AI_ROOT.parent / "galecore-app" / "source"
 EXCLUDED = AI_ROOT / "config" / "galecore_routes_excluded.yaml"
 
 _ROUTE_ATTR = re.compile(r'\[Route\("([^"]*)"\)\]')
-_HTTP_ATTR = re.compile(r'\[Http(Get|Post|Put|Delete|Patch)\("([^"]*)"\)')
+# Sin plantilla (`[HttpGet]`), la ruta es la del controlador: también se clasifica.
+_HTTP_ATTR = re.compile(r'\[Http(Get|Post|Put|Delete|Patch)(?:\("([^"]*)"|\(\)|(?=[\],(]))')
 _CLASS = re.compile(r'\bclass\s+(\w+)Controller\b')
 
 
@@ -45,7 +46,7 @@ def code_routes() -> dict[str, str]:
         if routes := _ROUTE_ATTR.findall(before):
             prefix = routes[-1].replace("[controller]", cls.group(1))
         for m in _HTTP_ATTR.finditer(text[cls.start():]):
-            path = m.group(2)
+            path = m.group(2) or ""
             full = path if path.startswith("/") else f"{prefix}/{path}"
             found[norm(m.group(1), full)] = f"{m.group(1).upper()} /{full.strip('/')}"
     return found

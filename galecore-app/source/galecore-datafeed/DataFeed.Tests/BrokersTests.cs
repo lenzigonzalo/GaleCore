@@ -1046,10 +1046,41 @@ public class BrokersTests
         Assert.True(r.Brokers.Single(b => b.Id == BrokersService.Ibkr).Check!.Ok);
         var tasty = r.Brokers.Single(b => b.Id == BrokersService.Tastytrade);
         Assert.Equal(10m, tasty.Periods.Single(p => p.Id == "day").GainUsd);   // 1110 − 1000 − 100 depositados
+        var day = r.Returns.Single(x => x.Id == "day");
+        Assert.Equal(PeriodReturnsView.Doubtful, day.Status);
+        Assert.Contains(day.Reasons, x => x.Contains("no incluye a") && x.Contains("IOL"));
+        Assert.Equal("Sin historia de SPY.", day.Benchmark!.Reason);
         // El total suma lo que respondió; las operaciones de los dos brokers, de la más nueva a la más vieja.
         Assert.Equal(1110m + 1545m, r.Series[^1].ValueUsd);
         Assert.Equal("1", r.Operations[0].Id);
         Assert.Contains(r.Operations, g => g.Broker == BrokersService.Ibkr && g.Id == "O1");
+    }
+
+    [Fact]
+    public async Task Actividad_con_un_cierre_atrasado_y_plata_movida_despues_no_mide_el_total()
+    {
+        var tx = new List<DataFeed.Infrastructure.Providers.Tastytrade.Models.AccountTransactionModel>
+        {
+            new() { Id = 1, TransactionType = "Money Movement", TransactionSubType = "Withdrawal", NetValue = 100m, NetValueEffect = "Debit",
+                ExecutedAt = new DateTime(2026, 12, 14, 15, 0, 0, DateTimeKind.Utc) },
+        };
+        var history = new List<NetLiqPoint>
+        {
+            new(new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc), 1000m),
+            new(new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc), 900m),
+        };
+        var rig = new ConsolidatedRig(Mep(1500m), () => TastyData(), _ => (tx, history), new DateTime(2026, 12, 15, 23, 0, 0, DateTimeKind.Utc));
+        await rig.ConnectAllAsync();
+        rig.Iol.ReadFails = new UpstreamSourceException("IOL", "sin respuesta.");
+        // El valor de IBKR quedó en el 6/1 y el 8/1 hay un retiro que ese valor no refleja.
+        rig.Ibkr.RangeReport = IbkrFlexParser.ParseReport(IbkrFlexParser.Load(PortfolioActivityTests.FlexRange().Replace("<CashTransactions>",
+            "<CashTransactions><CashTransaction transactionID=\"C9\" type=\"Deposits/Withdrawals\" dateTime=\"20260108\" amount=\"-200\" currency=\"USD\" fxRateToBase=\"1\" levelOfDetail=\"DETAIL\"/>")));
+
+        var r = await rig.Service.GetActivityAsync(User, UnifiedOverview.All, default);
+
+        Assert.All(r.Returns, x => Assert.Null(x.TwrPct));
+        Assert.All(r.Periods, p => Assert.Null(p.TwrPct));
+        Assert.Contains(r.Returns.Single(x => x.Id == "week").Reasons, x => x.Contains("2026-01-06"));
     }
 
     [Fact]

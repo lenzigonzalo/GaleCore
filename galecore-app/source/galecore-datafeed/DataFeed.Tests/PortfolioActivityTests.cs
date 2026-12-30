@@ -62,6 +62,39 @@ public class PortfolioActivityTests
         Assert.Empty(s.CorporateActions);
     }
 
+    private static string FlexTransfer(string transfers) =>
+        "<FlexQueryResponse queryName=\"q\" type=\"AF\"><FlexStatements count=\"1\"><FlexStatement accountId=\"U1234567\" fromDate=\"20260102\" toDate=\"20260105\">" +
+        "<AccountInformation accountId=\"U1234567\" currency=\"USD\"/><EquitySummaryInBase>" +
+        "<EquitySummaryByReportDateInBase reportDate=\"20260102\" total=\"10000\"/><EquitySummaryByReportDateInBase reportDate=\"20260105\" total=\"11000\"/></EquitySummaryInBase>" +
+        "<CashTransactions/>" + transfers + "</FlexStatement></FlexStatements></FlexQueryResponse>";
+
+    [Theory]
+    [InlineData("positionAmountInBase=\"0\" cashTransfer=\"1000\" currency=\"USD\"")]
+    [InlineData("cashTransfer=\"800\" currency=\"EUR\" fxRateToBase=\"1.25\"")]
+    [InlineData("positionAmountInBase=\"1000\" cashTransfer=\"0\" currency=\"USD\"")]
+    public void Ibkr_una_transferencia_no_es_ganancia(string amount)
+    {
+        var data = PortfolioActivity.FromIbkr(Statement(FlexTransfer($"<Transfers><Transfer transactionID=\"X1\" direction=\"IN\" date=\"20260105\" {amount}/></Transfers>")), Jan1);
+        Assert.Equal(1000m, data.Operations.Single().AmountUsd); Assert.Equal(0m, PortfolioActivity.Twr(data.Series)); Assert.Empty(data.Gaps);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("positionAmountInBase=\"0\"")]
+    [InlineData("cashTransfer=\"800\" currency=\"EUR\"")]   // sin el cambio no se sabe cuánto vale
+    public void Ibkr_una_transferencia_sin_valor_deja_sin_rendimiento(string amount)
+    {
+        var data = PortfolioActivity.FromIbkr(Statement(FlexTransfer($"<Transfers><Transfer transactionID=\"X1\" direction=\"IN\" date=\"20260105\" {amount}/></Transfers>")), Jan1);
+        Assert.Equal("2026-01-05", Assert.Single(data.Gaps).Date); Assert.Contains(data.Warnings, w => w.Contains("no informa su valor"));
+    }
+
+    [Fact]
+    public void Ibkr_sin_la_seccion_de_transferencias_solo_hay_rendimiento_si_coincide_con_el_del_broker()
+    {
+        Assert.Contains(PortfolioActivity.FromIbkr(Statement(FlexTransfer("")), Jan1).Gaps, g => g.Date == null && g.Reason.Contains("Transfers"));
+        var same = PortfolioActivity.FromIbkr(Statement(FlexRange().Replace("<Transfers/>", "")), Jan1); Assert.True(same.Check!.Ok); Assert.Empty(same.Gaps); Assert.Contains(same.Warnings, w => w.Contains("Transfers"));
+    }
+
     [Fact]
     public void Ibkr_operaciones_con_id_del_broker_y_parciales_en_una_orden()
     {
@@ -92,7 +125,7 @@ public class PortfolioActivityTests
         Assert.Equal(0m, data.Series.Where(p => p.Date != "2026-01-05").Sum(p => p.FlowUsd));
         // Flujo al inicio del día: 1010/1000 · 1530/(1010+500) · 1545/1530 − 1 = 3,3411 % (la convención de IBKR, 15/12).
         var expected = (1010m / 1000m * (1530m / 1510m) * (1545m / 1530m) - 1m) * 100m;
-        Assert.Equal(Math.Round(expected, 4), Math.Round(PortfolioActivity.Twr(data.Series), 4));
+        Assert.Equal(Math.Round(expected, 4), Math.Round(PortfolioActivity.Twr(data.Series)!.Value, 4));
         Assert.NotNull(data.Check);
         Assert.True(data.Check!.Ok);
         Assert.Equal(3.34m, data.Check.BrokerTwrPct);

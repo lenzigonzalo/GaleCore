@@ -172,6 +172,27 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade.Models
         public string Eps { get; set; }
     }
 
+    public class DividendsModel
+    {
+        [JsonPropertyName("data")]
+        public DividendsData Data { get; set; }
+    }
+
+    public class DividendsData
+    {
+        [JsonPropertyName("items")]
+        public List<DividendItem> Items { get; set; }
+    }
+
+    public class DividendItem
+    {
+        [JsonPropertyName("occurred-date")]
+        public string OccurredDate { get; set; }
+
+        [JsonPropertyName("amount")]
+        public string Amount { get; set; }
+    }
+
     public class ExpirationImpliedVolatility
     {
         [JsonPropertyName("expiration-date")]
