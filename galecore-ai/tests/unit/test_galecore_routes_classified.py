@@ -6,6 +6,7 @@ catalog.yaml) or list it in ``config/galecore_routes_excluded.yaml`` with why th
 
 from __future__ import annotations
 
+import os
 import re
 import warnings
 from pathlib import Path
@@ -34,9 +35,12 @@ def norm(method: str, path: str) -> str:
 def code_routes() -> dict[str, str]:
     """{normalized key: 'METHOD /Path as written'} of every action of every controller (a leading '/' is absolute)."""
     found: dict[str, str] = {}
-    for cs in sorted(APP_SOURCE.glob("**/Controllers/*.cs")):
-        if {"bin", "obj"} & set(cs.parts):
-            continue
+    controllers = []
+    for directory, dirs, files in os.walk(APP_SOURCE):
+        dirs[:] = sorted(d for d in dirs if d not in {"bin", "obj", "node_modules", ".git"})
+        if Path(directory).name == "Controllers":
+            controllers.extend(Path(directory) / f for f in files if f.endswith(".cs"))
+    for cs in sorted(controllers):
         text = cs.read_text(encoding="utf-8-sig")
         cls = _CLASS.search(text)
         if not cls:
