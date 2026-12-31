@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+# Las claves hexadecimales de 32 caracteres pueden parecer una suma de comprobación.
+[[rules]]
+id = "api-key-32"
+description = "Clave literal en parámetro o configuración de API"
+regex = '''(?i)\b(?:api[_-]?key|fred_api_key)["']?\s*[:=]\s*["']?([a-z0-9]{32})\b'''
+secretGroup = 1

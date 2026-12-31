@@ -174,108 +174,17 @@ Las estrategias son ciudadanos de primera, no parte del núcleo. Hoy hay dos: **
   El principal origen de datos actualmente es la api de Tastytrade, cuya documentación esta disponible en https://developer.tastytrade.com/
 
   The API runs on local http://localhost:7001 (IIS Express) and opens Swagger UI at /swagger.
-  The API runs on production: https://vps-6285555-x.dattaweb.com/swagger/index.html
 
-- Producción — VPS Linux, no PaaS
-  Desde el 2026-08-19 la API corre en un **VPS de Donweb** (Ubuntu 24.04, x64, 2 CPU, 2 GB RAM): la
-  app en `/srv/galecore/app` bajo el usuario de servicio `galecore`, Kestrel escuchando solo en
-  `127.0.0.1:5001`, y Nginx adelante terminando TLS con certificado de Let's Encrypt. Antes estaba
-  en Azure App Service, cuyo host dejó de resolver por DNS.
+- Operación de producción
+  El procedimiento de acceso, despliegue, respaldo y recuperación está en el runbook privado de GaleCore.
+  La API recibe configuración sensible del entorno de ejecución. Los valores del entorno tienen precedencia
+  sobre los archivos de configuración. El paquete de despliegue excluye los archivos de estado de runtime.
 
-  **Usuarios y acceso SSH** (WS-0105, 2026-11-17):
-
-  | Usuario | Para qué | Shell | sudo | Clave SSH |
-  |---|---|---|---|---|
-  | `elenzi` | Owner (Eric) — administración | bash | total, sin contraseña | `elenzi@galecore-vps` |
-  | `galecore-deploy` | Deploy automático (GitHub Actions) y manual | bash | sólo `/usr/local/bin/galecore-deploy` sin args (NOPASSWD) | `galecore-deploy-github` |
-  | `galecore` | Servicio (la API corre como este usuario) | nologin | — | — |
-  | `glenzi` | Owner (Gonzalo) — administración | bash | grupo `sudo`, con contraseña | `glenzi` (ed25519) |
-
-  SSH escucha en el **puerto 5061** (no el 22). Login de root y por contraseña deshabilitados
-  (`/etc/ssh/sshd_config.d/10-galecore.conf`). DonWeb mantiene su bloque propio
-  (`00-0-trusted-ca.conf`, sus IPs) y su agente puede reescribirlo.
-
-  **Cómo entrar:**
-  * **PuTTY:** sesión «DonWeb», host `149.50.154.221`, puerto `5061`, clave
-    `C:\Users\Usuario\.ssh\id_ed25519.ppk` (ruta en la PC de cada owner). Si no conecta: revisar que no use contraseña ni el 22.
-  * **FileZilla:** sitio `donweb_galecore`, misma clave `.ppk`, SFTP puerto `5061`.
-  * **Desde terminal (alias):** `ssh meatnet` (configurado en `~/.ssh/config`, usuario `elenzi`).
-
-  **Firewall (ufw activo):**
-
-  | Puerto | Protocolo | Desde | Para qué |
-  |---|---|---|---|
-  | 5061 | TCP | cualquiera | SSH |
-  | 80, 443 | TCP | cualquiera | HTTP/HTTPS (Nginx) |
-  | 22, 161/udp | TCP/UDP | 200.58.112.191, 2800:6c0::2 | Acceso de DonWeb (su agente) |
-
-  **Límites de memoria del servicio** (`systemctl edit galecore-datafeed`):
-  * `MemoryHigh=800M` — throttle (el kernel presiona, no mata). Margen ~30% sobre el pico medido
-    (619 MB al 2026-11-16).
-  * `MemoryMax=1200M` — OOM kill. Margen amplio para picos sin comerse toda la RAM.
-  * Swap: **2 GB** (`/swapfile`).
-
-  **Respaldo previo al endurecimiento:** `/root/respaldo-ssh-20261117.tgz` (contiene `/etc/ssh`,
-  sudoers, `.ssh` de root y elenzi) y `authorized_keys.bak-20261117`.
-
-  **Vuelta atrás de cada cambio:**
-
-  | Cambio | Cómo revertir |
-  |---|---|
-  | Usuario `galecore-deploy` | `sudo userdel -r galecore-deploy`; restaurar la clave `galecore-deploy-github` en `~elenzi/.ssh/authorized_keys`; revertir `SSH_USER` en `deploy.yml` y `deploy-api.ps1` a `elenzi` |
-  | Límites de memoria | `sudo systemctl revert galecore-datafeed && sudo systemctl daemon-reload && sudo systemctl restart galecore-datafeed` |
-  | Swap 2 GB → 1 GB | `sudo swapoff /swapfile && sudo fallocate -l 1G /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile` |
-  | SSH/firewall (todo) | Restaurar desde `/root/respaldo-ssh-20261117.tgz` |
-
-  **Los secretos van en `/etc/galecore/datafeed.env`** (modo 600, `EnvironmentFile` de la unidad de
-  systemd), nunca en `appsettings.*.json`: las variables de entorno le ganan a cualquier JSON, y el
-  archivo no viaja adentro del paquete desplegado. El `:` de la jerarquía se escribe `__`.
-  `ApiKey` va ahí y tiene que tener ≥32 caracteres (`openssl rand -base64 32`): fuera de Development la API no arranca
-  con una más corta (WS-0087). Al rotarla: editar el archivo, `sudo systemctl restart galecore-datafeed` (sin reinicio
-  sigue la vieja) y actualizar `GALECORE_LAB_API_KEY` en las PCs.
-
-  Dos cosas del entorno que no se deducen del código:
-  * **`Tastytrade__OAuth__refresh_token` no se configura.** Sale de la fila marcada `is_system` en
-    `accounts` y se descifra con `Security__TokenProtectionKey`; el de configuración es solo el
-    fallback para cuando esa fila no existe. O sea que esa clave no es "para las cuentas
-    vinculadas": sin ella no hay feed de mercado en absoluto.
-  * **Un valor con espacios va entre comillas dobles.** En un `EnvironmentFile` el valor termina en
-    el primer espacio y lo que sigue systemd lo toma como otra variable. La cadena de conexión lleva
-    `SSL Mode=Require`, así que sin comillas llega mutilada.
-
-  El hostname de hoy es el que asigna el proveedor, no un dominio propio.
-
-  **Deploy** (WS-0081, WS-0105): al mergear a `main`, `.github/workflows/deploy.yml` publica,
-  empaqueta, sube por SCP con el usuario `galecore-deploy` y ejecuta
-  `sudo /usr/local/bin/galecore-deploy` (el script en `deploy/remote-deploy.sh`). El script para el
-  servicio, extrae el tarball en `/srv/galecore/app`, arranca el servicio y borra el tarball. Si falla
-  a mitad de extracción, un trap vuelve a arrancar el servicio.
-
-  `deploy-api.ps1` es el respaldo manual (mismo flujo, desde la PC del owner). Ambos **excluyen los
-  archivos de estado de runtime** (`Files/**/*_switch_state.json`, `Files/skew25_history.json`):
-  extraerlos encima pisaría los switches del operador. **No hay rollback automático**: volver atrás es
-  hacer checkout del commit anterior y deployar de nuevo.
-
-- Configuración por entorno — qué archivo se lee dónde
-  `appsettings.json` es la base y siempre se lee; encima se aplica `appsettings.{Environment}.json`.
-  Local es **Development** (lo fija `launchSettings.json` en los dos perfiles) y el VPS es
-  **Production**, declarado en `ASPNETCORE_ENVIRONMENT` dentro de `/etc/galecore/datafeed.env` y
-  verificado el 2026-09-03 en el entorno del proceso vivo, no solo en el archivo. ASP.NET Core asume
-  `Production` cuando la variable no está, así que antes funcionaba igual — pero por omisión, y una
-  omisión no se puede leer.
-
-  * **`appsettings.Production.json` está trackeado** (desde 2026-09-03). Es el que viaja adentro del
-    paquete del deploy, y mientras estuvo gitignoreado el que llegaba al servidor era el que tuviera
-    en disco la máquina de quien deployaba — invisible en un PR y ausente en una clone nueva.
-  * **`appsettings.Development.json` NO está trackeado**: es por máquina (lleva el número de cuenta
-    del operador) y no viaja a ningún lado — `deploy-api.ps1` lo borra del paquete antes de subirlo.
-  * **En ninguno de los dos va un secreto.** En local van a user-secrets; en producción a
-    `/etc/galecore/datafeed.env`, y las variables de entorno le ganan a cualquier JSON. Por eso el de
-    Production puede estar trackeado.
-  * En el archivo de entorno va **solo lo que difiere** de la base — hoy, el nivel de log: `Debug` en
-    local, `Information` con el framework en `Warning` en producción. Repetir una clave con el mismo
-    valor es una copia que algún día se desincroniza, y repetirla vacía es peor: pisa con `""` lo que
-    la base traiga mañana.
+- Configuración por entorno
+  ASP.NET Core lee primero `appsettings.json` y luego `appsettings.{Environment}.json`. Los perfiles locales de
+  `launchSettings.json` usan `Development`; el entorno desplegado usa `Production`.
+  `appsettings.Production.json` se versiona e incluye solo las diferencias con la base. El empaquetado excluye
+  `appsettings.Development.json`, que queda para la configuración local.
 
 - Taxonomía de la API — controllers y tags de Swagger
   Dos controllers, cada uno con su prefijo de ruta; dentro, los endpoints se agrupan por tag de Swagger.
@@ -704,11 +613,9 @@ Las estrategias son ciudadanos de primera, no parte del núcleo. Hoy hay dos: **
   REACT_APP_API_BASE_URL=http://localhost:7001
   REACT_APP_SIGNALR_HUB_URL=http://localhost:7001/hubs/marketdata
 
-  * env production
-  REACT_APP_API_BASE_URL=https://vps-6285555-x.dattaweb.com
-  REACT_APP_SIGNALR_HUB_URL=https://vps-6285555-x.dattaweb.com/hubs/marketdata
+  En producción, el entorno de compilación configura `REACT_APP_API_BASE_URL` y `REACT_APP_SIGNALR_HUB_URL`.
 
-  El tablero se despliega en Vercel (`galecore.vercel.app`), conectado al repo: el push a master
+  El tablero se despliega en Vercel, conectado al repositorio.
   dispara el build solo. **Vercel compila con `CI=true`, que convierte los warnings de ESLint en
   errores**, así que un import muerto que `npm start` ignora tumba el deploy — y el fallo es
   silencioso desde afuera, porque Vercel sigue sirviendo el último build que sí pasó: el síntoma no

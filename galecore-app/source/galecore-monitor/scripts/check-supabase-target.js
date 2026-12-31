@@ -34,10 +34,10 @@ function allowedPlatform(env) {
 }
 
 // null si el build puede seguir; si no, el mensaje de por qué corta y cómo hacerlo bien.
-function check(dir, env) {
+function check(dir, env, productionProjectRef = PRODUCTION_PROJECT_REF) {
   if (allowedPlatform(env)) return null;
   const url = resolveSupabaseUrl(dir, env);
-  if (!url.includes(PRODUCTION_PROJECT_REF)) return null;
+  if (!url.includes(productionProjectRef)) return null;
   return [
     `Build cortado: REACT_APP_SUPABASE_URL apunta a la Supabase de PRODUCCIÓN (${url}).`,
     "Un build local o una demo del monitor nunca va contra producción (BF-0035).",

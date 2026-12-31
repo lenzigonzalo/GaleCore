@@ -151,7 +151,7 @@ def test_the_context_names_the_skills_the_trader_turned_off(galecore):  # BF-002
 def test_the_context_brings_name_interests_and_memory_only(galecore):  # WS-0058
     _, client = galecore
     space.sync(client, [
-        {"kind": "convention", "key": "como-te-llamo", "title": "Cómo te llamo", "content": "Llamame «Gonza».",
+        {"kind": "convention", "key": "como-te-llamo", "title": "Cómo te llamo", "content": "Llamame «socio-prueba».",
          "format": "markdown", "visibility": "private"},
         {"kind": "convention", "key": "intereses", "title": "Intereses", "content": "opciones sobre SPY",
          "format": "markdown", "visibility": "private"},
@@ -162,7 +162,7 @@ def test_the_context_brings_name_interests_and_memory_only(galecore):  # WS-0058
     ])
     client.login()
     text = space.context(client)
-    assert "nombre: Llamame «Gonza»." in text and "intereses: opciones sobre SPY" in text
+    assert "nombre: Llamame «socio-prueba»." in text and "intereses: opciones sobre SPY" in text
     assert "memoria — Riesgo por posición: nunca más del 20 % del riesgo del portfolio" in text
     assert "Formato de respuesta" not in text and "memorias" not in text
 
@@ -671,12 +671,12 @@ def test_ideas_lists_everyones_with_author(kb, galecore):  # noqa: F811
         "isOwn": own, "owner": who, "content": json.dumps({"source": "inbox", "text": key, "status": status,
                                                            "created_at": created})})
     mk("inbox-a", "demo", True, "pending", "2026-10-01")
-    mk("inbox-b", "elenzi", False, "pending", "2026-10-02")
-    mk("inbox-c", "elenzi", False, "roadmap", "2026-10-03")
+    mk("inbox-b", "ejemplo-b", False, "pending", "2026-10-02")
+    mk("inbox-c", "ejemplo-b", False, "roadmap", "2026-10-03")
     client.login()
     out = space.ideas(client, status="pending")
-    assert [(i["author"], i["key"]) for i in out["ideas"]] == [("elenzi", "inbox-b"), ("demo", "inbox-a")]
-    assert out["by_author"] == {"elenzi": 1, "demo": 1}
+    assert [(i["author"], i["key"]) for i in out["ideas"]] == [("ejemplo-b", "inbox-b"), ("demo", "inbox-a")]
+    assert out["by_author"] == {"ejemplo-b": 1, "demo": 1}
     assert [i["key"] for i in space.ideas(client, mine=True)["ideas"]] == ["inbox-a"]
     assert space.ideas(client, source="gap")["count"] == 0
 

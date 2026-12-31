@@ -83,7 +83,7 @@ test('no hay botón «Sincronizar ahora»', async () => {
 });
 
 describe('sugerencias de usuarios', () => {
-  const users = [{ username: 'elenzi', displayName: 'Eric Lenzi' }, { username: 'elena', displayName: null }, { username: 'demo', displayName: 'Demo' }];
+  const users = [{ username: 'nora-fixture', displayName: 'Nora Demo' }, { username: 'elena', displayName: null }, { username: 'demo', displayName: 'Demo' }];
   const label = 'Agregar personas por usuario o mail';
   const setup = (search: () => Promise<unknown>) => {
     request.mockImplementation((url: string) => url.endsWith('/sharing') ? Promise.resolve({ shared: false, members: [] })
@@ -97,10 +97,10 @@ describe('sugerencias de usuarios', () => {
     const input = await setup(() => Promise.resolve({ users }));
     type(input, 'elen');
     expect(request).not.toHaveBeenCalledWith(expect.stringContaining('/workspaces/users'), undefined, expect.anything());   // antes de la pausa
-    expect(await screen.findByRole('option', { name: /elenzi/ })).toHaveTextContent('Eric Lenzi');
+    expect(await screen.findByRole('option', { name: /nora-fixture/ })).toHaveTextContent('Nora Demo');
     expect(request).toHaveBeenCalledWith('/workspaces/users?q=elen', undefined, expect.any(Number));
-    fireEvent.mouseDown(screen.getByRole('option', { name: /elenzi/ }));
-    await waitFor(() => expect(request).toHaveBeenCalledWith('/workspaces/idea/share', { username: 'elenzi' }, expect.any(Number)));
+    fireEvent.mouseDown(screen.getByRole('option', { name: /nora-fixture/ }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/workspaces/idea/share', { username: 'nora-fixture' }, expect.any(Number)));
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
@@ -113,7 +113,7 @@ describe('sugerencias de usuarios', () => {
     expect(screen.getByRole('option', { name: /elena/ })).toHaveAttribute('aria-selected', 'true');
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(request).toHaveBeenCalledWith('/workspaces/idea/share', { username: 'elenzi' }, expect.any(Number)));
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/workspaces/idea/share', { username: 'nora-fixture' }, expect.any(Number)));
   });
 
   test('no ofrece a quien ya tiene acceso', async () => {
@@ -124,7 +124,7 @@ describe('sugerencias de usuarios', () => {
     type(screen.getByLabelText(label), 'e');
     type(screen.getByLabelText(label), 'el');
     await screen.findByRole('listbox');
-    expect(within(screen.getByRole('listbox')).getAllByRole('option').map(o => o.textContent)).toEqual(['elenziEric Lenzi', 'elena']);
+    expect(within(screen.getByRole('listbox')).getAllByRole('option').map(o => o.textContent)).toEqual(['nora-fixtureNora Demo', 'elena']);
   });
 
   test('si la búsqueda falla se puede escribir el usuario o mail completo igual', async () => {
