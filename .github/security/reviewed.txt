@@ -18,3 +18,5 @@ f6faaeb429f4ac3076efcf8ce56d3faa41741e14908b574d338c1d5577c53ae1 generic-api-key
 183e78224395cdc2fc9b6f2faa9998e40e526ed9805129527c4cacae23abbbd5 jwt galecore-app/source/galecore-datafeed/DataFeed.Api/appsettings.json # Supabase anon
 782055dd1d1485e62d6c999cdcb5bb11ed6e4a7d223d3d3c4d66de0c15ad0aae jwt galecore-app/source/galecore-monitor/.env.development # Supabase anon
 282805bfc5c43a2978a0ad929eb99bd3258e532dcb8af092f6dc2ca91a31f624 jwt galecore-app/source/galecore-monitor/.env.production # Supabase anon
+70f638f69d0aac5b1ef54af5ebfec400f5d64276a032e800a0b8cf8192b78ce9 generic-api-key galecore-ai/tests/unit/test_evidence.py # Fixture negativo sintetico revisado, linea 204
+a32494ae0dc61a69e4ea8e59ef8b13952b54fbac392c2dd4c3e7eccb3d287e8f generic-api-key galecore-ai/tests/unit/test_evidence.py # Fixture negativo sintetico revisado, linea 213
