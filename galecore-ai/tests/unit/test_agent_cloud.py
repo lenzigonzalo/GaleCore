@@ -52,7 +52,9 @@ def test_cron_goes_to_utc_and_moves_the_weekdays_with_the_date():
         ac.cron_utc(Schedule.model_validate({"frequency": "every_minutes", "minutes": 30, "timezone": "UTC"}), NOV)
 
 
-def test_the_routine_body_has_the_test_routine_format_and_always_reports():
+def test_the_routine_body_has_the_test_routine_format_and_always_reports(monkeypatch):
+    repo_url = "https://git.example.test/equipo/repositorio"
+    monkeypatch.setattr(ac, "REPO_URL", repo_url)
     piece = {"id": "Resumen diario", "objective": "Resumí SPY y VIX", "status": "active", "schedule_spec": DAILY}
     body = ac.routine_body(piece, "env_x1", NOV)
     assert body == ac.routine_body(piece, "env_x1", NOV)                       # deterministic
@@ -60,7 +62,7 @@ def test_the_routine_body_has_the_test_routine_format_and_always_reports():
     ccr = body["job_config"]["ccr"]
     assert ccr["environment_id"] == "env_x1"
     assert ccr["session_context"] == {"allowed_tools": ["Bash", "Read", "Glob", "Grep", "WebSearch", "WebFetch"], "model": "claude-sonnet-5",
-                                      "sources": [{"git_repository": {"url": "https://github.com/lenzigonzalo/GaleCore"}}]}
+                                      "sources": [{"git_repository": {"url": repo_url}}]}
     text = ccr["events"][0]["data"]["message"]["content"]
     assert "cd galecore-ai && python3 -m pip install -q -e ." in text and "Tarea: Resumí SPY y VIX" in text
     assert "agent report resumen-diario --status ok|error|skipped --summary-file /tmp/resumen.md" in text

@@ -1,0 +1,20 @@
+aeffb2982c6ddba49b9385db7357276dc2581ce7188655e7876194e0dafa9ba2 generic-api-key galecore-ai/docs/architecture/P0-CONTRACTS.md # Ejemplo de idempotencia
+d428f75553f4a38d3892f0f2d11da9cbee1ee3621a35851e62766aefed529821 generic-api-key galecore-ai/tests/unit/test_evidence.py # Dato de prueba
+06c3e82059e7412df20c9b583fbe94f4ce74b7273ac4e3c2e285d731fdaea905 generic-api-key galecore-ai/tests/unit/test_evidence.py # Dato de prueba
+d66581b35960270ab552b752175c50ab4c8462b7fb18a27eecb972bd08566a02 generic-api-key galecore-ai/tests/unit/test_evidence.py # Dato de prueba
+31f11dbd62957d72a45b628c5b4a99d5885071be813c71073fef88f784d35847 generic-api-key galecore-ai/tests/unit/test_feedback.py # Dato de prueba
+3bec95a5283f49b4ee1e4e0ecea1147508cf7d738d1f95913b700d3619f851f1 generic-api-key galecore-ai/tests/unit/test_inbox.py # Dato de prueba
+40630232724648467e2cdf64b5ad533d98eb826ab41ec8bdb2ebe99c12360f5e generic-api-key galecore-ai/tests/unit/test_inbox.py # Dato de prueba
+d4e28ba64e58780d386bd073cace40d228bef6bf3da26a1d089791cb02ca7736 generic-api-key galecore-ai/tests/unit/test_profile.py # Dato de prueba
+1ed1c25262a24a964fb906916e8022dc669d3d9e3d1250b458a5e883632e21d1 generic-api-key galecore-ai/tests/unit/test_profile.py # Dato de prueba
+49a3a6564598c5717ca46bb5ba2036aa0a3f543aa651291cee709be20c9c7935 generic-api-key galecore-ai/tests/unit/test_profile.py # Dato de prueba
+2675684f0a6984d572530a852bb5d2f99207bba86280376e3d9e74afe1a232a1 generic-api-key galecore-ai/tests/unit/test_profile.py # Dato de prueba
+7fabe49bf982356e5e130df4d44f3811d269f7b2ac8dda27555855128ed84881 generic-api-key galecore-ai/tests/unit/test_skill_space.py # Dato de prueba
+df0c59344e581317ed20df11862cc8fe4123beaf40b1170e237140008e3af033 generic-api-key galecore-ai/tests/unit/test_skill_space.py # Dato de prueba
+68ca7d47619d03ac2878bfd0818c61c6eb7e73a92f69e2a65aad4a3adccfff31 generic-api-key galecore-ai/tests/unit/test_sources.py # Dato de prueba
+ceb5ec2b722e99d88fbd444513d5818c97ab0a3a4714d8f71f4eeb6864041cad generic-api-key galecore-app/source/galecore-datafeed/DataFeed.Tests/AgentsTests.cs # Dato de prueba
+f6faaeb429f4ac3076efcf8ce56d3faa41741e14908b574d338c1d5577c53ae1 generic-api-key galecore-app/source/galecore-datafeed/DataFeed.Tests/ConnectionsTests.cs # Dato de prueba
+2c4006928e5feb0979c205c28b412fd5112396a0ea0e2394c9e8b1e448df1a4f generic-api-key galecore-app/source/galecore-monitor/src/pages/Agentes.test.tsx # Dato de prueba
+183e78224395cdc2fc9b6f2faa9998e40e526ed9805129527c4cacae23abbbd5 jwt galecore-app/source/galecore-datafeed/DataFeed.Api/appsettings.json # Supabase anon
+782055dd1d1485e62d6c999cdcb5bb11ed6e4a7d223d3d3c4d66de0c15ad0aae jwt galecore-app/source/galecore-monitor/.env.development # Supabase anon
+282805bfc5c43a2978a0ad929eb99bd3258e532dcb8af092f6dc2ca91a31f624 jwt galecore-app/source/galecore-monitor/.env.production # Supabase anon

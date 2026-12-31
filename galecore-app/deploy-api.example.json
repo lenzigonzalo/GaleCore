@@ -1,0 +1,5 @@
+{
+  "Server": "usuario@servidor.example.invalid",
+  "Port": "PUERTO_SSH",
+  "HealthUrl": "https://api.example.invalid/health"
+}

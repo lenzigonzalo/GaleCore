@@ -30,14 +30,14 @@ const synced = (kb, id) => {
   } })(dir, '');
   const state = JSON.parse(fs.readFileSync(path.join(dir, '.sync.json'), 'utf8')); fs.writeFileSync(path.join(dir, '.sync.json'), JSON.stringify({ ...state, files }));
 };
-const members = [{ username: 'demo', role: 'owner' }, { username: 'gonza', role: 'member' }];
+const members = [{ username: 'demo', role: 'owner' }, { username: 'socio-prueba', role: 'member' }];
 const create = async (service, label) => (await route(service, 'POST', '/workspaces', { label, type: 'analysis' })).value;
 
 test('compartir llama al CLI con el proyecto y el usuario, y devuelve los miembros', async t => {
   const { service, calls } = world(t, { answers: { 'project share': { status: 'SHARED', members, sync: { pulled: 0, pushed: 3, conflicts: [], skipped: [] } } } });
   const p = await create(service, 'Idea SPY');
-  const out = await route(service, 'POST', '/workspaces/' + p.id + '/share', { username: ' Gonza ' });
-  assert.equal(out.status, 200); assert.deepEqual(calls.at(-1), ['project', 'share', p.id, '--with', 'gonza']);
+  const out = await route(service, 'POST', '/workspaces/' + p.id + '/share', { username: ' socio-prueba ' });
+  assert.equal(out.status, 200); assert.deepEqual(calls.at(-1), ['project', 'share', p.id, '--with', 'socio-prueba']);
   assert.deepEqual(out.value.members, members); assert.equal(out.value.owner, 'demo');
 });
 
@@ -45,7 +45,7 @@ test('un usuario inválido se rechaza antes de llamar al CLI y Personal no se co
   const { service, calls } = world(t);
   const p = await create(service, 'Idea');
   for (const bad of ['', 'ab', '-x --all', 'a b c', 'x'.repeat(40)]) await assert.rejects(route(service, 'POST', '/workspaces/' + p.id + '/share', { username: bad }), /usuario de GaleCore/);
-  await assert.rejects(route(service, 'POST', '/workspaces/personal/share', { username: 'gonza' }), /personal no se comparte/);
+  await assert.rejects(route(service, 'POST', '/workspaces/personal/share', { username: 'socio-prueba' }), /personal no se comparte/);
   assert.equal(calls.length, 0);
 });
 
@@ -65,13 +65,13 @@ test('el estado de compartir sale del CLI, sólo del proyecto compartido de esta
 });
 
 test('la lista marca los compartidos; sincronizar avisa los conflictos hasta que se cierran', async t => {
-  const conflicts = [{ path: 'README.md', with: 'gonza', copy: 'README (conflicto gonza 2026-10-28).md', kind: 'editado-en-ambos' }];
+  const conflicts = [{ path: 'README.md', with: 'socio-prueba', copy: 'README (conflicto socio-prueba 2026-10-28).md', kind: 'editado-en-ambos' }];
   const { kb, service, calls } = world(t, { answers: { 'project sync': { status: 'SYNCED', pulled: 1, pushed: 0, conflicts, skipped: [] } } });
   const p = await create(service, 'Idea');
   await assert.rejects(route(service, 'POST', '/workspaces/' + p.id + '/sync'), /no está compartido/); assert.equal(calls.length, 0);
   share(kb, p.id);
   const out = await route(service, 'POST', '/workspaces/' + p.id + '/sync');
-  assert.deepEqual(calls.at(-1), ['project', 'sync', p.id]); assert.equal(out.value.notice.conflicts[0].with, 'gonza');
+  assert.deepEqual(calls.at(-1), ['project', 'sync', p.id]); assert.equal(out.value.notice.conflicts[0].with, 'socio-prueba');
   const listed = (await route(service, 'GET', '/workspaces')).value.projects;
   assert.equal(listed.find(x => x.id === p.id).shared, true); assert.equal(listed.find(x => x.id === p.id).syncNotice.conflicts.length, 1);
   assert.equal(listed.find(x => x.id === 'personal').shared, undefined);
@@ -137,8 +137,8 @@ test('al terminar un turno no sincroniza; la sincronización manual no tiene lí
 });
 
 test('el catálogo y la suscripción son rutas distintas; rechaza IDs no autorizados',async t=>{
-  const {service,calls}=world(t,{answers:{'project shared':{user:'demo',projects:[{id:'p1',name:'Banco',owner:'eric',local:null,subscribed:false}]}}});
-  assert.equal((await route(service,'GET','/workspaces/shared')).value.projects[0].owner,'eric');
+  const {service,calls}=world(t,{answers:{'project shared':{user:'demo',projects:[{id:'p1',name:'Banco',owner:'dueno-demo',local:null,subscribed:false}]}}});
+  assert.equal((await route(service,'GET','/workspaces/shared')).value.projects[0].owner,'dueno-demo');
   await assert.rejects(route(service,'POST','/shared-projects/p2/subscribe',{}),/no está disponible/);
   assert.equal(calls.some(c=>c[1]==='sync'||c[1]==='subscribe'),false);
 });
@@ -161,7 +161,7 @@ test('editar/reintentar durante sync conserva todo el transcript',async t=>{
 test('un descriptor compartido no lee una estrategia externa con el mismo nombre',async t=>{
   const {kb,service,calls}=world(t);
   const p=await create(service,'Tesis');
-  share(kb,p.id,{context:{user:'demo'},owner:'eric'});
+  share(kb,p.id,{context:{user:'demo'},owner:'dueno-demo'});
   const descriptor=path.join(kb,'workspaces',p.id,'workspace.json');
   const meta=JSON.parse(fs.readFileSync(descriptor,'utf8'));delete meta.strategies;meta.type='strategy';meta.strategyName='spy';fs.writeFileSync(descriptor,JSON.stringify(meta));
   const listed=(await route(service,'GET','/workspaces')).value.projects.find(x=>x.id===p.id);
@@ -239,27 +239,27 @@ test('el motor predeterminado sale de GALECORE_LAB_PROVIDER (claude) y sin la va
 });
 
 test('las sugerencias de usuarios salen del CLI, sólo con 2+ letras y sin más campos que usuario y nombre', async t => {
-  const { service, calls } = world(t, { answers: { 'users search': { users: [{ username: 'elenzi', displayName: 'Eric Lenzi', email: 'x@y.com' }] } } });
+  const { service, calls } = world(t, { answers: { 'users search': { users: [{ username: 'ejemplo-b', displayName: 'dueno-demo Ficticia', email: 'fixture@example.invalid' }] } } });
   assert.deepEqual((await route(service, 'GET', '/workspaces/users?q=e')).value, { users: [] }); assert.equal(calls.length, 0);
-  const out = await route(service, 'GET', '/workspaces/users?q=%20elen%20');
-  assert.deepEqual(out.value, { users: [{ username: 'elenzi', displayName: 'Eric Lenzi' }] });
-  assert.deepEqual(calls.at(-1), ['users', 'search', 'elen']);
+  const out = await route(service, 'GET', '/workspaces/users?q=%20ejem%20');
+  assert.deepEqual(out.value, { users: [{ username: 'ejemplo-b', displayName: 'dueno-demo Ficticia' }] });
+  assert.deepEqual(calls.at(-1), ['users', 'search', 'ejem']);
 });
 
 test('si la búsqueda de usuarios falla, el error llega al modal', async t => {
   const { service } = world(t, { answers: { 'users search': { error: 'sin conexión' } } });
-  await assert.rejects(route(service, 'GET', '/workspaces/users?q=elen'), /sin conexión/);
+  await assert.rejects(route(service, 'GET', '/workspaces/users?q=ejem'), /sin conexión/);
 });
 
 test('con token vigente en la cache del CLI, las sugerencias van directo a la API y se recuerdan un minuto', async t => {
   const asked = [];
-  const request = async (url, opts) => { asked.push([url, opts.headers.Authorization]); return { ok: true, json: async () => ({ users: [{ username: 'elenzi', displayName: 'Eric Lenzi', email: 'x@y.com' }] }) }; };
+  const request = async (url, opts) => { asked.push([url, opts.headers.Authorization]); return { ok: true, json: async () => ({ users: [{ username: 'ejemplo-b', displayName: 'dueno-demo Ficticia', email: 'fixture@example.invalid' }] }) }; };
   const session = { 'demo@http://localhost:7001': { token: 'tok', exp: Date.now() / 1000 + 3600 } };
   const { service, calls } = world(t, { session, request });
-  const out = await route(service, 'GET', '/workspaces/users?q=elen');
-  assert.deepEqual(out.value, { users: [{ username: 'elenzi', displayName: 'Eric Lenzi' }] });
-  assert.deepEqual(asked, [['http://localhost:7001/App/GaleCore/Users/Search?q=elen', 'Bearer tok']]); assert.equal(calls.length, 0);
-  await route(service, 'GET', '/workspaces/users?q=elen'); assert.equal(asked.length, 1);
+  const out = await route(service, 'GET', '/workspaces/users?q=ejem');
+  assert.deepEqual(out.value, { users: [{ username: 'ejemplo-b', displayName: 'dueno-demo Ficticia' }] });
+  assert.deepEqual(asked, [['http://localhost:7001/App/GaleCore/Users/Search?q=ejem', 'Bearer tok']]); assert.equal(calls.length, 0);
+  await route(service, 'GET', '/workspaces/users?q=ejem'); assert.equal(asked.length, 1);
 });
 
 test('con el token vencido o si la API falla, las sugerencias vuelven al CLI', async t => {
@@ -299,7 +299,7 @@ test('el estado de compartir trae el acceso', async t => {
 test('Agregar a mi Lab: un solo pedido que se suma, sigue y sincroniza, y devuelve el proyecto local', async t => {
   let local = null;
   const { kb, service, calls } = world(t, { answers: {
-    'project shared': { projects: [{ id: 'p9', name: 'Argentina', owner: 'gonza', access: 'everyone', member: false, local: null, subscribed: false, members: [] }] },
+    'project shared': { projects: [{ id: 'p9', name: 'Argentina', owner: 'socio-prueba', access: 'everyone', member: false, local: null, subscribed: false, members: [] }] },
     'project subscribe': () => { local = 'argentina'; fs.mkdirSync(path.join(kb, 'workspaces', local), { recursive: true });
       fs.writeFileSync(path.join(kb, 'workspaces', local, '.sync.json'), JSON.stringify({ sharedProjectId: 'p9', projectName: 'Argentina', kind: 'workspace', subscribed: true, context: { user: 'demo', api: 'http://localhost:7001' } }));
       return { project: local, subscribed: true }; },
@@ -317,7 +317,7 @@ test('estado por proyecto: conflicto, error con su acción (sin acceso, otro ent
   const p = await create(service, 'Idea'); share(kb, p.id); synced(kb, p.id);
   const row = async () => (await route(service, 'GET', '/workspaces')).value.projects.find(x => x.id === p.id);
   assert.deepEqual([(await row()).syncState, (await row()).notice], ['ok', null]);
-  answer = { pulled: 1, pushed: 0, skipped: [], conflicts: [{ path: 'README.md', with: 'gonza', copy: 'x', kind: 'editado-en-ambos' }] };
+  answer = { pulled: 1, pushed: 0, skipped: [], conflicts: [{ path: 'README.md', with: 'socio-prueba', copy: 'x', kind: 'editado-en-ambos' }] };
   await route(service, 'POST', '/workspaces/' + p.id + '/sync');
   assert.deepEqual([(await row()).syncState, (await row()).notice], ['conflict', 'Conflicto en README.md']);
   answer = { error: 'ya no tenés acceso a idea: el dueño dejó de compartirlo o lo borró. Tu copia local queda como está.' };

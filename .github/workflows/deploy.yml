@@ -13,22 +13,57 @@ concurrency:
   group: deploy-production
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 env:
-  SSH_HOST: 149.50.154.221
-  SSH_PORT: "5061"
-  SSH_USER: galecore-deploy
   # El login es anónimo y sólo acepta POST: un GET da 405 desde la app (502 si Kestrel está caído).
   HEALTH_URL: https://vps-6285555-x.dattaweb.com/App/GaleCore/Auth/Login
 
 jobs:
-  migrate:
-    name: Migraciones (aditivas)
-    if: github.ref == 'refs/heads/main'
+  preflight:
+    name: Validar configuración de producción
+    if: github.repository == 'lenzigonzalo/GaleCore' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - name: Validar secretos requeridos
+        shell: bash
+        env:
+          PROD_DDL_CONNECTION: ${{ secrets.PROD_DDL_CONNECTION }}
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          for secret in PROD_DDL_CONNECTION DEPLOY_SSH_HOST DEPLOY_SSH_PORT DEPLOY_SSH_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [[ ! ${!secret} =~ [^[:space:]] ]]; then
+              echo "::error::Falta configurar $secret en el entorno production."
+              exit 1
+            fi
+          done
+          if [[ ! $DEPLOY_SSH_PORT =~ ^[1-9][0-9]{0,4}$ ]] || (( DEPLOY_SSH_PORT > 65535 )); then
+            echo "::error::DEPLOY_SSH_PORT debe ser un puerto SSH válido."
+            exit 1
+          fi
+          if [[ ! $DEPLOY_SSH_USER =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] ||
+             [[ ! $DEPLOY_SSH_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && ! $DEPLOY_SSH_HOST =~ ^[a-fA-F0-9:]+$ ]]; then
+            echo "::error::DEPLOY_SSH_USER o DEPLOY_SSH_HOST tiene un formato inválido."
+            exit 1
+          fi
+
+  migrate:
+    name: Migraciones (aditivas)
+    needs: preflight
+    if: github.repository == 'lenzigonzalo/GaleCore' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 8.0.x
       - run: dotnet tool install --global dotnet-ef --version 8.*
@@ -44,12 +79,14 @@ jobs:
   api:
     name: API (publish + VPS)
     needs: migrate
-    if: github.ref == 'refs/heads/main'
+    if: github.repository == 'lenzigonzalo/GaleCore' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           dotnet-version: 8.0.x
 
@@ -83,12 +120,28 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
 
-      - name: Subir y desplegar (galecore-deploy)
+      - name: Subir y desplegar
+        shell: bash
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
         run: |
-          SSH_OPTS="-i $HOME/.ssh/deploy_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes"
-          scp -i ~/.ssh/deploy_key -P "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$RUNNER_TEMP/galecore-publish.tar.gz" "$SSH_USER@$SSH_HOST:galecore-publish.tar.gz"
-          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "sudo /usr/local/bin/galecore-deploy"
+          ssh_options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          ssh_host="$DEPLOY_SSH_HOST"
+          if [[ $ssh_host == *:* ]]; then
+            ssh_host="[$ssh_host]"
+          fi
+          if ! scp "${ssh_options[@]}" -P "$DEPLOY_SSH_PORT" \
+            "$RUNNER_TEMP/galecore-publish.tar.gz" "$DEPLOY_SSH_USER@$ssh_host:galecore-publish.tar.gz" >/dev/null 2>&1; then
+            echo "::error::Falló la transferencia del paquete de despliegue."
+            exit 1
+          fi
+          if ! ssh "${ssh_options[@]}" -p "$DEPLOY_SSH_PORT" -l "$DEPLOY_SSH_USER" "$DEPLOY_SSH_HOST" \
+            "sudo /usr/local/bin/galecore-deploy" >/dev/null 2>&1; then
+            echo "::error::Falló el comando remoto de despliegue."
+            exit 1
+          fi
 
       - name: Verificar que la app responde
         run: |
@@ -101,7 +154,7 @@ jobs:
             echo "intento $i sin respuesta de la app todavía ($code)..."
             sleep 5
           done
-          echo "La app no respondió después de 8 intentos. Logs: ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'sudo journalctl -u galecore-datafeed -n 60 --no-pager'" >&2
+          echo "La app no respondió después de 8 intentos. Revisá el estado del servicio en el servidor de despliegue." >&2
           exit 1
 
       - name: Aviso si falló el deploy
@@ -111,13 +164,16 @@ jobs:
 
   lab:
     name: Lab (rsync + restart por trader)
-    if: github.ref == 'refs/heads/main'
+    needs: preflight
+    if: github.repository == 'lenzigonzalo/GaleCore' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production
     # Independiente de la API: el Lab no depende de que el datafeed este arriba durante su
     # despliegue. Si la API falla, el Lab igual se actualiza y los traders no quedan atados.
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Empaquetar galecore-lab (sin node_modules ni tests)
         run: |
@@ -146,14 +202,33 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
 
-      - name: Subir y desplegar (galecore-deploy)
+      - name: Subir y desplegar
+        shell: bash
+        env:
+          DEPLOY_SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          DEPLOY_SSH_PORT: ${{ secrets.DEPLOY_SSH_PORT }}
+          DEPLOY_SSH_USER: ${{ secrets.DEPLOY_SSH_USER }}
         run: |
-          SSH_OPTS="-i $HOME/.ssh/deploy_key -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes"
-          scp -i ~/.ssh/deploy_key -P "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$RUNNER_TEMP/galecore-lab.tar.gz" "$SSH_USER@$SSH_HOST:galecore-lab.tar.gz"
-          scp -i ~/.ssh/deploy_key -P "$SSH_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$RUNNER_TEMP/galecore-ai.tar.gz" "$SSH_USER@$SSH_HOST:galecore-ai.tar.gz"
-          ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "sudo /usr/local/bin/galecore-lab-deploy"
+          ssh_options=(-i "$HOME/.ssh/deploy_key" -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          ssh_host="$DEPLOY_SSH_HOST"
+          if [[ $ssh_host == *:* ]]; then
+            ssh_host="[$ssh_host]"
+          fi
+          if ! scp "${ssh_options[@]}" -P "$DEPLOY_SSH_PORT" \
+            "$RUNNER_TEMP/galecore-lab.tar.gz" "$DEPLOY_SSH_USER@$ssh_host:galecore-lab.tar.gz" >/dev/null 2>&1; then
+            echo "::error::Falló la transferencia del paquete de despliegue."
+            exit 1
+          fi
+          if ! scp "${ssh_options[@]}" -P "$DEPLOY_SSH_PORT" \
+            "$RUNNER_TEMP/galecore-ai.tar.gz" "$DEPLOY_SSH_USER@$ssh_host:galecore-ai.tar.gz" >/dev/null 2>&1; then
+            echo "::error::Falló la transferencia del paquete de despliegue."
+            exit 1
+          fi
+          if ! ssh "${ssh_options[@]}" -p "$DEPLOY_SSH_PORT" -l "$DEPLOY_SSH_USER" "$DEPLOY_SSH_HOST" \
+            "sudo /usr/local/bin/galecore-lab-deploy" >/dev/null 2>&1; then
+            echo "::error::Falló el comando remoto de despliegue."
+            exit 1
+          fi
 
       - name: Verificar que el Lab responde (preflight OPTIONS, sin auth)
         run: |
@@ -169,7 +244,7 @@ jobs:
             echo "intento $i sin preflight del Lab todavía ($code)..."
             sleep 3
           done
-          echo "El Lab no respondió al preflight. Logs: ssh -p $SSH_PORT $SSH_USER@$SSH_HOST 'sudo journalctl -u galecore-lab@elenzi -n 60 --no-pager'" >&2
+          echo "El Lab no respondió al preflight. Revisá el estado del servicio en el servidor de despliegue." >&2
           exit 1
 
       - name: Aviso si falló el deploy del Lab

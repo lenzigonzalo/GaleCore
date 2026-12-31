@@ -28,10 +28,10 @@ namespace DataFeed.Tests
         // ── Sugerencias de usuarios ──
         private static IQueryable<User> Usuarios(Guid yo) => new List<User>
         {
-            new() { Id = yo, Username = "gonza", DisplayName = "Gonzalo L", Email = "g@x.com" },
-            new() { Id = Guid.NewGuid(), Username = "elenzi", DisplayName = "Eric Lenzi", Email = "e@x.com" },
-            new() { Id = Guid.NewGuid(), Username = "marta", DisplayName = "Marta Lenzi", Email = "m@x.com" },
-            new() { Id = Guid.NewGuid(), Username = "pablo", DisplayName = null, Email = "p@x.com" },
+            new() { Id = yo, Username = "iris_demo", DisplayName = "Iris Demo", Email = "iris@example.invalid" },
+            new() { Id = Guid.NewGuid(), Username = "nora_demo", DisplayName = "Nora Equipo Demo", Email = "nora@example.invalid" },
+            new() { Id = Guid.NewGuid(), Username = "olmo_demo", DisplayName = "Olmo Equipo Demo", Email = "olmo@example.invalid" },
+            new() { Id = Guid.NewGuid(), Username = "sol_demo", DisplayName = null, Email = "sol@example.invalid" },
         }.AsQueryable();
 
         [Fact]
@@ -39,12 +39,12 @@ namespace DataFeed.Tests
         {
             var yo = Guid.NewGuid();
             var users = Usuarios(yo);
-            Assert.Equal(new[] { "elenzi" }, UserSearch.Find(users, "elen", yo).Select(u => u.Username));
-            Assert.Equal("Eric Lenzi", UserSearch.Find(users, "elen", yo).Single().DisplayName);
+            Assert.Equal(new[] { "nora_demo" }, UserSearch.Find(users, "nora", yo).Select(u => u.Username));
+            Assert.Equal("Nora Equipo Demo", UserSearch.Find(users, "nora", yo).Single().DisplayName);
             // por nombre, contiene; el que empieza con el texto va primero; yo (gonza) no aparece
-            Assert.Equal(new[] { "elenzi", "marta" }, UserSearch.Find(users, "lenzi", yo).Select(u => u.Username));
-            Assert.Empty(UserSearch.Find(users, "gonz", yo));
-            Assert.Equal(new[] { "pablo" }, UserSearch.Find(users, UserSearch.Normalize("  PAB ")!, yo).Select(u => u.Username));
+            Assert.Equal(new[] { "nora_demo", "olmo_demo" }, UserSearch.Find(users, "equipo", yo).Select(u => u.Username));
+            Assert.Empty(UserSearch.Find(users, "iris", yo));
+            Assert.Equal(new[] { "sol_demo" }, UserSearch.Find(users, UserSearch.Normalize("  sol ")!, yo).Select(u => u.Username));
         }
 
         [Fact]
@@ -64,14 +64,14 @@ namespace DataFeed.Tests
         {
             var yo = Guid.NewGuid();
             var users = Usuarios(yo);
-            var r = UserSearch.Find(users, UserSearch.Normalize(" E@X.com ")!, yo);
-            Assert.Equal(new[] { "elenzi" }, r.Select(u => u.Username));
-            Assert.Equal("Eric Lenzi", r.Single().DisplayName);
+            var r = UserSearch.Find(users, UserSearch.Normalize(" NORA@EXAMPLE.INVALID ")!, yo);
+            Assert.Equal(new[] { "nora_demo" }, r.Select(u => u.Username));
+            Assert.Equal("Nora Equipo Demo", r.Single().DisplayName);
             // un mail parcial no matchea (ni por mail ni por usuario/nombre)
-            Assert.Empty(UserSearch.Find(users, "e@x", yo));
-            Assert.Empty(UserSearch.Find(users, "@x.com", yo));
+            Assert.Empty(UserSearch.Find(users, "nora@", yo));
+            Assert.Empty(UserSearch.Find(users, "ora@example.invalid", yo));
             // el propio mail no se devuelve
-            Assert.Empty(UserSearch.Find(users, "g@x.com", yo));
+            Assert.Empty(UserSearch.Find(users, "iris@example.invalid", yo));
         }
 
         [Fact]

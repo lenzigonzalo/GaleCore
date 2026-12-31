@@ -4,7 +4,7 @@ import pytest
 
 from galecore_ai.adapters import cli
 
-PROD = "https://vps-6285555-x.dattaweb.com"
+PROD = "https://api.example.test"
 
 
 @pytest.fixture(autouse=True)
@@ -31,4 +31,4 @@ def test_other_host_is_blocked(monkeypatch, capsys, allowed):
         monkeypatch.setenv("GALECORE_ALLOWED_BASE_URL", allowed)
     with pytest.raises(SystemExit):
         cli._build_dispatcher()
-    assert "but host is 'vps-6285555-x.dattaweb.com'" in capsys.readouterr().out
+    assert "but host is 'api.example.test'" in capsys.readouterr().out

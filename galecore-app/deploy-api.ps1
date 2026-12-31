@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     Publica DataFeed.Api en el VPS Linux: publish, empaquetado, transferencia y reinicio.
@@ -18,36 +18,42 @@
     * Sacar web.config (es de IIS, inerte en Linux) y appsettings.Development.json.
     * El tarball va a $env:TEMP y no al repo, para no dejar un artefacto de build sin trackear.
 
+    Copia deploy-api.example.json a deploy-api.local.json y completa los datos de conexión.
+    Los parámetros explícitos tienen prioridad sobre el archivo local.
+
+.PARAMETER Server
+    Destino SSH con formato usuario@host.
+
+.PARAMETER Port
+    Puerto SSH del destino.
+
+.PARAMETER HealthUrl
+    URL del endpoint que devuelve 200 o 405 si la API está disponible.
+
 .PARAMETER SkipPublish
     Usa lo que ya haya en .\publish en vez de volver a compilar. Sirve cuando publicaste desde
     Visual Studio con FolderProfile, que escribe en esa misma carpeta.
 
 .EXAMPLE
     .\deploy-api.ps1
-    Despliegue completo desde cero.
+    Despliega con los valores de deploy-api.local.json.
 
 .EXAMPLE
     .\deploy-api.ps1 -SkipPublish
     Despues de darle "Publicar" en Visual Studio.
 
-.PARAMETER Port
-    Puerto SSH del VPS (DonWeb usa el 5061).
-
 .NOTES
     Los pasos remotos (parar, extraer, arrancar) viven en deploy/remote-deploy.sh, instalado en el
-    VPS como /usr/local/bin/galecore-deploy; es el mismo que usa el workflow de deploy al mergear a
+    VPS. El workflow usa el mismo ejecutable al mergear a
     main (WS-0081). Con la regla de sudoers NOPASSWD de ese comando no pide contrasena; sin ella,
     ssh -t deja que sudo la pregunte. Este script queda como respaldo manual.
 #>
 [CmdletBinding()]
 param(
-    [string] $Server     = 'galecore-deploy@149.50.154.221',
-    [int]    $Port       = 5061,
-    [string] $RemoteApp  = '/srv/galecore/app',
-    [string] $Service    = 'galecore-datafeed',
-    # Swagger solo existe en Development (WS-0048). El login es anonimo y solo acepta POST: un GET
-    # devuelve 405 desde la app; si Kestrel esta caido, Nginx contesta 502.
-    [string] $HealthUrl  = 'https://vps-6285555-x.dattaweb.com/App/GaleCore/Auth/Login',
+    [string] $Server,
+    [string] $Port,
+    [string] $RemoteApp = '/srv/galecore/app',
+    [string] $HealthUrl,
     [switch] $SkipPublish,
     [switch] $AllowNonMain
 )
@@ -61,6 +67,45 @@ $remoteTar  = '~/galecore-publish.tar.gz'
 
 function Step { param([string] $Text) Write-Host "`n==> $Text" -ForegroundColor Cyan }
 function Fail { param([string] $Text) Write-Host "`nFALLO: $Text" -ForegroundColor Red; exit 1 }
+
+# Validar la configuración antes de compilar o preparar el paquete.
+$configPath = Join-Path $PSScriptRoot 'deploy-api.local.json'
+$required = @('Server', 'Port', 'HealthUrl')
+if (Test-Path -LiteralPath $configPath) {
+    $missingParameters = $required | Where-Object { -not $PSBoundParameters.ContainsKey($_) }
+    if ($missingParameters) {
+        try {
+            $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+            foreach ($name in $missingParameters) {
+                $value = $config.$name
+                if ($value -is [string] -or $value -is [int] -or $value -is [long]) {
+                    Set-Variable -Name $name -Value ([string] $value)
+                }
+            }
+        } catch {
+            Fail 'No se pudo leer deploy-api.local.json. Revisá el formato del archivo.'
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($Server) -or [string]::IsNullOrWhiteSpace($Port) -or
+    [string]::IsNullOrWhiteSpace($HealthUrl)) {
+    Fail 'Configurá Server, Port y HealthUrl por parámetros o en deploy-api.local.json.'
+}
+if ($Server -notmatch '\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*@(?:[a-zA-Z0-9][a-zA-Z0-9.-]*|\[[a-fA-F0-9:]+\])\z') {
+    Fail 'Server debe tener formato usuario@host.'
+}
+$sshPort = 0
+if (-not [int]::TryParse($Port, [ref] $sshPort) -or $sshPort -lt 1 -or $sshPort -gt 65535) {
+    Fail 'Port debe ser un puerto SSH válido.'
+}
+$healthUri = $null
+if (-not [uri]::TryCreate($HealthUrl, [UriKind]::Absolute, [ref] $healthUri) -or
+    $healthUri.Scheme -notin @('http', 'https')) {
+    Fail 'HealthUrl debe ser una URL HTTP o HTTPS absoluta.'
+}
+if ($RemoteApp -notmatch '\A/[-a-zA-Z0-9._ /]+\z') {
+    Fail 'RemoteApp debe ser una ruta absoluta válida.'
+}
 
 # ── 0. Solo se despliega main ─────────────────────────────────────────────────
 # main es produccion (D-0016): lo que corre en el VPS tiene que ser un commit de main, sin cambios
@@ -113,16 +158,28 @@ Write-Host '    Files incluidos:'
 (tar -tzf $tarball) | Where-Object { $_ -like '*Files/*json' } | ForEach-Object { Write-Host "      $_" }
 
 # ── 4. Transferir ─────────────────────────────────────────────────────────────
-Step "Subiendo a $Server"
-scp -P $Port $tarball "${Server}:$remoteTar"
-if ($LASTEXITCODE -ne 0) { Fail 'scp devolvio error. Revisa la clave SSH y el firewall del panel.' }
+Step 'Transfiriendo el paquete de despliegue'
+& {
+    $ErrorActionPreference = 'Continue'
+    scp -P $sshPort $tarball "${Server}:$remoteTar" *> $null
+}
+if ($LASTEXITCODE -ne 0) { Fail 'Falló la transferencia del paquete. Revisá el acceso SSH.' }
 
 # ── 5. Reemplazar y reiniciar ─────────────────────────────────────────────────
 # El script remoto para el servicio, extrae, arranca y muestra el estado. -t abre TTY por si sudo
 # todavia pide contrasena (sin la regla de sudoers NOPASSWD).
-Step 'Parando el servicio, extrayendo y volviendo a arrancar (galecore-deploy)'
-ssh -t -p $Port $Server "sudo /usr/local/bin/galecore-deploy"
-if ($LASTEXITCODE -ne 0) { Fail 'El comando remoto devolvio error. La API puede haber quedado abajo.' }
+Step 'Parando el servicio, extrayendo y volviendo a arrancar'
+& {
+    $ErrorActionPreference = 'Continue'
+    # Una nueva línea permite mostrar el prompt mientras se espera la contraseña.
+    $deployCommand = "sudo -p 'Contrasena para desplegar:`n' /usr/local/bin/galecore-deploy >/dev/null 2>&1"
+    ssh -t -p $sshPort $Server $deployCommand 2>$null | ForEach-Object {
+        if ($_.Trim() -eq 'Contrasena para desplegar:') {
+            Write-Host 'Contrasena para desplegar:'
+        }
+    }
+}
+if ($LASTEXITCODE -ne 0) { Fail 'Falló el comando remoto de despliegue. Revisá el estado del servicio.' }
 
 # ── 6. Verificar ──────────────────────────────────────────────────────────────
 Step 'Verificando que responda'
@@ -130,7 +187,7 @@ $ok = $false
 for ($i = 1; $i -le 8; $i++) {
     $code = $null
     try {
-        $code = [int](Invoke-WebRequest -Uri $HealthUrl -UseBasicParsing -TimeoutSec 10).StatusCode
+        $code = [int](Invoke-WebRequest -Uri $healthUri -UseBasicParsing -TimeoutSec 10 -Verbose:$false -Debug:$false).StatusCode
     } catch {
         if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
     }
@@ -139,12 +196,20 @@ for ($i = 1; $i -le 8; $i++) {
     Start-Sleep -Seconds 5
 }
 if (-not $ok) {
-    Write-Host "`nLa app no respondio despues de 8 intentos. Mira los logs:" -ForegroundColor Yellow
-    Write-Host "  ssh -p $Port $Server 'sudo journalctl -u $Service -n 60 --no-pager'"
-    exit 1
+    Fail 'La app no respondió después de 8 intentos. Revisá el estado del servicio en el servidor de despliegue.'
 }
 
 Step 'Estado de runtime en el servidor (las fechas tienen que ser ANTERIORES a este deploy)'
-ssh -p $Port $Server "ls -l $RemoteApp/Files/Gex/gex_switch_state.json $RemoteApp/Files/skew25_history.json"
+$runtimeDates = & {
+    $ErrorActionPreference = 'Continue'
+    ssh -p $sshPort $Server "stat -c '%y' -- '$RemoteApp/Files/Gex/gex_switch_state.json' '$RemoteApp/Files/skew25_history.json'" 2>$null
+}
+if ($LASTEXITCODE -eq 0 -and $runtimeDates.Count -eq 2 -and
+    ($runtimeDates -notmatch '\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{9} [+-]\d{4}\z').Count -eq 0) {
+    Write-Host "    gex_switch_state.json: $($runtimeDates[0])"
+    Write-Host "    skew25_history.json: $($runtimeDates[1])"
+} else {
+    Write-Warning 'No se pudieron comprobar las fechas de los archivos de estado.'
+}
 
-Write-Host "`nDeploy OK. La app responde en $HealthUrl." -ForegroundColor Green
+Write-Host "`nDeploy OK. La app responde." -ForegroundColor Green
