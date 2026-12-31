@@ -30,7 +30,7 @@ public class UsernamesTests
     [InlineData("ab", false)]                                   // corto
     [InlineData("", false)]
     [InlineData("Eric", false)]                                 // mayúscula: dos usuarios que se ven iguales
-    [InlineData("eric lenzi", false)]                           // espacio
+    [InlineData("persona demo", false)]                           // espacio
     [InlineData("eric@galecore", false)]                        // no es un mail
     [InlineData("ericñ", false)]                                // fuera del ASCII
     public void El_charset_de_csharp_y_el_de_la_base_dicen_lo_mismo(string candidate, bool esperado)
@@ -58,12 +58,12 @@ public class UsernamesTests
 
     /// <summary>
     /// Normalize NO arregla los caracteres inválidos a propósito: si los reemplazara, el admin
-    /// escribiría "eric lenzi" y se guardaría otra cosa sin que nadie se lo diga.
+    /// escribiría "persona demo" y se guardaría otra cosa sin que nadie se lo diga.
     /// </summary>
     [Fact]
     public void Normalize_no_disimula_un_caracter_invalido()
     {
-        Assert.False(Usernames.IsValid(Usernames.Normalize("Eric Lenzi")));
+        Assert.False(Usernames.IsValid(Usernames.Normalize("Persona Demo")));
     }
 
     /// <summary>

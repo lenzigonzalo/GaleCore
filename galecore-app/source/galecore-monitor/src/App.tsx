@@ -237,7 +237,6 @@ function App() {
 
   const handleLogout = async () => {
     await signOut();
-    sessionStorage.removeItem('galecore:apiKey');
     // Que no quede NADA del que se va: los stores son de módulo y el logout solo desmonta el
     // tablero. Sin esto, el próximo en entrar hereda sus permisos, su número de cuenta y sus
     // posiciones hasta que cada fetch los pise — y los que fallen no los pisan nunca.

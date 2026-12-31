@@ -4,10 +4,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { after, test } = require("node:test");
-const { check, resolveSupabaseUrl } = require("./check-supabase-target");
+const { check: checkSupabaseTarget, PRODUCTION_PROJECT_REF, resolveSupabaseUrl } = require("./check-supabase-target");
 
-const PROD = "https://vsbnukptdvsyhujgtook.supabase.co";
-const DEV = "https://ecymbgpimqbtcvqyjtaq.supabase.co";
+const productionProjectRef = "production-fixture";
+const PROD = `https://${productionProjectRef}.example.invalid`;
+const DEV = "https://development-fixture.example.invalid";
+
+const check = (dir, env) => checkSupabaseTarget(dir, env, productionProjectRef);
 
 function monitorDir(files) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "monitor-"));
@@ -64,4 +67,9 @@ test("no toca el process.env real", () => {
   const dir = monitorDir({ ".env.production": `REACT_APP_SUPABASE_URL=${PROD}\nOTRA=x\n` });
   check(dir, {});
   assert.strictEqual(process.env.OTRA, undefined);
+});
+
+test("el proyecto configurado sigue bloqueado con la politica predeterminada", () => {
+  const url = `https://${PRODUCTION_PROJECT_REF}.example.invalid`;
+  assert.match(checkSupabaseTarget(monitorDir({}), { REACT_APP_SUPABASE_URL: url }), /Build cortado/);
 });

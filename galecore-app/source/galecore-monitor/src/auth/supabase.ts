@@ -21,8 +21,14 @@ const PRODUCTION_HOSTS = ['galecore.vercel.app', 'galecore-monitor.vercel.app', 
  * cualquier otro lado (localhost, la red local, un túnel), lo haya armado quien lo haya armado (el
  * prebuild sólo cubre `npm run build`), queda sin configurar.
  */
-export function blocksProductionOutsideVercel(supabaseUrl: string, hostname: string): boolean {
-  return supabaseUrl.includes(PRODUCTION_PROJECT_REF) && !PRODUCTION_HOSTS.includes(hostname.toLowerCase());
+export const productionPolicy = { projectRef: PRODUCTION_PROJECT_REF, hosts: PRODUCTION_HOSTS };
+
+export function blocksProductionOutsideVercel(
+  supabaseUrl: string,
+  hostname: string,
+  policy = productionPolicy,
+): boolean {
+  return supabaseUrl.includes(policy.projectRef) && !policy.hosts.includes(hostname.toLowerCase());
 }
 
 const configuredUrl = process.env.REACT_APP_SUPABASE_URL || '';

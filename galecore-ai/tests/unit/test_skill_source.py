@@ -67,11 +67,11 @@ def test_without_a_version_in_the_frontmatter_the_piece_version_is_used(entry):
 
 
 def test_own_comes_first_then_the_shared_of_others(entry):
-    other = piece(SKILL.replace("Hace", "x").replace("1. Leer el pack.", "1. De otro."), owner="gonza", isOwn=False)
+    other = piece(SKILL.replace("Hace", "x").replace("1. Leer el pack.", "1. De otro."), owner="socio-prueba", isOwn=False)
     assert "De otro" in load_skill(entry, Space(shared=[other])).system_prompt
     mine = piece()
     assert "De otro" not in load_skill(entry, Space(items=[mine], shared=[other])).system_prompt
-    assert load_skill_source(entry, Space(shared=[other])).author == "gonza"
+    assert load_skill_source(entry, Space(shared=[other])).author == "socio-prueba"
 
 
 def test_a_missing_piece_or_a_silent_space_is_a_clear_error_without_fallback(entry):

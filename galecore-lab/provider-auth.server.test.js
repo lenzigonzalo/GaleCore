@@ -3,15 +3,16 @@ test('HTTP and PTY enforce local origin and fixed authentication commands; simul
  const launches=[];let killed=0;
  const fakePty={spawn:(binary,args,options)=>{launches.push({binary,args,cwd:options.cwd});return{pid:1,onData:()=>{},onExit:()=>{},write:()=>{},resize:()=>{},kill:()=>{killed++;}};}};
  const fakeAuth={...auth,providerBinary:id=>'/fixed/'+id,authStatus:async id=>({id,status:'signed-out'})};
- const sandbox={require:id=>id==='@lydell/node-pty'?fakePty:id==='./provider-auth'?fakeAuth:require(id),__dirname:__dirname,process:{...process,env:{...process.env,GALECORE_TERMINAL_PORT:'18770'}},console:{log:()=>{}},URL};
+ const hostedOrigin='https://monitor.example.test';
+ const sandbox={require:id=>id==='@lydell/node-pty'?fakePty:id==='./provider-auth'?fakeAuth:require(id),__dirname:__dirname,process:{...process,env:{GALECORE_TERMINAL_ORIGINS:hostedOrigin+',http://localhost:3039',GALECORE_TERMINAL_PORT:'18770'}},console:{log:()=>{}},URL};
  const code=fs.readFileSync(path.join(__dirname,'server.js'),'utf8').replace(/server\.listen\(PORT,[\s\S]*$/,'server.listen(0, "127.0.0.1"); globalThis.server=server;');
  vm.runInNewContext(code,sandbox);await once(sandbox.server,'listening');const port=sandbox.server.address().port;
  const get=(origin,host='127.0.0.1:18770')=>new Promise((resolve,reject)=>{const req=http.get({hostname:'127.0.0.1',port,path:'/auth/status',headers:{Host:host,...(origin?{Origin:origin}:{})}},res=>{let body='';res.on('data',b=>body+=b);res.on('end',()=>resolve({status:res.statusCode,body}));});req.on('error',reject);});
  const sockets=[];
  try{
   assert.equal((await get()).status,403);assert.equal((await get('https://other.invalid')).status,403);assert.equal((await get('http://localhost:3039','remote.invalid')).status,403);
-  assert.equal((await get('https://galecore.vercel.app')).status,200);
-  const pna=await new Promise((resolve,reject)=>{const req=http.request({method:'OPTIONS',hostname:'127.0.0.1',port,path:'/auth/status',headers:{Host:'127.0.0.1:18770',Origin:'https://galecore.vercel.app','Access-Control-Request-Private-Network':'true'}},res=>{res.resume();res.on('end',()=>resolve(res));});req.on('error',reject);req.end();});
+  assert.equal((await get(hostedOrigin)).status,200);
+  const pna=await new Promise((resolve,reject)=>{const req=http.request({method:'OPTIONS',hostname:'127.0.0.1',port,path:'/auth/status',headers:{Host:'127.0.0.1:18770',Origin:hostedOrigin,'Access-Control-Request-Private-Network':'true'}},res=>{res.resume();res.on('end',()=>resolve(res));});req.on('error',reject);req.end();});
   assert.equal(pna.statusCode,204);assert.equal(pna.headers['access-control-allow-private-network'],'true');
   const status=await get('http://localhost:3039');assert.equal(status.status,200);assert.deepEqual(JSON.parse(status.body),{providers:[{id:'claude',status:'signed-out'},{id:'codex',status:'signed-out'}]});
   const connect=params=>{const socket=new WebSocket(`ws://127.0.0.1:${port}/pty?${params}`,{headers:{Host:'127.0.0.1:18770',Origin:'http://localhost:3039'}});sockets.push(socket);return socket;};
