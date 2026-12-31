@@ -38,6 +38,7 @@
   -->
   <ItemGroup>
     <Compile Include="..\DataFeed.Api\Controllers\Dtos\ApiErrorResponse.cs" Link="Contracts\ApiErrorResponse.cs" />
+    <Compile Include="..\DataFeed.Api\Infrastructure\LabUpstreamResolver.cs" Link="Infrastructure\LabUpstreamResolver.cs" />
   </ItemGroup>
 
 </Project>

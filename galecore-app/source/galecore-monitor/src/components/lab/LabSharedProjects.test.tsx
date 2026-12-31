@@ -5,7 +5,7 @@ import { LabSharedProjects } from './LabSharedProjects';
 
 jest.mock('../../api/lab', () => ({ labRequest: jest.fn() }));
 const request = labRequest as jest.Mock;
-const available = { id: 'id-eric', name: 'Bancos ARG 2027', owner: 'elenzi', mine: false, member: true, access: 'restricted', local: null, subscribed: false };
+const available = { id: 'id-eric', name: 'Bancos ARG 2027', owner: 'nora-fixture', mine: false, member: true, access: 'restricted', local: null, subscribed: false };
 const catalog = (...projects: object[]) => ({ user: 'demo', api: 'http://localhost:7001', projects: projects.length ? projects : [available] });
 const added = (extra: object = {}) => ({ ...available, local: 'bancos', subscribed: true, syncState: 'ok', ...extra });
 const changed = jest.fn(async () => {});
@@ -16,7 +16,7 @@ test('separa «Mis proyectos» y «Compartidos conmigo» y ofrece «Agregar a mi
   request.mockResolvedValue(catalog(available, { ...available, id: 'mio', name: 'Mi estrategia', owner: 'demo', mine: true }));
   render(<LabSharedProjects onClose={() => {}} onChanged={changed} onOpen={open}/>);
   expect(await screen.findByText('Bancos ARG 2027')).toBeInTheDocument();
-  expect(screen.getByText('Dueño: elenzi')).toBeInTheDocument();
+  expect(screen.getByText('Dueño: nora-fixture')).toBeInTheDocument();
   const others = screen.getByRole('list', { name: 'Compartidos conmigo' });
   const mine = screen.getByRole('list', { name: 'Mis proyectos' });
   expect(others).toHaveTextContent('Bancos ARG 2027');
@@ -78,7 +78,7 @@ test('según la acción del error: «Compartir acá» o «Quitar de mi Lab»', a
 
 test('un conflicto dice en qué archivo y «Ver» abre la copia', async () => {
   const view = jest.fn();
-  request.mockResolvedValue(catalog(added({ syncState: 'conflict', notice: 'Conflicto en README.md', syncNotice: { at: 'x', conflicts: [{ path: 'README.md', with: 'elenzi', copy: 'README (conflicto).md', kind: 'editado-en-ambos' }] } })));
+  request.mockResolvedValue(catalog(added({ syncState: 'conflict', notice: 'Conflicto en README.md', syncNotice: { at: 'x', conflicts: [{ path: 'README.md', with: 'nora-fixture', copy: 'README (conflicto).md', kind: 'editado-en-ambos' }] } })));
   render(<LabSharedProjects onClose={() => {}} onChanged={changed} onOpen={open} onView={view}/>);
   expect(await screen.findByText('Conflicto en README.md')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Ver' }));
@@ -114,7 +114,7 @@ test('la ventana del + busca en locales y compartidos, y crea sin salir', async 
   render(<LabSharedProjects onClose={() => {}} onChanged={changed} onOpen={open} localProjects={[{ id: 'local', label: 'Mi investigación', relative: 'workspaces/local', strategies: [] }]}/>);
   await screen.findByText('Bancos ARG 2027');
   expect(screen.getByRole('list', { name: 'Mis proyectos' })).toHaveTextContent('Mi investigación');
-  fireEvent.change(screen.getByRole('textbox', { name: 'Buscar proyectos por nombre o dueño' }), { target: { value: 'elenzi' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Buscar proyectos por nombre o dueño' }), { target: { value: 'nora-fixture' } });
   expect(screen.queryByText('Mi investigación')).not.toBeInTheDocument();
   expect(screen.getByText('Bancos ARG 2027')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Crear nuevo' }));

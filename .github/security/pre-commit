@@ -1,0 +1,8 @@
+#!/bin/sh
+# Invocar desde el pre-commit existente sin reemplazar otros controles.
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+if command -v python >/dev/null 2>&1; then
+    exec python .github/security/scan.py --staged
+fi
+exec python3 .github/security/scan.py --staged

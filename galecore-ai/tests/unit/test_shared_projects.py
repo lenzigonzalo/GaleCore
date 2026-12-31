@@ -25,7 +25,7 @@ class FakeGaleCore:
         self.projects: dict[str, dict] = {}
         self.changes: dict[str, list[dict]] = {}
         self.seq = count(1)
-        self.users = {"demo", "gonza"}
+        self.users = {"demo", "socio-prueba"}
 
     def client(self, user: str) -> SpaceClient:
         c = SpaceClient("http://galecore.test", "k", transport=httpx.MockTransport(lambda r: self.handle(r)))
@@ -125,7 +125,7 @@ def world(tmp_path):
     for kb in (a, b):
         (kb / "workspaces").mkdir(parents=True)
         (kb / "strategies").mkdir()
-    return fake, a, b, fake.client("demo"), fake.client("gonza")
+    return fake, a, b, fake.client("demo"), fake.client("socio-prueba")
 
 
 def write(base, rel, text):
@@ -145,8 +145,8 @@ def test_share_uploads_every_file_and_adds_the_member(world):
     write(a, "workspaces/idea/.scratch/tmp.json", "no")
     write(a, "workspaces/idea/.git/HEAD", "no")
     (a / "workspaces/idea/foto.bin").write_bytes(b"\x89PNG\x00\xff")
-    out = sp.share(ca, a, "idea", "gonza")
-    assert out["status"] == "SHARED" and [m["username"] for m in out["members"]] == ["demo", "gonza"]
+    out = sp.share(ca, a, "idea", "socio-prueba")
+    assert out["status"] == "SHARED" and [m["username"] for m in out["members"]] == ["demo", "socio-prueba"]
     assert out["sync"]["pushed"] == 3 and out["sync"]["conflicts"] == []
     assert sorted(c["path"] for c in fake.changes["p1"]) == ["README.md", "foto.bin", "memory/tema.md"]
     assert next(c for c in fake.changes["p1"] if c["path"] == "foto.bin")["encoding"] == "base64"
@@ -168,14 +168,14 @@ def test_a_failed_first_share_leaves_nothing_behind(world):
     with pytest.raises(sp.SharedProjectError):
         sp.share(ca, a, "spy_ic", "nadie")
     assert fake.projects == {} and not (a / "strategies/spy_ic/.sync.json").exists()
-    sp.share(ca, a, "spy_ic", "gonza")    # and the retry with a valid user works from scratch
-    assert [m["username"] for m in fake.projects["p1"]["members"]] == ["demo", "gonza"]
+    sp.share(ca, a, "spy_ic", "socio-prueba")    # and the retry with a valid user works from scratch
+    assert [m["username"] for m in fake.projects["p1"]["members"]] == ["demo", "socio-prueba"]
 
 
 def test_a_failed_share_of_an_already_shared_project_keeps_it(world):
     fake, a, _, ca, _ = world
     write(a, "workspaces/idea/README.md", "x")
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     with pytest.raises(sp.SharedProjectError):
         sp.share(ca, a, "idea", "nadie")
     assert "p1" in fake.projects and (a / "workspaces/idea/.sync.json").exists()
@@ -185,7 +185,7 @@ def test_discovery_does_not_download_until_explicit_subscription(world):
     _fake, a, b, ca, cb = world
     write(a, "strategies/spy_ic/README.md", "estrategia")
     write(a, "strategies/spy_ic/workspace.json", json.dumps({"id": "spy_ic", "label": "SPY IC", "type": "strategy"}))
-    sp.share(ca, a, "spy_ic", "gonza")
+    sp.share(ca, a, "spy_ic", "socio-prueba")
     assert sp.list_shared(cb, b)["projects"][0]["local"] is None
     assert sp.sync_all(cb, b)["projects"] == {}
     assert not (b / "strategies/spy_ic").exists()
@@ -199,7 +199,7 @@ def test_discovery_does_not_download_until_explicit_subscription(world):
 def test_subscription_keeps_local_metadata_out_of_remote_files(world):
     _, a, b, ca, cb = world
     write(a, "workspaces/idea/README.md", "x")
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     sp.subscribe(cb, b, "p1")
     sp.sync_all(cb, b)
     state = sp.load_state(b / "workspaces/idea")
@@ -210,7 +210,7 @@ def test_subscription_keeps_local_metadata_out_of_remote_files(world):
 def test_sync_all_does_not_touch_a_local_folder_with_the_same_name(world):
     _, a, b, ca, cb = world
     write(a, "workspaces/idea/README.md", "de A")
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     write(b, "workspaces/idea/README.md", "mío")
     out = sp.subscribe(cb, b, "p1")
     assert out["project"].startswith("idea_")
@@ -224,7 +224,7 @@ def shared_pair(world, files=None):
     meta = json.dumps({"id": "idea", "label": "Idea", "type": "analysis"})
     for rel, text in (files or {"README.md": "uno", "memory/n.md": "nota", "workspace.json": meta}).items():
         write(a, "workspaces/idea/" + rel, text)
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     sp.subscribe(cb, b, "p1")
     sp.sync_all(cb, b)
     return fake, a / "workspaces/idea", b / "workspaces/idea", ca, cb
@@ -255,24 +255,24 @@ def test_both_edited_keeps_two_versions_and_both_sides_converge(world):
     _fake, da, db, ca, cb = shared_pair(world)
     (da / "README.md").write_text("de demo", encoding="utf-8")
     sp.sync_project(ca, da)
-    (db / "README.md").write_text("de gonza", encoding="utf-8")
-    out = sp.sync_project(cb, db)                 # pulls demo's edit while gonza had edited too
+    (db / "README.md").write_text("de socio-prueba", encoding="utf-8")
+    out = sp.sync_project(cb, db)                 # pulls demo's edit while socio-prueba had edited too
     assert [c["path"] for c in out["conflicts"]] == ["README.md"] and out["conflicts"][0]["with"] == "demo"
     assert out["conflicts"][0]["copy"].startswith("README (conflicto demo ") and out["conflicts"][0]["copy"].endswith(").md")
     copy = out["conflicts"][0]["copy"]
     assert (db / "README.md").read_text(encoding="utf-8") == "de demo"       # the remote one takes the path
-    assert (db / copy).read_text(encoding="utf-8") == "de gonza"             # the local one is kept beside it
+    assert (db / copy).read_text(encoding="utf-8") == "de socio-prueba"             # the local one is kept beside it
     assert out["pushed"] == 1                                                 # and the copy goes up as a new file
     sp.sync_project(ca, da)
-    assert (da / copy).read_text(encoding="utf-8") == "de gonza" and (da / "README.md").read_text(encoding="utf-8") == "de demo"
+    assert (da / copy).read_text(encoding="utf-8") == "de socio-prueba" and (da / "README.md").read_text(encoding="utf-8") == "de demo"
 
 
 def test_a_push_that_loses_the_race_gets_a_409_and_is_resolved(world):
     fake, da, db, ca, cb = shared_pair(world)
     (da / "README.md").write_text("de demo", encoding="utf-8")
-    (db / "README.md").write_text("de gonza", encoding="utf-8")
+    (db / "README.md").write_text("de socio-prueba", encoding="utf-8")
     sp.sync_project(ca, da)                       # demo goes first
-    # gonza's pull happens to see nothing new yet (cursor ahead of the change): force the 409 path on the push
+    # socio-prueba's pull happens to see nothing new yet (cursor ahead of the change): force the 409 path on the push
     state = json.loads((db / ".sync.json").read_text())
     state["lastSeq"] = max(c["seq"] for c in fake.changes["p1"])
     (db / ".sync.json").write_text(json.dumps(state))
@@ -367,17 +367,17 @@ def test_sync_of_an_unshared_project_is_refused_and_leaves_it_alone(world):
 def test_unshare_removes_the_member_and_list_shows_it(world):
     _, a, _, ca, _ = world
     write(a, "workspaces/idea/README.md", "x")
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     listing = sp.list_shared(ca, a)
     assert listing["projects"][0]["mine"] is True and listing["projects"][0]["local"] == "idea"
-    out = sp.unshare(ca, a, "idea", "gonza")
+    out = sp.unshare(ca, a, "idea", "socio-prueba")
     assert [m["username"] for m in out["members"]] == ["demo"]
 
 
 def test_sync_after_being_unshared_says_so_and_keeps_the_local_copy(world):
     _fake, a, b, ca, cb = world
     _, _pa, pb, ca, cb = shared_pair(world)
-    sp.unshare(ca, a, "idea", "gonza")
+    sp.unshare(ca, a, "idea", "socio-prueba")
     write(b, "workspaces/idea/README.md", "mi cambio")
     with pytest.raises(sp.SharedProjectError, match="ya no tenés acceso"):
         sp.sync_project(cb, pb)
@@ -388,8 +388,8 @@ def test_sync_after_being_unshared_says_so_and_keeps_the_local_copy(world):
 
 def test_users_search_suggests_other_users_and_never_the_caller(world):
     fake, _, _, ca, _ = world
-    fake.users |= {"elenzi", "elena"}
-    assert [u["username"] for u in ca.users_search("elen")] == ["elena", "elenzi"]
+    fake.users |= {"ejemplo-b", "ejemplo-a"}
+    assert [u["username"] for u in ca.users_search("ejem")] == ["ejemplo-a", "ejemplo-b"]
     assert ca.users_search("demo") == []
 
 
@@ -398,12 +398,12 @@ def test_cli_users_search_prints_json_and_skips_short_queries(world, monkeypatch
 
     from galecore_ai.adapters import cli
     fake, _, _, ca, _ = world
-    fake.users.add("elenzi")
+    fake.users.add("ejemplo-b")
     monkeypatch.setattr("galecore_ai.adapters.galecore_space.SpaceClient", lambda: ca)
     with pytest.raises(SystemExit) as done:
-        cli._cmd_users(SimpleNamespace(query=" elen "))
+        cli._cmd_users(SimpleNamespace(query=" ejem "))
     assert done.value.code == 0
-    assert json.loads(capsys.readouterr().out) == {"users": [{"username": "elenzi", "displayName": None}]}
+    assert json.loads(capsys.readouterr().out) == {"users": [{"username": "ejemplo-b", "displayName": None}]}
     with pytest.raises(SystemExit):
         cli._cmd_users(SimpleNamespace(query="e"))
     assert json.loads(capsys.readouterr().out) == {"users": []}
@@ -466,13 +466,13 @@ def test_other_user_or_api_is_not_shared_here_and_nothing_is_touched(world):
 def test_share_from_another_environment_starts_from_zero(world):
     _, a, _, ca, _ = world
     write(a, "workspaces/idea/README.md", "x")
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     old_id = sp.load_state(a / "workspaces/idea")["sharedProjectId"]
     state = sp.load_state(a / "workspaces/idea")
     state["context"] = {"user": "demo", "api": "http://dev.test"}      # shared from Dev
     sp.save_state(a / "workspaces/idea", state)
     assert sp.sync_project(ca, a / "workspaces/idea")["otherEnvironment"] is True
-    out = sp.share(ca, a, "idea", "gonza")
+    out = sp.share(ca, a, "idea", "socio-prueba")
     new = sp.load_state(a / "workspaces/idea")
     assert new["context"]["api"] == "http://galecore.test" and new["sharedProjectId"] == out["shared_project_id"] != old_id
     assert out["sync"]["pushed"] == 1
@@ -481,7 +481,7 @@ def test_share_from_another_environment_starts_from_zero(world):
 def test_a_failed_reshare_restores_the_old_state(world):
     _, a, _, ca, _ = world
     write(a, "workspaces/idea/README.md", "x")
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     state = sp.load_state(a / "workspaces/idea")
     state["context"] = {"user": "demo", "api": "http://dev.test"}
     sp.save_state(a / "workspaces/idea", state)
@@ -519,7 +519,7 @@ def test_subscribe_to_an_everyone_project_joins_first(world):
     write(a, "workspaces/idea/README.md", "hola")
     sp.set_access(ca, a, "idea", "everyone")
     assert sp.subscribe(cb, b, "p1")["project"] == "idea"
-    assert any(m["username"] == "gonza" for m in fake.projects["p1"]["members"])
+    assert any(m["username"] == "socio-prueba" for m in fake.projects["p1"]["members"])
     assert sp.sync_project(cb, b / "workspaces/idea")["pulled"] == 1
     assert sp.list_shared(cb, b)["projects"][0]["member"] is True
 
@@ -563,7 +563,7 @@ def test_os_lock_prevents_simultaneous_cli_writes(world):
 def test_revoked_copy_is_visible_and_can_be_paused_without_deleting_it(world):
     _, a, b, ca, cb = world
     _, _, db, _, _ = shared_pair(world)
-    sp.unshare(ca, a, "idea", "gonza")
+    sp.unshare(ca, a, "idea", "socio-prueba")
     row = sp.list_shared(cb, b)["projects"][0]
     assert row["removed"] and row["local"] == "idea"
     sp.subscribe(cb, b, "p1", enabled=False)
@@ -573,7 +573,7 @@ def test_revoked_copy_is_visible_and_can_be_paused_without_deleting_it(world):
 def test_local_ids_are_unique_across_workspaces_and_strategies(world):
     _, a, b, ca, cb = world
     write(a, "strategies/idea/README.md", "remoto")
-    sp.share(ca, a, "idea", "gonza")
+    sp.share(ca, a, "idea", "socio-prueba")
     write(b, "workspaces/idea/README.md", "local")
     row = sp.subscribe(cb, b, "p1")
     assert row["project"].startswith("idea_")
