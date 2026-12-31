@@ -586,7 +586,7 @@ def make_handler(bridge: Bridge, loop: asyncio.AbstractEventLoop, token: str):
                     return await within("submit", bridge.submit(json.loads(body)))
                 if self.command == "GET" and len(parts) == 2 and parts[0] == "orders": return await within("refresh", bridge.poll(parts[1]))
                 if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "cancel": return await within("cancel", bridge.cancel(parts[1]))
-                if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "resolve": 
+                if self.command == "POST" and len(parts) == 3 and parts[0] == "orders" and parts[2] == "resolve":
                     told = json.loads(body); return await within("resolve", bridge.resolve(parts[1], told if isinstance(told, dict) else None))
                 return None
             size = int(self.headers.get("Content-Length") or 0)

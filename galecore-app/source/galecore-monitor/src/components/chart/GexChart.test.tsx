@@ -10,7 +10,7 @@ jest.mock('./GexBarsPanel', () => ({ GexBarsPanel: () => null }));
 test('Precio encuadra velas y avisos; actualizar avisos conserva zoom manual y Reset lo restaura', async () => {
   const applyOptions = jest.fn();
   const scaleOptions = jest.fn();
-  const series = { applyOptions, setData: jest.fn(), update: jest.fn(), createPriceLine: jest.fn(), removePriceLine: jest.fn(), coordinateToPrice: () => 750, priceToCoordinate: () => 100 };
+  const series = { applyOptions, options: () => ({ lastValueVisible: true }), setData: jest.fn(), update: jest.fn(), createPriceLine: jest.fn(), removePriceLine: jest.fn(), coordinateToPrice: () => 750, priceToCoordinate: () => 100 };
   (createChart as jest.Mock).mockReturnValue({ addSeries: () => series, removeSeries: jest.fn(), remove: jest.fn(), applyOptions: jest.fn(), options: () => ({ width: 800 }),
     timeScale: () => ({ subscribeVisibleLogicalRangeChange: jest.fn(), fitContent: jest.fn(), height: () => 20, getVisibleLogicalRange: () => null, setVisibleLogicalRange: jest.fn() }),
     priceScale: () => ({ applyOptions: scaleOptions, width: () => 50 }),
