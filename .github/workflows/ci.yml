@@ -47,6 +47,8 @@ jobs:
       app: ${{ steps.partes.outputs.app }}
       ai: ${{ steps.partes.outputs.ai }}
       monitor: ${{ steps.partes.outputs.monitor }}
+      lab: ${{ steps.partes.outputs.lab }}
+      bridge: ${{ steps.partes.outputs.bridge }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -65,10 +67,12 @@ jobs:
             if grep -vE "$3" <<< "$files" | grep -qE "^\.github/|$2"; then echo "$1=true"; else echo "$1=false"; fi
           }
           {
-            parte app '^galecore-app/source/galecore-datafeed/' '\.md$'
+            parte app '^galecore-app/source/galecore-datafeed/|^galecore-app/source/galecore-ibkr-bridge/|^galecore-ai/' '\.md$'
             # los tests de galecore-ai leen los controladores de la API; sus .md son skills y contexto, salvo docs/
-            parte ai '^galecore-ai/|/Controllers/.*\.cs$' '^galecore-ai/docs/'
-            parte monitor '^galecore-app/source/galecore-monitor/' '\.md$'
+            parte ai '^galecore-ai/|/Controllers/.*\.cs$|^galecore-lab/' '^galecore-ai/docs/'
+            parte monitor '^galecore-app/source/galecore-monitor/|^galecore-app/source/galecore-datafeed/|^galecore-ai/|^galecore-lab/' '\.md$'
+            parte lab '^galecore-lab/|^galecore-ai/|^galecore-app/source/galecore-datafeed/' '\.md$'
+            parte bridge '^galecore-app/source/galecore-ibkr-bridge/|^galecore-app/source/galecore-datafeed/' '\.md$'
           } | tee -a "$GITHUB_OUTPUT"
 
   # Una parte salteada cuenta como aprobada para GitHub: por eso, si `cambios` falla, corren todas.
@@ -133,6 +137,57 @@ jobs:
       - run: npm ci
       - name: Tests de la guarda del build (BF-0035)
         run: node --test scripts/
+      - name: Tests React (sin permitir suites vacias)
+        run: CI=true npm test -- --watchAll=false --runInBand
       - run: npm run build
         env:
           CI: "true"
+
+  lab:
+    name: galecore-lab - tests
+    needs: cambios
+    if: ${{ !cancelled() && needs.cambios.outputs.lab != 'false' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: galecore-lab
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e "../galecore-ai[dev]"
+      - run: npm ci
+      - run: node --test
+
+  bridge:
+    name: IBKR bridge - tests + e2e simulado
+    needs: cambios
+    if: ${{ !cancelled() && needs.cambios.outputs.bridge != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Dependencias del bridge
+        run: pip install -r galecore-app/source/galecore-ibkr-bridge/requirements.txt pytest
+      - name: Bridge y HTTP (sin TWS)
+        working-directory: galecore-app/source/galecore-ibkr-bridge
+        run: pytest -q test_bridge.py test_http.py
+      - name: Compilar host aislado
+        working-directory: galecore-app/source/galecore-ibkr-bridge/e2e
+        run: dotnet build host/Host.csproj -c Release -m:1
+      - name: Ciclo completo contra IBKR simulado
+        working-directory: galecore-app/source/galecore-ibkr-bridge/e2e
+        run: python -m unittest test_e2e
