@@ -13,7 +13,7 @@ public class LabUpstreamResolverTests
     private static readonly int SecondPort = IPEndPoint.MaxPort - 8;
 
     [Fact]
-    public void ResolvesDistinctLoopbackOriginsByUserId()
+    public void ResolvesDistinctLoopbackAuthoritiesByUserId()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -72,10 +72,11 @@ public class LabUpstreamResolverTests
         var origin = LabUpstreamResolver.Resolve(configuration, userId);
 
         Assert.NotNull(origin);
-        var uri = new Uri(origin);
+        // Mismo contrato que deploy/nginx-galecore-lab.conf: nginx agrega http://.
+        var uri = new Uri("http://" + origin);
         Assert.Equal(Uri.UriSchemeHttp, uri.Scheme);
         Assert.Equal(IPAddress.Loopback.ToString(), uri.Host);
         Assert.Equal(port, uri.Port);
-        Assert.Equal($"{Uri.UriSchemeHttp}://{IPAddress.Loopback}:{port.ToString(CultureInfo.InvariantCulture)}", origin);
+        Assert.Equal($"{IPAddress.Loopback}:{port.ToString(CultureInfo.InvariantCulture)}", origin);
     }
 }
