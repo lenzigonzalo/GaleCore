@@ -17,6 +17,7 @@ internal static class LabUpstreamResolver
             return null;
         }
 
-        return $"{Uri.UriSchemeHttp}://{IPAddress.Loopback}:{port.ToString(CultureInfo.InvariantCulture)}";
+        // nginx agrega el esquema en `proxy_pass http://$lab_upstream`.
+        return $"{IPAddress.Loopback}:{port.ToString(CultureInfo.InvariantCulture)}";
     }
 }
