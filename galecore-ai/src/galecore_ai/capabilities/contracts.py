@@ -374,6 +374,7 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
             CapabilityParameter(name="tickers", type="string", required=False,
                                 description="comma separated, e.g. AAPL,SPY (up to 30); empty = general market news"),
             CapabilityParameter(name="days", type="integer", required=False, description="window back in days, 1 to 30; default 3"),
+            CapabilityParameter(name="day", type="string", required=False, description="yyyy-MM-dd: only that New York day (last 30 days); replaces days"),
             CapabilityParameter(name="limit", type="integer", required=False,
                                 description="most recent items returned, 1 to 200; default 50 (a big ticker has ~80 a day)"),
         ],
@@ -575,6 +576,223 @@ KNOWN_CAPABILITIES: list[CapabilityDefinition] = [
         "baseMonetaria, tasas, balanza, futurosDolar{referencia, contratos}, agro{referencia, contratos}}: each block "
         "[id, ok, error, source, asOf, notes, data]; series items [id, name, unit, last, date, changeAbs, changePct, "
         "series[fecha, valor]]",
+    ),
+    # WS-0157: el Lab lee lo que se decidió en Trade; la decisión vive una sola vez, allá.
+    CapabilityDefinition(
+        capability_id="account.trade_desk",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Where the user stands in GaleCore Trade (SPY, IBKR Paper; not real money): mandate capital, open risk and "
+        "position, what to do on return (continuity: conciliar, expuesto, borrador, esperando, cambio, cerrada, libre) and the "
+        "ideas still alive (theses). Read-only: decisions and orders are made by the user on the screen",
+        parameters=[],
+        returns="capital[mandate, equityUsd, realizedUsd, openPnlUsd, riskPct, freeUsd, positions, problems], "
+        "continuity[state, title, detail, changes, last, thesisId], theses[id, thesisId, kind, direction, reason, reviewIf, reviewOn]",
+    ),
+    CapabilityDefinition(
+        capability_id="account.trade_decisions",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Every decision the user recorded in GaleCore Trade about SPY (wait, discard, draft, review) with its "
+        "reason, what was seen and the ids; quote id and thesisId, never invent a reason. outcomes is what SPY did 1, 5 and 20 "
+        "sessions later, not the result of a trade. For 'why did I wait?' read this first",
+        parameters=[
+            CapabilityParameter(name="until", type="string", required=False, description="yyyy-MM-dd: only what was known up to that session"),
+        ],
+        returns="decisions[id, thesisId, version, at, session, kind, direction, reason, reviewIf, reviewOn, plan, alternatives, spot, "
+        "origin[project, chat, title]] (newest first), outcomes[decisionId, after1Pct, after5Pct, after20Pct], summary",
+    ),
+    CapabilityDefinition(
+        capability_id="account.paper_closed",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Closed Paper (simulated) operations of GaleCore Trade with the lesson the user wrote on each. Net "
+        "result and commissions apart. No live order, ticket or account; read-only",
+        parameters=[],
+        returns="que_es, cerradas[id, destino, simbolo, estructura, patas, abierta, cerrada, motivo_salida, resultado_usd, "
+        "comisiones, liquidacion, tesis, leccion]",
+    ),
+    CapabilityDefinition(
+        capability_id="account.pesos_plans",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="The user's saved plans for their pesos (Argentina, ARS): what they had, committed, reserve, surplus or "
+        "shortfall, where they decided to put it, why, when to review and what really happened. Saved from the Argentina project",
+        parameters=[],
+        returns="[id, at, input[availableArs, asOf, commitments, reserveArs, pending, nextIncomeOn, needBy, goal], result[surplusArs, "
+        "shortfallArs, ...], shares[destination, ars], reason, reviewOn, actual, reviewedAt, reviewNote] (newest first)",
+    ),
+    CapabilityDefinition(
+        capability_id="argentina.pesos_plan",
+        semantic_class=SemanticClass.COMPUTE,
+        description="'I got paid, what do I do with these pesos?': reconciles in ARS what is available, committed until the "
+        "next income, the extra reserve and the surplus or shortfall (amount and date), and compares local alternatives with "
+        "term, published rate, date and source. Computed by GaleCore; saves nothing and moves no money. Ask the user for "
+        "available, commitments and next income before calling it; never invent an amount. Does not involve SPY or Paper",
+        parameters=[
+            CapabilityParameter(name="availableArs", type="number", required=True, description="Pesos on hand today, already collected"),
+            CapabilityParameter(name="asOf", type="string", required=True, description="yyyy-MM-dd of that balance"),
+            CapabilityParameter(name="reserveArs", type="number", required=False, description="Extra reserve not to touch (0)"),
+            CapabilityParameter(name="commitments", type="string", required=False,
+                                description="name:amount[:yyyy-MM-dd];... e.g. Alquiler:700000:2027-01-05;Tarjeta:250000"),
+            CapabilityParameter(name="pending", type="string", required=False,
+                                description="Income not collected yet, same format; never counted as available"),
+            CapabilityParameter(name="nextIncomeOn", type="string", required=False, description="yyyy-MM-dd of the next income"),
+            CapabilityParameter(name="needBy", type="string", required=False, description="yyyy-MM-dd when the surplus is needed"),
+            CapabilityParameter(name="goal", type="string", required=False, description="pesos (default) | dolares"),
+            CapabilityParameter(name="recurringArs", type="number", required=False, description="Part that is the monthly salary"),
+            CapabilityParameter(name="extraordinaryArs", type="number", required=False, description="Part that is bonus or one-off"),
+        ],
+        returns="availableArs, committedArs, reserveArs, surplusArs, shortfallArs, reserveTouchedOn, shortOn, pendingArs, "
+        "days[date, name, ars, balanceArs], notes, alternatives[name, freeOn, days, ratePct, rateKind, resultArs (gross), "
+        "currency, risk, source, asOf, limit]",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.spy_state",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="SPY as GaleCore Trade shows it: price with its session, volatility, term structure, coming events with "
+        "time and source, what is out of the usual and what is missing (~100 KB: use --out)",
+        parameters=[],
+        returns="mode, session, generatedAt, marketPhase, spot, prices, averages, levels, metrics, term[label, dte, impliedPct], "
+        "volatility, events[name, kind, date, time, days, source], situations, missing",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.layers",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="The layers of the SPY chart, one year of daily data each: VIX, RSP/SPY, US 2-year rate and high yield "
+        "spread (bp), with last value, date, change, percentile, source and lag; past events by date. A layer that coincides "
+        "with a move does not explain it",
+        parameters=[],
+        returns="at, layers[id, name, unit, points[t, v], last, lastDate, change5, percentile, question, source, lag, problem], "
+        "pastEvents[name, kind, date, time, source], missing",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.intelligence",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="What changed in SPY and what supports or contradicts it, as the GaleCore Trade desk shows it: fixed "
+        "calculations, no model. For 'do I do something or pass?' use the command `mesa`, which already condenses it (large: use --out)",
+        parameters=[],
+        returns="generatedAt, session, marketPhase, partial, quality, volatility[iv30, vix, vixMinusIv30, realized, expectedRealized], "
+        "impliedMove, segments, situations[title, sessionsActive, magnitude, rarity, evidence[text, stance], antecedents, watch], ended, dismissed",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.compare",
+        semantic_class=SemanticClass.COMPUTE,
+        description="The five SPY structures of the GaleCore Trade desk side by side for one expiration, with costs, maximum loss "
+        "and how each would have ended over past windows of the same length. It describes the past: it is not a probability nor a "
+        "proven edge. Saves nothing and sends no order",
+        parameters=[CapabilityParameter(name="expiration", type="string", required=False, description="yyyy-MM-dd; without it, the desk's")],
+        returns="[view[structure, expiration, dte, legs, credit, maxLoss, maxGain, breakevens, costs, delta], width, riskUsd, rewardUsd, "
+        "fits (within the per-trade cap), history[winShare, averageUsd, worstTenthUsd, windows, independent]]",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.chain",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="The SPY option chain of one expiration as the GaleCore Trade desk reads it: quotes, IV, greeks, volume and open "
+        "interest by strike (large: use --out)",
+        parameters=[CapabilityParameter(name="expiration", type="string", required=False, description="yyyy-MM-dd; without it, the desk's")],
+        returns="spot, expiry[label, dte], expiries, rows by strike, with the time of the data",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.chain_photos",
+        semantic_class=SemanticClass.PURE_QUERY,
+        description="Stored photos of the SPY option chain: which sessions exist, whether taken with the market open, quality "
+        "and missing sessions. A photo with the market closed is not a price",
+        parameters=[],
+        returns="photos[id, session, marketOpen, from, to, contracts, expirations, quotedPct, oiDate, problem], gaps",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.radar",
+        semantic_class=SemanticClass.COMPUTE,
+        description="What changed in SPY worth a look, as the GaleCore Trade radar shows it: each finding with what confirms it, what "
+        "contradicts it, until when it holds and the search it opens. One per source variable; it may come empty. Not an entry signal",
+        parameters=[],
+        returns="session, spot, quality, summary, today[movePct, usualPct, kind, text], findings[title, changed, value, baseline, confirms, "
+        "contradicts, sameOrigin, validUntil, study, lead[question, search]], leftOut, missing",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.reading",
+        semantic_class=SemanticClass.COMPUTE,
+        description="What the market around SPY is telling, over one and five sessions: rates, growth and credit, few companies or hedging, each with "
+        "what supports it, what contradicts it, what would tell them apart and the next event that tests it. Not a forecast nor a proven cause",
+        parameters=[CapabilityParameter(name="exitOn", type="string", required=False, description="Planned exit, yyyy-MM-dd: only events until that day count")],
+        returns="session, quality, headline, detail, leading, week and last[spy, legs, explanations[title, status, why, for, against]], decider, event, "
+        "chain, assumptions, missing",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.implied",
+        semantic_class=SemanticClass.COMPUTE,
+        description="What SPY option prices discount for one expiration: forward, expected move, risk-neutral chance below each price and the "
+        "stretch between two expirations. Use these figures, never redo them: risk-neutral is not a real probability",
+        parameters=[
+            CapabilityParameter(name="expiration", type="string", required=False, description="yyyy-MM-dd; without it, the desk's"),
+            CapabilityParameter(name="previous", type="string", required=False, description="Earlier expiration, for the stretch between both"),
+            CapabilityParameter(name="target", type="string", required=False, description="Date before the expiration when the trade would be closed"),
+            CapabilityParameter(name="cuts", type="string", required=False, description="Prices separated by commas, up to 12, e.g. 640,700"),
+        ],
+        returns="implied[expiration, asOf, spot, days, quality, reasons, forward, dispersion, below, ranges, quantiles], period, atTarget",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.paper_review",
+        semantic_class=SemanticClass.COMPUTE,
+        description="Review of a Paper (simulated) position with the figures of the screen: chosen, limit, planned and executed dates; what "
+        "changed since entry; what remains to win or lose; state of the thesis; alternatives (hold, close, reduce, move a leg, roll); result by "
+        "cause; and, if closed, plan against facts. Prepares no order",
+        parameters=[
+            CapabilityParameter(name="id", type="string", required=False, description="Position id (account.paper_closed gives the closed ones); without it, the open one"),
+            CapabilityParameter(name="move", type="string", required=False, description="Try moving a leg, as leg:strike with the first leg 0, e.g. 0:695"),
+            CapabilityParameter(name="roll", type="string", required=False, description="Try rolling to this later expiration, yyyy-MM-dd"),
+        ],
+        returns="review[dates, events, changes, risk, thesis, entryQuality, nowQuality], outcomes[target, stop, closeNowNetUsd, dates, gaps], "
+        "attribution[state, netUsd, parts, unattributedUsd, cannotConclude], alternatives[], closing[plan, process, result, benchmark], notes; "
+        "or sin_posicion",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.paper_stress",
+        semantic_class=SemanticClass.COMPUTE,
+        description="What the open Paper (simulated) position would change, alone and with what you want to add, if SPY falls, volatility "
+        "rises or both. Real accounts are not in it. Saves nothing",
+        parameters=[CapabilityParameter(name="structures", type="string", required=False, description="What to add, as name: legs separated by | , "
+                                        "e.g. \"A: SELL PUT 650 2027-02-05; BUY PUT 645 2027-02-05\"")],
+        returns="stress[quality, spot, included[maxLoss, greeks, stressLossUsd], excluded, shocks, rows[openUsd, newUsd, totalUsd], repeated, reads, missing], notes",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.scenarios",
+        semantic_class=SemanticClass.COMPUTE,
+        description="4 to 6 paths of SPY until the exit, the same for every structure, with the net result and the first thing that would make "
+        "you exit; also continue against close. Up to four structures of any kind. A calculation on an assumed path, not a forecast (~40 KB: use --out)",
+        parameters=[
+            CapabilityParameter(name="structures", type="string", required=False, description="As name: legs separated by | , e.g. \"A: SELL PUT 650 2027-02-05; BUY PUT 645 2027-02-05 | B: BUY CALL 700 2027-02-05\""),
+            CapabilityParameter(name="includeOpen", type="boolean", required=False, description="true adds the open Paper position"),
+            CapabilityParameter(name="exitOn", type="string", required=False, description="Planned exit of the structures, yyyy-MM-dd"),
+            CapabilityParameter(name="targetPct", type="number", required=False, description="Target, % of what was charged or paid"),
+            CapabilityParameter(name="stopPct", type="number", required=False, description="Stop, % of what was charged or paid"),
+            CapabilityParameter(name="exitDte", type="number", required=False, description="Exit with these days left; a choice of the trader, not a rule of the product"),
+            CapabilityParameter(name="termPct", type="number", required=False, description="Exit when this % of the term has passed"),
+            CapabilityParameter(name="own", type="string", required=False, description="One path of the trader's own, as \"name: 2027-01-08 -4; 2027-01-20 0\" (% from today's price)"),
+            CapabilityParameter(name="nextDecisionOn", type="string", required=False, description="yyyy-MM-dd: until when to look in continue against close"),
+        ],
+        returns="scenarios[quality, spot, cases[operable, target, stop, closeNowNetUsd, belief, premium, hold, missing], stories[name, why, basis, path, "
+        "results[exit, reads]], dropped, periods, assumptions, missing], notes",
+    ),
+    CapabilityDefinition(
+        capability_id="trade.search",
+        semantic_class=SemanticClass.COMPUTE,
+        description="Which SPY option structures exist today for an intention, with waiting and passing among them: size, net cost, maximum loss "
+        "and the result in the same cases. Says why the rest was discarded. Recommends nothing and prepares no order (~50 KB: use --out)",
+        parameters=[
+            CapabilityParameter(name="intent", type="string", required=False, description="alcista, bajista, rango, movimiento, volatilidad_sube, volatilidad_baja, valor_relativo or cobertura; without it, all"),
+            CapabilityParameter(name="exitOn", type="string", required=False, description="Planned exit, yyyy-MM-dd"),
+            CapabilityParameter(name="targetPct", type="number", required=False, description="Target, % of what was charged or paid"),
+            CapabilityParameter(name="stopPct", type="number", required=False, description="Stop, % of what was charged or paid"),
+            CapabilityParameter(name="exitDte", type="number", required=False, description="Exit with these days left; a choice of the trader, not a rule of the product"),
+            CapabilityParameter(name="termPct", type="number", required=False, description="Exit when this % of the term has passed"),
+            CapabilityParameter(name="movePct", type="number", required=False, description="Move to compare with; without it, the one the chain discounts"),
+            CapabilityParameter(name="maxLossUsd", type="number", required=False, description="How much to risk: it only lowers the limits in force"),
+            CapabilityParameter(name="minPopPct", type="number", required=False, description="Minimum estimated probability of profit at expiration, 0–100 percent"),
+            CapabilityParameter(name="maxContracts", type="number", required=False, description="1 to 50; default 10"),
+            CapabilityParameter(name="expirations", type="string", required=False, description="Up to 4, separated by commas, yyyy-MM-dd"),
+            CapabilityParameter(name="avoidEvents", type="boolean", required=False, description="true discards what crosses a dated event"),
+            CapabilityParameter(name="legs", type="string", required=False, description="An own structure for one contract, e.g. \"SELL PUT 650 2027-02-05; BUY PUT 645 2027-02-05\""),
+        ],
+        returns="quality, dataAt, spot, summary, compareOn, cases, criteria, alternatives[structure, contracts, legs, cashUsd, maxGainUsd, roundTripUsd, "
+        "risk, size[operable, operableWhy], dates, events, cases, variants], proposal, wait, pass, discards, missing",
     ),
     CapabilityDefinition(
         capability_id="macro.catalog",

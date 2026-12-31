@@ -62,6 +62,12 @@ planteos:
     usa: [market_data.trade, history.index_daily, compute.gex_analysis, compute.put_skew]
     vigila: null
     cuando_sirve: clima del mercado (VIX, skew)
+  - id: pesos
+    para: plan
+    activos: [pesos]
+    usa: [argentina.pesos_plan, account.pesos_plans, argentina.series, argentina.a3_indices]
+    vigila: date
+    cuando_sirve: cobré el sueldo o el aguinaldo y no sé qué hacer con los pesos; es Argentina, no SPY ni Paper
   - id: argentina
     para: seguimiento/panel
     activos: [dolar_argentina, bono]

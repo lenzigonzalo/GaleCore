@@ -26,29 +26,42 @@ import { useLabOrganization } from '../../store/useLabOrganization';
 import { cachedOverview, loadOverview } from './labOverview';
 import { StatusBar } from '../layout/StatusBar';
 import { useAccountStore } from '../../store/useAccountStore';
+import type { ChatOrigin, Target } from '../../api/hilo';
 import './LabWork.css';
 
 export interface MarketProps { subscribeSymbol: (symbol: string) => void; unsubscribeSymbol: (symbol: string) => void; socketStatus: ConnectionStatus }
 const noop = () => {};
 
-/** Pone el símbolo en el store de Mercado (fijándolo si hace falta) para que el gráfico lo muestre. Devuelve si se pudo. */
-async function showSymbol(symbol: string): Promise<boolean> {
+/** Selecciona el símbolo en el store de Mercado. Si la pestaña ya cambió, descarta la selección pendiente. */
+async function showSymbol(symbol: string, shouldSelect: () => boolean): Promise<'ready' | 'not-allowed' | 'unavailable'> {
   let store = useGexStore.getState();
-  if (!store.rules) { await store.loadRules(); store = useGexStore.getState(); }
-  if (store.rulesError) return false;
-  const selected = store.tickers.includes(symbol) || store.adHocSymbols.includes(symbol) ? symbol : store.pinAdHoc(symbol);
-  if (!selected) return false;
+  if (!store.rules || store.rulesError) { await store.loadRules(); store = useGexStore.getState(); }
+  if (!shouldSelect() || store.rulesError || !store.rules) return 'unavailable';
+  const normalized = symbol.trim().toUpperCase();
+  const known = store.tickers.includes(normalized) || store.adHocSymbols.includes(normalized);
+  if (!known && !store.adHocSearch?.enabled) return 'not-allowed';
+  const selected = known ? normalized : store.pinAdHoc(normalized);
+  if (!selected) return 'unavailable';
   store.setSelectedSymbol(selected);
-  return true;
+  return 'ready';
 }
 
 /** Gráfico de una pestaña: al enfocarla, el símbolo de la pestaña pasa a Mercado. Se monta sólo el visible. */
-function ChartView({ symbol, market, lab }: { symbol: string; market: MarketProps; lab?: LabChartContext }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { let live = true; setFailed(false); showSymbol(symbol).then(ok => { if (live && !ok) setFailed(true); }); return () => { live = false; }; }, [symbol]);
+function ChartView({ symbol, market, lab, projectLabel, onProject }: { symbol: string; market: MarketProps; lab?: LabChartContext; projectLabel?: string; onProject?: () => void }) {
+  const [status, setStatus] = useState<'loading' | 'ready' | 'not-allowed' | 'unavailable'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setStatus('loading');
+    showSymbol(symbol, () => live).then(result => { if (live) setStatus(result); }).catch(() => { if (live) setStatus('unavailable'); });
+    return () => { live = false; };
+  }, [symbol, attempt]);
   return <div className="wt-chart">
-    {failed && <p className="lab-chat-error" role="alert">No se pudo abrir el gráfico de {symbol}: la búsqueda de símbolos nuevos no está habilitada.</p>}
-    <div className="wt-chart-body"><Gex compact externalWatchlist hideMetrics lab={lab} subscribeSymbol={market.subscribeSymbol} unsubscribeSymbol={market.unsubscribeSymbol} socketStatus={market.socketStatus}/></div>
+    {onProject && <div className="wt-chart-nav"><button type="button" className="wt-act" onClick={onProject}>Volver a {projectLabel}</button></div>}
+    {status === 'loading' && <p className="wt-note" role="status">Abriendo el gráfico de {symbol}…</p>}
+    {status === 'not-allowed' && <p className="lab-chat-error" role="alert">No se pudo abrir el gráfico de {symbol}. La búsqueda de símbolos nuevos está deshabilitada.</p>}
+    {status === 'unavailable' && <div className="lab-chat-error" role="alert">No se pudo cargar el gráfico de {symbol}. <button type="button" className="wt-act" onClick={() => setAttempt(value => value + 1)}>Reintentar gráfico</button></div>}
+    {status === 'ready' && <div className="wt-chart-body"><Gex compact externalWatchlist hideMetrics lab={lab} subscribeSymbol={market.subscribeSymbol} unsubscribeSymbol={market.unsubscribeSymbol} socketStatus={market.socketStatus}/></div>}
   </div>;
 }
 
@@ -56,11 +69,13 @@ const baseName = (path: string) => path.split('/').pop() || path;
 const MIN_SIDE = 360;
 
 /** Área central del Lab (WS-0107): barra de pestañas tipo Chrome y la vista (única o dividida) de lo enfocado. */
-export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded }: {
+export function LabWork({ ws, setWs, projectName, state, live, blocked, error, onRetry, onError, drafts, setDrafts, queues, setQueues, pieces, refresh, market = { subscribeSymbol: noop, unsubscribeSymbol: noop, socketStatus: 'disconnected' }, fileToOpen, agentToOpen, onFollowStrategy, onMonitor, onOpenProject, onCreateProject, expanded, setExpanded, onOpenRef }: {
+  onOpenRef?: (target: Target, origin: ChatOrigin) => void | Promise<void>;
   ws: Workspace; setWs: React.Dispatch<React.SetStateAction<Workspace>>; projectName: (project: string) => string; state: WorkspaceState | null;
   live: boolean; blocked: boolean; error: string; onRetry: () => void; onError: (message: string) => void;
   drafts: Drafts; setDrafts: React.Dispatch<React.SetStateAction<Drafts>>; queues: Queues; setQueues: React.Dispatch<React.SetStateAction<Queues>>; pieces: Mention[]; refresh: () => Promise<void> | void;
-  market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
+  market?: MarketProps; fileToOpen?: string; setFileToOpen: (path?: string) => void;
+  /** Ficha de un agente pedida desde otra pantalla (Vínculos de Mercado, WS-0144). */ agentToOpen?: { project: string; id: string; seq: number }; onFollowStrategy?: (spec: string) => void; onMonitor: () => void;
   /** Abrir un proyecto que no estaba en la barra / crear uno nuevo (lo mismo que en la lista de proyectos). */ onOpenProject?: (id: string) => void; onCreateProject?: () => void;
   expanded: boolean; setExpanded: (value: boolean) => void;
 }) {
@@ -104,6 +119,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
   const vig = useVigilando(null, true);
   const asst = useAssistant({ live, stage, vigils: vig.items, single: !split && (focusType === 'chat' || focusType === 'home') });
   const [agentRequest, setAgentRequest] = useState<{ project: string; id: string; seq: number } | null>(null);
+  useEffect(() => { if (agentToOpen) setAgentRequest(r => ({ ...agentToOpen, seq: (r?.seq || 0) + 1 })); }, [agentToOpen]);
   /** Clic en un agente del asistente: abre la portada del proyecto en la vista de ese agente. */
   const openAgent = (id: string) => { setAgentRequest(r => ({ project: projectId, id, seq: (r?.seq || 0) + 1 })); setWs(w => openTab(w, makeTab('home', '', activeProject(w)))); };
 
@@ -265,10 +281,11 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
     const project = projectOf(t.project);
     switch (t.type) {
       case 'home': return project ? <div className="wt-scroll"><LabHome project={project} name={label(t.project)} color={colorOf(t.project)} running={!!state?.chats.some(c => c.project === t.project && c.state === 'running')}
-        onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => openMenuFor(t.project, 'chart')} onOpenMenu={() => openMenuFor(t.project)}
+        onAsk={text => { const tab = makeTab('chat', '', t.project); setDrafts(d => ({ ...d, ['new:' + tab.uid]: text })); setWs(w => openTab(w, tab, { from: t.uid })); }}
+        onNewChat={() => open('chat', '', t.project, t.uid)} onChart={() => openMenuFor(t.project, 'chart')} onInstrument={symbol => open('chart', symbol, t.project, t.uid)} onOpenMenu={() => openMenuFor(t.project)}
         onOpenChat={id => open('chat', id, t.project, t.uid)} onOpenFile={path => open('file', path, t.project, t.uid)} onOpenBoard={path => open('board', path, t.project, t.uid)} onDesign={n => open('strat', n, t.project, t.uid)} onResults={onFollowStrategy ? n => onFollowStrategy(n) : undefined} agent={agentRequest?.project === t.project ? agentRequest : undefined}/></div>
         : <p className="wt-note" role="status">{error ? 'Sin conexión con el Lab.' : 'Leyendo el proyecto…'}</p>;
-      case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market} lab={chartContext(t)}/>;
+      case 'chart': return <ChartView key={t.uid} symbol={t.id} market={market} lab={chartContext(t)} projectLabel={project ? label(t.project) : undefined} onProject={project ? () => open('home', '', t.project) : undefined}/>;
       case 'file': case 'board': return project ? <div className="wt-file"><LabFilePanel key={t.type + t.id} projectId={t.project} folder={project.relative} path={t.id} board={t.type === 'board'} turns={turns[t.project] || 0}
         onOpen={path => open('file', path, t.project, t.uid)} market={market} onTitle={onBoardTitle}
         chats={state?.chats.filter(c => c.project === t.project)} onOpenChat={id => open('chat', id, t.project, t.uid)}/></div> : null;
@@ -302,7 +319,7 @@ export function LabWork({ ws, setWs, projectName, state, live, blocked, error, o
         return <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!shown} {...paneProps(p.uid, p.project)}>
           <LabChatPane project={projectOf(p.project)} projectId={p.project} state={state} chatId={isNewChat(p) ? null : p.id} draftId={isNewChat(p) ? 'new:' + p.uid : p.project + '/' + p.id}
             live={live && shown} focused={focused} blocked={blocked || !shown} pieces={pieces} drafts={drafts} setDrafts={setDrafts} queues={queues} setQueues={setQueues}
-            onChatId={id => setWs(w => id ? retarget(w, p.uid, id) : closeTab(w, p.uid))} onOpenFile={path => open('file', path, p.project, p.uid)} refresh={refresh}/>
+            onChatId={id => setWs(w => id ? retarget(w, p.uid, id) : closeTab(w, p.uid))} onOpenFile={path => open('file', path, p.project, p.uid)} onOpenRef={onOpenRef} refresh={refresh}/>
         </div>;
       })}
       {explorers.map(p => <div key={p.uid} className={paneClass(p.uid)} aria-hidden={!visible.includes(p.uid)} {...paneProps(p.uid, p.project)}>

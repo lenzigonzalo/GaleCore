@@ -16,6 +16,20 @@ namespace DataFeed.Application.App.Brokers
         public string? AsOf { get; set; }
 
         public string Source { get; set; } = "dolarapi";
+
+        /// <summary>Cuándo lo leyó GaleCore. <see cref="AsOf"/> es la hora de mercado que informa la fuente.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public DateTime? ReadAt { get; set; }
+        /// <summary>Compra; <see cref="Rate"/> es la venta.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? Buy { get; set; }
+        /// <summary>ok | doubtful | unchecked (ver <see cref="MepCheck"/>). Null en fotos viejas.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? Status { get; set; }
+        public List<string> Reasons { get; set; } = new();
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? ReferenceRate { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? ReferenceDate { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? Ccl { get; set; }
+        /// <summary>Sólo si es dudoso: el último valor sano, informativo. La cartera no se revalúa con él.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? LastGoodRate { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string? LastGoodDate { get; set; }
     }
 
     /// <summary>Un broker en la cartera consolidada. Status: ok | partial | error | missing | invalid | excluded | soon.</summary>
@@ -39,6 +53,9 @@ namespace DataFeed.Application.App.Brokers
 
         /// <summary>Dato de cierre (no en vivo).</summary>
         public bool IsClose { get; set; }
+
+        /// <summary>El cierre informado quedó atrás (ver <see cref="PortfolioCompleteness.StaleAfterSessions"/>): no es un dato actual.</summary>
+        public bool Stale { get; set; }
 
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public decimal? TotalUsd { get; set; }
@@ -118,6 +135,42 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? PctOfPortfolio { get; set; }
     }
 
+    /// <summary>El cierre de un broker: lo que armó GaleCore contra lo que informa el broker.</summary>
+    public sealed class BrokerReconciliationView
+    {
+        public string Broker { get; set; } = "";
+        /// <summary>ok | diff (diferencia declarada) | no_reference (el broker no informa total) | unverified (falta una parte) | no_data (no entra en el total).</summary>
+        public string Status { get; set; } = "";
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? TotalUsd { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? BrokerTotalUsd { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? DiffUsd { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? ToleranceUsd { get; set; }
+        public List<string> Reasons { get; set; } = new();
+    }
+
+    public sealed class CurrencyReconciliationView
+    {
+        public string Currency { get; set; } = "";
+        /// <summary>Suma en su moneda (posiciones y efectivo).</summary>
+        public decimal Amount { get; set; }
+        /// <summary>Lo que de eso entra en el total.</summary>
+        public decimal ValueUsd { get; set; }
+        /// <summary>En su moneda, lo que no se pudo pasar a dólares y no está en el total.</summary>
+        public decimal UnconvertedAmount { get; set; }
+    }
+
+    /// <summary>Suma por broker y por moneda contra el total. Status: ok | diff | unverified.</summary>
+    public sealed class ReconciliationView
+    {
+        public string Status { get; set; } = "";
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public decimal? TotalUsd { get; set; }
+        public decimal SumOfBrokersUsd { get; set; }
+        public decimal SumOfCurrenciesUsd { get; set; }
+        public List<BrokerReconciliationView> ByBroker { get; set; } = new();
+        public List<CurrencyReconciliationView> ByCurrency { get; set; } = new();
+        public List<string> Reasons { get; set; } = new();
+    }
+
     /// <summary>Respuesta de <c>GET /Data/Portfolio/Consolidated</c> (WS-0108): la cartera de todos los brokers en dólares.</summary>
     public sealed class ConsolidatedPortfolioResponse
     {
@@ -130,6 +183,22 @@ namespace DataFeed.Application.App.Brokers
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public decimal? TotalUsd { get; set; }
 
+        /// <summary>true = falta un broker o parte de uno: <see cref="TotalUsd"/> no es el total de la cartera.</summary>
+        public bool TotalIsPartial { get; set; }
+        /// <summary>complete | partial | stale (está todo, pero algo no es de hoy).</summary>
+        public string TotalStatus { get; set; } = PortfolioCompleteness.Complete;
+        /// <summary><see cref="TotalUsd"/> sin los datos viejos.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public decimal? CurrentTotalUsd { get; set; }
+        public List<TotalGapView> Gaps { get; set; } = new();
+        /// <summary>true = hay pesos en la cartera y el MEP con que se valúan es dudoso.</summary>
+        public bool TotalIsDoubtful { get; set; }
+        /// <summary>El total con el último MEP sano, sólo si el actual es dudoso. <see cref="TotalUsd"/> no cambia.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public decimal? TotalAtLastGoodFxUsd { get; set; }
+        /// <summary>Brokers que el usuario dejó afuera a propósito.</summary>
+        public List<string> ExcludedBrokers { get; set; } = new();
+
         public List<BrokerSliceView> Brokers { get; set; } = new();
         public List<ConsolidatedPositionView> Positions { get; set; } = new();
         public List<ConsolidatedCashView> Cash { get; set; } = new();
@@ -140,6 +209,8 @@ namespace DataFeed.Application.App.Brokers
 
         /// <summary>La cartera por ámbito (exterior/local) y moneda (USD/ARS), posiciones y efectivo.</summary>
         public List<ScopeCurrencyView> ByScopeCurrency { get; set; } = new();
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public ReconciliationView? Reconciliation { get; set; }
         public List<string> Notes { get; set; } = new();
     }
 
@@ -240,7 +311,8 @@ namespace DataFeed.Application.App.Brokers
             // IOL informa el valor de mercado de las posiciones por cuenta; el efectivo es el mismo dato que ya sumamos.
             // Sirve para ver si el valor que armamos posición por posición (con la escala de bonos y letras) cierra con el suyo.
             decimal? reported = null;
-            if (portfolio.MarketValueTotals.Count > 0 || portfolio.Positions.Count == 0)
+            // Sin totales de IOL no hay con qué comparar: el efectivo contra sí mismo daría siempre bien.
+            if (portfolio.MarketValueTotals.Count > 0)
             {
                 var parts = portfolio.MarketValueTotals.Select(t => ToUsd(t.Total, t.Currency, fx, null, "USD"))
                     .Concat(portfolio.Balances.Select(b => ToUsd(b.Total, b.Currency, fx, null, "USD"))).ToList();
@@ -261,7 +333,19 @@ namespace DataFeed.Application.App.Brokers
 
         public static SliceData FromIbkr(BrokerView broker, IbkrPortfolioResponse portfolio, FxView? fx)
         {
+            var paper = portfolio.Positions.Any(p => PortfolioCompleteness.IsPaperAccount(p.Account))
+                || portfolio.Balances.Any(b => PortfolioCompleteness.IsPaperAccount(b.Account))
+                || portfolio.Nav.Any(n => PortfolioCompleteness.IsPaperAccount(n.Account));
+            if (paper)
+                portfolio = new IbkrPortfolioResponse
+                {
+                    AsOf = portfolio.AsOf, ReportDate = portfolio.ReportDate, Source = portfolio.Source,
+                    Positions = portfolio.Positions.Where(p => !PortfolioCompleteness.IsPaperAccount(p.Account)).ToList(),
+                    Balances = portfolio.Balances.Where(b => !PortfolioCompleteness.IsPaperAccount(b.Account)).ToList(),
+                    Nav = portfolio.Nav.Where(n => !PortfolioCompleteness.IsPaperAccount(n.Account)).ToList(),
+                };
             var slice = NewSlice(broker, portfolio.Source);
+            if (paper) slice.Notes.Add("IBKR: hay una cuenta Paper en el reporte; no entra en la cartera.");
             slice.AsOf = portfolio.AsOf;
             slice.ReportDate = portfolio.ReportDate;
             slice.IsClose = true;
@@ -392,6 +476,9 @@ namespace DataFeed.Application.App.Brokers
             var available = list.Where(s => s.Slice.AvailableUsd != null).Select(s => s.Slice.AvailableUsd!.Value).ToList();
             if (available.Count > 0) response.AvailableUsd = Math.Round(available.Sum(), 2);
             response.ByScopeCurrency = ByScopeCurrency(response.Positions, response.Cash, response.TotalUsd);
+            response.ExcludedBrokers = list.Where(s => s.Slice.Status == "excluded").Select(s => s.Slice.Id).ToList();
+            PortfolioCompleteness.Apply(response);
+            MarkDoubtfulTotal(response);
 
             response.Notes.Add(ShadowNote);
             response.Notes.AddRange(list.SelectMany(x => x.Slice.Notes));
@@ -403,21 +490,117 @@ namespace DataFeed.Application.App.Brokers
             else if (response.Positions.Any(p => IsArs(p.Currency) && (p.MarketValue != null || p.Pnl != null))
                      || response.Cash.Any(c => IsArs(c.Currency) && c.Amount != null))
                 response.Notes.Add("Sin cotización MEP: los pesos no se pasan a dólares.");
+            response.Reconciliation = Reconcile(response);
             return response;
+        }
+
+        private static void MarkDoubtfulTotal(ConsolidatedPortfolioResponse r)
+        {
+            if (r.Fx is not { Status: MepCheck.Doubtful } fx) return;
+            var pesos = r.Positions.Where(p => IsArs(p.Currency) && p.MarketValueUsd != null).Select(p => (Ars: p.MarketValue!.Value, Usd: p.MarketValueUsd!.Value))
+                .Concat(r.Cash.Where(c => IsArs(c.Currency) && c.AmountUsd != null).Select(c => (Ars: c.Amount!.Value, Usd: c.AmountUsd!.Value))).ToList();
+            if (pesos.All(p => p.Ars == 0m)) return;
+            r.TotalIsDoubtful = true;
+            if (fx.LastGoodRate is > 0 && r.TotalUsd is { } total)
+                r.TotalAtLastGoodFxUsd = Math.Round(total - pesos.Sum(p => p.Usd) + pesos.Sum(p => p.Ars) / fx.LastGoodRate.Value, 2);
+            r.Notes.Add("MEP dudoso: " + string.Join(" ", fx.Reasons));
         }
 
         /// <summary>La cartera de una sola cuenta: sus posiciones, su efectivo y su total.</summary>
         public static ConsolidatedPortfolioResponse OnlyBroker(ConsolidatedPortfolioResponse all, string broker)
         {
             var slice = all.Brokers.FirstOrDefault(b => b.Id == broker);
-            return new ConsolidatedPortfolioResponse
+            var only = new ConsolidatedPortfolioResponse
             {
                 AsOf = all.AsOf, Fx = all.Fx, TotalUsd = slice?.TotalUsd, AvailableUsd = slice?.AvailableUsd,
                 Brokers = slice == null ? new() : new() { slice },
                 Positions = all.Positions.Where(p => p.Broker == broker).ToList(),
                 Cash = all.Cash.Where(c => c.Broker == broker).ToList(),
                 Notes = slice?.Notes.ToList() ?? new(),
+                Gaps = all.Gaps.Where(g => g.Broker == broker).ToList(),
+                TotalIsPartial = all.Gaps.Any(g => g.Broker == broker && g.Kind != "stale"),
+                TotalStatus = all.Gaps.Any(g => g.Broker == broker && g.Kind != "stale") ? PortfolioCompleteness.Partial
+                    : slice?.Stale == true ? PortfolioCompleteness.Stale : PortfolioCompleteness.Complete,
+                CurrentTotalUsd = slice?.Stale == true ? null : slice?.TotalUsd,
             };
+            only.Reconciliation = Reconcile(only);
+            return only;
+        }
+
+        /// <summary>
+        /// Cierra el total por dos caminos (suma de brokers y suma de monedas) y cada broker contra lo que informa él. Lo que no
+        /// cierra se declara con lo que se sabe; nunca se ajusta un número para que cierre.
+        /// </summary>
+        public static ReconciliationView Reconcile(ConsolidatedPortfolioResponse r)
+        {
+            var view = new ReconciliationView { TotalUsd = r.TotalUsd };
+            foreach (var b in r.Brokers.Where(b => b.Status != "excluded"))
+            {
+                var row = new BrokerReconciliationView { Broker = b.Id, TotalUsd = b.TotalUsd, BrokerTotalUsd = b.BrokerTotalUsd };
+                view.ByBroker.Add(row);
+                if (b.TotalUsd == null)
+                {
+                    row.Status = "no_data";
+                    if (b.Message != null) row.Reasons.Add(b.Message);
+                    continue;
+                }
+                var noValue = r.Positions.Count(p => p.Broker == b.Id && p.MarketValue == null);
+                if (noValue > 0) row.Reasons.Add($"{noValue} posiciones sin valor de mercado.");
+                var unconverted = r.Positions.Where(p => p.Broker == b.Id && p.MarketValue != null && p.MarketValueUsd == null).Select(p => p.Currency)
+                    .Concat(r.Cash.Where(c => c.Broker == b.Id && c.Amount != null && c.AmountUsd == null).Select(c => c.Currency))
+                    .Select(CurrencyOf).Distinct().ToList();
+                if (unconverted.Count > 0) row.Reasons.Add($"Sin convertir a dólares: {string.Join(", ", unconverted)}.");
+                if (b.BrokerTotalUsd is not { } reported)
+                {
+                    row.Status = "no_reference";
+                    row.Reasons.Add("Sin total del broker para comparar.");
+                    continue;
+                }
+                row.DiffUsd = b.CheckDiffUsd;
+                row.ToleranceUsd = Math.Round(CheckTolerance(reported), 2);
+                row.Status = b.Check == "ok" ? "ok" : "diff";
+                if (row.Status == "ok" && b.Status == "partial" && b.Warnings.Where(w => !w.StartsWith("Dato del cierre", StringComparison.Ordinal)).ToList() is { Count: > 0 } missing)
+                {
+                    row.Status = "unverified";
+                    row.Reasons.Add("Se comparó sólo lo que llegó: " + string.Join(" ", missing));
+                }
+                if (row.Status == "diff" && noValue == 0 && unconverted.Count == 0)
+                    row.Reasons.Add("Diferencia sin explicación: lo que informa el broker no coincide con la suma de posiciones y efectivo.");
+            }
+
+            var lines = r.Positions.Where(p => p.MarketValue != null).Select(p => (Cur: CurrencyOf(p.Currency), Amount: p.MarketValue!.Value, Usd: p.MarketValueUsd))
+                .Concat(r.Cash.Where(c => c.Amount != null).Select(c => (Cur: CurrencyOf(c.Currency), Amount: c.Amount!.Value, Usd: c.AmountUsd)));
+            view.ByCurrency = lines.GroupBy(l => l.Cur).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => new CurrencyReconciliationView
+            {
+                Currency = g.Key,
+                Amount = g.Sum(l => l.Amount),
+                ValueUsd = g.Sum(l => l.Usd ?? 0m),
+                UnconvertedAmount = g.Where(l => l.Usd == null).Sum(l => l.Amount),
+            }).ToList();
+            view.SumOfBrokersUsd = view.ByBroker.Sum(b => b.TotalUsd ?? 0m);
+            view.SumOfCurrenciesUsd = view.ByCurrency.Sum(c => c.ValueUsd);
+
+            var total = r.TotalUsd ?? 0m;
+            var adds = Math.Abs(view.SumOfBrokersUsd - total) <= 0.01m && Math.Abs(view.SumOfCurrenciesUsd - total) <= 0.01m;
+            if (!adds) view.Reasons.Add("El total no es la suma de sus partes.");
+            view.Reasons.AddRange(view.ByBroker.Where(b => b.Status != "ok").Select(b => b.Status switch
+            {
+                "no_data" => $"{b.Broker}: no está en el total.",
+                "unverified" => $"{b.Broker}: falta una parte; se comparó sólo lo que llegó.",
+                "no_reference" => $"{b.Broker}: sin total propio contra qué cerrar.",
+                _ => $"{b.Broker}: no cierra con su broker.",
+            }));
+            view.Status = !adds || view.ByBroker.Any(b => b.Status == "diff") ? "diff"
+                : view.ByBroker.Count == 0 || view.ByBroker.Any(b => b.Status != "ok") || view.ByCurrency.Any(c => c.UnconvertedAmount != 0m)
+                    ? "unverified" : "ok";
+            return view;
+        }
+
+        /// <summary>MEP y CCL son dólares; sin moneda informada queda a la vista como desconocida.</summary>
+        private static string CurrencyOf(string? currency)
+        {
+            var c = (currency ?? "").Trim().ToUpperInvariant();
+            return c is "MEP" or "CCL" ? "USD" : c == "" ? "?" : c;
         }
 
         public const string Exterior = "exterior";

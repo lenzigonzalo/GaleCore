@@ -518,6 +518,9 @@ export interface TradeEthPayload {
 export interface QuotePayload {
   bidPrice: number;
   askPrice: number;
+  /** Hora (epoch ms) del último cambio de cada punta; 0 = no vino. */
+  bidTime?: number;
+  askTime?: number;
   bidSize?: number;
   askSize?: number;
   midPrice?: number;

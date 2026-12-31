@@ -68,7 +68,8 @@ namespace DataFeed.Application.App.Brokers
                 FromDate = report.Statements.Select(s => s.FromDate).Where(d => d != null).OrderBy(d => d).FirstOrDefault(),
                 Sections = report.Statements.SelectMany(s => s.Sections).GroupBy(kv => kv.Key).ToDictionary(g => g.Key, g => g.Sum(kv => kv.Value)),
             };
-            foreach (var s in report.Statements)
+            // Una cuenta repetida en el reporte es la misma plata: queda la generada último.
+            foreach (var s in report.Statements.GroupBy(x => x.Account).Select(g => g.OrderByDescending(x => x.ToDate, StringComparer.Ordinal).ThenByDescending(x => x.WhenGenerated).First()))
             {
                 foreach (var p in s.Positions)
                 {

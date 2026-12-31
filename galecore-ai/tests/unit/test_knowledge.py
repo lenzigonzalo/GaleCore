@@ -143,7 +143,7 @@ class TestCatalog:
         assert {e["id"] for e in entries} == {"capability_builder", "research", "strategy_design", "strategy_followup",
                                               "alert_analysis", "scheduled_report",
                                               "tablero", "html_board", "operaciones",
-                                              "opciones"}
+                                              "opciones", "mesa_spy"}
         assert all(e["available"] for e in entries), entries
 
     def test_prepare_skills_are_built_in_and_need_no_catalog_entry(self):   # BF-0024
@@ -329,7 +329,7 @@ class TestCli:
         code, data = self._run("catalog", env={KNOWLEDGE_DIR_ENV: str(kb.base)})
         assert code == 0 and data["knowledge_base"]["available"]
         assert [e["id"] for e in data["entries"]] == ["capability_builder", "research", "strategy_design",
-                                                    "strategy_followup",
+                                                    "mesa_spy", "strategy_followup",
                                                     "scheduled_report", "alert_analysis", "tablero", "html_board",
                                                     "operaciones", "opciones"]
 

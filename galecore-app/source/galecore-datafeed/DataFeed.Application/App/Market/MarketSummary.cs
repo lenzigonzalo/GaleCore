@@ -25,6 +25,8 @@ public class MarketSummaryResponse
     public double? Volume { get; set; }
     public double? High { get; set; }
     public double? Low { get; set; }
+    /// <summary>Qué no se pudo comprobar: sin la vela regular, el cierre anterior puede traer un dividendo restado.</summary>
+    public string? Warning { get; set; }
     /// <summary>Fecha de la vela del día (la sesión a la que corresponden volumen, máximo y mínimo).</summary>
     public string? SessionDate { get; set; }
     /// <summary>La sesión regular está abierta ahora (lunes a viernes 09:30–16:00 ET con vela del día).</summary>
@@ -57,11 +59,16 @@ public class MarketSummaryHandler(IDxLinkStreamingService streaming) : IRequestH
             isSymbolComplete: item => (((int?)item["eventFlags"] ?? 0) & 0x18) != 0, timeout: TimeSpan.FromSeconds(8), cancellationToken: ct);
         var dailyTask = Snapshot(key, from);
         var extTask = Snapshot(extKey, extFrom);
-        await Task.WhenAll(dailyTask, extTask);
+        var regularTask = DailyCloses.ReadAsync(streaming, new[] { symbol }, now.UtcDateTime.Date.AddDays(-10), TimeSpan.FromSeconds(4), ct);
+        await Task.WhenAll(dailyTask, extTask, regularTask);
         static List<Day> Parse(IReadOnlyList<JObject> candles) => candles
             .Select(c => new Day((long?)c["time"] ?? 0, Num(c["close"]), Num(c["high"]), Num(c["low"]), Num(c["volume"])))
             .Where(d => d.Time > 0 && d.Close is > 0).GroupBy(d => d.Time).Select(g => g.Last()).OrderBy(d => d.Time).ToList();
-        return MarketSummaryMath.Build(symbol, Parse(dailyTask.Result), Parse(extTask.Result), now);
+        var (regular, missing) = regularTask.Result;
+        var days = MarketSummaryMath.Traded(Parse(dailyTask.Result), regular.GetValueOrDefault(symbol));
+        var summary = MarketSummaryMath.Build(symbol, days, Parse(extTask.Result), now);
+        if (missing.Count > 0) summary.Warning = "Sin confirmar si el cierre anterior tiene un dividendo restado.";
+        return summary;
     }
 
     private static double? Num(JToken? t)
@@ -76,6 +83,10 @@ public record Day(long Time, double? Close, double? High, double? Low, double? V
 
 public static class MarketSummaryMath
 {
+    /// <summary>Puro: las velas con el cierre negociado en las vísperas de fecha ex (BF-0041).</summary>
+    public static List<Day> Traded(IReadOnlyList<Day> days, RegularCloses? regular) =>
+        days.Select(d => d with { Close = DailyCloses.Of(DateTimeOffset.FromUnixTimeMilliseconds(d.Time).UtcDateTime.ToString("yyyy-MM-dd"), d.Close!.Value, regular) }).ToList();
+
     /// <summary>Puro: con las velas diarias en orden, la última es la sesión de hoy y la anterior da el cierre previo.</summary>
     public static MarketSummaryResponse Build(string symbol, IReadOnlyList<Day> days, IReadOnlyList<Day>? extended = null, DateTimeOffset? now = null)
     {

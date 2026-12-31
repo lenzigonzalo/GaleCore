@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using DataFeed.Application.App.Shared;
 using DataFeed.Infrastructure.Providers.Tastytrade;
 using DataFeed.Infrastructure.Providers.Tastytrade.Models;
 using MediatR;
@@ -403,12 +404,15 @@ public class MacroBoardHandler(IMediator mediator, Microsoft.Extensions.Configur
         {
             missing.Add("Velas diarias (DXLink): no respondieron a tiempo.");
         }
+        var (regular, unchecked_) = await DailyCloses.ReadAsync(streaming, streamer.Where(k => k.Key.StartsWith("eq:")).Select(k => k.Value), DateTime.UtcNow.Date.AddDays(-45), TimeSpan.FromSeconds(12), ct);
+        if (unchecked_.Count > 0) missing.Add($"Sin confirmar si algún cierre tiene un dividendo restado: {(unchecked_.Count > 6 ? unchecked_.Count + " papeles" : string.Join(", ", unchecked_))}.");
         var bySymbol = candles.GroupBy(c => (string?)c["eventSymbol"] ?? "").ToDictionary(g => g.Key, g => g.ToList());
         return streamer.ToDictionary(kv => kv.Key, kv => (bySymbol.TryGetValue(kv.Value + "{=d}", out var list) ? list : new List<JObject>())
             .Select(c => (Time: (long?)c["time"] ?? 0, Close: ToDouble(c["close"])))
             .Where(x => x.Time > 0 && x.Close is > 0)
             .GroupBy(x => x.Time).Select(g => g.Last()).OrderBy(x => x.Time)
-            .Select(x => (DateTimeOffset.FromUnixTimeMilliseconds(x.Time).UtcDateTime.ToString("yyyy-MM-dd"), x.Close!.Value)).ToList());
+            .Select(x => DateTimeOffset.FromUnixTimeMilliseconds(x.Time).UtcDateTime.ToString("yyyy-MM-dd") is var date
+                ? (date, DailyCloses.Of(date, x.Close!.Value, kv.Key.StartsWith("eq:") ? regular.GetValueOrDefault(kv.Value) : null)) : default).ToList());
     }
 
     private static double? ToDouble(JToken? t)

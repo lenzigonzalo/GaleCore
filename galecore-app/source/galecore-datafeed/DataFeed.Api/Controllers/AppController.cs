@@ -1966,6 +1966,8 @@ namespace DataFeed.Controllers
         [HttpPost("Runtime/Specs")]
         public async Task<IActionResult> RuntimeSpecRegister(CancellationToken ct)
         {
+            // Con la clave de API sola no se registra: cambiar qué estrategia es la vigente lo hace una persona (WS-0157, B9).
+            if (_currentUser.UserId == null) return StatusCode(StatusCodes.Status403Forbidden, new { error = "Hace falta tu sesión para registrar una estrategia." });
             string body;
             using (var reader = new StreamReader(Request.Body))
                 body = await reader.ReadToEndAsync(ct);
@@ -2229,6 +2231,7 @@ namespace DataFeed.Controllers
             [FromServices] IServiceProvider services,
             [FromServices] DataFeed.Infrastructure.Providers.Tastytrade.ICurrentUser currentUser, CancellationToken ct)
         {
+            if (currentUser.UserId == null) return StatusCode(StatusCodes.Status403Forbidden, new { error = "Hace falta tu sesión para cambiar una estrategia." });
             var db = services.GetService<DataFeed.Repositories.GaleCoreDbContext>();
             if (db == null) return DatabaseNotConfigured();
             name = (name ?? "").Trim();

@@ -8,7 +8,8 @@ const { modelOptions, selection, modelFlags, normalize } = require('./lab-models
 const { createSharing } = require('./lab-sharing');
 const { codexConnectors, claudeConnectors, recordClaudeInit, listConnectors, knownConnector, setConnector, setToolMode, allowAlways, describeMcp } = require('./lab-brokers');
 const { authStatus, createCodexLogin, createClaudeLogin } = require('./provider-auth');
-const { permissionRules, saveUserRules, mergedSettings } = require('./lab-permissions');
+const { permissionRules, saveUserRules, mergedSettings, protectedRules } = require('./lab-permissions');
+const { engineEnvironment } = require('./lab-engine-env');
 
 // BF-0020: el chat del Lab tiene prioridad sobre las tareas del VPS y nunca se rechaza. No ocupa un lugar del semáforo de
 // task_service.py: deja una marca `chat-<usuario>.lock` en GALECORE_TASKS_SLOTS_DIR, que toca al empezar, cada minuto
@@ -436,7 +437,7 @@ function permissionMode(provider, raw) {
   return PERMISSION_MODES[engine].includes(raw) ? raw : safe;
 }
 
-function createWorkspaces({ root, kb, local, binaries, environment, legacyProjects, legacySessions, execute = execFile, spawnProcess = spawn, refreshBinaries = () => {}, autoSync = false, curation = process.env.GALECORE_LAB_CURATION === '1', curationDelayMs = 5 * 60 * 1000, now = Date.now, request, sessionFile, update = () => null, onAgentRequest = () => {}, contextDir = path.join(root, 'galecore-lab', 'context') }) {
+function createWorkspaces({ root, kb, local, binaries, environment, legacyProjects, legacySessions, execute = execFile, spawnProcess = spawn, refreshBinaries = () => {}, autoSync = false, curation = process.env.GALECORE_LAB_CURATION === '1', curationDelayMs = 5 * 60 * 1000, now = Date.now, request, sessionFile, update = () => null, onAgentRequest = () => {}, contextDir = path.join(root, 'galecore-lab', 'context'), catalogTimeoutMs = 20000 }) {
   const AUTO_SYNC_EVERY_MS = 12 * 60 * 60 * 1000; let lastAutoSync = 0;   // hora del último sync automático (arranque o apertura)
   // Curaduría de memoria (WS-0106): sólo en el Lab del servidor. Abrir el Lab la lanza en segundo plano; la regla real
   // (≥12 h desde la última, a lo sumo 2 por día) la decide `task serve --on-use` con los eventos guardados: acá sólo un
@@ -546,6 +547,55 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     return {deleted:true,archived:true,cancelled,removed:gone.map(x=>path.relative(kb,x).split(path.sep).join('/')),commit};
   }
   function project(id){const p=listProjects().find(p=>p.id===id);if(!p)throw fail('Proyecto desconocido.',404);return p;}
+  function readOverview(p){
+    return new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli','project','overview',p.id],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},(e,out)=>{
+      let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));}
+      // Proyectos de estrategia o heredados no tienen workspace.json en el harness: portada vacía (sólo conversaciones), no error.
+      if(!parsed?.project&&/^no project /.test(String(parsed?.error||'')))return resolve({project:p.id,label:p.label,agents:[],alerts:[],strategies:[],files:[],boards:[]});
+      if(e&&!parsed?.project)return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));
+      resolve(parsed);
+    }));
+  }
+  // La clave del símbolo es la misma del gráfico (WS-0144, 80011e23): sin espacios y en mayúsculas.
+  const symbolKey=value=>String(value||'').trim().toUpperCase();
+  // WS-0144 (ajuste del contrato): portadas en paralelo con tope fijo; el catálogo de compartidos sólo si alguna copia
+  // recibida publica el símbolo, con tiempo máximo. Si falla o tarda, esas copias no se muestran: nunca de más.
+  const LINKS_CONCURRENCY=4;
+  async function inBatches(items,limit,run){
+    const queue=[...items];
+    await Promise.all(Array.from({length:Math.min(limit,queue.length)},async()=>{while(queue.length)await run(queue.shift());}));
+  }
+  async function instrumentLinks(raw){
+    let symbol;try{symbol=symbolKey(decodeURIComponent(raw));}catch{throw fail('Símbolo inválido (ej. SPY).');}
+    if(!/^[A-Z0-9][A-Z0-9.\-\/]{0,11}$/.test(symbol))throw fail('Símbolo inválido (ej. SPY).');
+    const partial=[],found=[];let catalogReads=0;
+    const visible=listProjects().filter(p=>!p.archived);
+    await inBatches(visible,LINKS_CONCURRENCY,async p=>{
+      let data;try{data=await readOverview(p);}catch{partial.push({source:'harness',project:p.id,label:p.label,reason:'No se pudo leer la portada del proyecto.'});return;}
+      const strategies=(data.strategies||[]).filter(s=>!s.shared_without_design&&symbolKey(s.symbol)===symbol)
+        .map(s=>({id:s.id,name:s.name||s.id,stage:s.stage??null,mode:s.mode??null}));
+      if(!strategies.length)return;
+      const shared=sharing.inThisEnvironment(p);
+      // Todas las estrategias del proyecto: un agente que sirve a otra de ellas no se presenta como vínculo de este símbolo.
+      const strategyIds=(data.strategies||[]).map(s=>s.id).filter(Boolean);
+      found.push({id:p.id,label:p.label,shared,mine:!shared||sharing.isMine(p),strategies,strategyIds,agents:data.agents||[]});
+    });
+    // Una copia recibida vale sólo si GaleCore todavía la comparte con este usuario.
+    let projects=found;
+    if(found.some(p=>!p.mine)){
+      let allowed=null,timer;catalogReads=1;
+      try{
+        const late=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),catalogTimeoutMs);});
+        const listing=await Promise.race([sharing.catalog({projectsOf:listProjects}),late]);
+        allowed=new Set(listing.projects.filter(r=>r.local&&!r.removed&&r.member!==false&&!r.needsConfirmation).map(r=>r.local));
+      }catch{partial.push({source:'shared',reason:'No se pudo confirmar con GaleCore qué proyectos siguen compartidos.'});}
+      finally{clearTimeout(timer);}
+      projects=found.filter(p=>p.mine||(allowed&&allowed.has(p.id)));
+    }
+    projects.sort((a,b)=>String(a.label).localeCompare(String(b.label),'es'));
+    partial.sort((a,b)=>String(a.project||'').localeCompare(String(b.project||'')));
+    return {symbol,projects,partial,reads:{projects:visible.length,overviews:visible.length,catalog:catalogReads,concurrency:LINKS_CONCURRENCY}};
+  }
   function createProject(body){
     const label=String(body.label||'').trim(), type=body.type||'analysis';   // owner 19/10: se crea sólo con nombre; la estrategia llega por intención (mark_strategy.py)
     if(!label || label.length>100 || !TYPES.includes(type))throw fail('Indicá el nombre del proyecto.');
@@ -634,7 +684,8 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
     const file=path.join(local,'contexts',chat.id+'.md');fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,context);
     // Un solo --settings: el del producto con las reglas del usuario (lab-permissions.js) y las de IOL si va.
     const settings=mergedSettings(kb,local);
-    for(const k of ['allow','deny'])settings.permissions[k]=[...new Set([...(settings.permissions[k]||[]),...broker[k]])];
+    const guard=protectedRules({root,kb,local});
+    for(const k of ['allow','deny'])settings.permissions[k]=[...new Set([...(settings.permissions[k]||[]),...broker[k],...(guard[k]||[])])];
     const settingsFile=path.join(local,'contexts',chat.id+'.settings.json');fs.writeFileSync(settingsFile,JSON.stringify(settings));
     // stdio mantiene los permisos en el chat también en CLI anteriores a --permission-prompts.
     // Los modos son los de PERMISSION_MODES: nunca bypassPermissions.
@@ -681,7 +732,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       // Lo mide el arnés de pruebas y lo ve el trader en «Qué recibió el modelo» (WS-0129): el pedido tal cual (menciones,
       // aviso de reemplazo), los hechos y la capacidad; lo fijo y lo que suma el adaptador del motor, por nombre y tamaño.
       ask.context={...(options.preface?{preface:options.preface}:{}),facts,asked,fixed:{product:Buffer.byteLength(product),project:p.id,projectSize:Buffer.byteLength(here),...(resume?{resume:Buffer.byteLength(resume)}:{}),...(engine.added?.length?{adapter:engine.added}:{})}};saveChat(chat);
-      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:{...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',GALECORE_CHAT_ID:chat.id||'',GALECORE_PROJECT_ID:p.id||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})},windowsHide:true,stdio:['pipe','pipe','pipe']});
+      const proc=job.proc=spawnProcess(binaries[chat.provider],engine.args,{cwd:p.dir,env:engineEnvironment({...environment(),GALECORE_HOST_PROVIDER:chat.provider||'',GALECORE_HOST_MODEL:chat.model||'',GALECORE_CHAT_ID:chat.id||'',GALECORE_PROJECT_ID:p.id||'',...(chat.provider==='codex'?{}:{BASH_DEFAULT_TIMEOUT_MS:'300000',BASH_MAX_TIMEOUT_MS:'600000'})}),windowsHide:true,stdio:['pipe','pipe','pipe']});
       const decoder=new StringDecoder('utf8');let pending='';
       const claude=chat.provider!=='codex';
       job.write=o=>{if(!proc.stdin.destroyed&&!proc.stdin.writableEnded)proc.stdin.write(JSON.stringify(o)+'\n');};
@@ -703,7 +754,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
   }
   const codexLogin=createCodexLogin({binary:()=>{refreshBinaries();return binaries.codex||null;},spawnProcess});
   const claudeLogin=createClaudeLogin({binary:()=>{refreshBinaries();return binaries.claude||null;},spawnProcess});
-  const connectorOpts=()=>({local,binary:binaries.claude,codexBinary:binaries.codex,env:environment(),spawnProcess});
+  const connectorOpts=()=>({local,binary:binaries.claude,codexBinary:binaries.codex,env:engineEnvironment(environment()),spawnProcess});
   async function route(req,res,url,json,readBody){
     const parts=url.pathname.split('/').filter(Boolean);
     // WS-0098: versiones, editar (versión nueva), activar y duplicar estrategias desde la ficha (CLI del harness, sin shell).
@@ -919,16 +970,16 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       for(const f of projectResearch(kb,p.id)){try{items.push({path:RESEARCH_DIR+'/'+f,name:f,updatedAt:fs.statSync(path.join(kb,'research',f)).mtime.toISOString()});}catch{ /* se borró mientras se leía */ }}
       json(res,200,{informes:items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))});return true;
     }
+    // Vínculos de un instrumento (WS-0144 H1): los proyectos visibles cuyas estrategias publican el símbolo en su portada,
+    // con sus estrategias y agentes. Se lee al abrir: una portada por proyecto visible y, si hay copias recibidas, una
+    // consulta del catálogo de compartidos para confirmar que el dueño no revocó el acceso. Sin caché ni escritura.
+    if(req.method==='GET'&&parts[0]==='instruments'&&parts[1]&&parts[2]==='links'&&parts.length===3){
+      json(res,200,await instrumentLinks(parts[1]));return true;
+    }
     // Portada del proyecto (WS-0107, D-0018): agentes con sus corridas, avisos, estrategias, tableros y archivos los lee el harness (`project overview`); el Lab suma las conversaciones. Sin caché: cada apertura lee el estado de ese momento.
     if(req.method==='GET'&&parts[0]==='workspaces'&&parts[1]&&parts[2]==='overview'&&parts.length===3){
       const p=project(parts[1]);
-      const data=await new Promise((resolve,reject)=>execute('python',['-B','-m','galecore_ai.adapters.cli','project','overview',p.id],{cwd:root,env:environment(),windowsHide:true,timeout:60000,maxBuffer:2*1024*1024},(e,out)=>{
-        let parsed;try{parsed=JSON.parse(out);}catch{return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));}
-        // Proyectos de estrategia o heredados no tienen workspace.json en el harness: portada vacía (sólo conversaciones), no error.
-        if(!parsed?.project&&/^no project /.test(String(parsed?.error||'')))return resolve({project:p.id,label:p.label,agents:[],alerts:[],strategies:[],files:[],boards:[]});
-        if(e&&!parsed?.project)return reject(fail('No se pudo leer la portada del proyecto desde el harness.',502));
-        resolve(parsed);
-      }));
+      const data=await readOverview(p);
       const chats=listChats().filter(c=>c.project===p.id).map(c=>{const m=loadChat(c.id).messages;return {id:c.id,title:c.title,updated:m.at(-1)?.at||c.createdAt||null};}).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
       json(res,200,{...data,chats});return true;
     }

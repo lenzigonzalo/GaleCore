@@ -19,7 +19,8 @@ const readCache = (): Watchlist | null => { try { return parseWatchlist(JSON.par
 
 /** Watchlist de la cuenta (preferencia `watchlist`): grupos, agregados y quitados sobreviven a recargar. Quitar un
  *  ticker de la plataforma no toca su universo: sólo lo saca de esta lista. */
-export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, socketStatus, subscribeSymbol, unsubscribeSymbol, onOpenSettings, onLogout, accountActive, width = 420, onWidthChange, compact = false }: {
+export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, socketStatus, subscribeSymbol, unsubscribeSymbol, onOpenSettings, onLogout, accountActive, width = 420, onWidthChange, compact = false, onDay }: {
+  /** Ver una rueda del calendario en Trade. */ onDay?:(day:string)=>void;
   open:boolean; enabled:boolean; onClose:()=>void; onToggle?:()=>void; onSelect:()=>void; socketStatus:ConnectionStatus;
   subscribeSymbol:(symbol:string)=>void; unsubscribeSymbol:(symbol:string)=>void;
   onOpenSettings?:()=>void; onLogout?:()=>void; accountActive?:boolean;
@@ -132,7 +133,7 @@ export function LiveWatchlist({ open, enabled, onClose, onToggle, onSelect, sock
       <header><h2 id="lw-title">{alertsMode ? 'Avisos' : calendarMode ? 'Calendario' : 'Watchlist'}</h2><div>{panelMode === 'watchlist' && <><button className="lw-close" aria-label="Actualizar cotizaciones" title="Actualizar cotizaciones" onClick={() => setRefreshKey(v => v + 1)}><RefreshCw size={18}/></button><button className="lw-close" aria-label="Agregar símbolo a la watchlist" aria-expanded={searchOpen} onClick={() => setSearchOpen(v => !v)}><Plus size={21}/></button></>}{panelMode === 'watchlist' ? <ColumnsMenu hidden={columns.hidden} onToggle={columns.toggle}/>
         : <button className="lw-close" data-close aria-label={alertsMode ? 'Cerrar avisos' : 'Cerrar calendario'} onClick={onClose}><X size={21}/></button>}</div></header>
       <div className="lw-content">
-        {enabled && open && calendarMode && <CalendarDock symbols={symbols} />}
+        {enabled && open && calendarMode && <CalendarDock symbols={symbols} onDay={onDay} />}
         {enabled && alertsMode && <SupervisorAlerts embedded strike={strike} strikeNotice={strikeNotice} agents={agentAlerts} />}
         {enabled && panelMode === 'watchlist' && <>
           {searchOpen && <WatchlistSearch groups={list.groups.map(g => g.name)} onPick={pick} onClose={() => setSearchOpen(false)}

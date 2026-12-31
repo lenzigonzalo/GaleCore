@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const { engineEnvironment } = require('./lab-engine-env');
 
 const CLI = 'python -m galecore_ai.adapters.cli agent';
 const APPROVE = path.join(__dirname, 'lab-approve.js');
@@ -111,7 +112,7 @@ function createAgents({ root, environment, binary, execute = execFile, spawnProc
         try {
           proc = spawnProcess(binary, ['-p', text, '--model', 'haiku', '--output-format', 'json', '--mcp-config', mcp,
             '--permission-prompt-tool', `mcp__${APPROVE_SERVER}__aprobar`, '--allowedTools', `Bash(${CLI}:*)`, `PowerShell(${CLI}:*)`],
-            { cwd: root, env: { ...environment(), GALECORE_AGENT_APPROVALS: approvals }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+            { cwd: root, env: { ...engineEnvironment(environment()), GALECORE_AGENT_APPROVALS: approvals }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
         } catch (e) { err = String(e && e.message || e); resolve('failed'); return; }
         // Con tope (256 KB / 4 KB) para no crecer sin límite.
         if (proc.stdout) proc.stdout.on('data', c => { if (out.length < 256 * 1024) out += c; });

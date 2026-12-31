@@ -1,4 +1,4 @@
-import { LayoutDashboard, ChartNoAxesCombined, Globe, Layers, MessageSquare, Bot } from 'lucide-react';
+import { LayoutDashboard, ChartNoAxesCombined, Globe, Layers, MessageSquare, Bot, Crosshair } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Tab } from './TabNav';
 export interface NavChild { id: Tab; label: string }
@@ -7,7 +7,7 @@ export interface NavEntry { id: Tab; label: string; Icon: LucideIcon; children?:
 export const MACRO_CHILDREN: NavChild[] = [{ id: 'macro', label: 'Global' }, { id: 'macro-ar', label: 'Argentina' }];
 export const NAVIGATION: Array<{ group: string; entries: NavEntry[] }> = [
   { group: 'Mirar', entries: [{ id: 'inicio', label: 'Inicio', Icon: LayoutDashboard }, { id: 'gex', label: 'Mercado', Icon: ChartNoAxesCombined }, { id: 'macro', label: 'Macro', Icon: Globe, children: MACRO_CHILDREN }] },
-  { group: 'Operar', entries: [{ id: 'estrategias', label: 'Estrategias', Icon: Layers }] },
+  { group: 'Operar', entries: [{ id: 'trade', label: 'GaleCore Trade', Icon: Crosshair }, { id: 'estrategias', label: 'Estrategias', Icon: Layers }] },
   { group: 'Trabajar', entries: [{ id: 'agentes', label: 'Agentes', Icon: Bot }, { id: 'lab', label: 'Chat', Icon: MessageSquare }] },
 ];
 /** Cada pantalla alcanzable (los hijos de un grupo cuentan como destinos propios, con el nombre del grupo). */

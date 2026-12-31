@@ -184,6 +184,9 @@ class TestPortfolioSnapshotRoutes:
             ("account.exposure", "/Data/Portfolio/Exposure", {}),
             ("account.activity", "/Data/Portfolio/Activity", {"period": "month", "broker": "ibkr"}),
             ("account.activity", "/Data/Portfolio/Activity", {}),
+            ("account.trade_desk", "/App/Trade/Desk", {}),
+            ("account.trade_decisions", "/App/Trade/Desk/History", {"until": "2026-12-24"}),
+            ("account.pesos_plans", "/App/Ars/Plans", {}),
         ],
     )
     async def test_route_with_user_session_and_params(self, monkeypatch, capability, path, params):
@@ -203,7 +206,8 @@ class TestPortfolioSnapshotRoutes:
         assert seen["params"] == params
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("capability", ["account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure", "account.activity"])
+    @pytest.mark.parametrize("capability", ["account.portfolio_changes", "account.idle_cash", "account.portfolio_history", "account.exposure", "account.activity",
+                                            "account.trade_desk", "account.trade_decisions", "account.pesos_plans"])
     async def test_without_session_is_not_answered(self, capability):
         d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known())
         result = await d.invoke(capability, {})
@@ -232,3 +236,35 @@ class TestCapabilityResult:
         r = CapabilityResult("test", error="timeout")
         assert not r.ok
         assert r.data is None
+
+
+class TestPesosPlan:
+    """WS-0157: el plan de pesos va por POST con sus listas y no necesita sesión porque no guarda nada."""
+
+    @pytest.mark.asyncio
+    async def test_items_become_a_list_and_nothing_is_a_query(self, monkeypatch):
+        seen = {}
+
+        async def fake_post(self, url, json=None, headers=None):
+            seen.update(url=url, json=json)
+            return httpx.Response(200, json={"surplusArs": 1.0}, request=httpx.Request("POST", url))
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+        d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known())
+        result = await d.invoke("argentina.pesos_plan", {
+            "availableArs": "2000000", "asOf": "2026-12-28", "commitments": "Alquiler:700000:2027-01-05;Tarjeta:250000"})
+        assert result.ok and seen["url"].endswith("/App/Ars/Calculate")
+        assert seen["json"]["availableArs"] == 2_000_000 and seen["json"]["pending"] == []
+        assert seen["json"]["commitments"] == [
+            {"name": "Alquiler", "ars": 700_000.0, "date": "2027-01-05"}, {"name": "Tarjeta", "ars": 250_000.0, "date": None}]
+
+    @pytest.mark.asyncio
+    async def test_a_malformed_list_is_an_error_not_a_guess(self):
+        d = CapabilityDispatcher(base_url="http://localhost:5000", registry=_registry_with_known())
+        result = await d.invoke("argentina.pesos_plan", {"availableArs": 1, "asOf": "2026-12-28", "commitments": "Alquiler"})
+        assert not result.ok and "commitments" in result.error
+        # 700.000 en Argentina son setecientos mil: no se lee como 700.
+        dotted = await d.invoke("argentina.pesos_plan", {"availableArs": 1, "asOf": "2026-12-28", "commitments": "Alquiler:700.000"})
+        assert not dotted.ok and "ambiguous" in dotted.error
+        dotted = await d.invoke("argentina.pesos_plan", {"availableArs": "700.000", "asOf": "2026-12-28"})
+        assert not dotted.ok and "availableArs" in dotted.error

@@ -29,6 +29,7 @@ const TOKEN = crypto.randomBytes(32).toString('hex');
 const sessions = new Map();
 const UUID = /^[0-9a-f-]{36}$/i;
 const { createWorkspaces } = require('./lab-workspaces');
+const { engineEnvironment } = require('./lab-engine-env');
 const { createBinaryRefresher } = require('./provider-auth');
 fs.mkdirSync(LOCAL, { recursive: true });
 try {
@@ -160,7 +161,7 @@ function newSession(body) {
     else args.push('--session-id', s.nativeId);
   }
   s.term = pty.spawn(binaries[body.provider], args, {
-    cwd: project.dir, env: environment(), name: 'xterm-256color',
+    cwd: project.dir, env: engineEnvironment(environment()), name: 'xterm-256color',
     cols: dimension(body.cols, 20, 400, 100), rows: dimension(body.rows, 5, 200, 30),
   });
   sessions.set(id, s);
@@ -235,6 +236,11 @@ const server = http.createServer(async (req, res) => {
   const header = req.headers['x-lab-token'] === TOKEN;
   if (!bearer && !header) return json(res, 401, { error: 'Conexión local no autorizada. Reconectá el Lab.' });
   try {
+    if (req.method === 'POST' && url.pathname === '/trade/brief') {
+      const brief = require('./lab-trade');
+      const result = await brief(await readBody(req), ROOT, LOCAL, environment());
+      return json(res, result.error ? 409 : 200, result);
+    }
     if (await workspaces.route(req,res,url,json,readBody)) return;
     // BF-0023: el monitor avisa que pidió algo en la nube; se aplica sin esperar (el loop ya no corre por intervalo).
     if (req.method === 'POST' && url.pathname === '/agents/apply') { agents.applyOnce({ fromMonitor: true }).catch(() => {}); return json(res, 202, { status: 'accepted' }); }

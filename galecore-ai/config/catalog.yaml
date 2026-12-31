@@ -95,6 +95,7 @@ entries:
       - Quiero desarrollar una estrategia en SPY, guiame paso a paso
       - ¿Qué le falta a esta estrategia para correr en SHADOW y qué reglas no soporta GaleCore?
       - Quiero probar una estrategia de put credit spreads en SHADOW
+      - Quiero armar un bot de trading
       - Tengo una idea de estrategia, armala y ponela a prueba
       - ¿Qué tendría que pasar para que esta tesis deje de servir?
       - ¿Qué cambió entre versiones y por qué?
@@ -147,6 +148,37 @@ entries:
       - A version is approved only with a critique of that exact proposal document, and never with the verdict «descartar»; critiques are create-only and hashed
       - Not checked - that the hypothesis is right, that parameters are good, that the critique is sharp, or that the strategy is profitable
 
+  - id: mesa_spy
+    kind: investigation
+    serves: >-
+      Decidir si hoy hay algo para hacer en SPY con opciones o conviene pasar: posición y decisión vigente, qué cambió, qué
+      va en contra, costo, riesgo y cuándo revisarlo, con las cifras de la mesa de Trade. También si la volatilidad o la
+      prima están caras o baratas (implícita contra realizada), qué hacer con lo abierto (cerrar o seguir, o cerca del stop) y
+      qué aprendí de una operación Paper que cerré.
+    example_requests:
+      - ¿Hago algo en SPY o paso?
+      - ¿Conviene vender un iron condor en SPY hoy?
+      - ¿Me cubro con un put spread a 35 días?
+      - ¿Este iron condor vale la pena?
+      - ¿Entro en SPY o espero?
+      - ¿Opero SPY hoy?
+      - ¿Cómo ves la volatilidad implícita de SPY?
+      - ¿Qué hago con mi posición de SPY?
+      - ¿Por qué voy perdiendo si SPY no se movió?
+      - ¿Qué puedo hacer si creo que SPY no se mueve hasta el 20?
+    skill: skills/mesa-spy/SKILL.md
+    output_contract: galecore_ai.contracts.research.ResearchContent
+    galecore_capabilities: [trade.radar, trade.reading, trade.implied, trade.search, trade.scenarios, trade.paper_review, trade.paper_stress, account.paper_closed]
+    data_needs: []
+    flow:
+      - mesa   # --expiration AAAA-MM-DD si el trader nombra un vencimiento
+      - galecore get   # search, scenarios, paper_review, paper_stress, radar, reading, implied
+    stored_as: none
+    controls:
+      - "Read-only: condenses what GaleCore Trade already computed; a read that failed is listed in `falta`, never filled in"
+      - "The three POST reads only calculate: a test reads their GaleCore code and fails if one starts writing"
+      - "Not checked - that the verdict is right; past cases of a situation are context, not a proven edge"
+
   - id: strategy_followup
     kind: investigation
     serves: >-
@@ -156,6 +188,7 @@ entries:
       lo que declaró (performance por estrategia, versión y regla de salida; si es edge o suerte; la
       revisión de cada operación cerrada y tus decisiones) y el resumen de la semana.
     example_requests:
+      - ¿Cómo va el bot?
       - ¿Cómo le fue a mi estrategia en SHADOW?
       - ¿Cuánto rinden mis estrategias contra mi objetivo?
       - ¿Esto es edge o suerte?

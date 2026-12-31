@@ -1,0 +1,22 @@
+{
+  "id": "spy_ruptura_20",
+  "name": "Ruptura de 20 cierres con bull call",
+  "status": "aprendizaje",
+  "warning": "Hipótesis de aprendizaje. No hay ventaja demostrada ni cambia los controles de Paper.",
+  "question": "¿Elegir el momento de una exposición alcista agrega algo frente a tomarla por calendario?",
+  "parameters": [
+    { "id": "lookback", "name": "Cierres previos del máximo", "value": 20, "min": 5, "max": 60, "unit": "ruedas", "origin": "supuesto", "detail": "Mandato del 27/12/2026 §5. Excluye el cierre de señal." },
+    { "id": "minDte", "name": "Plazo mínimo", "value": 30, "min": 30, "max": 45, "unit": "días", "origin": "regla", "detail": "Límite del piloto en Paper." },
+    { "id": "maxDte", "name": "Plazo máximo", "value": 45, "min": 30, "max": 45, "unit": "días", "origin": "regla", "detail": "Límite del piloto en Paper. Se toma el vencimiento más cercano a este plazo." },
+    { "id": "delta", "name": "Delta de la call comprada", "value": 0.45, "min": 0.3, "max": 0.6, "unit": "", "origin": "supuesto", "detail": "Mandato §5. Tolerancia de 0,05." },
+    { "id": "width", "name": "Ancho", "value": 5, "min": 1, "max": 5, "unit": "puntos", "origin": "supuesto", "detail": "Mandato §5" },
+    { "id": "takeProfitPct", "name": "Objetivo", "value": 50, "min": 10, "max": 100, "unit": "% del débito", "origin": "regla", "detail": "Límite del piloto en Paper." },
+    { "id": "stopPct", "name": "Revisión por pérdida", "value": 50, "min": 10, "max": 100, "unit": "% del débito", "origin": "regla", "detail": "Límite del piloto en Paper." },
+    { "id": "exitDte", "name": "Salida por tiempo", "value": 21, "min": 21, "max": 30, "unit": "DTE", "origin": "regla", "detail": "Límite del piloto en Paper." }
+  ],
+  "control": "La misma estructura y las mismas salidas, tomada la primera rueda de cada mes sin mirar la ruptura.",
+  "evidence": [
+    "E-18: ninguna de seis estructuras mostró ventaja de volatilidad.",
+    "La regla 1 no superó el control con acciones de igual delta en su muestra."
+  ]
+}

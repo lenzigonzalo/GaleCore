@@ -27,12 +27,22 @@ namespace DataFeed.Application.App.Brokers
             r.Scope = scope;
             r.FxRate = consolidated.Fx is { } fx ? (double)fx.Rate : null;
             r.FxName = consolidated.Fx?.Name;
+            r.FxStatus = consolidated.Fx?.Status;
+            r.FxNotes = consolidated.Fx?.Reasons ?? new();
             r.Brokers = consolidated.Brokers.Where(b => b.Status != "excluded").Select(b => new OverviewBrokerDto
             {
                 Id = b.Id, Name = b.Name, Status = b.Status, ValueUsd = D(b.TotalUsd), AvailableUsd = D(b.AvailableUsd), IsClose = b.IsClose, ReportDate = b.ReportDate,
                 Check = b.Check, BrokerTotalUsd = D(b.BrokerTotalUsd), CheckDiffUsd = D(b.CheckDiffUsd),
                 Message = b.Message ?? (b.Warnings.Count > 0 && b.Status == "partial" ? string.Join(" ", b.Warnings) : null),
             }).ToList();
+
+            var gaps = consolidated.Gaps.Where(g => InScope(g.Broker)).ToList();
+            r.TotalIsPartial = gaps.Any(g => g.Kind != "stale");
+            r.TotalStatus = r.TotalIsPartial ? PortfolioCompleteness.Partial : gaps.Count > 0 ? PortfolioCompleteness.Stale : PortfolioCompleteness.Complete;
+            r.Gaps = gaps;
+            r.TotalIsDoubtful = consolidated.TotalIsDoubtful && consolidated.Positions.Select(p => (p.Broker, p.Currency))
+                .Concat(consolidated.Cash.Select(c => (c.Broker, Currency: (string?)c.Currency)))
+                .Any(x => InScope(x.Broker) && IsArs(x.Currency));
 
             var rows = consolidated.Positions.Where(p => InScope(p.Broker)).ToList();
             var cash = consolidated.Cash.Where(c => InScope(c.Broker) && c.Amount is { } a && a != 0m).ToList();
