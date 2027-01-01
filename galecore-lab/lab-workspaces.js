@@ -658,6 +658,7 @@ function createWorkspaces({ root, kb, local, binaries, environment, legacyProjec
       const added=[...(brokers?[{name:'instrucciones de los brókers conectados',size:Buffer.byteLength(brokers.instructions)}]:[]),{name:'cómo esperar los comandos (Codex)',size:Buffer.byteLength(CODEX_WAITS)}];
       // Codex no lee instrucciones de un archivo suelto: van como perfil (<CODEX_HOME>/<nombre>.config.toml, -p).
       const name='galecore-lab-'+chat.id, file=path.join(environment().CODEX_HOME||path.join(os.homedir(),'.codex'),name+'.config.toml');
+      fs.mkdirSync(path.dirname(file),{recursive:true});
       fs.writeFileSync(file,'developer_instructions = '+JSON.stringify(context)+'\n');
       // Búsqueda web sí (GaleCore primero, PRODUCT.md); navegador no; brokers sólo con opt-in local de consulta;
       // red para la API local de GaleCore;

@@ -397,7 +397,7 @@ test('uso: se guarda lo que informan Claude y Codex en eventos reales, sin estim
 test('/skill y @agente: el Lab le indica al motor leer la pieza con space show, igual en Claude y Codex (WS-0067)',async t=>{
  const {EventEmitter}=require('events');const {base,kb,local}=setup(t);fs.mkdirSync(path.join(base,'galecore-ai'),{recursive:true});fs.writeFileSync(path.join(base,'galecore-ai','PRODUCT.md'),'núcleo');
  const sent=[];const spawnProcess=()=>{const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.stdin={write(v){sent.push(String(v));},end(v){if(v)sent.push(String(v));}};proc.kill=()=>{};setImmediate(()=>proc.emit('close',0));return proc;};
- const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude',codex:'codex'},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
+ const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude',codex:'codex'},environment:()=>({CODEX_HOME:path.join(local,'codex')}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
  const mentions=[{kind:'skill',key:'valuar-empresa',title:'Valuar empresa'},{kind:'agent',key:'oportunidades',title:'Oportunidades'},{kind:'skill',key:'../malo',title:'x'},{kind:'data',key:'otro',title:'y'}];
  for(const provider of ['claude','codex']){
   sent.length=0;const chat=(await route(service,'POST','/chats',{project:'personal',provider})).value;
@@ -684,7 +684,7 @@ test('GET /skills/platform lee las skills del catálogo en vivo y la mención de
  fs.writeFileSync(path.join(cfg,'skills','demo','history.yaml'),'h');fs.writeFileSync(path.join(cfg,'skills','demo','scripts','calc.py'),'print(1)');
  fs.writeFileSync(path.join(cfg,'skills','fuera','SKILL.md'),'---\nname: fuera\n---');
  const sent=[];const spawnProcess=()=>{const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.stdin={write(v){sent.push(String(v));},end(v){if(v)sent.push(String(v));}};proc.kill=()=>{};setImmediate(()=>proc.emit('close',0));return proc;};
- const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude'},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
+ const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude'},environment:()=>({CODEX_HOME:path.join(local,'codex')}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
  const r=(await route(service,'GET','/skills/platform')).value;
  assert.equal(r.skills.length,1);                                   // sólo las del catálogo con carpeta en el repo: `space:<clave>` vive en el espacio de su autor (BF-0024)
  const s=r.skills[0];assert.equal(s.key,'demo');assert.equal(s.title,'Demo skill');assert.equal(s.version,'2.1.0');assert.equal(s.description,'Una skill de prueba.');
@@ -695,7 +695,7 @@ test('GET /skills/platform lee las skills del catálogo en vivo y la mención de
  assert.ok(prompt.includes(JSON.stringify('aplicá la skill «Demo skill» (leela en '+path.join(cfg,'skills','demo','SKILL.md')+' y seguila)').slice(1,-1)));   // el stdin va como JSON
  assert.ok(!prompt.includes('Nada')&&!prompt.includes('space show skill/demo'));
  const ctx=(await route(service,'GET','/chats/'+chat.id)).value.messages[0].context;   // «Qué recibió el modelo» (WS-0129): la línea de la skill, tal cual
- assert.match(ctx.preface,/aplicá la skill «Demo skill»/);assert.ok(!ctx.preface.includes('/demo'));
+ assert.match(ctx.preface,/aplicá la skill «Demo skill»/);assert.ok(!/(?:^|\s)\/demo(?:\s|$)/.test(ctx.preface));
 });
 function boardService(execute){const base=fs.mkdtempSync(path.join(os.tmpdir(),'gc-lab-test-'));const kb=path.join(base,'knowledge'),local=path.join(base,'local');fs.mkdirSync(kb);fs.mkdirSync(local);return {base,service:createWorkspaces({root:base,kb,local,binaries:{codex:null,claude:null},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],execute})};}
 test('WS-0107: boards/library y boards/apply llaman al harness sin modelo y devuelven su JSON tal cual',async t=>{
@@ -725,7 +725,7 @@ test('WS-0107: boards/apply valida ops y nombre (400), error del harness (400) y
 test('referencias del chat: llegan al motor como bloque estructurado, se guardan en el mensaje y no cambian el texto (08/12)',async t=>{
  const {EventEmitter}=require('events');const {base,kb,local}=setup(t);fs.mkdirSync(path.join(base,'galecore-ai'),{recursive:true});fs.writeFileSync(path.join(base,'galecore-ai','PRODUCT.md'),'núcleo');
  const sent=[];const spawnProcess=()=>{const proc=new EventEmitter();proc.stdout=new EventEmitter();proc.stderr=new EventEmitter();proc.stdin={write(v){sent.push(String(v));},end(v){if(v)sent.push(String(v));}};proc.kill=()=>{};setImmediate(()=>proc.emit('close',0));return proc;};
- const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude',codex:'codex'},environment:()=>({}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
+ const service=createWorkspaces({root:base,kb,local,binaries:{claude:'claude',codex:'codex'},environment:()=>({CODEX_HOME:path.join(local,'codex')}),instructions:()=>'',legacyProjects:()=>[],legacySessions:()=>[],spawnProcess});
  const refs=[{id:'posicion:ibkr:SPY',kind:'posición',label:'SPY · IBKR',summary:'9,3 acciones · USD 6.718',tools:['galecore get account.exposure --param underlying=SPY'],at:'08/12 09:40'},{label:'sin id'},{id:'x'.repeat(500),label:'L',summary:'s'.repeat(5000)}];
  for(const provider of ['claude','codex']){
   sent.length=0;const chat=(await route(service,'POST','/chats',{project:'personal',provider})).value;

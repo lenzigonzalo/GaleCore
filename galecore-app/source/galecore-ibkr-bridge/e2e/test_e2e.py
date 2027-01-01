@@ -122,7 +122,8 @@ class Integral(unittest.TestCase):
                 if how == "antes": self.close_connection = True; self.connection.shutdown(socket.SHUT_RDWR); return
                 if how == "despues": self.reply = lambda *_: self.connection.shutdown(socket.SHUT_RDWR)
                 self.handle_request()
-        ThreadingHTTPServer.allow_reuse_address = False
+        # POSIX conserva el puerto en TIME_WAIT al reiniciar; Windows mantiene la exclusividad.
+        ThreadingHTTPServer.allow_reuse_address = os.name != "nt"
         self.server = ThreadingHTTPServer(("127.0.0.1", self.bridge_port), Corta); threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def arrancar(self):
