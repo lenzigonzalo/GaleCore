@@ -1,8 +1,8 @@
 import React, { useEffect, useRef } from 'react';
 import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
 
-/** Valor de la cuenta en el tiempo (Inicio): área simple, en verde si el período gana y en rojo si pierde. */
-export function NetLiqChart({ points, up, label, intraday = false }: { points: { time: string; value: number }[]; up: boolean; label: string; intraday?: boolean }) {
+/** Valor de la cuenta en el tiempo (Inicio): área simple, en verde si el período gana, en rojo si pierde y neutra si no se sabe. */
+export function NetLiqChart({ points, up, label, intraday = false }: { points: { time: string; value: number }[]; up: boolean | null; label: string; intraday?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!host.current || points.length < 2) return;
@@ -11,7 +11,7 @@ export function NetLiqChart({ points, up, label, intraday = false }: { points: {
     void import('lightweight-charts').then(({ createChart, AreaSeries, ColorType }) => {
       if (!alive || !host.current) return;
       const css = getComputedStyle(host.current);
-      const color = (up ? css.getPropertyValue('--green') : css.getPropertyValue('--red-gc')).trim() || (up ? '#34d399' : '#f87171');
+      const color = up === null ? css.getPropertyValue('--series-1').trim() || '#60a5fa' : (up ? css.getPropertyValue('--green') : css.getPropertyValue('--red-gc')).trim() || (up ? '#34d399' : '#f87171');
       chart = createChart(host.current, { autoSize: true,
         layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: css.getPropertyValue('--text-secondary').trim() || '#b5b5b5', fontSize: 13 },
         grid: { vertLines: { visible: false }, horzLines: { color: '#262626' } },

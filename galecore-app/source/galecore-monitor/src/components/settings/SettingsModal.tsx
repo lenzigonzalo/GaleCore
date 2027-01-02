@@ -1,13 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
-import { Settings } from '../../pages/Settings';
+import { Section, Settings } from '../../pages/Settings';
 import type { SpaceItem } from '../../api/space';
 import type { ProviderAuth } from '../../api/terminal';
 
 export function needsSetup(items: SpaceItem[], providers: ProviderAuth[]) {
   return providers.length > 0 && providers.every(provider => provider.status === 'signed-out' || provider.status === 'not-installed') && !items.some(item => item.kind === 'profile' && item.isOwn);
 }
-export function SettingsModal({ onClose, wizard = false }: { onClose: () => void; wizard?: boolean }) {
+export function SettingsModal({ onClose, wizard = false, section = 'usuario' }: { onClose: () => void; wizard?: boolean; section?: Section }) {
   const dialog = useRef<HTMLElement>(null);
   const close = useRef(onClose); close.current = onClose;
   useEffect(() => {
@@ -27,5 +27,5 @@ export function SettingsModal({ onClose, wizard = false }: { onClose: () => void
     document.addEventListener('keydown', key);
     return () => { document.removeEventListener('keydown', key); previous?.focus(); };
   }, []);
-  return <div className="settings-backdrop"><section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="settings-title" className="settings-dialog"><header><h2 id="settings-title">{wizard ? 'Prepará tu espacio' : 'Configuración'}</h2><button aria-label="Cerrar configuración" onClick={onClose}><X size={21}/></button></header><Settings initial={wizard ? 'conexiones' : 'usuario'} wizard={wizard} onClose={onClose}/></section></div>;
+  return <div className="settings-backdrop"><section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="settings-title" className="settings-dialog"><header><h2 id="settings-title">{wizard ? 'Prepará tu espacio' : 'Configuración'}</h2><button aria-label="Cerrar configuración" onClick={onClose}><X size={21}/></button></header><Settings initial={wizard ? 'conexiones' : section} wizard={wizard} onClose={onClose}/></section></div>;
 }

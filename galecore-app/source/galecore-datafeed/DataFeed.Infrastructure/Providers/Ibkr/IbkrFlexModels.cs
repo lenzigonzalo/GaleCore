@@ -110,7 +110,7 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
         public string? Symbol { get; set; }
         public string? Description { get; set; }
         public decimal? Quantity { get; set; }
-        /// <summary>Valor de lo transferido en moneda base (títulos) o caja transferida.</summary>
+        /// <summary>Valor de lo transferido en moneda base: los títulos o, si no los hay, la caja. Null: el reporte no lo dice.</summary>
         public decimal? AmountInBase { get; set; }
         public string? Currency { get; set; }
     }
@@ -236,6 +236,15 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
             return report;
         }
 
+        /// <summary>Un cero en los títulos no es el valor de una transferencia de caja; la caja en otra moneda se pasa a la base con el cambio del reporte.</summary>
+        private static decimal? TransferInBase(XElement t, string? baseCurrency)
+        {
+            if (Dec(t, "positionAmountInBase") is { } position && position != 0m) return position;
+            if (Dec(t, "cashTransfer") is not { } cash || cash == 0m) return null;
+            var currency = Str(t, "currency");
+            return currency == null || currency == baseCurrency ? cash : Dec(t, "fxRateToBase") is { } rate && rate > 0m ? cash * rate : null;
+        }
+
         /// <summary>
         /// Operaciones, movimientos de caja e historia del valor (WS-0130 tramo B). Cada sección sólo está si la consulta Flex
         /// del usuario la incluye; con detalle por lote u orden, sólo se toman las filas de ejecución (Trades) o de detalle
@@ -268,7 +277,7 @@ namespace DataFeed.Infrastructure.Providers.Ibkr
                     TransactionId = Str(t, "transactionID"), Type = Str(t, "type"), Direction = Str(t, "direction"),
                     DateTime = ParseDateTime(Str(t, "dateTime")), Date = NormalizeDate(Str(t, "date") ?? Str(t, "reportDate")),
                     Symbol = Str(t, "symbol"), Description = Str(t, "description"), Quantity = Dec(t, "quantity"),
-                    AmountInBase = Dec(t, "positionAmountInBase") ?? Dec(t, "cashTransfer"), Currency = Str(t, "currency"),
+                    AmountInBase = TransferInBase(t, s.BaseCurrency), Currency = Str(t, "currency"),
                 });
             foreach (var a in st.Elements("CorporateActions").Elements("CorporateAction"))
                 s.CorporateActions.Add(new IbkrCorporateAction

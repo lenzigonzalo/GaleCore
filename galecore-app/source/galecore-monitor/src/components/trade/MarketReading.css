@@ -1,0 +1,17 @@
+/* Lectura macro básica. Sólo roles de index.css; se adapta al ancho de su contenedor. */
+.mr { display:flex; flex-direction:column; gap:var(--space-3); min-width:0; padding:var(--space-3) var(--space-4); color:var(--text-1); font:400 var(--font-row)/22px var(--font-sans); border-bottom:1px solid var(--separator); container-type:inline-size; }
+.mr :is(h2,h3,h4,p,ul,dl,dd) { margin:0; padding:0; } .mr ul { list-style:none; }
+.mr h2 { max-width:70ch; font:600 var(--font-section)/24px var(--font-sans); } .mr h2 + p { margin-top:calc(-1 * var(--space-2)); color:var(--text-2); }
+.mr h3 { font:500 var(--font-row)/22px var(--font-sans); } .mr h4 { color:var(--text-2); font:500 var(--font-label)/20px var(--font-sans); } .mr p, .mr li, .mr dd { max-width:85ch; overflow-wrap:anywhere; }
+.mr-facts li { position:relative; padding-left:var(--space-4); } .mr-facts i { position:absolute; left:0; color:var(--text-2); font:500 var(--font-row)/22px var(--font-mono); }
+.mr-block { padding-top:var(--space-2); border-top:1px solid var(--separator); }
+.mr-levels { display:flex; flex-wrap:wrap; align-items:center; gap:0 var(--space-4); font-family:var(--font-mono); font-variant-numeric:tabular-nums; } .mr-levels b { font-weight:600; }
+.mr dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:var(--space-1) var(--space-3); } .mr dt { font-weight:500; }
+.mr summary { min-height:32px; color:var(--interaction); font:500 var(--font-row)/32px var(--font-sans); cursor:pointer; } .mr summary:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.mr details[open] { display:flex; flex-direction:column; gap:var(--space-3); } .mr details[open] > * + * { margin-top:var(--space-3); }
+.mr-others { display:grid; gap:var(--space-3); } .mr-others > li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 var(--space-3); } .mr-others b { font-weight:500; } .mr-others li > span { color:var(--text-2); } .mr-others li > :is(p,.mr-facts) { grid-column:1/-1; } .mr-others li > p { color:var(--text-2); }
+.mr-table { width:100%; border-collapse:collapse; } .mr-table :is(th,td) { height:32px; padding:0 0 0 var(--space-2); text-align:right; font:400 var(--font-label)/20px var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap; } .mr-table th { color:var(--text-2); font:500 var(--font-label)/20px var(--font-sans); }
+.mr-table :is(th,td):first-child { padding-left:0; text-align:left; white-space:normal; } .mr-table tbody th { color:var(--text-1); font-weight:400; } .mr-table td.strong { font-weight:700; }
+.mr-notes { display:grid; gap:var(--space-1); color:var(--text-2); font-size:var(--font-label); }
+.mr-wait { height:96px; border-radius:var(--radius-panel); } .mr-error { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-3); }
+@container (max-width:420px) { .mr-table :is(th,td):last-child { display:none; } .mr dl { grid-template-columns:1fr; gap:0; } .mr dd { margin-bottom:var(--space-2); } }

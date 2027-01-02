@@ -12,13 +12,13 @@ test('una fuente fallida conserva el calendario de la otra y muestra detalle leg
   (api.get as jest.Mock).mockImplementation((path: string) => path.includes('Fred') ? Promise.reject(new Error('offline'))
     : Promise.resolve({ data: { data: [{ end: date }], upstreamUrl: 'https://example.test/fed', retrievedAt: new Date().toISOString() } }));
   render(<CalendarDock />);
-  const event = await screen.findByRole('button', { name: /Reunión FOMC/ });
-  expect(event).toHaveAccessibleName(`${date} · Reunión FOMC`);
+  const event = await screen.findByRole('button', { name: /Decisión de la Fed/ });
+  expect(event).toHaveAccessibleName(`${date} · Decisión de la Fed`);
   expect(screen.getByText('Agenda actual · últimos 30 días y próximos 45')).toBeInTheDocument();
   expect(screen.getByText('FRED: no se pudo actualizar el calendario.')).toBeInTheDocument();
   fireEvent.click(event);
   expect(screen.getByRole('link', { name: 'Ver publicación original ↗' })).toHaveAttribute('href', 'https://example.test/fed');
-  expect(screen.getByText(/El horario aún no está disponible/)).toBeInTheDocument();
+  expect(screen.getByText(/14:00 de Nueva York\. Es la fecha del calendario, no el resultado/)).toBeInTheDocument();
 });
 
 test('los balances de la watchlist aparecen en el calendario y el detalle dice cuándo y qué se espera', async () => {
@@ -50,7 +50,7 @@ test('conserva fechas pasadas de Fed y balances reportados dentro de la cobertur
   });
   render(<CalendarDock symbols={['MSFT']} />);
   const balance = await screen.findByRole('button', { name: '2026-10-14 · MSFT · balance' });
-  expect(screen.getByRole('button', { name: '2026-10-13 · Reunión FOMC' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '2026-10-13 · Decisión de la Fed' })).toBeInTheDocument();
   expect((api.get as jest.Mock).mock.calls.find(c => String(c[0]).includes('Fred'))[1].params.from).toBe('2026-09-15');
   fireEvent.click(balance);
   expect(screen.getByText('Balance reportado · horario no informado · EPS reportado 3.2')).toBeInTheDocument();
@@ -69,7 +69,7 @@ test('un histórico fallido se declara sin borrar Fed ni convertir ausencia de E
   fireEvent.click(await screen.findByRole('button', { name: '2026-10-14 · AAPL · balance' }));
   expect(screen.getByText('Balance reportado · horario no informado · EPS no informado')).toBeInTheDocument();
   expect(screen.getByText('Tastytrade (MSFT): no se pudo actualizar los balances.')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '2026-10-13 · Reunión FOMC' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '2026-10-13 · Decisión de la Fed' })).toBeInTheDocument();
 });
 
 test('balance reportado hoy reemplaza la estimación y conserva cero real', async () => {

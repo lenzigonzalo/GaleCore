@@ -1,0 +1,22 @@
+.tm-payoff { min-width:0; }
+.tm-payoff-legend { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; padding:0 0 5px; color:var(--text-2); font-size:13px; }
+.tm-payoff-legend > span { display:inline-flex; align-items:center; gap:6px; }
+.tm-payoff-line { display:inline-block; width:18px; height:2px; }
+.tm-payoff-expiry { background:var(--series-1); }
+.tm-payoff-exit { background:var(--interaction); }
+.tm-payoff-swatch { width:10px; height:10px; border-radius:2px; }
+.tm-payoff-win { fill:var(--positive); background:var(--positive); opacity:.17; }
+.tm-payoff-loss { fill:var(--negative); background:var(--negative); opacity:.16; }
+.tm-payoff svg { display:block; width:100%; height:auto; overflow:visible; }
+.tm-payoff-grid { stroke:var(--separator); stroke-width:1; }
+.tm-payoff-zero { stroke:var(--text-2); stroke-width:1.25; }
+.tm-payoff-axis { fill:var(--text-2); font:12px var(--font-mono); }
+.tm-payoff-label { fill:var(--text-1); font:12px var(--font-sans); }
+.tm-payoff-win { stroke:var(--positive); stroke-width:.5; }
+.tm-payoff-loss { stroke:var(--negative); stroke-width:.5; }
+.tm-payoff-expiry-path { fill:none; stroke:var(--series-1); stroke-width:2.5; vector-effect:non-scaling-stroke; }
+.tm-payoff-exit-path { fill:none; stroke:var(--interaction); stroke-width:2; stroke-dasharray:6 4; vector-effect:non-scaling-stroke; }
+.tm-payoff-break { stroke:var(--text-2); stroke-width:1; stroke-dasharray:2 4; }
+.tm-payoff-spot { stroke:var(--warning); stroke-width:1.5; stroke-dasharray:5 3; }
+.tm-payoff-spot-label { fill:var(--warning); font-weight:600; }
+.tm-payoff-empty { display:grid; min-height:120px; place-items:center; color:var(--text-2); }

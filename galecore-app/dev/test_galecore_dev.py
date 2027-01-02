@@ -1,4 +1,8 @@
 import base64
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -71,6 +75,15 @@ class RuntimePersistenceFlagTests(unittest.TestCase):
         env = dev.api_env({**self.BASE, "runtime_owner_username": "ana"})
         self.assertEqual(env["Runtime__OwnerUsername"], "ana")
         self.assertEqual(env["Runtime__Persistence__Enabled"], "true")
+
+    def test_only_the_trade_window_reaches_the_paper_book_and_ibkr(self):
+        for slot, folder, bridge in (("9", "trade", "http://127.0.0.1:8795"), ("0", "trade-0", ""), ("15", "trade-15", "")):
+            code = ("import json, galecore_dev as d; e = d.api_env(json.loads(%r));"
+                    "print(d.Path(e['Trade__DataDirectory']).name + '|' + e['Trade__IbkrBridgeUrl'])" % json.dumps(self.BASE))
+            clean = {k: v for k, v in os.environ.items() if k != "GALECORE_TRADE_DIR"}
+            out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent, env={**clean, "GALECORE_DEV_SLOT": slot},
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out, f"{folder}|{bridge}")
 
     def test_no_owner_username_no_key(self):
         self.assertNotIn("Runtime__OwnerUsername", dev.api_env(dict(self.BASE)))

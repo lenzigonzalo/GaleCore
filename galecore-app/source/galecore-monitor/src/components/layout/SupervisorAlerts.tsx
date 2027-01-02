@@ -4,6 +4,8 @@ import { fetchStrikeAlerts, StrikeAlert } from '../../api/account';
 import { AgentAlert, fetchAgentAlerts } from '../../api/agents';
 import { allWatches, removeWatch, watchText, Watch } from '../../api/watches';
 import { setVisibleInterval } from '../../utils/visibleInterval';
+import { missedLastSession, uncheckedSince } from '../../utils/marketSession';
+import { Status } from '../common/Status';
 
 /**
  * Avisos del supervisor de SHADOW (WS-0007): está en todas las pestañas y suena cuando llega un aviso nuevo.
@@ -237,7 +239,7 @@ export function SupervisorAlerts({ embedded = false, strike = [], strikeNotice =
   // WS-0057 A (owner 21/10): una falla del sistema (p. ej. FRED caído) no es un aviso para el trader; se ve en
   // Configuración → Plataforma. Acá sólo la hora de la última revisión, discreta.
   const armed = allWatches(piece);
-  const status = piece.last_run?.at ? <p className="alert-status">Revisado {when(piece.last_run.at)}</p> : null;
+  const status = piece.last_run?.at ? missedLastSession(piece.last_run.at) ? <p className="alert-status"><Status tone="warning">{uncheckedSince(piece.last_run.at)}</Status></p> : <p className="alert-status">Revisado {when(piece.last_run.at)}</p> : null;
   const empty = <div className="alert-empty"><strong>{item ? 'Sin avisos de tu cuenta' : 'Todavía no hay avisos'}</strong>
     <span>{item ? 'Cuando una posición quede cerca de su strike o un evento la mueva fuerte, aparece acá.' : 'Se activan cuando tu PC publica la primera revisión.'}</span></div>;
 

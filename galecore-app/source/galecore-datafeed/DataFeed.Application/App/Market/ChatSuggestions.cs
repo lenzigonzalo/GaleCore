@@ -73,6 +73,10 @@ public class ChatSuggestionsHandler(IDxLinkStreamingService streaming, IMediator
         }
         catch (Exception) { missing.Add("Cotizaciones (Tastytrade): no respondieron."); return new(); }
 
+        // Después y no a la vez: el servicio atiende un pedido por símbolo.
+        var (regular, unchecked_) = await DailyCloses.ReadAsync(streaming, Universe.Select(u => u.Symbol), DateTime.UtcNow.Date.AddDays(-10), TimeSpan.FromSeconds(4), ct);
+        if (unchecked_.Count > 0) missing.Add(string.Join(", ", unchecked_) + ": sin confirmar si el cierre anterior tiene un dividendo restado.");
+
         List<(long Time, double Close)> Rows(string key) => candles.Where(c => (string?)c["eventSymbol"] == key)
             .Select(c => ((long?)c["time"] ?? 0, Num(c["close"]) ?? 0)).Where(r => r.Item1 > 0 && r.Item2 > 0)
             .GroupBy(r => r.Item1).Select(g => g.Last()).OrderBy(r => r.Item1).ToList();
@@ -80,7 +84,7 @@ public class ChatSuggestionsHandler(IDxLinkStreamingService streaming, IMediator
         var quotes = new List<SuggestionQuote>();
         foreach (var (symbol, name) in Universe)
         {
-            var days = Rows(symbol + "{=d}");
+            var days = Rows(symbol + "{=d}").Select(d => (d.Time, Close: DailyCloses.Of(DateTimeOffset.FromUnixTimeMilliseconds(d.Time).UtcDateTime.ToString("yyyy-MM-dd"), d.Close, regular.GetValueOrDefault(symbol)))).ToList();
             if (days.Count < 2) { missing.Add(name + ": sin velas diarias."); continue; }
             // La vela diaria viene fechada a medianoche UTC del día de la sesión (como en el resumen de Mercado).
             var session = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(days[^1].Time).UtcDateTime);

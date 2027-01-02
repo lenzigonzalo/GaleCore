@@ -98,6 +98,16 @@ namespace DataFeed.Application.Data.Tastytrade.AccountOverview
         /// <summary>"all" o el id del broker filtrado.</summary>
         public string Scope { get; set; } = "tastytrade";
         public List<OverviewBrokerDto> Brokers { get; set; } = new();
+        /// <summary>true = al total le falta un broker o parte de uno; qué falta, en <see cref="Gaps"/>.</summary>
+        public bool TotalIsPartial { get; set; }
+        /// <summary>complete | partial | stale.</summary>
+        public string? TotalStatus { get; set; }
+        public List<DataFeed.Application.App.Brokers.TotalGapView> Gaps { get; set; } = new();
+        /// <summary>ok | doubtful | unchecked: el MEP con que se pasaron los pesos, con sus motivos.</summary>
+        public string? FxStatus { get; set; }
+        public List<string> FxNotes { get; set; } = new();
+        /// <summary>true = hay pesos en el filtro y el MEP es dudoso.</summary>
+        public bool TotalIsDoubtful { get; set; }
         /// <summary>Disponible para operar de los brokers del filtro que lo informan, en USD (WS-0130); null si ninguno.</summary>
         public double? AvailableUsd { get; set; }
         /// <summary>Cotización con que los pesos pasan a dólares (MEP venta); null si no se leyó.</summary>

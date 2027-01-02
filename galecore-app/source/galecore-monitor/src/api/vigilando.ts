@@ -117,12 +117,13 @@ export function sortVigils(list: Vigil[]): Vigil[] {
  * Las vigilancias de un símbolo (o todas), leídas al abrir o con `reload` (sin consultas periódicas, ENGINEERING §6.2). Pide las corridas de
  * los agentes que nombran el símbolo; si algo falla, queda lo que se pudo leer.
  */
-export function useVigilando(symbol: string | null | undefined, all = false): { items: Vigil[]; reload: () => void } {
-  const [items, setItems] = useState<Vigil[]>([]);
+export function useVigilando(symbol: string | null | undefined, all = false): { items: Vigil[]; reload: () => void; /** `lectura`: no se pudo leer (`items` es lo anterior); `corridas`: faltan las pasadas de algún agente. */ error: 'lectura' | 'corridas' | null; loaded: boolean } {
+  const key = all ? '*' : symbol ?? '';
+  const [state, setState] = useState<{ key: string; items: Vigil[]; error: 'lectura' | 'corridas' | null; loaded: boolean }>({ key, items: [], error: null, loaded: false });
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick(t => t + 1), []);
   useEffect(() => {
-    if (!symbol && !all) { setItems([]); return; }
+    if (!symbol && !all) { setState({ key, items: [], error: null, loaded: false }); return; }
     let alive = true;
     const load = async () => {
       try {
@@ -131,14 +132,16 @@ export function useVigilando(symbol: string | null | undefined, all = false): { 
         const content = sup ? parse(sup.content) : {};
         const agents = cloudAgentsAbout(pieces, all ? null : symbol);
         const runs: Record<string, AgentRun[]> = {};
-        await Promise.all(agents.map(async a => { try { runs[a.key] = await fetchRuns(a.key); } catch { /* sin corridas: se muestra igual */ } }));
-        if (alive) setItems(buildVigils(content, pieces, runs, all ? null : symbol));
-      } catch { if (alive) setItems([]); }
+        let failed = false;
+        await Promise.all(agents.map(async a => { try { runs[a.key] = await fetchRuns(a.key); } catch { failed = true; /* sin corridas: se muestra igual */ } }));
+        if (alive) setState({ key, items: buildVigils(content, pieces, runs, all ? null : symbol), error: failed ? 'corridas' : null, loaded: true });
+      } catch { if (alive) setState(s => ({ key, items: s.key === key ? s.items : [], error: 'lectura', loaded: true })); }
     };
     load();
     return () => { alive = false; };
-  }, [symbol, all, tick]);
-  return { items, reload };
+  }, [symbol, all, tick, key]);
+  const same = state.key === key;
+  return { items: same ? state.items : [], reload, error: same ? state.error : null, loaded: same && state.loaded };
 }
 
 /** Pausar / reanudar o correr ahora un agente en la nube: un pedido en su pieza, que el Lab aplica (igual que la pantalla Agentes). */

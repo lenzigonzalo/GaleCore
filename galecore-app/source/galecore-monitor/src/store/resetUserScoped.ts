@@ -25,4 +25,6 @@ export function resetUserScopedStores() {
   useChatRefs.getState().reset();
   // Copia local de la watchlist de la cuenta (la fuente es la preferencia `watchlist`).
   try { localStorage.removeItem('galecore.watchlist'); } catch { /* sin almacenamiento */ }
+  // Las ideas armadas en Trade y el precio mínimo escrito para entrar.
+  try { ['galecore:trade:ideas', 'galecore:trade:floor'].forEach(k => sessionStorage.removeItem(k)); } catch { /* sin almacenamiento */ }
 }

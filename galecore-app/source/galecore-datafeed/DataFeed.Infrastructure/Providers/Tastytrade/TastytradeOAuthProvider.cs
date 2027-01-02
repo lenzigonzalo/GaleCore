@@ -36,6 +36,11 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
         // refresh de un usuario bloquearía a todos los demás.
         private readonly ConcurrentDictionary<string, OAuthResponseAPIModel> _apiTokens = new();
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _apiLocks = new();
+        private readonly ConcurrentDictionary<string, (DateTime RetryAfter, System.Net.HttpStatusCode Status)> _systemRejections = new();
+        private static readonly TimeSpan SystemRejectionDelay = TimeSpan.FromMinutes(1);
+
+        // Última caída anotada por credencial: mientras siga igual no se repite en el registro.
+        private readonly ConcurrentDictionary<string, System.Net.HttpStatusCode> _loggedOutages = new();
 
         private OAuthResponseWSModel? _wsToken;
         private readonly SemaphoreSlim _wsTokenLock = new(1, 1);
@@ -80,6 +85,11 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
                     cached.ExpiresAt > DateTime.UtcNow.AddMinutes(1))
                     return cached;
 
+                if (credential.IsSystem &&
+                    _systemRejections.TryGetValue(credential.Id, out var rejection) &&
+                    rejection.RetryAfter > DateTime.UtcNow)
+                    throw AuthenticationFailed(credential, rejection.Status);
+
                 var baseUrl = _config["Tastytrade:BaseUrl"]!;
                 var request = new OAuthRequestLoginAPIModel
                 {
@@ -95,15 +105,26 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
                 var json = JsonSerializer.Serialize(request);
                 var content = new StringContent(json, Encoding.UTF8, "application/json");
-                var response = await _client.PostAsync(baseUrl + "/oauth/token", content);
+                using var response = await _client.PostAsync(baseUrl + "/oauth/token", content);
                 var responseText = await response.Content.ReadAsStringAsync();
                 if (!response.IsSuccessStatusCode)
+                {
+                    // Velas, dividendos y cadena comparten la credencial de sistema. Si el proveedor
+                    // la rechaza, el resto de los pedidos no debe reenviar el mismo canje en ráfaga.
+                    if (credential.IsSystem && response.StatusCode is
+                        System.Net.HttpStatusCode.BadRequest or System.Net.HttpStatusCode.Unauthorized)
+                        _systemRejections[credential.Id] = (DateTime.UtcNow + SystemRejectionDelay, response.StatusCode);
                     throw Rechazo(credential, response.StatusCode, responseText);
+                }
 
                 var auth = JsonSerializer.Deserialize<OAuthResponseAPIModel>(responseText)!;
+                if (credential.IsSystem) _systemRejections.TryRemove(credential.Id, out _);
                 // Usar UtcNow consistentemente para evitar errores de zona horaria
                 auth.ExpiresAt = DateTime.UtcNow.AddSeconds(auth.ExpiresIn - 60);
                 _apiTokens[credential.Id] = auth;
+                if (_loggedOutages.TryRemove(credential.Id, out var outage))
+                    _logger.LogWarning("Tastytrade volvió a emitir access token para la credencial {Source} (id {Id}), después de {Status}.",
+                        credential.Source, credential.Id, outage);
                 return auth;
             }
             finally
@@ -131,7 +152,8 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
         /// SÍ es un 500, y decirle al operador que re-vincule lo mandaría a romper lo que funciona.
         ///
         /// El cuerpo de la respuesta se loguea entero: es donde viene el `error_description` que
-        /// distingue "Client secret mismatch" de un token revocado, y no viaja al front.
+        /// distingue "Client secret mismatch" de un token revocado, y no viaja al front. Una caída (5xx)
+        /// se anota una vez, no en cada intento: el cuerpo es una página de error y llenaba el registro.
         /// </summary>
         private Exception Rechazo(TastytradeCredential credential, System.Net.HttpStatusCode status, string body)
         {
@@ -141,13 +163,16 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
             if (!esCredencial)
             {
-                _logger.LogError(
+                var outage = (int)status >= 500;
+                var repeated = outage && _loggedOutages.TryGetValue(credential.Id, out var last) && last == status;
+                if (outage) _loggedOutages[credential.Id] = status;
+
+                if (!repeated) _logger.LogError(
                     "Tastytrade no pudo emitir un access token para la credencial {Source} (id {Id}). " +
                     "Status {Status}. Respuesta: {Body}",
                     credential.Source, credential.Id, status, body);
 
-                return new Exception(
-                    $"No se pudo autenticar con Tastytrade (credencial {credential.Source}). Status: {status}");
+                return AuthenticationFailed(credential, status);
             }
 
             _logger.LogWarning(
@@ -157,6 +182,9 @@ namespace DataFeed.Infrastructure.Providers.Tastytrade
 
             return new BrokerCredentialInvalidException(body);
         }
+
+        private static Exception AuthenticationFailed(TastytradeCredential credential, System.Net.HttpStatusCode status) =>
+            new($"No se pudo autenticar con Tastytrade (credencial {credential.Source}). Status: {status}");
 
         public async Task<OAuthResponseWSModel> GetWsOAuthApiAsync()
         {

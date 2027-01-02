@@ -17,7 +17,7 @@ function publishedRun(run: { at?: string; result?: string; failed?: boolean } | 
   return [{ at: run.at, health, summary: '' }];
 }
 
-async function withAgentLinks(id: string, overview: Overview): Promise<Overview> {
+export async function withAgentLinks(id: string, overview: Overview): Promise<Overview> {
   try {
     const links = await readAgentProjectLinks();
     if (!Object.values(links).some(link => link.projectId === id)) return overview;

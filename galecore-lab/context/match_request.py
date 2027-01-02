@@ -168,10 +168,10 @@ else:
         top = found["matches"][0]
     elif board_intent(prompt) and not re.search(r"\bhtml\b", prompt, re.I):
         top = BOARD
-    elif about_options(prompt) and not in_project:  # en un proyecto de estrategia sigue mandando el diseño
+    elif about_options(prompt) and not in_project and (found.get("matches") or [{}])[0].get("capability") != "mesa_spy":  # en un proyecto de estrategia sigue mandando el diseño
         top = OPTIONS
     elif found.get("ambiguous"):  # dos o tres parecidas (batería 17/10): la lista corta, sin forzar diseño
-        print("[capacidades] Puede ser una de estas; elegí por el sentido del pedido "
+        print("[capacidades] Puede ser una de estas, o ninguna; elegí por el sentido del pedido "
               "(`catalog --match` trae su flujo; no busques archivos de skills):")
         for o in found.get("options", []):
             print(f"- {o['capability']}: {o['serves'][:90]}")
@@ -181,12 +181,9 @@ else:
     else:  # el cruce de palabras no alcanza: que el modelo elija por el sentido (WS-0037)
         if len(prompt.split()) < 3:  # «sí», «dale», «gracias»: respuesta dentro de la conversación, no un pedido nuevo
             sys.exit(0)
-        print("[capacidades] Ninguna coincide clara con el pedido. Elegí por el sentido, o ninguna: respondé "
-              "con lo que ya tenés; "
-              "después `catalog --match \"<el ejemplo de esa capacidad>\"` trae su flujo "
-              "(no busques archivos de skills):")
-        for o in found.get("options", []):
-            print(f"- {o['capability']}: {o['serves'][:70]} (p. ej. «{o['example']}»)")
+        # Sin método encima ni la lista entera (WS-0157): una pregunta común se contesta con los datos de GaleCore.
+        print("[capacidades] El pedido no trae un método claro: respondé directo, con los datos de GaleCore que hagan "
+              "falta. Sólo si pide un proceso (diseñar, investigar, programar algo), `catalog` lista las capacidades.")
         sys.exit(0)
 # La precarga sólo cuando aporta: una idea o un análisis de un símbolo, no una pregunta de cartera ni una explicación.
 if top["capability"] in PRELOAD_FOR:

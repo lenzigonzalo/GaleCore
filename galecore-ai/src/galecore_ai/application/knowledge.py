@@ -46,6 +46,7 @@ from galecore_ai.adapters.research_store import (
     ResearchIntegrityError,
     ResearchStoreError,
 )
+from galecore_ai.adapters.search_index import SearchIndex
 from galecore_ai.adapters.strategy_store import (
     FileStrategyStore,
     StrategyIntegrityError,
@@ -361,26 +362,39 @@ def save_evidence(*, kb: KnowledgeBase, slug: str, prompt: str, host: RecordHost
     return document, path
 
 
+def _indexed(item: dict) -> bool:
+    """Lo guardado tiene la forma que la búsqueda usa; si no, se lee el archivo."""
+    return isinstance(item["summary"], dict) and "ref" in item["summary"] and isinstance(item["text"], str)
+
+
 def _evidence_items(kb: KnowledgeBase, failed: list[dict]) -> list[tuple[dict, str]]:
     items = []
-    for eid in kb.evidence.ids():
+    store = kb.evidence
+    index = SearchIndex(kb.base, "evidence")
+    for eid in store.ids():
+        def read(eid: str = eid) -> dict | None:
+            doc = store.load(eid)
+            if doc is None:
+                return None
+            c = doc.content
+            summary = {
+                "ref": f"evidence:{eid}", "kind": "evidence", "title": f"{c.source} · {c.tool}",
+                "provenance": doc.provenance, "retrieved_at": c.retrieved_at.isoformat(),
+                "series": [s.name for s in c.series], "updated_at": doc.recorded_at.isoformat(),
+                "path": _display_path(store.path_for(eid), kb),
+            }
+            text = " ".join([eid, c.source, c.tool, *map(str, c.params.values()), *c.access_notes,
+                             *[f"{s.name} {s.unit} {s.frequency} {s.revision_note}" for s in c.series]])
+            return {"summary": summary, "text": text}
+
         try:
-            doc = kb.evidence.load(eid)
+            item = index.get(store.path_for(eid), read, _indexed)
         except (EvidenceIntegrityError, EvidenceStoreError) as exc:
             failed.append({"ref": f"evidence:{eid}", "status": "INTEGRITY_FAILED", "problems": [str(exc)]})
             continue
-        if doc is None:
-            continue
-        c = doc.content
-        summary = {
-            "ref": f"evidence:{eid}", "kind": "evidence", "title": f"{c.source} · {c.tool}",
-            "provenance": doc.provenance, "retrieved_at": c.retrieved_at.isoformat(),
-            "series": [s.name for s in c.series], "updated_at": doc.recorded_at.isoformat(),
-            "path": _display_path(kb.evidence.path_for(eid), kb),
-        }
-        text = " ".join([eid, c.source, c.tool, *map(str, c.params.values()), *c.access_notes,
-                         *[f"{s.name} {s.unit} {s.frequency} {s.revision_note}" for s in c.series]])
-        items.append((summary, text))
+        if item is not None:
+            items.append((item["summary"], item["text"]))
+    index.save()
     return items
 
 
@@ -612,12 +626,10 @@ def feedback_status(kb: KnowledgeBase) -> dict:
             continue
         for ref in pv.feedback if pv else []:
             citations.setdefault(ref, []).append({"where": "profile", "ref": pv.ref, "note": pv.note})
-    for summary, _, doc in _research_items(kb, failed):
-        for rev in doc.revisions:
-            for r in rev.resolved_refs:
-                if r.ref.startswith("feedback:"):
-                    citations.setdefault(r.ref, []).append({"where": "research", "ref": summary["ref"],
-                                                            "revision": rev.revision, "note": rev.note})
+    for item in _research_items(kb, failed):
+        for ref, revision, note in item["feedback"]:
+            citations.setdefault(ref, []).append({"where": "research", "ref": item["summary"]["ref"],
+                                                  "revision": revision, "note": note})
     marked = marks_index(kb, failed)
     docs = []
     for fid in kb.feedback.ids():
@@ -734,31 +746,49 @@ def _cited_refs(document: ResearchDocument) -> set[str]:
     return out
 
 
-def _research_items(kb: KnowledgeBase, failed: list[dict]) -> list[tuple[dict, str, ResearchDocument]]:
+def _project_links(kb: KnowledgeBase, refs: list[str]) -> dict[str, str]:
+    """A note links a project to its folder when there is one: its check depends on that too, not only on its bytes."""
+    return {r: _display_path(ref_path(parse_ref(r), kb.base), kb) for r in refs if r.startswith("project:")}
+
+
+def _research_items(kb: KnowledgeBase, failed: list[dict]) -> list[dict]:
+    """``summary``, ``text``, what the current revision ``cites`` and the ``feedback`` each revision resolved."""
     items = []
     for name in kb.research.unrecognised_files():
         failed.append({"ref": f"file:{_display_path(kb.research.knowledge_base / 'research' / name, kb)}",
                        "status": "UNRECOGNISED_NAME",
                        "problems": [f"{name} is not named <YYYY-MM-DD-slug>.md; it is not read as research"]})
+    index = SearchIndex(kb.base, "research")
     for rid in kb.research.ids():
-        try:
+        def read(rid: str = rid) -> dict | None:
             doc = kb.research.load(rid)
+            if doc is None:
+                return None
+            c = doc.current.content
+            summary = {
+                "ref": f"research:{rid}", "kind": "research", "title": c.title, "status": c.status.value,
+                "question": c.question, "hypothesis": c.hypothesis, "next_steps": c.next_steps,
+                "missing": c.missing, "revisions": len(doc.revisions),
+                "updated_at": doc.current.recorded_at.isoformat(),
+                "path": _display_path(kb.research.path_for(rid), kb),
+            }
+            text = " ".join([c.title, c.question, c.hypothesis or "", *c.next_steps, *c.missing, *c.limitations,
+                             *[s.text for s in c.statements], *[a.summary + " " + a.bearing for a in c.antecedents]])
+            item = {"summary": summary, "text": text, "cites": sorted(_cited_refs(doc)),
+                    "feedback": [[r.ref, rev.revision, rev.note] for rev in doc.revisions for r in rev.resolved_refs
+                                 if r.ref.startswith("feedback:")]}
+            return {**item, "links": _project_links(kb, item["cites"])}
+
+        try:
+            item = index.get(kb.research.path_for(rid), read,
+                             lambda kept: _indexed(kept) and isinstance(kept["feedback"], list)
+                             and kept["links"] == _project_links(kb, kept["cites"]))
         except (ResearchIntegrityError, ResearchStoreError) as exc:
             failed.append({"ref": f"research:{rid}", "status": "INTEGRITY_FAILED", "problems": [str(exc)]})
             continue
-        if doc is None:
-            continue
-        c = doc.current.content
-        summary = {
-            "ref": f"research:{rid}", "kind": "research", "title": c.title, "status": c.status.value,
-            "question": c.question, "hypothesis": c.hypothesis, "next_steps": c.next_steps,
-            "missing": c.missing, "revisions": len(doc.revisions),
-            "updated_at": doc.current.recorded_at.isoformat(),
-            "path": _display_path(kb.research.path_for(rid), kb),
-        }
-        text = " ".join([c.title, c.question, c.hypothesis or "", *c.next_steps, *c.missing, *c.limitations,
-                         *[s.text for s in c.statements], *[a.summary + " " + a.bearing for a in c.antecedents]])
-        items.append((summary, text, doc))
+        if item is not None:
+            items.append(item)
+    index.save()
     return items
 
 
@@ -827,8 +857,9 @@ def search(kb: KnowledgeBase, *, text: str = "", kind: str | None = None, status
     wanted = UNFINISHED if status == "unfinished" else {status}
     if kind in (None, "research"):
         projects = _project_names(kb)
-        candidates += [({**s, "project": _research_project(s["ref"], projects)}, t)
-                       for s, t, _ in _research_items(kb, failed) if status is None or s["status"] in wanted]
+        candidates += [({**s, "project": _research_project(s["ref"], projects)}, i["text"])
+                       for i in _research_items(kb, failed)
+                       if (s := i["summary"]) and (status is None or s["status"] in wanted)]
     if kind in (None, "regime") and status is None:
         candidates += _regime_items(kb, failed, symbol)
     if kind in (None, "evidence") and status is None:
@@ -867,7 +898,7 @@ def search(kb: KnowledgeBase, *, text: str = "", kind: str | None = None, status
 def cited_by(kb: KnowledgeBase, ref: Ref) -> list[str]:
     """Investigations whose current revision cites ``ref`` (backlinks)."""
     failed: list[dict] = []
-    return [s["ref"] for s, _, doc in _research_items(kb, failed) if str(ref) in _cited_refs(doc)]
+    return [i["summary"]["ref"] for i in _research_items(kb, failed) if str(ref) in i["cites"]]
 
 
 def show(kb: KnowledgeBase, ref_text: str) -> dict:

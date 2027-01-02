@@ -138,6 +138,19 @@ namespace DataFeed.Tests
         // ---------- parseo de cada fuente ----------
 
         [Fact]
+        public void El_dia_de_una_noticia_es_el_de_Nueva_York_tambien_con_horario_de_verano()
+        {
+            Assert.Equal((new DateTime(2026, 12, 22, 5, 0, 0), new DateTime(2026, 12, 23, 5, 0, 0)), NewsHandler.DayWindow(new DateOnly(2026, 12, 22)));
+            Assert.Equal((new DateTime(2026, 11, 1, 4, 0, 0), new DateTime(2026, 11, 2, 5, 0, 0)), NewsHandler.DayWindow(new DateOnly(2026, 11, 1)));
+        }
+
+        [Theory]
+        [InlineData("ayer")]
+        [InlineData("2020-01-02")]
+        public async Task Un_dia_que_no_se_puede_responder_no_da_una_lista_vacia(string day) =>
+            await Assert.ThrowsAsync<DataFeed.Application.Shared.ValidationException>(() => new NewsHandler(Config(null), null!).Handle(new NewsRequest { Tickers = "SPY", Day = day }, default));
+
+        [Fact]
         public void Finnhub_parsea_titular_fecha_utc_y_tickers_y_salta_los_incompletos()
         {
             var items = FinnhubNewsProvider.ParseNews(FinnhubCompany(), "AAPL");
@@ -369,6 +382,23 @@ namespace DataFeed.Tests
             Assert.Contains(one.Data.Items, i => i.Title == "Apple hoy");
             Assert.Contains(thirty.Data.Items, i => i.Title == "Apple hace cinco días");
             Assert.Equal(1, http.Urls.Count(u => u.Contains("company-news")));   // el segundo pedido salió de la caché
+        }
+
+        [Fact]
+        public async Task Un_dia_viejo_se_pide_solo_y_no_queda_tapado_por_el_recorte_de_la_fuente()
+        {
+            var day = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-20)); var at = new DateTimeOffset(NewsHandler.DayWindow(day).From.AddHours(12)).ToUnixTimeSeconds();
+            // Como la API real: con un rango largo devuelve sólo lo de hoy; con el día exacto, lo de ese día.
+            var http = new Routed(r =>
+            {
+                var url = r.RequestUri!.ToString();
+                if (!(url.Contains("finnhub.io") && url.Contains("company-news"))) return AllSources().Answer(r);
+                return url.Contains($"from={day:yyyy-MM-dd}&to={day:yyyy-MM-dd}")
+                    ? Ok($$"""[{"category":"company","datetime":{{at}},"headline":"Titular de ese día","id":9,"related":"SPY","source":"Reuters","summary":"","url":"https://x.test/n9"}]""") : Ok("[]");
+            });
+            var result = await Run(http, new NewsRequest { Tickers = "SPY", Day = day.ToString("yyyy-MM-dd") });
+            Assert.Contains(result.Data.Items, i => i.Title == "Titular de ese día");
+            Assert.Equal(2, http.Urls.Count(u => u.Contains("company-news")));
         }
 
         [Fact]

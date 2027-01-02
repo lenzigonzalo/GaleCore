@@ -26,6 +26,7 @@ public class TastytradeOAuthTests
         private readonly string _body;
 
         public string? UltimoPedido { get; private set; }
+        public int Pedidos { get; private set; }
 
         public RespuestaFija(HttpStatusCode status, string body)
         {
@@ -35,6 +36,7 @@ public class TastytradeOAuthTests
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            Pedidos++;
             if (request.Content != null)
                 UltimoPedido = await request.Content.ReadAsStringAsync(ct);
 
@@ -188,6 +190,22 @@ public class TastytradeOAuthTests
             () => auth.CreateOAuthApiRequestAsync("/x", DeSistema));
 
         Assert.IsNotType<BrokerCredentialInvalidException>(ex);
+    }
+
+    [Fact]
+    public async Task GrantRevocadoDeSistema_FrenaCanjesRepetidosSinAfectarAlUsuario()
+    {
+        var handler = Rechaza(HttpStatusCode.BadRequest,
+            """{"error_code":"invalid_grant","error_description":"Grant revoked"}""");
+        var auth = Auth(handler);
+
+        await Assert.ThrowsAsync<Exception>(() => auth.CreateOAuthApiRequestAsync("/velas", DeSistema));
+        await Assert.ThrowsAsync<Exception>(() => auth.CreateOAuthApiRequestAsync("/cadena", DeSistema));
+        Assert.Equal(1, handler.Pedidos);
+
+        await Assert.ThrowsAsync<BrokerCredentialInvalidException>(
+            () => auth.CreateOAuthApiRequestAsync("/cuenta", DeUnUsuario()));
+        Assert.Equal(2, handler.Pedidos);
     }
 
     /// <summary>
