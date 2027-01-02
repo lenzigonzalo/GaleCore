@@ -66,7 +66,10 @@ public static class MarketReading
                 state, oldest, $"dxFeed, velas diarias: {string.Join(", ", symbols)}");
         }
         double[] spy = R("SPY"), tlt = R("TLT"); var sectorNames = TradeUniverse.Of("sector").Select(k => k.Symbol).ToArray(); var giants = TradeUniverse.Of("gigante").Select(k => k.Symbol).ToArray();
-        var bySector = sectorNames.Select(R).ToList(); var sectors = Map(n, i => bySector.All(v => double.IsFinite(v[i])) ? bySector.Count(v => v[i] * Math.Sign(spy[i]) > 0) : double.NaN);
+        var bySector = sectorNames.Select(R).ToList();
+        var sectors = Map(n, i => double.IsFinite(spy[i]) && bySector.All(v => double.IsFinite(v[i]))
+            ? bySector.Count(v => v[i] * Math.Sign(spy[i]) > 0)
+            : double.NaN);
         // Cuántos sectores acompañan no es un movimiento: va el número, sin compararlo con su costumbre.
         var together = Leg("sectores", "Sectores que van con SPY", "interna.sectores", sectors, "de 11", sectorNames); double? count = N(sectors[at], 0);
         together = together with { Move = count, Usual = null, Strong = null, Rank = null, State = count != null ? count is <= 5 or >= 9 ? "cuenta" : "comun" : together.State == "viejo" ? "viejo" : NoData };

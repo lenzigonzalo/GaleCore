@@ -25,7 +25,7 @@ public class MarketReadingTests
     /// <summary>
     /// 460 ruedas hasta el 28/12/2026 con ruido propio de cada serie. Las últimas cinco no tienen ruido: cada símbolo hace lo que dice <paramref name="week"/> (total en %, en partes iguales) o queda quieto.
     /// </summary>
-    private static TradeState State(Dictionary<string, double>? week = null, List<TradeEvent>? events = null, string? old = null, string health = "ok", DateTime? at = null, List<ExpirySummary>? term = null, bool onlyToday = false)
+    private static TradeState State(Dictionary<string, double>? week = null, List<TradeEvent>? events = null, string? old = null, string health = "ok", DateTime? at = null, List<ExpirySummary>? term = null, bool onlyToday = false, bool doubtfulSpy = false)
     {
         var days = new List<string>(); for (var d = new DateOnly(2026, 12, 28); days.Count < 460; d = d.AddDays(-1)) if (PositionReview.Trades(d)) days.Insert(0, d.ToString("yyyy-MM-dd"));
         var random = new Random(7); double Noise(double size) => size * (random.NextDouble() * 2 - 1);
@@ -34,6 +34,7 @@ public class MarketReadingTests
         {
             double c = 100; bool vol = s.Group == "volatilidad", equity = s.Symbol is "SPY" || s.Group is "interna" or "sector" or "gigante";
             var list = days.Select((d, i) => { c *= 1 + (i >= 455 ? onlyToday ? i == 459 ? week?.GetValueOrDefault(s.Symbol) ?? 0 : 0 : (week?.GetValueOrDefault(s.Symbol) ?? 0) / 5 : s.Symbol == "SPY" ? market[i] : vol ? -4 * market[i] + Noise(2) : (equity ? market[i] : 0) + Noise(0.5)) / 100; return new DailyBar(d, c, c + 0.5, c - 0.5, c, 1000); }).ToList();
+            if (s.Symbol == "SPY" && doubtfulSpy) list[458] = list[458] with { Doubtful = true };
             if (s.Symbol == old) list.RemoveRange(458, 2); return list;
         });
         return TradeStateBuilder.Build(new() { Bars = bars, GeneratedAt = at ?? Now, MarketPhase = "abierto", Partial = true, Events = events ?? new(), Term = term ?? new(), Health = new() { new("Precio diario de SPY", health, "2026-12-28", null) } });
@@ -45,6 +46,15 @@ public class MarketReadingTests
     }
 
     private static ReadingExplanation Of(ReadingWindow? w, string id) => w!.Explanations.Single(e => e.Id == id);
+
+    [Fact]
+    public void Un_retorno_de_Spy_en_duda_deja_la_amplitud_sin_dato()
+    {
+        var v = MarketReading.Build(State(doubtfulSpy: true), Now);
+        var sectors = v.Last!.Legs.Single(leg => leg.Id == "sectores");
+        Assert.Null(sectors.Move);
+        Assert.Equal("sin_dato", sectors.State);
+    }
 
     [Fact]
     public void Un_dia_tranquilo_no_inventa_historia()
