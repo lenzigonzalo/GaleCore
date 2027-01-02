@@ -130,11 +130,12 @@ function VigilandoLista({ vig, onBack, onAgentes }: { vig: ReturnType<typeof use
 }
 
 /** La cartera unificada como referencia del chat: sólo los números que da la API. */
-function refCartera(c: Cartera): ChatRef {
+function refCartera(c: Cartera | null): ChatRef {
   return { id: 'cartera:todas', kind: 'cartera', label: 'Tu cartera', at: visto(),
-    summary: [c.totalUsd != null ? `total ${fmtAmount(c.totalUsd)}` : 'sin total',
+    summary: c ? [c.totalUsd != null ? `total ${fmtAmount(c.totalUsd)}` : 'sin total',
       c.cashUsd != null ? `efectivo ${fmtAmount(c.cashUsd)}${c.cashPct != null ? ` (${Math.round(c.cashPct)} %)` : ''}` : '',
-      c.sinDatos.length ? `sin datos de ${c.sinDatos.join(', ')}` : '', c.mepDudoso ? 'MEP dudoso' : ''].filter(Boolean).join(' · '),
+      c.sinDatos.length ? `sin datos de ${c.sinDatos.join(', ')}` : '', c.mepDudoso ? 'MEP dudoso' : ''].filter(Boolean).join(' · ')
+      : 'Sin datos de cartera en Inicio al preparar el borrador.',
     tools: ['galecore get account.portfolio', 'galecore get account.portfolio_history', 'galecore get account.portfolio_changes'] };
 }
 
@@ -218,7 +219,7 @@ export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade, onBrokers }: { /
           {evolucionError && <LecturaFallida text="No se pudo leer la evolución" onRetry={() => setEvolucionTick(t => t + 1)} stale={!!evolucion}/>}
           {evolucion && <Evolucion e={evolucion} dicho={cartera?.sinDatos ?? []}/>}
         </section>
-        <ResearchDiario onNavigate={onNavigate} onAskChat={onAskChat} portfolio={cartera ? refCartera(cartera) : undefined}/>
+        <ResearchDiario onNavigate={onNavigate} onAskChat={onAskChat} portfolio={refCartera(cartera)}/>
       </div>
       <div className="hoy-side">
         {onTrade && <HoyTrade onOpen={onTrade}/>}
