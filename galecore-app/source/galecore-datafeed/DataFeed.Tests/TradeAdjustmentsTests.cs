@@ -180,7 +180,11 @@ public class TradeAdjustmentsTests
     }
     private sealed class NoCandles : IDxLinkStreamingService
     {
-        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct) => ++Calls > 0 && Hang ? new TaskCompletionSource<IReadOnlyList<JObject>>().Task : Calls == CutAt ? throw new OperationCanceledException() : Task.FromResult<IReadOnlyList<JObject>>(Items);
+        public Task<IReadOnlyList<JObject>> RequestSnapshotAsync(IReadOnlyList<(string Symbol, string EventType, long? FromTime)> subs, Func<JObject, bool> done, TimeSpan timeout, CancellationToken ct)
+        {
+            Assert.DoesNotContain(subs, s => s.Symbol == "SPY{=d}");
+            return ++Calls > 0 && Hang ? new TaskCompletionSource<IReadOnlyList<JObject>>().Task : Calls == CutAt ? throw new OperationCanceledException() : Task.FromResult<IReadOnlyList<JObject>>(Items);
+        }
         public static List<JObject> Items = new(); public static int Calls, CutAt; public static bool Hang;
         public Task SubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
         public Task UnsubscribeAsync(string symbol, string[] eventTypes) => throw new NotSupportedException();
@@ -197,7 +201,7 @@ public class TradeAdjustmentsTests
             var days = new List<string>();
             for (var d = TradeMarket.TodayNy(DateTime.UtcNow).AddDays(-1); days.Count < 320; d = d.AddDays(-1)) if (d.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)) days.Insert(0, d.ToString("yyyy-MM-dd"));
             Directory.CreateDirectory(Path.Combine(dir, "history"));
-            await File.WriteAllTextAsync(Path.Combine(dir, "history", "daily.json"), JsonSerializer.Serialize(TradeUniverse.All.ToDictionary(s => s.Symbol, s =>
+            await File.WriteAllTextAsync(Path.Combine(dir, "history", TradeMarket.DailyBarsFileName), JsonSerializer.Serialize(TradeUniverse.All.ToDictionary(s => s.Symbol, s =>
                 days.Select((d, i) => B(d, 30, 30.5, 29.9, s.Symbol == "UUP" && i == 309 ? 30.49 - 0.71324 : 30.1)).ToList()), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             var mediator = new Dividends(answer);
             using var services = new ServiceCollection().AddSingleton<IMediator>(mediator).BuildServiceProvider();
@@ -238,7 +242,7 @@ public class TradeAdjustmentsTests
             Assert.DoesNotContain(bars.Values.SelectMany(b => b), b => b.Doubtful || b.Unconfirmed);
             Assert.Empty(notes);
             Assert.Equal(29, mediator.Calls);
-            Assert.Contains("29.77676", await File.ReadAllTextAsync(Path.Combine(dir, "history", "daily.json")));
+            Assert.Contains("29.77676", await File.ReadAllTextAsync(Path.Combine(dir, "history", TradeMarket.DailyBarsFileName)));
             Assert.True(File.Exists(Path.Combine(dir, "history", "dividends.json")));
         });
     }
@@ -253,7 +257,7 @@ public class TradeAdjustmentsTests
         {
             await WithMarket(none, async (market, _, _, day) =>
             {
-                JObject Candle(string d) => new() { ["eventSymbol"] = "SPY{=d}", ["time"] = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Parse(d), DateTimeKind.Utc)).ToUnixTimeMilliseconds(), ["open"] = 30, ["high"] = 31, ["low"] = 29, ["close"] = 30.2, ["volume"] = 1 };
+                JObject Candle(string d) => new() { ["eventSymbol"] = "SPY{=d,tho=true}", ["time"] = new DateTimeOffset(DateTime.SpecifyKind(DateTime.Parse(d), DateTimeKind.Utc)).ToUnixTimeMilliseconds(), ["open"] = 30, ["high"] = 31, ["low"] = 29, ["close"] = 30.2, ["volume"] = 1 };
                 var today = TradeMarket.TodayNy(DateTime.UtcNow).ToString("yyyy-MM-dd"); NoCandles.Items = new() { Candle(day), Candle(today) };
                 await market.BarsAsync(CancellationToken.None); Assert.True(market.ReadAfterSession(day)); Assert.False(market.ReadAfterSession(today));
             });

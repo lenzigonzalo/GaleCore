@@ -8,6 +8,7 @@ using DataFeed.Application.Data.Bls.ReleaseDates;
 using DataFeed.Application.Data.Fred.ReleaseDates;
 using DataFeed.Application.Data.Fed.FomcMeetings;
 using DataFeed.Application.Data.Tastytrade.DividendHistory;
+using DataFeed.Application.Data.Tastytrade.MarketDataCandle;
 using DataFeed.Application.Data.Tastytrade.MarketMetricsVolatility;
 using DataFeed.Application.Data.Tastytrade.OptionChains;
 using DataFeed.Infrastructure.Providers.Tastytrade;
@@ -47,6 +48,9 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
     private List<string> _barNotes = new(), _discarded = new();
     private DateTime _barsAt = DateTime.MinValue;
     private bool _diskRead;
+    private bool _legacySpy;
+    internal const string DailyBarsFileName = "daily-regular-spy.json";
+    private const string LegacySpyNote = "SPY: la historia guardada incluye horario extendido. Falta actualizarla con la rueda regular.";
     private readonly ConcurrentDictionary<string, (DateTime At, double Spot, Task<ChainRead> Read)> _chains = new();
     /// <summary>Una lectura de la cadena: primero precios y griegas (<c>Base</c>); volumen, OI y paredes llegan después (<c>Full</c>).</summary>
     private sealed record ChainRead(TradeChain Base, Task<TradeChain> Full);
@@ -109,14 +113,34 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
         try
         {
             if (DateTime.UtcNow - _barsAt < BarsTtl) return (_bars, _barsAt, _barNotes);
-            if (!_diskRead) { _raw = ReadDisk<List<DailyBar>>(BarsFile); _dividends = ReadDisk<TradeDividendList>(DividendsFile); _diskRead = true; }
+            if (!_diskRead)
+            {
+                _raw = ReadDailyDisk(out _legacySpy);
+                _dividends = ReadDisk<TradeDividendList>(DividendsFile);
+                _diskRead = true;
+            }
             var now = DateTime.UtcNow;
             var today = TodayNy(now).ToString("yyyy-MM-dd");
             var next = _raw.ToDictionary(k => k.Key, k => k.Value.ToList());
             // Quien no tiene historia la pide entera; el resto, desde diez días antes de su última vela.
-            var full = TradeUniverse.All.Where(s => !next.TryGetValue(s.Symbol, out var b) || b.Count < 300).ToList();
+            var legacySpy = _legacySpy;
+            var full = TradeUniverse.All.Where(s => !next.TryGetValue(s.Symbol, out var b) || b.Count < 300 || (legacySpy && s.Symbol == TradeUniverse.Spy)).ToList();
             var final = new HashSet<string>(_finalSpy);
-            void Take(Dictionary<string, List<DailyBar>> fresh) { Merge(next, fresh); if (fresh.TryGetValue(TradeUniverse.Spy, out var spy)) foreach (var b in spy.Where(b => string.CompareOrdinal(b.Date, today) < 0)) final.Add(b.Date); }
+            void Take(Dictionary<string, List<DailyBar>> fresh)
+            {
+                if (fresh.TryGetValue(TradeUniverse.Spy, out var spy))
+                {
+                    if (legacySpy && spy.Count < 300)
+                        fresh.Remove(TradeUniverse.Spy);
+                    else
+                    {
+                        if (legacySpy) next.Remove(TradeUniverse.Spy);
+                        legacySpy = false;
+                        foreach (var bar in spy.Where(b => string.CompareOrdinal(b.Date, today) < 0)) final.Add(bar.Date);
+                    }
+                }
+                Merge(next, fresh);
+            }
             var rest = TradeUniverse.All.Except(full).Select(s => (s.Symbol, Date(next[s.Symbol][^1].Date).AddDays(-10))).ToList();
             // Los dividendos y las tandas de velas van a la vez; las tandas, de a tres como mucho.
             var dividends = RefreshDividendsAsync(now);
@@ -148,12 +172,14 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
             var (fixedBars, doubtful) = Adjust(next, _dividends, now, doubts);
             foreach (var n in notes.Except(_barNotes)) logger.LogInformation("GaleCore Trade: {Note}", n);
             _raw = next; _finalSpy = final; _bars = fixedBars;   // juntas: una lectura cortada no puede dejar la marca sin la vela
+            _legacySpy = legacySpy;
             _doubtful = doubtful;
             // Lo descartado se recuerda; una duda dura lo que dure el problema.
             if (notes.Count > 0) _discarded = _discarded.Union(notes).ToList();
             _barNotes = _discarded.Concat(doubts).ToList();
+            if (legacySpy) _barNotes.Add(LegacySpyNote);
             _barsAt = DateTime.UtcNow;
-            WriteDisk(next, today, Phase(now) is "abierto" or "antes");
+            if (!legacySpy) WriteDisk(next, today, Phase(now) is "abierto" or "antes");
             return (_bars, _barsAt, _barNotes);
         }
         finally { _barsLock.Release(); }
@@ -192,12 +218,13 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
     /// <summary>Lo guardado en disco, sin pedir nada ni tocar el estado de la lectura en curso.</summary>
     private (Dictionary<string, List<DailyBar>> Bars, DateTime At, List<string> Notes)? Saved()
     {
-        if (_saved != null || BarsFile is not { } file || !File.Exists(file)) return _saved;
-        var raw = ReadDisk<List<DailyBar>>(BarsFile);
+        if (_saved != null) return _saved;
+        var raw = ReadDailyDisk(out var legacy);
         if (!raw.TryGetValue(TradeUniverse.Spy, out var spy) || spy.Count == 0) return null;
         var doubts = new List<string>();
         var (bars, _) = Adjust(raw, ReadDisk<TradeDividendList>(DividendsFile), DateTime.UtcNow, doubts);
-        return _saved = (bars, File.GetLastWriteTimeUtc(file), doubts);
+        if (legacy) doubts.Add(LegacySpyNote);
+        return _saved = (bars, File.GetLastWriteTimeUtc((legacy ? LegacyBarsFile : BarsFile)!), doubts);
     }
 
     /// <summary>
@@ -240,7 +267,8 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
 
     private async Task<Dictionary<string, List<DailyBar>>> CandlesAsync(IEnumerable<(string Symbol, DateTime From)> wanted, TimeSpan timeout, CancellationToken ct)
     {
-        var subs = wanted.Select(w => (w.Symbol + "{=d}", "Candle", (long?)new DateTimeOffset(w.From).ToUnixTimeMilliseconds())).ToList();
+        var subs = wanted.Select(w => (w.Symbol == TradeUniverse.Spy ? MarketDataCandleHandler.BuildCandleSymbol(w.Symbol, "d") : w.Symbol + "{=d}",
+            "Candle", (long?)new DateTimeOffset(w.From).ToUnixTimeMilliseconds())).ToList();
         if (subs.Count == 0) return new();
         IReadOnlyList<JObject> items;
         if (DateTime.UtcNow < _silentUntil) return new();
@@ -262,7 +290,18 @@ public partial class TradeMarket(IServiceScopeFactory scopes, IDxLinkStreamingSe
         return double.TryParse((string?)t, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && double.IsFinite(d) ? d : null;
     }
 
-    private string? BarsFile => DataDirectory is { } d ? Path.Combine(d, "history", "daily.json") : null;
+    private string? BarsFile => DataDirectory is { } d ? Path.Combine(d, "history", DailyBarsFileName) : null;
+    private string? LegacyBarsFile => DataDirectory is { } d ? Path.Combine(d, "history", "daily.json") : null;
+
+    private Dictionary<string, List<DailyBar>> ReadDailyDisk(out bool legacy)
+    {
+        var bars = ReadDisk<List<DailyBar>>(BarsFile);
+        legacy = false;
+        if (bars.Count != 0) return bars;
+        bars = ReadDisk<List<DailyBar>>(LegacyBarsFile);
+        legacy = bars.TryGetValue(TradeUniverse.Spy, out var spy) && spy.Count > 0;
+        return bars;
+    }
 
     private string? DividendsFile => DataDirectory is { } d ? Path.Combine(d, "history", "dividends.json") : null;
 
