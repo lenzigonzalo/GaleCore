@@ -62,6 +62,9 @@
 .hoy-rows, .hoy-news { list-style:none; margin:0; padding:0; font-size:15px; }
 .hoy-rows li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-top:1px solid var(--separator); } .hoy-rows li:first-child, .hoy-news li:first-child { border-top:0; }
 .hoy-rows li span:last-child { color:var(--text-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.hoy-research-region + .hoy-research-region { border-top:1px solid var(--separator); padding-top:8px; margin-top:8px; }
+.hoy-research-region .hoy-rows li { flex-wrap:wrap; row-gap:0; }
+.hoy-research-region .hoy-rows li span:last-child { white-space:normal; overflow-wrap:anywhere; }
 .hoy-news li { padding:10px 0; border-top:1px solid var(--separator); } .hoy-news a, .hoy-news b { color:var(--text-1); font-weight:500; text-decoration:none; } .hoy-news a:hover { text-decoration:underline; text-underline-offset:3px; }
 .hoy-news span { display:block; margin-top:2px; color:var(--text-2); font-size:14px; }
 .hoy .hoy-retry { margin-top:12px; }

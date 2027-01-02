@@ -9,7 +9,8 @@ import { Button } from '../components/common/Button';
 import { Status } from '../components/common/Status';
 import { uncheckedSince } from '../utils/marketSession';
 import { agoText } from '../components/shadow/ficha';
-import { HoyAgenda, HoyNoticias, HoyTrade } from '../components/hoy/HoyBloques';
+import { HoyAgenda, HoyTrade } from '../components/hoy/HoyBloques';
+import { ResearchDiario } from '../components/hoy/ResearchDiario';
 import { LecturaFallida } from '../components/hoy/LecturaFallida';
 import { Cartera, EvolucionCartera, FichaPendiente, MesNeto, borradorDeFicha, estadoVigilancia, fetchCartera, fetchEvolucion, fichasPendientes, hayAgentes, resumenVigilando, tituloDeEleccion } from '../api/hoy';
 import type { Tab } from '../components/layout/TabNav';
@@ -217,7 +218,7 @@ export function Hoy({ onNavigate, onAskChat, onSymbol, onTrade, onBrokers }: { /
           {evolucionError && <LecturaFallida text="No se pudo leer la evolución" onRetry={() => setEvolucionTick(t => t + 1)} stale={!!evolucion}/>}
           {evolucion && <Evolucion e={evolucion} dicho={cartera?.sinDatos ?? []}/>}
         </section>
-        <HoyNoticias/>
+        <ResearchDiario onNavigate={onNavigate} onAskChat={onAskChat} portfolio={cartera ? refCartera(cartera) : undefined}/>
       </div>
       <div className="hoy-side">
         {onTrade && <HoyTrade onOpen={onTrade}/>}

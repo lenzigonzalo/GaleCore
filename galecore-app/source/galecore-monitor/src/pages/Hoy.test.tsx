@@ -3,6 +3,9 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { Hoy } from './Hoy';
 import { fetchAgenda } from '../api/agenda';
 import { fetchMyNews } from '../api/news';
+import { fetchArgentinaBoard } from '../api/argentina';
+import { exploreApi } from '../api/explore';
+import { HoyNoticias } from '../components/hoy/HoyBloques';
 import { deskApi } from '../api/desk';
 import { fetchSpace } from '../api/space';
 import { fetchCartera, fetchEvolucion } from '../api/hoy';
@@ -18,6 +21,8 @@ jest.mock('../api/marketdata', () => ({ __esModule: true, fetchMarketDataBatch: 
 jest.mock('../api/hoy', () => ({ __esModule: true, ...jest.requireActual('../api/hoy'), fetchCartera: jest.fn(), fetchEvolucion: jest.fn() }));
 jest.mock('../api/agenda', () => ({ __esModule: true, fetchAgenda: jest.fn() }));
 jest.mock('../api/news', () => ({ __esModule: true, ...jest.requireActual('../api/news'), fetchMyNews: jest.fn() }));
+jest.mock('../api/argentina');
+jest.mock('../api/explore', () => ({ exploreApi: { reading: jest.fn() } }));
 jest.mock('../api/desk', () => ({ __esModule: true, deskApi: { get: jest.fn() } }));
 jest.mock('../components/cartera/CarteraDetalle', () => ({ __esModule: true, CarteraDetalle: () => null }));
 jest.mock('../components/account/NetLiqChart', () => ({ __esModule: true, NetLiqChart: () => null }));
@@ -29,6 +34,12 @@ beforeEach(() => {
   (fetchCartera as jest.Mock).mockResolvedValue({ totalUsd: 1000, cashUsd: 250, cashPct: 25, sinDatos: ['IOL'] });
   (fetchEvolucion as jest.Mock).mockResolvedValue({ puntos: [], avisos: [] });
   (fetchAgenda as jest.Mock).mockResolvedValue({ events: [{ id: 'a', name: 'Inflación (CPI)', date: '2027-01-13', time: '08:30' }], errors: [] });
+  jest.mocked(exploreApi.reading).mockResolvedValue({
+    generatedAt: '2026-12-31T21:00:00Z', dataAt: '2026-12-31T21:00:00Z', session: '2026-12-31',
+    exitOn: null, quality: 'con_reservas', headline: 'Bolsa cerrada', detail: '', leading: null,
+    leadingSessions: null, week: null, last: null, decider: null, event: null, chain: [], missing: [], assumptions: [],
+  });
+  jest.mocked(fetchArgentinaBoard).mockResolvedValue({ asOf: '2026-12-31T21:00:00Z', blocks: {} });
   (fetchMyNews as jest.Mock).mockResolvedValue({ items: [{ id: 'n', title: 'Titular', url: 'javascript:alert(1)', publisher: 'Medio', reason: 'Está en tu cartera', publishedAt: '2026-12-28T10:00:00Z' }], missing: ['Yahoo'] });
   (deskApi.get as jest.Mock).mockRejectedValue({ response: { status: 404 } });
   (fetchMarketDataBatch as jest.Mock).mockResolvedValue([]);
@@ -53,12 +64,17 @@ test('sin decisiones: una línea al costado, no un bloque arriba', async () => {
   expect(container.querySelector('.hoy-side .hoy-decide')).not.toBeNull();
 });
 
-test('muestra la espera vencida de Trade, el próximo evento y noticias con su motivo; un enlace raro no se puede abrir', async () => {
+test('muestra la espera vencida de Trade, el próximo evento y el Research diario', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   (deskApi.get as jest.Mock).mockResolvedValue({ capital: { positions: [] }, continuity: { state: 'cambio', title: 'Toca revisar', detail: 'Esperabas al 28 dic.', changes: [] } });
   const open = jest.fn(); render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()} onTrade={open}/>);
   fireEvent.click(await screen.findByText('Toca revisar')); expect(open).toHaveBeenCalled();
   expect(await screen.findByText(/13 ene · 08:30 NY/)).toBeInTheDocument();
+  expect(await within(screen.getByRole('region', { name: 'Research diario' })).findByText('Bolsa cerrada')).toBeInTheDocument();
+});
+
+test('noticias con su motivo; un enlace raro no se puede abrir', async () => {
+  render(<HoyNoticias/>);
   expect(await screen.findByText(/Está en tu cartera · Medio/)).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Titular' })).toBeNull(); expect(screen.getByText('Sin respuesta de Yahoo')).toBeInTheDocument();
 });
@@ -97,11 +113,11 @@ test('si no se leen las piezas, no dice que no hay agentes ni decisiones: dice q
   expect(await screen.findByRole('heading', { name: 'Te pide decisión (2)' })).toBeInTheDocument();
 });
 
-test('cartera, evolución, Trade, noticias y agenda que fallan ofrecen reintentar y se recuperan', async () => {
+test('cartera, evolución, Trade, Research y agenda que fallan ofrecen reintentar y se recuperan', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   (fetchCartera as jest.Mock).mockRejectedValueOnce(new Error('x'));
   (fetchEvolucion as jest.Mock).mockRejectedValueOnce(new Error('x'));
-  (fetchMyNews as jest.Mock).mockRejectedValueOnce(new Error('x'));
+  jest.mocked(exploreApi.reading).mockRejectedValueOnce(new Error('x'));
   (fetchAgenda as jest.Mock).mockRejectedValueOnce(new Error('x'));
   (deskApi.get as jest.Mock).mockRejectedValueOnce({ response: { status: 500 } }).mockResolvedValue({ capital: { positions: [] }, continuity: { state: 'libre', title: '', detail: '', changes: [] } });
   render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()} onTrade={jest.fn()}/>);
@@ -114,7 +130,7 @@ test('cartera, evolución, Trade, noticias y agenda que fallan ofrecen reintenta
   await retry('Tu cartera', 'No se pudo leer la cartera');
   await retry('Tu cartera', 'No se pudo leer la evolución');
   await retry('Trade', 'No se pudo leer Trade');
-  await retry('Noticias', 'No se pudieron leer las noticias');
+  await retry('Research diario', 'No se pudo actualizar Mundo');
   await retry('Próximos eventos', 'No se pudo leer la agenda');
   expect(screen.getByText('1.000,00 USD')).toBeInTheDocument();
 });
@@ -122,7 +138,7 @@ test('cartera, evolución, Trade, noticias y agenda que fallan ofrecen reintenta
 test('noticias: si ninguna fuente respondió, es un error y no «nada»', async () => {
   (fetchSpace as jest.Mock).mockResolvedValue({ items: [], shared: [] });
   (fetchMyNews as jest.Mock).mockResolvedValue({ items: [], missing: ['Yahoo', 'Finnhub'], none: true });
-  render(<Hoy onNavigate={jest.fn()} onAskChat={jest.fn()}/>);
+  render(<HoyNoticias/>);
   expect(await screen.findByText('No se pudieron leer las noticias')).toBeInTheDocument();
   expect(screen.queryByText(/Sin noticias|Nada en las fuentes/)).toBeNull();
 });
